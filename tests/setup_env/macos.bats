@@ -513,8 +513,15 @@ printf dmg > "$out"'
   _rex_stub hdiutil 'case "$1" in attach)
   [ -n "${REX_STUB_ATTACH_FAIL:-}" ] && exit 1
   prev=""; for a in "$@"; do [ "$prev" = "-mountpoint" ] && mnt="$a"; prev="$a"; done
+  printf "%s" "$mnt" > "${REX_CALLS}.mnt"
   [ -n "${REX_STUB_EMPTY_IMAGE:-}" ] && { mkdir -p "$mnt"; exit 0; }
   mkdir -p "$mnt/Rex.app/Contents"; printf x > "$mnt/Rex.app/Contents/Info" ;;
+detach)
+  # REX_STUB_DETACH_FAIL: all = every detach fails, plain = only one without -force fails
+  [ "${REX_STUB_DETACH_FAIL:-}" = all ] && exit 1
+  if [ "${REX_STUB_DETACH_FAIL:-}" = plain ]; then [ "$2" = "-force" ] || exit 1; fi
+  for a in "$@"; do last="$a"; done
+  rm -rf "$last" ;;
 esac
 exit 0'
   # reject-call knobs: REX_STUB_CODESIGN_REJECT_CALL / REX_STUB_SPCTL_REJECT_CALL = 1-based call number
@@ -524,6 +531,7 @@ found=1; for a in "$@"; do [ "$a" = "$REX_STUB_REQ" ] && found=0; done
 [ "${REX_STUB_CODESIGN_REJECT_CALL:-0}" = "$n" ] && exit 1
 exit 0'
   _rex_stub spctl 'c="${REX_CALLS}.spctl"; n=$(( $(cat "$c" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$c"
+[ "$1 $2 $3" = "-a -t exec" ] || exit 1
 [ "${REX_STUB_SPCTL_REJECT_CALL:-0}" = "$n" ] && exit 1
 exit 0'
   _rex_stub ditto 'src="$1"; dst="$2"
@@ -565,7 +573,8 @@ _assert_rex_failed_clean() {
   [ -f "${_REX_APPS_DIR}/Rex.app/Contents/Info" ]
   [ ! -e "${_REX_APPS_DIR}/.Rex.app.dotfiles-staging" ]
   [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
-  grep -q '^curl .*https://rex-dmg.invalid/latest.dmg$' "${REX_CALLS}"
+  grep -q '^curl .*--connect-timeout 30 --max-time 900 .*https://rex-dmg.invalid/latest.dmg$' "${REX_CALLS}"
+  [ "$(grep '^hdiutil detach ' "${REX_CALLS}" | awk '{print $NF}')" = "$(cat "${REX_CALLS}.mnt")" ]
   grep -q '^hdiutil attach -readonly -nobrowse -noautoopen -mountpoint ' "${REX_CALLS}"
   grep -q '^hdiutil detach ' "${REX_CALLS}"
   [ "$(grep -c '^codesign ' "${REX_CALLS}")" -eq 2 ]
@@ -580,6 +589,7 @@ _assert_rex_failed_clean() {
   export REX_STUB_CODESIGN_REJECT_CALL=1
   run _install_macos_rex
   _assert_rex_failed_clean
+  grep -q '^codesign ' "${REX_CALLS}"
   [[ "$output" == *"rex: code signature check failed for the disk image"* ]]
   run ! grep -q '^ditto ' "${REX_CALLS}"
 }
@@ -620,33 +630,68 @@ _assert_rex_failed_clean() {
   [ "$(grep -c '^spctl ' "${REX_CALLS}")" -eq 2 ]
 }
 
-@test "_install_macos_rex: download, mount, empty image and copy failures each fail clean and named" {
+@test "_install_macos_rex: download failure fails clean and named" {
   _rex_mac_env
   export REX_STUB_CURL_FAIL=1
   run _install_macos_rex
-  [ "$status" -eq 1 ]
   [[ "$output" == *"rex: download failed"* ]]
-  [ ! -e "${_REX_APPS_DIR}/Rex.app" ]
-  [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
-  unset REX_STUB_CURL_FAIL
+  _assert_rex_failed_clean
+}
 
+@test "_install_macos_rex: mount failure fails clean and named" {
+  _rex_mac_env
   export REX_STUB_ATTACH_FAIL=1
   run _install_macos_rex
-  [ "$status" -eq 1 ]
   [[ "$output" == *"rex: could not mount the disk image"* ]]
-  [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
-  unset REX_STUB_ATTACH_FAIL
+  _assert_rex_failed_clean
+}
 
+@test "_install_macos_rex: an image without Rex.app fails clean and named, detached" {
+  _rex_mac_env
   export REX_STUB_EMPTY_IMAGE=1
   run _install_macos_rex
-  [ "$status" -eq 1 ]
   [[ "$output" == *"the disk image holds no Rex.app"* ]]
-  unset REX_STUB_EMPTY_IMAGE
+  _assert_rex_failed_clean
+}
 
+@test "_install_macos_rex: ditto failure fails clean and named" {
+  _rex_mac_env
   export REX_STUB_DITTO_FAIL=1
   run _install_macos_rex
   [[ "$output" == *"rex: copy into"* ]]
   _assert_rex_failed_clean
+}
+
+@test "_install_macos_rex: a plain detach failure is retried with -force, then the temp dir is removed" {
+  _rex_mac_env
+  export REX_STUB_DETACH_FAIL=plain
+  run _install_macos_rex
+  [ "$status" -eq 0 ]
+  grep -q '^hdiutil detach -force ' "${REX_CALLS}"
+  [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
+  [ ! -e "${_REX_APPS_DIR}/.Rex.app.dotfiles-staging" ]
+}
+
+@test "_install_macos_rex: a mount that survives -force is never removed through; warns naming it, rc unchanged" {
+  _rex_mac_env
+  export REX_STUB_DETACH_FAIL=all
+  run _install_macos_rex
+  [ "$status" -eq 0 ]
+  [ -f "${_REX_APPS_DIR}/Rex.app/Contents/Info" ]
+  grep -q '^hdiutil detach -force ' "${REX_CALLS}"
+  [[ "$output" == *"[WARN]"*"could not detach the disk image at $(cat "${REX_CALLS}.mnt")"* ]]
+  [ -f "$(cat "${REX_CALLS}.mnt")/Rex.app/Contents/Info" ]
+  [ ! -e "${_REX_APPS_DIR}/.Rex.app.dotfiles-staging" ]
+}
+
+@test "_install_macos_rex: a failing step with a stuck mount keeps rc 1, removes staging, leaves the mount" {
+  _rex_mac_env
+  export REX_STUB_DETACH_FAIL=all REX_STUB_CODESIGN_REJECT_CALL=2
+  run _install_macos_rex
+  [ "$status" -eq 1 ]
+  [ ! -e "${_REX_APPS_DIR}/Rex.app" ]
+  [ ! -e "${_REX_APPS_DIR}/.Rex.app.dotfiles-staging" ]
+  [ -f "$(cat "${REX_CALLS}.mnt")/Rex.app/Contents/Info" ]
 }
 
 @test "_install_macos_rex: a leftover staging dir is removed before ditto (BSD ditto merges)" {

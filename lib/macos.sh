@@ -211,7 +211,7 @@ _rex_macos_verify() {
 # and never cleans up: the caller's single cleanup does. Returns 0 installed or already
 # installed by a concurrent run, 1 on any failure (each named).
 _rex_macos_stage() {
-  if ! "${_curl}" --proto '=https' --proto-redir '=https' -fsSL -o "${_dir}/Rex.dmg" "${_url}"; then
+  if ! "${_curl}" --proto '=https' --proto-redir '=https' --connect-timeout 30 --max-time 900 -fsSL -o "${_dir}/Rex.dmg" "${_url}"; then
     log_warn "rex: download failed (${_url}); nothing installed"
     return 1
   fi
@@ -281,9 +281,17 @@ _install_macos_rex() {
   _mnt="${_dir}/mnt"
   _rex_macos_stage
   _rc=$?
-  # The one cleanup: detach (quietly, whether or not the attach happened), drop the staging copy, drop the temp dir.
-  "${_hdiutil}" detach "${_mnt}" > /dev/null 2>&1 || true
-  rm -rf "${_stage}" "${_dir}"
+  # The one cleanup: always drop the staging copy. Detach (whether or not the attach
+  # happened), forcing if the plain detach fails; the temp dir holds the mountpoint, so
+  # it is removed only when nothing is still mounted (rm -rf would walk into the image).
+  rm -rf "${_stage}"
+  if ! "${_hdiutil}" detach "${_mnt}" > /dev/null 2>&1 \
+    && ! "${_hdiutil}" detach -force "${_mnt}" > /dev/null 2>&1 \
+    && [[ -d ${_mnt} ]]; then
+    log_warn "rex: could not detach the disk image at ${_mnt}; left it and ${_dir} in place (run: hdiutil detach -force '${_mnt}')"
+  else
+    rm -rf "${_dir}"
+  fi
   return "${_rc}"
 }
 
