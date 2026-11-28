@@ -2156,8 +2156,9 @@ _npm_fixture() {
   local _root="${BATS_TEST_DIRNAME}/../.."
   grep -qx 'brew "ggshield"' "${_root}/Brewfile.devtools"   # positive control
   grep -qx 'brew "checkov"' "${_root}/Brewfile.devtools"
-  run grep -q '"checkov"' "${_root}/Brewfile"
+  # any quoting or a tap-qualified name (brew 'checkov', brew "<tap>/checkov") counts
+  run grep -qE "[\"'/]checkov[\"']" "${_root}/Brewfile"
   [ "$status" -eq 1 ]
-  run grep -q '"checkov"' "${_root}/Brewfile.gui"
+  run grep -qE "[\"'/]checkov[\"']" "${_root}/Brewfile.gui"
   [ "$status" -eq 1 ]
 }
