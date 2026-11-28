@@ -873,7 +873,8 @@ _clone_fails_for() {
   local _manifest="${BATS_TEST_DIRNAME}/../../pyproject.toml"
   [ -f "${_manifest}" ]
   grep -q '"ansible"' "${_manifest}"   # positive control: wrong path cannot pass
-  if grep -qE '^\s*"checkov' "${_manifest}"; then
+  # any quoting and any position on the line; comments stripped first
+  if sed 's/#.*//' "${_manifest}" | grep -qE "[\"']checkov([<>=!~ ;@[]|[\"'])"; then
     printf "checkov is declared in pyproject.toml again\n" >&2
     return 1
   fi
