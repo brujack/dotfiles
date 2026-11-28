@@ -82,7 +82,9 @@ _step() {
   local _t
   _t="$(_code test-shard)"
   [ "$(printf '%s\n' "${_t}" | _count 'bats-shard\.sh')" -eq 1 ]
-  printf '%s\n' "${_t}" | command grep -qF 'bash scripts/bats-shard.sh "${{ matrix.shard }}" "${{ strategy.job-total }}" > "shard-${{ matrix.shard }}.files"'
+  printf '%s\n' "${_t}" | command grep -qF 'bash scripts/bats-shard.sh "${SHARD}" "${SHARD_TOTAL}" > "shard-${SHARD}.files"'
+  printf '%s\n' "${_t}" | command grep -qF 'SHARD: ${{ matrix.shard }}'
+  printf '%s\n' "${_t}" | command grep -qF 'SHARD_TOTAL: ${{ strategy.job-total }}'
 }
 
 @test "make test-prereqs runs once, on shard 1 only" {
