@@ -30,3 +30,16 @@ setup() {
   done < <(command grep -oE '"[0-9a-f]{40}"' "${CFG}" | tr -d '"')
   [ "${_n}" -gt 0 ]
 }
+
+# A public key fingerprint matches gitleaks' generic-api-key rule (40 hex
+# characters beside a key-like word). The only value allowlisted that way is
+# Superlogical's signing key, and the entry must stay that exact value, anchored,
+# so it can never widen into a pattern that suppresses a real secret.
+@test "the only allowlisted regex is the anchored REX_GPG_FPR, with a dated note" {
+  local _fpr _n
+  _fpr="$(bash -c 'source "$1"; printf "%s" "${REX_GPG_FPR}"' _ "${REPO_ROOT}/lib/constants.sh")"
+  [[ ${_fpr} =~ ^[0-9A-F]{40}$ ]]
+  _n="$(command grep -cE "^[[:space:]]*'''" "${CFG}" || true)"
+  [ "${_n}" -eq 1 ]
+  command grep -qE "^[[:space:]]*'''\^${_fpr}\\$''',[[:space:]]*#.*[0-9]{4}-[0-9]{2}-[0-9]{2}" "${CFG}"
+}
