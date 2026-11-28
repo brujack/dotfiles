@@ -311,6 +311,10 @@ the Linux package once present.
 - R2 -> `_install_ubuntu_rex` fetches `REX_KEY_URL`, builds the keyring with `_build_pinned_keyring` and `REX_GPG_FPR`, writes no pin, source or package when the fetch or that call fails, and when the fetched key is not the pinned one (rc 1) also removes any existing rex keyring, pin and source, as `_install_ubuntu_edge_source` does. — the security-guidance commit review (2026-11-28) found a fingerprint mismatch left a previously trusted source live; Phase 2.
 - R3 -> `_install_ubuntu_rex` writes `preferences.d/rex` with three stanzas in this order: `Package: rex` / `Pin: origin pkgs.superlogical.com` / `Pin-Priority: 1001`, then `Package: rex` / `Pin: release *` / `Pin-Priority: -1`, then `Package: *` / `Pin: origin pkgs.superlogical.com` / `Pin-Priority: -1`, before it writes the source. — the same review found the source trusted every package Superlogical might publish; the catch-all keeps the repo to `rex` (its Packages index holds only `rex` today); Phase 2.
 - R2 -> `_install_ubuntu_rex` fetches `REX_KEY_URL`, builds the keyring with `_build_pinned_keyring` and `REX_GPG_FPR`, writes no pin, source or package when the fetch or that call fails, and when the fetched key is not the pinned one (rc 1) removes any existing rex keyring and source but keeps `preferences.d/rex`. — Task 1 code review (2026-11-28) measured that without the pin the next `apt upgrade` makes Ubuntu universe's Perl `rex` 1.16.1 the candidate over the installed Superlogical build; with the pin kept and no source, both get -1; Phase 2.
+- finding R8 (2026-11-28, reviewer both): DIFFERS — Not every path and binary goes through a bats-only seam: _install_ubuntu_rex calls 'dpkg --print-architecture' by name (tests drive it through the PATH mock MOCK_DPKG_PRINT_ARCH, not a seam), resolves the run dir as '${_SYSTEMD_RUN_DIR:-${SYSTEMD_RUN_DIR}}' which is honoured outside bats rather than via _bats_seam, and calls sudo/apt-get/mktemp/mv unseamed; and load_mocks in the diff adds no fail-closed default for _APT_SOURCES_DIR or _SYSTEMD_RUN_DIR, while the pre-existing _APT_KEYRINGS_DIR default is a writable fixture path, not a fail-closed one.
+- R8 -> Every path, URL and binary that a `tests/mocks` PATH mock cannot keep off the host (the apt preferences directory, `REX_KEY_URL` and the dmg URL, the temp roots, `curl`, `systemctl`, the `/proc` root, `rex`, the Applications directory, `hdiutil`, `codesign`, `spctl`, `ditto`) resolves through a seam honoured only under bats with a fail-closed `load_mocks` default; `sudo`, `apt-get`, `apt`, `dpkg`, `tee`, `mv`, `rm` and `mktemp` are reached through the `tests/mocks` PATH mocks, and the existing shared `_APT_SOURCES_DIR`, `_APT_KEYRINGS_DIR` and `_SYSTEMD_RUN_DIR` seams keep their existing `load_mocks` defaults. — The code is what was intended: the PATH mocks already keep those commands off the host (the repo's documented mock pattern), and the shared seams predate this change with fail-closed defaults (`tests/helpers/common.bash`); the requirement over-stated the seam rule.
+- finding R10 (2026-11-28, reviewer both): DIFFERS — Each failure warns naming the step, uses no sudo, and the cleanup always removes the staging copy and detaches, but when both 'hdiutil detach' and 'detach -force' fail the temporary directory is deliberately left in place (macos.sh:288-293), including on a failed install (test 'a failing step with a stuck mount keeps rc 1, removes staging, leaves the mount'), so the temp dir is not always removed as R10 states.
+- R10 -> On any failed step `_install_macos_rex` warns naming the step, leaves no `Rex.app` and no staging copy, detaches the image (retrying with `detach -force`), removes its temporary directory unless the image is still mounted after both detaches, in which case it leaves the directory and warns naming the mount, and never uses sudo. — Deliberate Task 3 review fix: removing the temporary directory while the image is mounted would make `rm -rf` walk into the read-only mount; tests pin both the forced retry and the stuck-mount case.
 
 ## Multi-Lens Review
 
@@ -396,3 +400,28 @@ Report: [round1.md](2026-11-28-rex-install-design.external-review/round1.md)
 | F1.7 | Fixed | Design 7 now says a `brew_update` hard failure before `install_macos_casks` still skips Rex. | unjudged | operator: "all good" (2026-11-28) |
 
 Stopped: reviewer recommended stopping in round 1
+
+## Spec alignment (2026-11-28)
+
+- spec: docs/superpowers/specs/2026-11-28-rex-install-design.md
+- anchor: 0433871791728cc5904be49abf2c647a462eba65
+- in scope: R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11, R12, R13, R14, R15, R16
+- out of scope: none
+
+### Findings
+
+| ID | Reviewer | Verdict | Reason | Amendment |
+| --- | --- | --- | --- | --- |
+| R8 | both | DIFFERS | Not every path and binary goes through a bats-only seam: _install_ubuntu_rex calls 'dpkg --print-architecture' by name (tests drive it through the PATH mock MOCK_DPKG_PRINT_ARCH, not a seam), resolves the run dir as '${_SYSTEMD_RUN_DIR:-${SYSTEMD_RUN_DIR}}' which is honoured outside bats rather than via _bats_seam, and calls sudo/apt-get/mktemp/mv unseamed; and load_mocks in the diff adds no fail-closed default for _APT_SOURCES_DIR or _SYSTEMD_RUN_DIR, while the pre-existing _APT_KEYRINGS_DIR default is a writable fixture path, not a fail-closed one. | - R8 -> Every path, URL and binary that a `tests/mocks` PATH mock cannot keep off the host (the apt preferences directory, `REX_KEY_URL` and the dmg URL, the temp roots, `curl`, `systemctl`, the `/proc` root, `rex`, the Applications directory, `hdiutil`, `codesign`, `spctl`, `ditto`) resolves through a seam honoured only under bats with a fail-closed `load_mocks` default; `sudo`, `apt-get`, `apt`, `dpkg`, `tee`, `mv`, `rm` and `mktemp` are reached through the `tests/mocks` PATH mocks, and the existing shared `_APT_SOURCES_DIR`, `_APT_KEYRINGS_DIR` and `_SYSTEMD_RUN_DIR` seams keep their existing `load_mocks` defaults. — The code is what was intended: the PATH mocks already keep those commands off the host (the repo's documented mock pattern), and the shared seams predate this change with fail-closed defaults (`tests/helpers/common.bash`); the requirement over-stated the seam rule. |
+| R10 | both | DIFFERS | Each failure warns naming the step, uses no sudo, and the cleanup always removes the staging copy and detaches, but when both 'hdiutil detach' and 'detach -force' fail the temporary directory is deliberately left in place (macos.sh:288-293), including on a failed install (test 'a failing step with a stuck mount keeps rc 1, removes staging, leaves the mount'), so the temp dir is not always removed as R10 states. | - R10 -> On any failed step `_install_macos_rex` warns naming the step, leaves no `Rex.app` and no staging copy, detaches the image (retrying with `detach -force`), removes its temporary directory unless the image is still mounted after both detaches, in which case it leaves the directory and warns naming the mount, and never uses sudo. — Deliberate Task 3 review fix: removing the temporary directory while the image is mounted would make `rm -rf` walk into the read-only mount; tests pin both the forced retry and the stuck-mount case. |
+
+### Reviewed
+
+- none
+
+### Verifications
+
+- V1: no evidence recorded
+- V2: no evidence recorded
+- V3: no evidence recorded
+- V4: 2026-11-28 on claude: key fetched from REX_KEY_URL has primary fingerprint E28636AC71905C6DDE40C1EDFAA6B80F641307A7; gpgv with a keyring built from it verified https://pkgs.superlogical.com/rex/apt/dists/snapshot/InRelease: Good signature from Superlogical Package Signing (subkey E032B88AE0C279B9EA9BDF27C00363666EE29BCE), rc 0. V1-V3 are post-merge rollout runs.
