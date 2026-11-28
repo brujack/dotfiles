@@ -34,12 +34,22 @@ setup() {
 # A public key fingerprint matches gitleaks' generic-api-key rule (40 hex
 # characters beside a key-like word). The only value allowlisted that way is
 # Superlogical's signing key, and the entry must stay that exact value, anchored,
-# so it can never widen into a pattern that suppresses a real secret.
+# so it can never widen into a pattern that suppresses a real secret. TOML has
+# three string forms and gitleaks honours rule-level allowlists and stopwords
+# too, so this reads the comment-stripped config: one `regexes` key, no other
+# allowlist shape anywhere, and exactly one string of any form in that array.
+# Plain grep, not tomllib: macOS's non-interactive python3 is 3.9.
 @test "the only allowlisted regex is the anchored REX_GPG_FPR, with a dated note" {
-  local _fpr _n
+  local _fpr _code _block _lits
   _fpr="$(bash -c 'source "$1"; printf "%s" "${REX_GPG_FPR}"' _ "${REPO_ROOT}/lib/constants.sh")"
   [[ ${_fpr} =~ ^[0-9A-F]{40}$ ]]
-  _n="$(command grep -cE "^[[:space:]]*'''" "${CFG}" || true)"
-  [ "${_n}" -eq 1 ]
-  command grep -qE "^[[:space:]]*'''\^${_fpr}\\$''',[[:space:]]*#.*[0-9]{4}-[0-9]{2}-[0-9]{2}" "${CFG}"
+  _code="$(sed -E 's/[[:space:]]+#.*$//; /^[[:space:]]*#/d' "${CFG}")"
+  [ "$(printf '%s\n' "${_code}" | command grep -oE '(^|[^A-Za-z_])regexes([^A-Za-z_]|$)' | wc -l)" -eq 1 ]
+  # Not `! grep`: bats does not fail a test on a negated command that is not last.
+  [ -z "$(printf '%s\n' "${_code}" | command grep -E 'stopwords|allowlists|\[\[[[:space:]]*rules' || true)" ]
+  _block="$(printf '%s\n' "${_code}" | awk '/regexes[[:space:]]*=/{f=1} f{print} f&&/\][[:space:]]*$/{exit}')"
+  _lits="$(printf '%s\n' "${_block}" | command grep -oE "'''[^']*'''|'[^']*'|\"[^\"]*\"")"
+  [ "$(printf '%s\n' "${_lits}" | command grep -c .)" -eq 1 ]
+  [ "${_lits}" = "'''^${_fpr}\$'''" ]
+  command grep -qE "^[[:space:]]*'''\^${_fpr}\\\$''',[[:space:]]*#.*[0-9]{4}-[0-9]{2}-[0-9]{2}" "${CFG}"
 }

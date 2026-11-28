@@ -8,7 +8,7 @@ useDefault = true
 # allow-path. Allowlist a real false positive narrowly, with a reason, when one
 # appears; tests/scripts/gitleaks_config.bats enforces both shapes.
 [allowlist]
-description = "Commits whose credential has been revoked and rotated"
+description = "Revoked-and-rotated commits, and public values that match generic rules"
 commits = [
   "0eb455be89ec4434b32ff29eb1c7d2655f27c6fd", # revoked and rotated by the operator 2026-11-22
 ]
