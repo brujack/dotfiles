@@ -172,6 +172,7 @@ load_mocks() {
   export _REX_CURL_BIN="${BATS_TEST_TMPDIR:-/nonexistent}/no-rex-curl"
   export _REX_SYSTEMCTL_BIN="${BATS_TEST_TMPDIR:-/nonexistent}/no-rex-systemctl"
   export _REX_PROC_ROOT="${BATS_TEST_TMPDIR:-/nonexistent}/no-rex-proc"
+  export _REX_BIN="${BATS_TEST_TMPDIR:-/nonexistent}/no-rex-bin"
   # The tfenv symlinks and the pinned release binaries land in /usr/local/bin by
   # default, through `ln` and `install` (pass-through mocks) or `sudo` (exec-ing).
   # Both seams are honoured only under bats; a CI runner has no real tfenv link
