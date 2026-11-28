@@ -41,7 +41,7 @@ Alternatives rejected:
   configuration) and GHSA-89v8-rhwq-hf77 (CVE-2026-55244, sandbox escape through `BaseException`
   subclasses). `ecdsa` 0.19.2 carries GHSA-wj6h-64fc-37mp (CVE-2024-23342, a Minerva timing attack on
   P-256 signing) and has no upstream fix.
-- **The whole vendored tree is unmonitored.** The formula vendors about 40 packages. Dependabot sees
+- **The whole vendored tree is unmonitored.** The formula vendors 85 Python packages (its `resource` blocks in homebrew-core `Formula/c/checkov.rb` at 3.4.11) and takes certifi, cffi, numpy, pydantic and rpds-py from linked formulae. Dependabot sees
   none of them, and `brew upgrade` applies no 14-day cooldown (ADR-0057), so a new release of any of
   them lands as soon as homebrew-core ships it.
 - **Manual re-check.** Run `pip-audit --path <site-packages>` on the formula's site-packages. Locate
