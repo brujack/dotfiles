@@ -68,3 +68,4 @@ Cross-cutting decisions that apply across personal repos. Repo-specific decision
 | [0062](0062-ci-root-writes-scan.md) | CI scans the real root directories for suite writes | 2026-11-27 | Accepted |
 | [0063](0063-checkov-from-homebrew.md) | Install checkov from Homebrew, outside the shared uv lock | 2026-11-28 | Accepted |
 | [0064](0064-superlogical-rex-install.md) | Install Superlogical Rex from its signed apt repo and notarized dmg | 2026-11-28 | Accepted |
+| [0065](0065-tflint-pinned-release-binary.md) | Install tflint as a pinned release binary on every platform, accepting its BUSL terms | 2026-11-28 | Accepted |
