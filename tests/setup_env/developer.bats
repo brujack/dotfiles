@@ -2174,3 +2174,14 @@ _npm_fixture() {
   run command grep -Eiw 'rex' Brewfile Brewfile.gui Brewfile.devtools
   [ "$status" -eq 1 ]
 }
+
+# ── tflint is not a Homebrew install ─────────────────────────────────────────
+
+@test "Brewfiles: no entry names tflint as a whole word (homebrew-core removed the formula; _install_macos_tflint installs it)" {
+  cd "${REPO_ROOT}"
+  # positive control: the same comment-stripped search finds an entry that IS present
+  run bash -c "sed 's/#.*//' Brewfile | command grep -Eiw 'brew'"
+  [ "$status" -eq 0 ]
+  run bash -c "sed 's/#.*//' Brewfile Brewfile.gui Brewfile.devtools | command grep -Eiw 'tflint'"
+  [ "$status" -eq 1 ]
+}

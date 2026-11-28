@@ -800,3 +800,165 @@ _rex_casks_fixture() {
   [[ "$output" == *"[WARN]"*"rex: install failed"* ]]
   grep -q '^brew bundle' "${MOCK_CALLS_FILE}"
 }
+
+# ── _install_macos_tflint ────────────────────────────────────────────────────
+
+# Recording stub of the shared installer: one line per call, args joined by "|".
+_tflint_stub_installer() {
+  : > "${MOCK_CALLS_FILE}"
+  _install_pinned_release_binary() { printf 'PINNED|%s\n' "$(IFS='|'; echo "$*")" >> "${MOCK_CALLS_FILE}"; return "${STUB_INSTALL_RC:-0}"; }
+  brew_formula_installed() { return "${STUB_KEG_RC:-1}"; }
+}
+
+@test "_install_macos_tflint: arm64 installs the darwin_arm64 zip with the ARM64 pin" {
+  _tflint_stub_installer
+  export HAS_DEVTOOLS=1 _UNAME_M=arm64
+  unset _TFLINT_URL _TFLINT_SHA256
+  run _install_macos_tflint
+  [ "$status" -eq 0 ]
+  [ "$(cat "${MOCK_CALLS_FILE}")" = "PINNED|tflint|${TFLINT_VER}|https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VER}/tflint_darwin_arm64.zip|${TFLINT_SHA256_DARWIN_ARM64}|zip|^TFLint version ${TFLINT_VER//./\\.}\$" ]
+}
+
+@test "_install_macos_tflint: x86_64 installs the darwin_amd64 zip with the AMD64 pin" {
+  _tflint_stub_installer
+  export HAS_DEVTOOLS=1 _UNAME_M=x86_64
+  unset _TFLINT_URL _TFLINT_SHA256
+  run _install_macos_tflint
+  [ "$status" -eq 0 ]
+  [ "$(cat "${MOCK_CALLS_FILE}")" = "PINNED|tflint|${TFLINT_VER}|https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VER}/tflint_darwin_amd64.zip|${TFLINT_SHA256_DARWIN_AMD64}|zip|^TFLint version ${TFLINT_VER//./\\.}\$" ]
+}
+
+@test "_install_macos_tflint: an unknown arch warns naming it and installs nothing" {
+  _tflint_stub_installer
+  export HAS_DEVTOOLS=1 _UNAME_M=riscv64
+  run _install_macos_tflint
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[WARN]"*"riscv64"* ]]
+  [ ! -s "${MOCK_CALLS_FILE}" ]
+}
+
+@test "_install_macos_tflint: without HAS_DEVTOOLS nothing is called" {
+  _tflint_stub_installer
+  unset HAS_DEVTOOLS
+  export _UNAME_M=arm64
+  run _install_macos_tflint
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -s "${MOCK_CALLS_FILE}" ]
+}
+
+@test "_install_macos_tflint: an orphaned homebrew keg warns with the uninstall command" {
+  _tflint_stub_installer
+  export HAS_DEVTOOLS=1 _UNAME_M=arm64 STUB_KEG_RC=0
+  run _install_macos_tflint
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[WARN]"*"brew uninstall tflint"* ]]
+}
+
+@test "_install_macos_tflint: no keg means no uninstall warning" {
+  _tflint_stub_installer
+  export HAS_DEVTOOLS=1 _UNAME_M=arm64 STUB_KEG_RC=1
+  run _install_macos_tflint
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"brew uninstall tflint"* ]]
+}
+
+@test "_install_macos_tflint: installer failure rc is returned and the keg warning still fires" {
+  _tflint_stub_installer
+  export HAS_DEVTOOLS=1 _UNAME_M=arm64 STUB_KEG_RC=0 STUB_INSTALL_RC=1
+  run _install_macos_tflint
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"brew uninstall tflint"* ]]
+}
+
+# End to end through the REAL installer: real zip, real sha256, no mocked sha256sum.
+_tflint_real_fixture() {
+  local _dir="${BATS_TEST_TMPDIR}/tflint-payload"
+  mkdir -p "${_dir}" "${BATS_TEST_TMPDIR}/tflint-bin" "${BATS_TEST_TMPDIR}/tflint-tmp" "${BATS_TEST_TMPDIR}/tflint-shim"
+  printf '#!/usr/bin/env bash\nprintf "TFLint version %s\\n"\n' "${TFLINT_VER}" > "${_dir}/tflint"
+  chmod +x "${_dir}/tflint"
+  (cd "${_dir}" && zip -q "${BATS_TEST_TMPDIR}/tflint.zip" tflint)
+  cat > "${BATS_TEST_TMPDIR}/tflint-shim/curl" << SHIM
+#!/usr/bin/env bash
+out=""
+while [[ \$# -gt 0 ]]; do
+  if [[ "\$1" == "-o" ]]; then out="\$2"; shift 2; continue; fi
+  shift
+done
+cp "${BATS_TEST_TMPDIR}/tflint.zip" "\${out}"
+SHIM
+  chmod +x "${BATS_TEST_TMPDIR}/tflint-shim/curl"
+  # load_mocks shadows unzip with a recorder; the shim dir leads PATH with the real one.
+  ln -s "$(PATH="/usr/bin:/bin" command -v unzip)" "${BATS_TEST_TMPDIR}/tflint-shim/unzip"
+  export HAS_DEVTOOLS=1 _UNAME_M=arm64
+  export _TFLINT_URL="https://example.invalid/tflint.zip"
+  export _RELEASE_BIN_DIR="${BATS_TEST_TMPDIR}/tflint-bin" _RELEASE_TMP_ROOT="${BATS_TEST_TMPDIR}/tflint-tmp"
+  brew_formula_installed() { return 1; }
+}
+
+@test "_install_macos_tflint: real installer lands an executable tflint for a matching sha256" {
+  _tflint_real_fixture
+  _TFLINT_SHA256="$(sha256sum "${BATS_TEST_TMPDIR}/tflint.zip" | awk '{print $1}')"
+  export _TFLINT_SHA256
+  PATH="${BATS_TEST_TMPDIR}/tflint-shim:${PATH}" run _install_macos_tflint
+  [ "$status" -eq 0 ]
+  [ -x "${_RELEASE_BIN_DIR}/tflint" ]
+}
+
+@test "_install_macos_tflint: real installer installs nothing for a wrong sha256" {
+  _tflint_real_fixture
+  export _TFLINT_SHA256="0000000000000000000000000000000000000000000000000000000000000000"
+  PATH="${BATS_TEST_TMPDIR}/tflint-shim:${PATH}" run _install_macos_tflint
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"sha256 mismatch"* ]]
+  [ ! -e "${_RELEASE_BIN_DIR}/tflint" ]
+}
+
+@test "constants: darwin tflint pins are 64 lowercase hex and equal the v0.64.0 release digests" {
+  [[ ${TFLINT_SHA256_DARWIN_ARM64} =~ ^[0-9a-f]{64}$ ]]
+  [[ ${TFLINT_SHA256_DARWIN_AMD64} =~ ^[0-9a-f]{64}$ ]]
+  [ "${TFLINT_SHA256_DARWIN_ARM64}" = "2496e9cb3d24992d553b45e7c87a0fdc9449ca975233876247a9bfeda857e6c0" ]
+  [ "${TFLINT_SHA256_DARWIN_AMD64}" = "0f3a9fd17526014646a2dfc3f9122f7b4161abe3d6b0f0f03f9014483ddf4d19" ]
+}
+
+@test "install_macos_casks: runs _install_macos_tflint after rex when HAS_DEVTOOLS is set" {
+  _rex_casks_fixture
+  export HAS_DEVTOOLS=1
+  : > "${MOCK_CALLS_FILE}"
+  _install_macos_rex() { echo "REX_RAN" >> "${MOCK_CALLS_FILE}"; }
+  _install_macos_tflint() { echo "TFLINT_RAN" >> "${MOCK_CALLS_FILE}"; }
+  run install_macos_casks
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 1p "${MOCK_CALLS_FILE}")" = "REX_RAN" ]
+  [ "$(sed -n 2p "${MOCK_CALLS_FILE}")" = "TFLINT_RAN" ]
+}
+
+@test "install_macos_casks: does not run _install_macos_tflint without HAS_DEVTOOLS" {
+  _rex_casks_fixture
+  unset HAS_DEVTOOLS
+  : > "${MOCK_CALLS_FILE}"
+  _install_macos_tflint() { echo "TFLINT_RAN" >> "${MOCK_CALLS_FILE}"; }
+  run install_macos_casks
+  [ "$status" -eq 0 ]
+  run ! grep -q 'TFLINT_RAN' "${MOCK_CALLS_FILE}"
+}
+
+@test "install_macos_casks: a failing _install_macos_tflint warns and leaves the status unchanged" {
+  _rex_casks_fixture
+  export HAS_DEVTOOLS=1
+  _install_macos_rex() { return 0; }
+  _install_macos_tflint() { return 1; }
+  run install_macos_casks
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[WARN]"*"tflint: install failed"* ]]
+  grep -q '^brew bundle' "${MOCK_CALLS_FILE}"
+}
+
+@test "_install_macos_tflint: _TFLINT_SHA256 is ignored outside bats, the pinned digest is passed" {
+  _tflint_stub_installer
+  export HAS_DEVTOOLS=1 _UNAME_M=arm64 _TFLINT_SHA256="override-sha-tflint"
+  BATS_TEST_TMPDIR='' run _install_macos_tflint
+  [ "$status" -eq 0 ]
+  grep -qF "|${TFLINT_SHA256_DARWIN_ARM64}|zip|" "${MOCK_CALLS_FILE}"
+  refute_grep "override-sha-tflint" "${MOCK_CALLS_FILE}"
+}
