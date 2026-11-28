@@ -346,17 +346,17 @@ _zizmor_mock() {
 }
 
 @test "zizmor installed at ZIZMOR_VER is OK" {
-  _zizmor_mock 1.33.1
+  _zizmor_mock 1.32.0
   run _check_one_installed_pin "zizmor" "${ZIZMOR_VER}" "zizmor --version"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"[OK]"*"zizmor"*"pinned=1.33.1"*"installed=1.33.1"* ]]
+  [[ "$output" == *"[OK]"*"zizmor"*"pinned=1.32.0"*"installed=1.32.0"* ]]
 }
 
 @test "zizmor installed at another version is a WARN mismatch row" {
-  _zizmor_mock 1.34.0
+  _zizmor_mock 1.30.0
   run _check_one_installed_pin "zizmor" "${ZIZMOR_VER}" "zizmor --version"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"[WARN]"*"zizmor"*"pinned=1.33.1"*"installed=1.34.0"* ]]
+  [[ "$output" == *"[WARN]"*"zizmor"*"pinned=1.32.0"*"installed=1.30.0"* ]]
 }
 
 @test "zizmor absent from PATH is reported as not installed" {
@@ -370,14 +370,14 @@ _zizmor_mock() {
 
 @test "run_check_versions reports the zizmor row and counts a match as OK" {
   _stub_all_but_pins_and_zizmor
-  _zizmor_mock 1.33.1
+  _zizmor_mock 1.32.0
   export GO_DOWNLOAD_FILENAME="go1.27.1.linux-amd64.tar.gz"
   export PYTHON_VER="3.14.8"
   _fetch_go_latest() { printf '1.27.1'; }
   _fetch_python_latest() { printf '3.14.8 3.15.1'; }
   run run_check_versions
   [ "$status" -eq 0 ]
-  [[ "$output" == *"[OK]       zizmor"*"installed=1.33.1"* ]]
+  [[ "$output" == *"[OK]       zizmor"*"installed=1.32.0"* ]]
 }
 
 # ── run_check_versions integration ──────────────────────────────────────────

@@ -56,6 +56,7 @@ teardown() {
     printf "  [OK]       %-20s pinned=%-10s latest=%s\n" "$1" "$2" "$2"
     return 0
   }
+  _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
   [ "$status" -ne 0 ]
   [[ "$output" == *"1 outdated"* ]]
@@ -69,6 +70,7 @@ teardown() {
   # crates OK (the pin is newer than upstream) -- exercises the real,
   # unstubbed _check_one_cargo_version end to end.
   export MOCK_CURL_STDOUT='{"crate":{"max_stable_version":"0.0.1"}}'
+  _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
   [[ "$output" == *"0 outdated"* ]]
   [[ "$output" == *"8 OK"* ]]
@@ -100,6 +102,7 @@ teardown() {
   # A max_stable_version far above every CARGO_TOOLS pin makes all eight
   # crates OUTDATED, maximizing the chance of catching a call in the arm.
   export MOCK_CURL_STDOUT='{"crate":{"max_stable_version":"999.0.0"}}'
+  _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run_check_versions > /dev/null || true
   [ ! -s "${_prompt_log}" ]
 }

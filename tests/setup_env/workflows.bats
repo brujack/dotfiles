@@ -2232,6 +2232,7 @@ _stub_refresher_fail() {
   : >"${BATS_TEST_TMPDIR}/rec-pinned"; : >"${BATS_TEST_TMPDIR}/rec-installed"
   _check_one_pinned_release() { printf '%s %s %s\n' "$1" "$2" "$3" >> "${BATS_TEST_TMPDIR}/rec-pinned"; }
   _check_one_version() { printf '%s\n' "$1" >> "${BATS_TEST_TMPDIR}/rec-installed"; }
+  _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run_check_versions
   grep -Fqx "gitleaks ${GITLEAKS_VER} gitleaks/gitleaks" "${BATS_TEST_TMPDIR}/rec-pinned"
   ! command grep -q "gitleaks" "${BATS_TEST_TMPDIR}/rec-installed"
@@ -2240,6 +2241,7 @@ _stub_refresher_fail() {
 @test "run_check_versions checks homebrew-install SHA" {
   local _checked="${BATS_TEST_TMPDIR}/checked"
   _check_cv_homebrew_install() { printf "homebrew-install\n" >> "${_checked}"; }
+  _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run_check_versions
   grep -q "homebrew-install" "${_checked}"
 }
@@ -4354,6 +4356,7 @@ _stub_cv_callees() {
 @test "run_check_versions reports GitHub checks not checked on a token with a line break" {
   _stub_cv_callees
   export GITHUB_TOKEN=$'a\nb'
+  _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
   [ "$status" -eq 2 ]
   [ "$(grep -c '^_check_one_version$' "${BATS_TEST_TMPDIR}/rec")" -eq 0 ]
@@ -4377,6 +4380,7 @@ _stub_cv_callees() {
 @test "run_check_versions runs one version check, six pinned-release checks and two feed checks with a valid token" {
   _stub_cv_callees
   export GITHUB_TOKEN="ok-tok"
+  _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
   [ "$status" -eq 0 ]
   [ "$(grep -c '^_check_one_version$' "${BATS_TEST_TMPDIR}/rec")" -eq 1 ]
@@ -4403,6 +4407,7 @@ _stub_cv_callees() {
     esac
   }
   export UPDATE_VERSIONS=1
+  _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
   [ "$status" -eq 0 ]
   # Each tool's own repo and pin: a mistyped repo name fetches nothing and a
@@ -4430,6 +4435,7 @@ _stub_cv_callees() {
   _prompt_version_update() { printf '%s %s %s %s\n' "$1" "$2" "$3" "$4" >> "${BATS_TEST_TMPDIR}/prompts"; }
   : > "${BATS_TEST_TMPDIR}/prompts"
   export UPDATE_VERSIONS=1
+  _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
   [ "$(wc -l < "${BATS_TEST_TMPDIR}/prompts" | tr -d ' ')" -eq 4 ]
   grep -Fqx "kind KIND_VER ${KIND_VER} 99.0.0" "${BATS_TEST_TMPDIR}/prompts"
@@ -4444,6 +4450,7 @@ _stub_cv_callees() {
 @test "run_check_versions counts skipped tools in summary" {
   _check_one_version() { printf "  [SKIP]     %-12s not installed\n" "$1"; }
   _check_one_pinned_release() { printf "  [SKIP]     %-12s not installed\n" "$1"; }
+  _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
   [[ "$output" == *"7 skipped"* ]]
 }
@@ -4462,6 +4469,7 @@ _stub_cv_callees() {
   # Was 8 + 2 = 10 until zsh was dropped from the _run_cv_check list on 2026-09-12.
   _check_one_version() { printf "  [WARN]     %-12s could not fetch latest version\n" "$1"; }
   _check_one_pinned_release() { printf "  [WARN]     %-12s could not fetch latest version\n" "$1"; }
+  _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
   [[ "$output" == *"18 warnings"* ]]
 }
@@ -4470,6 +4478,7 @@ _stub_cv_callees() {
   _check_one_version() { printf "  [OK]       %-12s\n" "$1"; }
   _check_one_pinned_release() { printf "  [OK]       %-12s\n" "$1"; }
   _check_one_pin_version() { printf "  [OK]       %-12s\n" "$1"; }
+  _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
   [[ "$output" == *"9 OK"* ]]
 }
@@ -4478,6 +4487,7 @@ _stub_cv_callees() {
   _check_one_version() { printf "  [OUTDATED] %-12s\n" "$1"; return 1; }
   _check_one_pinned_release() { printf "  [OUTDATED] %-12s\n" "$1"; return 1; }
   _check_one_pin_version() { printf "  [OUTDATED] %-12s\n" "$1"; return 1; }
+  _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
   [[ "$output" == *"9 outdated"* ]]
   [ "$status" -ne 0 ]
@@ -4491,6 +4501,7 @@ _stub_cv_callees() {
   local _prompted=0
   _prompt_version_update() { _prompted=$(( _prompted + 1 )); }
   export UPDATE_VERSIONS=1
+  _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run_check_versions || true
   [[ ${_prompted} -gt 0 ]]
 }
@@ -4503,6 +4514,7 @@ _stub_cv_callees() {
   local _latest_received=""
   _prompt_version_update() { _latest_received="$4"; }
   export UPDATE_VERSIONS=1
+  _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run_check_versions || true
   [[ "${_latest_received}" == "9.8.7" ]]
 }
