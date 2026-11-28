@@ -7362,15 +7362,18 @@ _rex_seed_existing() {
   printf 'old source\n' > "${_APT_SOURCES_DIR}/rex.sources"
 }
 
-@test "rex: a fingerprint mismatch removes an existing rex keyring, pin and source" {
+@test "rex: a fingerprint mismatch removes the keyring and source but keeps the pin byte for byte" {
   _rex_env
   _rex_seed_existing
   _albert_wrong_key
   run --separate-stderr _install_ubuntu_rex
   [ "$status" -eq 1 ]
+  [[ "$stderr" == *"is not the pinned one"* ]]
   [ ! -e "${_APT_KEYRINGS_DIR}/rex-archive-keyring.gpg" ]
-  [ ! -e "${_APT_PREFERENCES_DIR}/rex" ]
   [ ! -e "${_APT_SOURCES_DIR}/rex.sources" ]
+  # Without the pin the next upgrade would make Ubuntu's Perl rex the candidate.
+  printf 'old pin\n' > "${BATS_TEST_TMPDIR}/pin.expect"
+  cmp "${BATS_TEST_TMPDIR}/pin.expect" "${_APT_PREFERENCES_DIR}/rex"
   refute_grep 'apt install' "${MOCK_CALLS_FILE}"
 }
 
@@ -7380,6 +7383,7 @@ _rex_seed_existing() {
   export MOCK_CURL_STDOUT="not a key"
   run --separate-stderr _install_ubuntu_rex
   [ "$status" -eq 1 ]
+  [[ "$stderr" == *"rex: no key could be read from"* ]]
   [ "$(cat "${_APT_KEYRINGS_DIR}/rex-archive-keyring.gpg")" = "OLDKEYRING" ]
   [ "$(cat "${_APT_PREFERENCES_DIR}/rex")" = "old pin" ]
   [ "$(cat "${_APT_SOURCES_DIR}/rex.sources")" = "old source" ]
@@ -7394,6 +7398,54 @@ _rex_seed_existing() {
   [ -e "${_APT_KEYRINGS_DIR}/rex-archive-keyring.gpg" ]
   [ -e "${_APT_PREFERENCES_DIR}/rex" ]
   [ -e "${_APT_SOURCES_DIR}/rex.sources" ]
+}
+
+@test "rex: a temp dir failure returns 1 and names it, fetching nothing" {
+  _rex_env
+  export _REX_TMP_ROOT="${BATS_TEST_TMPDIR}/no-such-rex-tmp"
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"rex: could not create a temp dir"* ]]
+  refute_grep '^curl' "${MOCK_CALLS_FILE}"
+  [ ! -e "${_APT_PREFERENCES_DIR}/rex" ]
+}
+
+@test "rex: a keyring install failure (rc 3) keeps the last verified pin and source and returns 1" {
+  _rex_env
+  _rex_seed_existing
+  export _APT_KEYRINGS_DIR="${BATS_TEST_TMPDIR}/no-such-keyrings"
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"rex: could not install the keyring"* ]]
+  [ "$(cat "${_APT_PREFERENCES_DIR}/rex")" = "old pin" ]
+  [ "$(cat "${_APT_SOURCES_DIR}/rex.sources")" = "old source" ]
+  refute_grep 'apt-get update' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex: a failed pin write returns 1, names it, and writes no source" {
+  _rex_env
+  export MOCK_TEE_EXIT=1
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"rex: could not write ${_APT_PREFERENCES_DIR}/rex"* ]]
+  [ ! -e "${_APT_PREFERENCES_DIR}/rex" ]
+  [ ! -e "${_APT_SOURCES_DIR}/rex.sources" ]
+  refute_grep 'apt-get update' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex: a failed source write returns 1, names it and runs no apt-get update" {
+  _rex_env
+  # tee fails only for the source; the pin write goes through the recording mock.
+  local _d="${BATS_TEST_TMPDIR}/tee-shim"
+  mkdir -p "${_d}"
+  printf '#!/usr/bin/env bash\ncase "$*" in *rex.sources*) cat > /dev/null; exit 1 ;; esac\nexec "%s/tests/mocks/tee" "$@"\n' "${REPO_ROOT}" > "${_d}/tee"
+  /bin/chmod +x "${_d}/tee"
+  PATH="${_d}:${PATH}" run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"rex: could not write ${_APT_SOURCES_DIR}/rex.sources"* ]]
+  [ -s "${_APT_PREFERENCES_DIR}/rex" ]
+  [ ! -e "${_APT_SOURCES_DIR}/rex.sources" ]
+  refute_grep 'apt-get update' "${MOCK_CALLS_FILE}"
 }
 
 @test "rex: a failed key fetch writes nothing and returns 1" {
@@ -7435,8 +7487,8 @@ _rex_seed_existing() {
   run _install_ubuntu_rex
   [ "$status" -eq 0 ]
   local _pin _src
-  _pin="$(grep -n "^sudo tee ${_APT_PREFERENCES_DIR}/rex\$" "${MOCK_CALLS_FILE}" | head -1 | cut -d: -f1)"
-  _src="$(grep -n "^sudo tee ${_APT_SOURCES_DIR}/rex.sources\$" "${MOCK_CALLS_FILE}" | head -1 | cut -d: -f1)"
+  _pin="$(grep -n "^sudo tee ${_APT_PREFERENCES_DIR}/rex.new\$" "${MOCK_CALLS_FILE}" | head -1 | cut -d: -f1)"
+  _src="$(grep -n "^sudo tee ${_APT_SOURCES_DIR}/rex.sources.new\$" "${MOCK_CALLS_FILE}" | head -1 | cut -d: -f1)"
   [ -n "${_pin}" ]
   [ -n "${_src}" ]
   [ "${_pin}" -lt "${_src}" ]
@@ -7565,7 +7617,8 @@ _rex_seed_existing() {
 @test "rex: _rex_server_stale is 1 when systemctl itself fails" {
   _rex_env
   _rex_server_running 77 "/usr/bin/rex (deleted)"
-  printf '#!/usr/bin/env bash\nexit 1\n' > "${_REX_SYSTEMCTL_BIN}"
+  # A well-formed active answer with a failing exit: only the guard on the call yields 1.
+  printf '#!/usr/bin/env bash\nprintf "ActiveState=active\\nMainPID=77\\n"\nexit 1\n' > "${_REX_SYSTEMCTL_BIN}"
   run _rex_server_stale
   [ "$status" -eq 1 ]
 }
@@ -7606,8 +7659,9 @@ _rex_seed_existing() {
   run --separate-stderr install_ubuntu_packages
   [ "$status" -eq 0 ]
   refute_grep '^ran rex' "${MOCK_CALLS_FILE}"
-  # Positive control: a later step ran, so the absence is the skip.
-  grep -q '^ran k8s_tools' "${MOCK_CALLS_FILE}"
+  # Positive control: a step AFTER rex ran, so the skip is a continue, not a break.
+  grep -q '^ran cloud_tools' "${MOCK_CALLS_FILE}"
+  grep -q '^ran misc' "${MOCK_CALLS_FILE}"
 }
 
 @test "rex: a failing step is named, install_ubuntu_packages returns 2 and later steps still run" {
