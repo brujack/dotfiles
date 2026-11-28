@@ -1770,7 +1770,8 @@ _check_one_pin_version() {
 
 # _check_one_installed_pin <tool> <pinned> <version-cmd> -- compares the
 # installed binary with a pin. No network: zizmor is pinned in uv.lock and
-# excluded from renovate, so the pin, not upstream, is the reference. A
+# kept out of renovate's automerge rules (a bump still opens a PR, merged by
+# hand), so the pin, not upstream, is the reference. A
 # mismatch is a WARN (nothing here can be updated by an upstream bump). An
 # absent zizmor is a [SKIP], which _tally_cv_out counts: every dev host has
 # zizmor installed, so an absence there is a regression worth surfacing.
