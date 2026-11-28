@@ -867,7 +867,7 @@ _clone_fails_for() {
 }
 
 @test "pyproject.toml declares no checkov" {
-  # checkov pins packaging<24, asteval==1.0.6 and ecdsa; declared in the shared lock it
+  # checkov pins packaging<24 and asteval==1.0.6 and requires ecdsa; declared in the shared lock it
   # held virtualenv below its fixed release (12 advisories). It installs from Homebrew
   # instead (Brewfile.devtools, ADR-0063); a re-declaration would re-block virtualenv.
   local _manifest="${BATS_TEST_DIRNAME}/../../pyproject.toml"
