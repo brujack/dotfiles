@@ -2,6 +2,8 @@
 
 spec: docs/superpowers/specs/2026-11-28-checkov-to-homebrew-design.md
 
+> **Status: DONE** — dotfiles#505 (9e8f67fa), 2026-11-28.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Remove `checkov` from the shared `uv.lock` so virtualenv reaches a fixed release, and install checkov from Homebrew on devtools machines instead.
