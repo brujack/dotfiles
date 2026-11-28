@@ -295,9 +295,46 @@ _install_macos_rex() {
   return "${_rc}"
 }
 
+# _install_macos_tflint
+# homebrew-core removed the tflint formula (BUSL), so Macs install the pinned,
+# sha256-verified release binary the way Linux does. _install_pinned_release_binary
+# lives in lib/linux_ubuntu.sh, which setup_env.sh sources on every platform.
+# Returns the installer's rc; warns about an orphaned brew keg that would shadow it.
+_install_macos_tflint() {
+  [[ -n ${HAS_DEVTOOLS} ]] || return 0
+  local _arch _sha _rc
+  case "${_UNAME_M}" in
+    arm64)
+      _arch="arm64"
+      _sha="${TFLINT_SHA256_DARWIN_ARM64}"
+      ;;
+    x86_64)
+      _arch="amd64"
+      _sha="${TFLINT_SHA256_DARWIN_AMD64}"
+      ;;
+    *)
+      log_warn "no pinned tflint sha256 for ${_UNAME_M}; skipping"
+      return 0
+      ;;
+  esac
+  # Trust anchor for the installed binary: honour the seam only under bats.
+  if [[ -n ${BATS_TEST_TMPDIR:-} && -n ${_TFLINT_SHA256:-} ]]; then
+    _sha="${_TFLINT_SHA256}"
+  fi
+  _install_pinned_release_binary tflint "${TFLINT_VER}" \
+    "${_TFLINT_URL:-https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VER}/tflint_darwin_${_arch}.zip}" \
+    "${_sha}" zip "^TFLint version ${TFLINT_VER//./\\.}$"
+  _rc=$?
+  if brew_formula_installed tflint; then
+    log_warn "tflint: the orphaned homebrew-core tflint keg (Homebrew removed the formula) shadows /usr/local/bin/tflint; run: brew uninstall tflint"
+  fi
+  return "${_rc}"
+}
+
 install_macos_casks() {
   if [[ -n ${HAS_DEVTOOLS} ]]; then
     _install_macos_rex || log_warn "rex: install failed; continuing (see the rex warning above)"
+    _install_macos_tflint || log_warn "tflint: install failed; continuing (see the tflint error above)"
   fi
   # homebrew-core packer shares a name with hashicorp/tap/packer; bundling over it fails mid-run.
   if brew list --formula --full-name | grep -qx 'packer'; then

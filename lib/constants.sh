@@ -153,11 +153,13 @@ UV_SHA256_LINUX_AMD64="1468ebd5a5541121837c5a2817b9972ba6090fa6caa3d142620850a47
 UV_SHA256_DARWIN_ARM64="a9c1b29002cf3c83f07fa9cd8a887a3be0107d90e23189721221e7257db8e3d6"
 # read by scripts/refresh-sha256-pins.sh and tests/scripts/refresh_sha256_pins.bats
 UV_SHA256_FOR_VER="0.13.0"
-# read by lib/linux_ubuntu.sh:_install_ubuntu_tflint, which also builds the
-# anchored skip-check version regex from this same value (^TFLint version <ver>$)
+# read by lib/linux_ubuntu.sh:_install_ubuntu_tflint and lib/macos.sh:_install_macos_tflint,
+# which also build the anchored skip-check version regex from this same value (^TFLint version <ver>$)
 TFLINT_VER="0.64.0"
 TFLINT_SHA256_AMD64="cca9d13e2e1d7a2c627af60ff899a3c9b74212899416aeb96ec764d2ef954537"
 TFLINT_SHA256_ARM64="560da89aacf59389d4eb029730dd5b109b7288096c32f2726a0d9e783a5ea8eb"
+TFLINT_SHA256_DARWIN_AMD64="0f3a9fd17526014646a2dfc3f9122f7b4161abe3d6b0f0f03f9014483ddf4d19"
+TFLINT_SHA256_DARWIN_ARM64="2496e9cb3d24992d553b45e7c87a0fdc9449ca975233876247a9bfeda857e6c0"
 # read by lib/linux_ubuntu.sh:_install_ubuntu_tfsec, which also builds the
 # anchored skip-check version regex from this same value (^v<ver>$)
 TFSEC_VER="1.28.14"

@@ -851,7 +851,8 @@ _doctor_check_tools() {
     fi
   fi
 }
-# Macs get pwsh/tflint/zig/terraform/tfsec from the Brewfile, so this arm is
+# Macs get pwsh/zig/terraform/tfsec from the Brewfile and tflint from
+# _install_macos_tflint (pinned release binary), so this arm is
 # Linux-only. WARN only, never FAIL -- every install it reports on is
 # advisory (setup_env.sh -t developer). Judged by whether each tool RUNS,
 # not merely resolves: a probe from ${HOME} under `timeout` so a hung binary
