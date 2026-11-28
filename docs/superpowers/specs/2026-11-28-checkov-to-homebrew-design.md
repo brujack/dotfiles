@@ -387,3 +387,28 @@ Report: [round1.md](2026-11-28-checkov-to-homebrew-design.external-review/round1
 | F1.6    | Fixed       | R2 no longer requires an alphabetical position.                                                                                                                                                                                                                           | unjudged         | operator: "Looks good" (2026-11-28) |
 
 Stopped: reviewer recommended stopping in round 1
+
+## Spec alignment (2026-11-28)
+
+- spec: docs/superpowers/specs/2026-11-28-checkov-to-homebrew-design.md
+- anchor: 984dcecdbf628bc71113e08489944f41e76c1a63
+- in scope: R1, R2, R3, R4, R5, R6, R7, R8, R9
+- out of scope: none
+
+### Findings
+
+| ID | Reviewer | Verdict | Reason | Amendment |
+| --- | --- | --- | --- | --- |
+
+### Reviewed
+
+- none
+
+### Verifications
+
+- V1: python3 scripts/uv_lock_cooldown.py verify <origin/master uv.lock> uv.lock <now-14d> exited 0 at 35f7d4c3 (Task 1 gate, re-run by the orchestrator); virtualenv 21.15.6 (2026-11-06), packaging 26.3 (2026-08-04).
+- V2: 2026-11-28, operator-approved: brew install checkov rc 0 on claude, workstation and the Studio (and the laptop as laptop-1); the brew-prefix checkov --version prints 3.4.11 on each; command -v checkov still resolves to ~/.pyenv/shims/checkov on each.
+- V3: no evidence recorded
+- V4: no evidence recorded
+- V5: no evidence recorded
+- V6: no evidence recorded
