@@ -45,6 +45,8 @@ FIRECRAWL_MCP_VER="3.38.0"
 JSCPD_VER="5.4.1"
 # read by lib/workflows.sh:_require_npm_pins and run_developer_or_ansible
 JSON2YAML_VER="1.1.0"
+# read by lib/workflows.sh:run_check_versions (installed zizmor compared with this pin)
+readonly ZIZMOR_VER="1.33.1"
 # read by lib/linux_ubuntu.sh:_install_ubuntu_go, lib/helpers.sh:_doctor_check_versions, lib/workflows.sh:run_check_versions
 GO_VER="1.27"
 # One uname call, so no sed process is spawned: _LINUX_ARCH is derived from it by
