@@ -359,13 +359,64 @@ _zizmor_mock() {
   [[ "$output" == *"[WARN]"*"zizmor"*"pinned=1.32.0"*"installed=1.30.0"* ]]
 }
 
+@test "zizmor at a newer patch level than the pin is a WARN mismatch row" {
+  _zizmor_mock 1.32.1
+  run _check_one_installed_pin "zizmor" "${ZIZMOR_VER}" "zizmor --version"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[WARN]"*"zizmor"*"pinned=1.32.0"*"installed=1.32.1"* ]]
+}
+
+@test "zizmor printing no version number is a could-not-parse WARN" {
+  _zizmor_mock dev
+  run _check_one_installed_pin "zizmor" "${ZIZMOR_VER}" "zizmor --version"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[WARN]"*"zizmor"*"could not parse installed version"* ]]
+}
+
+@test "ZIZMOR_VER equals all three zizmor== specifiers in pyproject.toml" {
+  local -a _specs
+  mapfile -t _specs < <(command grep -oE '"zizmor==[^"]+"' "${REPO_ROOT}/pyproject.toml")
+  [ "${#_specs[@]}" -eq 3 ]
+  local _s
+  for _s in "${_specs[@]}"; do
+    [ "${_s}" == "\"zizmor==${ZIZMOR_VER}\"" ] || { printf 'drift: %s vs ZIZMOR_VER=%s\n' "${_s}" "${ZIZMOR_VER}" >&2; return 1; }
+  done
+}
+
 @test "zizmor absent from PATH is reported as not installed" {
   local _empty="${BATS_TEST_TMPDIR}/nozbin"
   mkdir -p "${_empty}"
   local _out _rc=0
   _out=$(PATH="${_empty}" _check_one_installed_pin "zizmor" "${ZIZMOR_VER}" "zizmor --version") || _rc=$?
   [ "${_rc}" -eq 0 ]
-  [[ "${_out}" == *"[INFO]"*"zizmor"*"not installed"* ]]
+  [[ "${_out}" == *"[SKIP]"*"zizmor"*"not installed"* ]]
+}
+
+@test "run_check_versions counts an absent zizmor as skipped" {
+  _stub_all_but_pins_and_zizmor
+  local _empty="${BATS_TEST_TMPDIR}/nozbin2"
+  mkdir -p "${_empty}"
+  export GO_DOWNLOAD_FILENAME="go1.27.1.linux-amd64.tar.gz"
+  export PYTHON_VER="3.14.8"
+  _fetch_go_latest() { printf '1.27.1'; }
+  _fetch_python_latest() { printf '3.14.8 3.15.1'; }
+  PATH="${_empty}" run run_check_versions
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[SKIP]     zizmor"*"not installed"* ]]
+  [[ "$output" == *"1 skipped"* ]]
+}
+
+@test "run_check_versions counts a zizmor version mismatch as a warning" {
+  _stub_all_but_pins_and_zizmor
+  _zizmor_mock 1.32.1
+  export GO_DOWNLOAD_FILENAME="go1.27.1.linux-amd64.tar.gz"
+  export PYTHON_VER="3.14.8"
+  _fetch_go_latest() { printf '1.27.1'; }
+  _fetch_python_latest() { printf '3.14.8 3.15.1'; }
+  run run_check_versions
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[WARN]     zizmor"*"installed=1.32.1"* ]]
+  [[ "$output" == *"1 warnings"* ]]
 }
 
 @test "run_check_versions reports the zizmor row and counts a match as OK" {

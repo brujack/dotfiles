@@ -1772,12 +1772,12 @@ _check_one_pin_version() {
 # installed binary with a pin. No network: zizmor is pinned in uv.lock and
 # excluded from renovate, so the pin, not upstream, is the reference. A
 # mismatch is a WARN (nothing here can be updated by an upstream bump). An
-# absent zizmor is an [INFO] row, which _tally_cv_out never counts: zizmor is a
-# CI/dev-venv tool, so a machine without it is not a skipped check.
+# absent zizmor is a [SKIP], which _tally_cv_out counts: every dev host has
+# zizmor installed, so an absence there is a regression worth surfacing.
 _check_one_installed_pin() {
   local _tool="$1" _pinned="$2" _cmd="$3"
   if ! command -v "${_tool}" &>/dev/null; then
-    printf "  [INFO]     %-12s not installed\n" "${_tool}"
+    printf "  [SKIP]     %-12s not installed\n" "${_tool}"
     return 0
   fi
   local _installed
