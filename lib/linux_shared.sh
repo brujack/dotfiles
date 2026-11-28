@@ -341,6 +341,9 @@ _apt_signer_remedy() {
     download.opensuse.org)
       printf '%s\n' "verify the albert OBS key's new fingerprint and bump ALBERT_GPG_FPR in lib/constants.sh"
       ;;
+    pkgs.superlogical.com)
+      printf '%s\n' "re-run ./setup_env.sh -t developer (it re-fetches the rex key from Superlogical and accepts it only for REX_GPG_FPR); if the step then reports a fingerprint mismatch, verify Superlogical's new key and bump REX_GPG_FPR in lib/constants.sh"
+      ;;
     *)
       printf '%s\n' 'dotfiles has no remedy for this host; refresh its key by hand'
       ;;

@@ -8,7 +8,13 @@ useDefault = true
 # allow-path. Allowlist a real false positive narrowly, with a reason, when one
 # appears; tests/scripts/gitleaks_config.bats enforces both shapes.
 [allowlist]
-description = "Commits whose credential has been revoked and rotated"
+description = "Revoked-and-rotated commits, and public values that match generic rules"
 commits = [
   "0eb455be89ec4434b32ff29eb1c7d2655f27c6fd", # revoked and rotated by the operator 2026-11-22
+]
+# Public, not secret: the primary fingerprint of Superlogical's apt signing key
+# (REX_GPG_FPR, lib/constants.sh; ADR-0064), which generic-api-key flags in the
+# rex spec. Anchored to the exact value so it suppresses nothing else.
+regexes = [
+  '''^E28636AC71905C6DDE40C1EDFAA6B80F641307A7$''', # public key fingerprint, added 2026-11-28
 ]

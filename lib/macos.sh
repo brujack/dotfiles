@@ -189,7 +189,116 @@ install_make_macos() {
   log_info "Installed GNU make"
 }
 
+# _rex_macos_verify <app> <what>
+# Accepts <app> only when it satisfies Superlogical's designated requirement (Apple
+# anchor, team AG92C3PT77, identifier com.superlogical.rex) and passes the
+# notarization assessment. Reads _codesign, _spctl and _req from _install_macos_rex's
+# locals (bash scoping); <what> names the artifact in the warning.
+_rex_macos_verify() {
+  if ! "${_codesign}" --verify --deep --strict "-R=${_req}" "$1" > /dev/null; then
+    log_warn "rex: code signature check failed for the ${2}; nothing installed"
+    return 1
+  fi
+  if ! "${_spctl}" -a -t exec "$1" > /dev/null; then
+    log_warn "rex: notarization check (spctl) failed for the ${2}; nothing installed"
+    return 1
+  fi
+}
+
+# _rex_macos_stage
+# Download, mount, verify, stage-copy, re-verify and rename Rex.app. Reads _apps, _app,
+# _stage, _dir, _mnt, _url, _curl, _hdiutil and _ditto from _install_macos_rex's locals
+# and never cleans up: the caller's single cleanup does. Returns 0 installed or already
+# installed by a concurrent run, 1 on any failure (each named).
+_rex_macos_stage() {
+  if ! "${_curl}" --proto '=https' --proto-redir '=https' --connect-timeout 30 --max-time 900 -fsSL -o "${_dir}/Rex.dmg" "${_url}"; then
+    log_warn "rex: download failed (${_url}); nothing installed"
+    return 1
+  fi
+  if ! "${_hdiutil}" attach -readonly -nobrowse -noautoopen -mountpoint "${_mnt}" "${_dir}/Rex.dmg" < /dev/null > /dev/null; then
+    log_warn "rex: could not mount the disk image; nothing installed"
+    return 1
+  fi
+  if [[ ! -d ${_mnt}/Rex.app ]]; then
+    log_warn "rex: the disk image holds no Rex.app; nothing installed"
+    return 1
+  fi
+  _rex_macos_verify "${_mnt}/Rex.app" "disk image's Rex.app" || return 1
+  # BSD ditto merges into an existing destination, so a leftover from a killed run goes first.
+  rm -rf "${_stage}"
+  if ! "${_ditto}" "${_mnt}/Rex.app" "${_stage}"; then
+    log_warn "rex: copy into ${_apps} failed; nothing installed"
+    return 1
+  fi
+  _rex_macos_verify "${_stage}" "staged copy" || return 1
+  # BSD mv nests a directory inside an existing destination directory, so re-check first.
+  if [[ -e ${_app} || -L ${_app} ]]; then
+    log_info "rex: ${_app} appeared during the install; keeping it"
+    return 0
+  fi
+  if ! mv "${_stage}" "${_app}"; then
+    log_warn "rex: could not move the staged copy to ${_app}; nothing installed"
+    return 1
+  fi
+}
+
+# _install_macos_rex
+# Installs Superlogical's notarized Rex.app into /Applications from its latest disk
+# image, with no sudo. Sparkle owns updates, so an existing Rex.app is left alone and
+# nothing is called. The image is accepted only when codesign's designated requirement
+# and spctl's notarization assessment both pass, on the mounted image and again on the
+# staged copy; the copy is staged beside the final path (same filesystem) and renamed in.
+# Seams (honoured only under bats): _REX_APPS_DIR, _REX_DMG_URL, _REX_TMP_ROOT,
+# _REX_CURL_BIN, _REX_HDIUTIL_BIN, _REX_CODESIGN_BIN, _REX_SPCTL_BIN, _REX_DITTO_BIN.
+# Returns 0 installed or present, 1 otherwise, every failure named and leaving no
+# Rex.app and no staging copy. No EXIT/RETURN trap (check-lib-exit-traps.sh): every
+# path after the mktemp reaches the one cleanup below.
+_install_macos_rex() {
+  local _apps _tmp _url _curl _hdiutil _codesign _spctl _ditto
+  _apps="$(_bats_seam "${_REX_APPS_DIR:-}" /Applications)"
+  _tmp="$(_bats_seam "${_REX_TMP_ROOT:-}" "${TMPDIR:-/tmp}")"
+  _url="$(_bats_seam "${_REX_DMG_URL:-}" https://blob.superlogical.com/download/rex-app/preview/latest.dmg)"
+  _curl="$(_bats_seam "${_REX_CURL_BIN:-}" curl)"
+  _hdiutil="$(_bats_seam "${_REX_HDIUTIL_BIN:-}" /usr/bin/hdiutil)"
+  _codesign="$(_bats_seam "${_REX_CODESIGN_BIN:-}" /usr/bin/codesign)"
+  _spctl="$(_bats_seam "${_REX_SPCTL_BIN:-}" /usr/sbin/spctl)"
+  _ditto="$(_bats_seam "${_REX_DITTO_BIN:-}" /usr/bin/ditto)"
+  local _app="${_apps}/Rex.app" _stage="${_apps}/.Rex.app.dotfiles-staging"
+  local _req='anchor apple generic and certificate leaf[subject.OU] = "AG92C3PT77" and identifier "com.superlogical.rex"'
+  local _dir _mnt _rc
+
+  if [[ -e ${_app} || -L ${_app} ]]; then
+    return 0
+  fi
+  if [[ ! -d ${_apps} || ! -w ${_apps} ]]; then
+    log_warn "rex: ${_apps} is missing or not writable by this user; nothing installed (no sudo is used)"
+    return 1
+  fi
+  _dir="$(mktemp -d "${_tmp}/rex-app.XXXXXXXX")" || {
+    log_warn "rex: could not create a temp dir under ${_tmp}"
+    return 1
+  }
+  _mnt="${_dir}/mnt"
+  _rex_macos_stage
+  _rc=$?
+  # The one cleanup: always drop the staging copy. Detach (whether or not the attach
+  # happened), forcing if the plain detach fails; the temp dir holds the mountpoint, so
+  # it is removed only when nothing is still mounted (rm -rf would walk into the image).
+  rm -rf "${_stage}"
+  if ! "${_hdiutil}" detach "${_mnt}" > /dev/null 2>&1 \
+    && ! "${_hdiutil}" detach -force "${_mnt}" > /dev/null 2>&1 \
+    && [[ -d ${_mnt} ]]; then
+    log_warn "rex: could not detach the disk image at ${_mnt}; left it and ${_dir} in place (run: hdiutil detach -force '${_mnt}')"
+  else
+    rm -rf "${_dir}"
+  fi
+  return "${_rc}"
+}
+
 install_macos_casks() {
+  if [[ -n ${HAS_DEVTOOLS} ]]; then
+    _install_macos_rex || log_warn "rex: install failed; continuing (see the rex warning above)"
+  fi
   # homebrew-core packer shares a name with hashicorp/tap/packer; bundling over it fails mid-run.
   if brew list --formula --full-name | grep -qx 'packer'; then
     log_error "homebrew-core packer conflicts with hashicorp/tap/packer: run 'brew uninstall packer consul vault nomad', then re-run"

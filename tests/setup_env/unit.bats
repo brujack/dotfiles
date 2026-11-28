@@ -1040,6 +1040,7 @@ EOF
   _doctor_check_inotify_limits() { :; }
   _doctor_check_kernel_keys() { :; }
   _doctor_check_perf_paranoid() { :; }
+  _doctor_check_rex_server() { :; }
   _doctor_check_plugin_node_paths() { :; }
   _doctor_check_brew_links() { :; }
   _doctor_check_renovate_cadence() { :; }
@@ -1455,6 +1456,7 @@ EOF
   _doctor_check_inotify_limits() { :; }
   _doctor_check_kernel_keys() { :; }
   _doctor_check_perf_paranoid() { :; }
+  _doctor_check_rex_server() { :; }
   _doctor_check_plugin_node_paths() { :; }
   export PROFILE="unknown"
   _PROFILES_LOADED=1
@@ -2581,6 +2583,7 @@ STUB
   _doctor_check_inotify_limits() { :; }
   _doctor_check_kernel_keys() { :; }
   _doctor_check_perf_paranoid() { :; }
+  _doctor_check_rex_server() { :; }
   _doctor_check_plugin_node_paths() { :; }
   run_doctor
   [ "${_called}" -eq 1 ]
@@ -2613,6 +2616,41 @@ STUB
   [ "$status" -eq 1 ]
   [[ "$output" == *"[FAIL]"*"inotify"*"${_SYSCTL_CONF} missing; next boot: kernel default"* ]]
   [[ "$output" == *", 1 failed"* ]]
+}
+
+@test "run_doctor runs the real rex server check and its WARN reaches the output" {
+  export LINUX=1 HAS_DEVTOOLS=1
+  export _REX_BIN="${BATS_TEST_TMPDIR}/rex-bin"
+  printf '#!/usr/bin/env bash\n' > "${_REX_BIN}"
+  /bin/chmod +x "${_REX_BIN}"
+  export _REX_PROC_ROOT="${BATS_TEST_TMPDIR}/rex-proc"
+  mkdir -p "${_REX_PROC_ROOT}/4242"
+  ln -s "/usr/bin/rex (deleted)" "${_REX_PROC_ROOT}/4242/exe"
+  export _REX_SYSTEMCTL_BIN="${BATS_TEST_TMPDIR}/rex-systemctl"
+  printf '#!/usr/bin/env bash\nprintf "MainPID=4242\\nActiveState=active\\n"\n' > "${_REX_SYSTEMCTL_BIN}"
+  /bin/chmod +x "${_REX_SYSTEMCTL_BIN}"
+  _doctor_check_profile()        { :; }
+  _doctor_check_symlinks()       { :; }
+  _doctor_check_symlink_roots()  { :; }
+  _doctor_check_tools()          { :; }
+  _doctor_check_dev_tools()      { :; }
+  _doctor_check_login_shell()    { :; }
+  _doctor_check_cred_dirs()      { :; }
+  _doctor_check_hooks_path()     { :; }
+  _doctor_check_versions()       { :; }
+  _doctor_check_aws_key_expiry() { :; }
+  _doctor_check_gnu_coreutils()  { :; }
+  _doctor_check_pyenv_shims()    { :; }
+  _doctor_check_conffile_dist()  { :; }
+  _doctor_check_flatpak_gl()     { :; }
+  _doctor_check_inotify_limits() { :; }
+  _doctor_check_kernel_keys() { :; }
+  _doctor_check_perf_paranoid() { :; }
+  _doctor_check_plugin_node_paths() { :; }
+  _doctor_check_renovate_cadence()     { :; }
+  _doctor_check_ledger_drift_cadence() { :; }
+  run run_doctor
+  [[ "$output" == *"[WARN]"*"rex"*"systemctl --user restart rex.service"* ]]
 }
 
 # ── _update_record_start legacy-rsync ─────────────────────────────────────────

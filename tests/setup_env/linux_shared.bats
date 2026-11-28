@@ -645,3 +645,10 @@ _remedy_one_line() {
   _remedy_one_line apt.releases.hashicorp.com
   [ "$output" == "${_unknown}" ]
 }
+
+@test "_apt_signer_remedy: pkgs.superlogical.com says re-run -t developer, which re-fetches the rex key" {
+  _remedy_one_line pkgs.superlogical.com
+  [[ "$output" == *"./setup_env.sh -t developer"* ]]
+  [[ "$output" == *"re-fetches"* ]]
+  [[ "$output" != *"no remedy for this host"* ]]
+}

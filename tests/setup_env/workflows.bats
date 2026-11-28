@@ -919,6 +919,7 @@ _stub_ubuntu_steps() {
   _install_ubuntu_nvidia() { :; }
   _install_ubuntu_k8s_tools() { :; }
   _install_ubuntu_hashicorp() { :; }
+  _install_ubuntu_rex() { :; }
   _install_ubuntu_cloud_tools() { :; }
   _install_ubuntu_brew_packages() { :; }
   _install_ubuntu_gui_tools() { :; }
@@ -938,9 +939,9 @@ _stub_ubuntu_steps() {
 
 @test "install_ubuntu_packages runs every later step when any one step fails, and names it" {
   unset MACOS
-  export LINUX=1 UBUNTU=1 NOBLE=1
+  export LINUX=1 UBUNTU=1 NOBLE=1 HAS_DEVTOOLS=1
   local _step
-  for _step in kernel_keys perf tmp_inodes workstation powershell go docker nvidia k8s_tools hashicorp cloud_tools brew_packages rust gui_tools; do
+  for _step in kernel_keys perf tmp_inodes workstation powershell go docker nvidia k8s_tools hashicorp rex cloud_tools brew_packages rust gui_tools; do
     _stub_ubuntu_steps
     eval "_install_ubuntu_${_step}() { return 1; }"
     run --separate-stderr install_ubuntu_packages

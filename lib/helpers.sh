@@ -741,6 +741,7 @@ run_doctor() {
   _doctor_check_inotify_limits
   _doctor_check_kernel_keys
   _doctor_check_perf_paranoid
+  _doctor_check_rex_server
   _doctor_check_pyenv_shims
   _doctor_check_plugin_node_paths
   _doctor_check_renovate_cadence
@@ -1410,6 +1411,25 @@ _doctor_check_perf_paranoid() {
 
   printf "\nperf events:\n"
   _doctor_sysctl_ceiling perf kernel.perf_event_paranoid "${PERF_EVENT_PARANOID_MAX}" "${_conf}" "${_proc}"
+}
+
+# Warns when Rex's user server runs a binary dpkg has since replaced. Gated like
+# _install_ubuntu_rex (Linux, HAS_DEVTOOLS) and silent unless rex is installed.
+# _rex_server_stale lives in lib/linux_ubuntu.sh; skip if it is not loaded.
+# Never restarts anything. Seam (bats only): _REX_BIN.
+_doctor_check_rex_server() {
+  local _rex
+  [[ -n ${LINUX} && -n ${HAS_DEVTOOLS} ]] || return 0
+  declare -F _rex_server_stale > /dev/null || return 0
+  _rex="$(_bats_seam "${_REX_BIN:-}" rex)"
+  command -v "${_rex}" > /dev/null 2>&1 || return 0
+
+  printf "\nrex server:\n"
+  if _rex_server_stale; then
+    doctor_warn "rex" "$(_rex_server_stale_warning)"
+  else
+    doctor_pass "rex server runs the installed binary"
+  fi
 }
 
 # Doctor check for one sysctl floor persisted in its own conf. The remedies

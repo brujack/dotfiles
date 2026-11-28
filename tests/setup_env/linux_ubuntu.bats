@@ -344,39 +344,39 @@ EOF
 
 @test "install_ubuntu_packages: base rc 2 is named and every later step still runs" {
   unset MACOS
-  export LINUX=1 UBUNTU=1 NOBLE=1
+  export LINUX=1 UBUNTU=1 NOBLE=1 HAS_DEVTOOLS=1
   _install_ubuntu_base_packages() { return 2; }
   local _s
-  for _s in inotify kernel_keys perf tmp_inodes workstation powershell go docker nvidia k8s_tools hashicorp cloud_tools brew_packages rust gui_tools misc; do
+  for _s in inotify kernel_keys perf tmp_inodes workstation powershell go docker nvidia k8s_tools hashicorp rex cloud_tools brew_packages rust gui_tools misc; do
     eval "_install_ubuntu_${_s}() { printf 'ran ${_s}\\n' >> \"\${MOCK_CALLS_FILE}\"; }"
   done
   run --separate-stderr install_ubuntu_packages
   [ "$status" -eq 2 ]
   [[ "$stderr" == *"ubuntu packages: failed: base"* ]]
-  [ "$(grep -c '^ran ' "${MOCK_CALLS_FILE}")" -eq 16 ]
+  [ "$(grep -c '^ran ' "${MOCK_CALLS_FILE}")" -eq 17 ]
 }
 
 @test "install_ubuntu_packages: real base with a failed install is named and later steps run" {
   unset MACOS
-  export LINUX=1 UBUNTU=1 NOBLE=1
+  export LINUX=1 UBUNTU=1 NOBLE=1 HAS_DEVTOOLS=1
   unset RESOLUTE HAS_SNAP
   cd "${REPO_ROOT}"
   export MOCK_XARGS_EXIT=1
   local _s
-  for _s in inotify kernel_keys perf tmp_inodes workstation powershell go docker nvidia k8s_tools hashicorp cloud_tools brew_packages rust gui_tools misc; do
+  for _s in inotify kernel_keys perf tmp_inodes workstation powershell go docker nvidia k8s_tools hashicorp rex cloud_tools brew_packages rust gui_tools misc; do
     eval "_install_ubuntu_${_s}() { printf 'ran ${_s}\\n' >> \"\${MOCK_CALLS_FILE}\"; }"
   done
   run --separate-stderr install_ubuntu_packages
   [ "$status" -eq 2 ]
   [[ "$stderr" == *"ubuntu packages: failed: base"* ]]
-  [ "$(grep -c '^ran ' "${MOCK_CALLS_FILE}")" -eq 16 ]
+  [ "$(grep -c '^ran ' "${MOCK_CALLS_FILE}")" -eq 17 ]
 }
 
 @test "install_ubuntu_packages: base rc 1 stops before any later step" {
   unset MACOS NOBLE RESOLUTE
   export LINUX=1 UBUNTU=1
   local _s
-  for _s in inotify kernel_keys perf tmp_inodes workstation powershell go docker nvidia k8s_tools hashicorp cloud_tools brew_packages rust gui_tools misc; do
+  for _s in inotify kernel_keys perf tmp_inodes workstation powershell go docker nvidia k8s_tools hashicorp rex cloud_tools brew_packages rust gui_tools misc; do
     eval "_install_ubuntu_${_s}() { printf 'ran ${_s}\\n' >> \"\${MOCK_CALLS_FILE}\"; }"
   done
   : > "${MOCK_CALLS_FILE}"
@@ -2998,7 +2998,7 @@ STUB
 
 _stub_all_steps_but_docker() {
   local _s
-  for _s in inotify kernel_keys perf tmp_inodes workstation powershell go nvidia k8s_tools hashicorp cloud_tools brew_packages rust gui_tools misc; do
+  for _s in inotify kernel_keys perf tmp_inodes workstation powershell go nvidia k8s_tools hashicorp rex cloud_tools brew_packages rust gui_tools misc; do
     eval "_install_ubuntu_${_s}() { printf 'ran ${_s}\\n' >> \"\${MOCK_CALLS_FILE}\"; }"
   done
   _install_ubuntu_base_packages() { return 0; }
@@ -5703,7 +5703,7 @@ _albert_assert_last_good_untouched() {
   export MOCK_CURL_EXIT=22
   _install_ubuntu_base_packages() { :; }
   local _s
-  for _s in inotify kernel_keys perf tmp_inodes workstation powershell go docker nvidia k8s_tools hashicorp cloud_tools brew_packages rust misc; do
+  for _s in inotify kernel_keys perf tmp_inodes workstation powershell go docker nvidia k8s_tools hashicorp rex cloud_tools brew_packages rust misc; do
     eval "_install_ubuntu_${_s}() { :; }"
   done
   run --separate-stderr install_ubuntu_packages
@@ -5827,6 +5827,9 @@ SHIM
   # The albert key is the one fixture with a pinned fingerprint, so it is the curl
   # body for every fetch.
   _albert_good_key
+  # The rex step runs for real (HAS_DEVTOOLS); _rex_env keeps the albert fixture as
+  # its pinned key and points its seams at fixtures.
+  _rex_env
   # _make_go_tarball writes go.tgz where the shim reads it; _k8s_env wrote blob.
   _make_go_tarball
   [ -s "${BATS_TEST_TMPDIR}/blob" ]
@@ -5852,6 +5855,7 @@ SHIM
   grep -q "snap install certbot-dns-route53" "${MOCK_CALLS_FILE}"
   grep -q "flatpak install flathub" "${MOCK_CALLS_FILE}"
   grep -q "apt-get install.* tofu" "${MOCK_CALLS_FILE}"
+  grep -qxF 'sudo -H DEBIAN_FRONTEND=noninteractive apt install rex -y' "${MOCK_CALLS_FILE}"
 
   local _before _after _hc_before _hc_after _hc_pat
   _hc_pat="apt-get update.*Dir::Etc::sourcelist=${_HASHICORP_SOURCE_DIR}/hashicorp.list"
@@ -6374,17 +6378,17 @@ _inotify_sysctl_calls() { grep -c '^sysctl ' "${MOCK_CALLS_FILE}" || true; }
 
 @test "install_ubuntu_packages: a failing inotify step is named, rc 2, and later steps still run" {
   unset MACOS
-  export LINUX=1 UBUNTU=1 NOBLE=1
+  export LINUX=1 UBUNTU=1 NOBLE=1 HAS_DEVTOOLS=1
   _install_ubuntu_base_packages() { :; }
   _install_ubuntu_inotify() { printf 'ran inotify\n' >> "${MOCK_CALLS_FILE}"; return 1; }
   local _s
-  for _s in kernel_keys perf tmp_inodes workstation powershell go docker nvidia k8s_tools hashicorp cloud_tools brew_packages rust gui_tools misc; do
+  for _s in kernel_keys perf tmp_inodes workstation powershell go docker nvidia k8s_tools hashicorp rex cloud_tools brew_packages rust gui_tools misc; do
     eval "_install_ubuntu_${_s}() { printf 'ran ${_s}\\n' >> \"\${MOCK_CALLS_FILE}\"; }"
   done
   run --separate-stderr install_ubuntu_packages
   [ "$status" -eq 2 ]
   [[ "$stderr" == *"failed: inotify"* ]]
-  [ "$(grep -c '^ran ' "${MOCK_CALLS_FILE}")" -eq 16 ]
+  [ "$(grep -c '^ran ' "${MOCK_CALLS_FILE}")" -eq 17 ]
   [ "$(grep '^ran ' "${MOCK_CALLS_FILE}" | head -1)" = "ran inotify" ]
 }
 
@@ -6934,17 +6938,17 @@ _kk_sysctl_calls() { grep -c '^sysctl ' "${MOCK_CALLS_FILE}" || true; }
 
 @test "install_ubuntu_packages: a failing kernel_keys step is named, rc 2, and runs right after inotify" {
   unset MACOS
-  export LINUX=1 UBUNTU=1 NOBLE=1
+  export LINUX=1 UBUNTU=1 NOBLE=1 HAS_DEVTOOLS=1
   _install_ubuntu_base_packages() { :; }
   _install_ubuntu_kernel_keys() { printf 'ran kernel_keys\n' >> "${MOCK_CALLS_FILE}"; return 1; }
   local _s
-  for _s in inotify perf tmp_inodes workstation powershell go docker nvidia k8s_tools hashicorp cloud_tools brew_packages rust gui_tools misc; do
+  for _s in inotify perf tmp_inodes workstation powershell go docker nvidia k8s_tools hashicorp rex cloud_tools brew_packages rust gui_tools misc; do
     eval "_install_ubuntu_${_s}() { printf 'ran ${_s}\\n' >> \"\${MOCK_CALLS_FILE}\"; }"
   done
   run --separate-stderr install_ubuntu_packages
   [ "$status" -eq 2 ]
   [[ "$stderr" == *"failed: kernel_keys"* ]]
-  [ "$(grep -c '^ran ' "${MOCK_CALLS_FILE}")" -eq 16 ]
+  [ "$(grep -c '^ran ' "${MOCK_CALLS_FILE}")" -eq 17 ]
   [ "$(grep '^ran ' "${MOCK_CALLS_FILE}" | sed -n 2p)" = "ran kernel_keys" ]
   [ "$(grep '^ran ' "${MOCK_CALLS_FILE}" | sed -n 3p)" = "ran perf" ]
 }
@@ -7277,4 +7281,471 @@ _perf_any_sysctl() { grep -c '^sysctl ' "${MOCK_CALLS_FILE}" || true; }
   [ "$status" -eq 0 ]
   run apt-get install -y 'packer=1.16.1-x'
   [ "$status" -eq 0 ]
+}
+
+# ── _install_ubuntu_rex ──────────────────────────────────────────────────────
+# Superlogical's Rex server. Every path, URL and binary is a seam (load_mocks
+# defaults each to a missing path); _rex_env points them at fixtures under
+# BATS_TEST_TMPDIR. The key is the albert OBS fixture with ALBERT_GPG_FPR as the
+# pin, so _build_pinned_keyring is the real one (never a gpg mock); a different
+# real key (keys/microsoft.asc) is the mismatch case.
+
+_REX_SRC_FIXTURE_ARCH="amd64"
+
+# A systemctl stand-in recording every call. STUB_REX_STATE/STUB_REX_PID answer
+# `show`, STUB_REX_ENABLE_EXIT is the exit of `enable --now rex.socket`.
+_rex_systemctl_stub() {
+  cat > "${_REX_SYSTEMCTL_BIN}" << STUB
+#!/usr/bin/env bash
+printf 'systemctl %s\n' "\$*" >> "${MOCK_CALLS_FILE}"
+case "\$*" in
+  "--user show rex.service -p ActiveState -p MainPID")
+    printf 'MainPID=%s\nActiveState=%s\n' "\${STUB_REX_PID:-0}" "\${STUB_REX_STATE:-inactive}" ;;
+  "--user enable --now rex.socket") exit "\${STUB_REX_ENABLE_EXIT:-0}" ;;
+esac
+exit 0
+STUB
+  /bin/chmod +x "${_REX_SYSTEMCTL_BIN}"
+}
+
+# Server main PID <pid> whose /proc exe link reads <target>.
+_rex_server_running() {
+  mkdir -p "${_REX_PROC_ROOT}/$1"
+  ln -s "$2" "${_REX_PROC_ROOT}/$1/exe"
+  export STUB_REX_STATE=active STUB_REX_PID="$1"
+}
+
+_rex_env() {
+  export HAS_DEVTOOLS=1
+  export MOCK_DPKG_PRINT_ARCH="${_REX_SRC_FIXTURE_ARCH}"
+  export _APT_PREFERENCES_DIR="${BATS_TEST_TMPDIR}/rex-prefs"
+  export _REX_TMP_ROOT="${BATS_TEST_TMPDIR}/rex-tmp"
+  export _REX_CURL_BIN="${REPO_ROOT}/tests/mocks/curl"
+  export _REX_KEY_URL="https://rex-test.invalid/rex.asc"
+  export _REX_SYSTEMCTL_BIN="${BATS_TEST_TMPDIR}/rex-systemctl"
+  export _REX_PROC_ROOT="${BATS_TEST_TMPDIR}/rex-proc"
+  mkdir -p "${_APT_PREFERENCES_DIR}" "${_REX_TMP_ROOT}" "${_REX_PROC_ROOT}" "${_APT_SOURCES_DIR}" "${_APT_KEYRINGS_DIR}"
+  REX_GPG_FPR="${ALBERT_GPG_FPR}"
+  _albert_good_key
+  _rex_systemctl_stub
+}
+
+# Nothing the step writes may exist after a refused key.
+_rex_assert_nothing_written() {
+  [ ! -e "${_APT_KEYRINGS_DIR}/rex-archive-keyring.gpg" ]
+  [ ! -e "${_APT_PREFERENCES_DIR}/rex" ]
+  [ ! -e "${_APT_SOURCES_DIR}/rex.sources" ]
+  refute_grep 'apt-get update' "${MOCK_CALLS_FILE}"
+  refute_grep 'apt install' "${MOCK_CALLS_FILE}"
+  [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
+}
+
+@test "rex: constants pin the primary key fingerprint and the key URL, and no key file is committed" {
+  [ "${REX_GPG_FPR}" = "E28636AC71905C6DDE40C1EDFAA6B80F641307A7" ]
+  [ "${REX_KEY_URL}" = "https://pkgs.superlogical.com/rex/keys/rex.asc" ]
+  [ -z "$(find "${REPO_ROOT}/keys" "${REPO_ROOT}/tests/fixtures" -maxdepth 1 -iname '*rex*' | head -1)" ]
+}
+
+@test "rex: a fetched key with another fingerprint writes no keyring, pin, source or package" {
+  _rex_env
+  _albert_wrong_key
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"rex"* ]]
+  [[ "$stderr" == *"REX_GPG_FPR"* ]]
+  _rex_assert_nothing_written
+}
+
+_rex_seed_existing() {
+  printf 'OLDKEYRING' > "${_APT_KEYRINGS_DIR}/rex-archive-keyring.gpg"
+  printf 'old pin\n' > "${_APT_PREFERENCES_DIR}/rex"
+  printf 'old source\n' > "${_APT_SOURCES_DIR}/rex.sources"
+}
+
+@test "rex: a fingerprint mismatch removes the keyring and source but keeps the pin byte for byte" {
+  _rex_env
+  _rex_seed_existing
+  _albert_wrong_key
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"is not the pinned one"* ]]
+  [ ! -e "${_APT_KEYRINGS_DIR}/rex-archive-keyring.gpg" ]
+  [ ! -e "${_APT_SOURCES_DIR}/rex.sources" ]
+  # Without the pin the next upgrade would make Ubuntu's Perl rex the candidate.
+  printf 'old pin\n' > "${BATS_TEST_TMPDIR}/pin.expect"
+  cmp "${BATS_TEST_TMPDIR}/pin.expect" "${_APT_PREFERENCES_DIR}/rex"
+  refute_grep 'apt install' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex: an unreadable key (rc 2) keeps the last verified keyring, pin and source" {
+  _rex_env
+  _rex_seed_existing
+  export MOCK_CURL_STDOUT="not a key"
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"rex: no key could be read from"* ]]
+  [ "$(cat "${_APT_KEYRINGS_DIR}/rex-archive-keyring.gpg")" = "OLDKEYRING" ]
+  [ "$(cat "${_APT_PREFERENCES_DIR}/rex")" = "old pin" ]
+  [ "$(cat "${_APT_SOURCES_DIR}/rex.sources")" = "old source" ]
+}
+
+@test "rex: a failed key fetch keeps the last verified keyring, pin and source" {
+  _rex_env
+  _rex_seed_existing
+  export MOCK_CURL_EXIT=22
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [ -e "${_APT_KEYRINGS_DIR}/rex-archive-keyring.gpg" ]
+  [ -e "${_APT_PREFERENCES_DIR}/rex" ]
+  [ -e "${_APT_SOURCES_DIR}/rex.sources" ]
+}
+
+@test "rex: a temp dir failure returns 1 and names it, fetching nothing" {
+  _rex_env
+  export _REX_TMP_ROOT="${BATS_TEST_TMPDIR}/no-such-rex-tmp"
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"rex: could not create a temp dir"* ]]
+  refute_grep '^curl' "${MOCK_CALLS_FILE}"
+  [ ! -e "${_APT_PREFERENCES_DIR}/rex" ]
+}
+
+@test "rex: a keyring install failure (rc 3) keeps the last verified pin and source and returns 1" {
+  _rex_env
+  _rex_seed_existing
+  export _APT_KEYRINGS_DIR="${BATS_TEST_TMPDIR}/no-such-keyrings"
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"rex: could not install the keyring"* ]]
+  [ "$(cat "${_APT_PREFERENCES_DIR}/rex")" = "old pin" ]
+  [ "$(cat "${_APT_SOURCES_DIR}/rex.sources")" = "old source" ]
+  refute_grep 'apt-get update' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex: a failed pin write returns 1, names it, and writes no source" {
+  _rex_env
+  export MOCK_TEE_EXIT=1
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"rex: could not write ${_APT_PREFERENCES_DIR}/rex"* ]]
+  [ ! -e "${_APT_PREFERENCES_DIR}/rex" ]
+  [ ! -e "${_APT_SOURCES_DIR}/rex.sources" ]
+  refute_grep 'apt-get update' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex: a failed source write returns 1, names it and runs no apt-get update" {
+  _rex_env
+  # tee fails only for the source; the pin write goes through the recording mock.
+  local _d="${BATS_TEST_TMPDIR}/tee-shim"
+  mkdir -p "${_d}"
+  printf '#!/usr/bin/env bash\ncase "$*" in *rex.sources*) cat > /dev/null; exit 1 ;; esac\nexec "%s/tests/mocks/tee" "$@"\n' "${REPO_ROOT}" > "${_d}/tee"
+  /bin/chmod +x "${_d}/tee"
+  PATH="${_d}:${PATH}" run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"rex: could not write ${_APT_SOURCES_DIR}/rex.sources"* ]]
+  [ -s "${_APT_PREFERENCES_DIR}/rex" ]
+  [ ! -e "${_APT_SOURCES_DIR}/rex.sources" ]
+  refute_grep 'apt-get update' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex: a failed pin rename returns 1 and leaves no staged pin and no source" {
+  _rex_env
+  export MOCK_MV_FAIL_ARGS="${_APT_PREFERENCES_DIR}/rex.new"
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [ ! -e "${_APT_PREFERENCES_DIR}/rex.new" ]
+  [ ! -e "${_APT_SOURCES_DIR}/rex.sources" ]
+}
+
+@test "rex: a failed source rename returns 1 and leaves no staged source" {
+  _rex_env
+  export MOCK_MV_FAIL_ARGS="${_APT_SOURCES_DIR}/rex.sources.new"
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [ ! -e "${_APT_SOURCES_DIR}/rex.sources.new" ]
+}
+
+@test "rex: a failed key fetch writes nothing and returns 1" {
+  _rex_env
+  export MOCK_CURL_EXIT=22
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"rex: key fetch failed"* ]]
+  _rex_assert_nothing_written
+}
+
+@test "rex: the key is fetched from the key URL over https only" {
+  _rex_env
+  run _install_ubuntu_rex
+  [ "$status" -eq 0 ]
+  grep -qE "^curl --proto =https --proto-redir =https -fsSL -o .* ${_REX_KEY_URL}$" "${MOCK_CALLS_FILE}"
+}
+
+@test "rex: the keyring is built at rex-archive-keyring.gpg from the pinned key" {
+  _rex_env
+  run _install_ubuntu_rex
+  [ "$status" -eq 0 ]
+  mkdir -p "${BATS_TEST_TMPDIR}/fprhome"
+  [ -s "${_APT_KEYRINGS_DIR}/rex-archive-keyring.gpg" ]
+  [ "$(_fpr_of_ring "${_APT_KEYRINGS_DIR}/rex-archive-keyring.gpg" | head -1)" = "${ALBERT_GPG_FPR}" ]
+  [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
+}
+
+@test "rex: the pin file holds the priority stanza, the release block and the origin-wide -1 stanza in order, byte for byte" {
+  _rex_env
+  run _install_ubuntu_rex
+  [ "$status" -eq 0 ]
+  printf 'Package: rex\nPin: origin pkgs.superlogical.com\nPin-Priority: 1001\n\nPackage: rex\nPin: release *\nPin-Priority: -1\n\nPackage: *\nPin: origin pkgs.superlogical.com\nPin-Priority: -1\n' > "${BATS_TEST_TMPDIR}/pin.expect"
+  cmp "${BATS_TEST_TMPDIR}/pin.expect" "${_APT_PREFERENCES_DIR}/rex"
+}
+
+@test "rex: the pin is written before the source" {
+  _rex_env
+  run _install_ubuntu_rex
+  [ "$status" -eq 0 ]
+  local _pin _src
+  _pin="$(grep -n "^sudo tee ${_APT_PREFERENCES_DIR}/rex.new\$" "${MOCK_CALLS_FILE}" | head -1 | cut -d: -f1)"
+  _src="$(grep -n "^sudo tee ${_APT_SOURCES_DIR}/rex.sources.new\$" "${MOCK_CALLS_FILE}" | head -1 | cut -d: -f1)"
+  [ -n "${_pin}" ]
+  [ -n "${_src}" ]
+  [ "${_pin}" -lt "${_src}" ]
+}
+
+@test "rex: the source names the repo, snapshot suite, dpkg's architecture and the keyring it built" {
+  _rex_env
+  export MOCK_DPKG_PRINT_ARCH=arm64
+  run _install_ubuntu_rex
+  [ "$status" -eq 0 ]
+  printf 'Types: deb\nURIs: https://pkgs.superlogical.com/rex/apt\nSuites: snapshot\nComponents: main\nArchitectures: arm64\nSigned-By: %s\n' \
+    "${_APT_KEYRINGS_DIR}/rex-archive-keyring.gpg" > "${BATS_TEST_TMPDIR}/src.expect"
+  cmp "${BATS_TEST_TMPDIR}/src.expect" "${_APT_SOURCES_DIR}/rex.sources"
+}
+
+@test "rex: an unknown architecture writes no pin and no source" {
+  _rex_env
+  export MOCK_DPKG_PRINT_ARCH=""
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"rex: cannot determine architecture"* ]]
+  [ ! -e "${_APT_PREFERENCES_DIR}/rex" ]
+  [ ! -e "${_APT_SOURCES_DIR}/rex.sources" ]
+}
+
+@test "rex: the refresh fetches only the rex source, fails on any error and keeps other lists" {
+  _rex_env
+  local _stub_dir
+  _stub_dir="$(argv_probe_stub_path apt-get)"
+  PATH="${_stub_dir}:${PATH}" run _install_ubuntu_rex
+  [ "$status" -eq 0 ]
+  grep -qxF "argv: apt-get [update][--error-on=any][-o][Dir::Etc::sourcelist=${_APT_SOURCES_DIR}/rex.sources][-o][Dir::Etc::sourceparts=-][-o][APT::Get::List-Cleanup=0]" "${MOCK_CALLS_FILE}"
+  grep -q '^sudo -H apt-get update ' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex: a failed refresh returns 1, names the step and installs nothing" {
+  _rex_env
+  export MOCK_APT_FAIL_SUBCMD=update
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"rex: apt-get update"* ]]
+  refute_grep 'apt install' "${MOCK_CALLS_FILE}"
+  refute_grep 'enable --now' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex: the install passes the conffile options and the non-interactive frontend on the sudo line" {
+  _rex_env
+  local _stub_dir
+  _stub_dir="$(argv_probe_stub_path apt)"
+  PATH="${_stub_dir}:${PATH}" run _install_ubuntu_rex
+  [ "$status" -eq 0 ]
+  grep -qxF 'argv: apt [install][-o][Dpkg::Options::=--force-confdef][-o][Dpkg::Options::=--force-confold][rex][-y]' "${MOCK_CALLS_FILE}"
+  grep -qxF 'sudo -H DEBIAN_FRONTEND=noninteractive apt install rex -y' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex: a failed install returns 1, names the step and skips the socket" {
+  _rex_env
+  export MOCK_APT_FAIL_SUBCMD=install
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"rex: apt install rex failed"* ]]
+  refute_grep 'enable --now' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex: the user socket is enabled without sudo when systemd runs" {
+  _rex_env
+  run _install_ubuntu_rex
+  [ "$status" -eq 0 ]
+  grep -qxF 'systemctl --user enable --now rex.socket' "${MOCK_CALLS_FILE}"
+  refute_grep 'sudo.*systemctl' "${MOCK_CALLS_FILE}"
+  refute_grep 'sudo.*rex.socket' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex: without a systemd run dir the socket is skipped with an informational line" {
+  _rex_env
+  export _SYSTEMD_RUN_DIR="${BATS_TEST_TMPDIR}/no-such-run-systemd"
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"rex: socket skipped (no systemd at ${_SYSTEMD_RUN_DIR})"* ]]
+  refute_grep 'systemctl' "${MOCK_CALLS_FILE}"
+  # Positive control: the package still installed.
+  grep -qxF 'sudo -H DEBIAN_FRONTEND=noninteractive apt install rex -y' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex: a failing socket enable warns with the command as the remedy and does not fail the step" {
+  _rex_env
+  export STUB_REX_ENABLE_EXIT=1
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"rex: could not enable the user socket"* ]]
+  [[ "$stderr" == *"systemctl --user enable --now rex.socket"* ]]
+}
+
+@test "rex: a server running a deleted binary gets the restart warning and is never restarted" {
+  _rex_env
+  _rex_server_running 4242 "/usr/bin/rex (deleted)"
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"systemctl --user restart rex.service"* ]]
+  [[ "$stderr" == *"ends open Rex sessions"* ]]
+  refute_grep 'restart' "${MOCK_CALLS_FILE}"
+  grep -qxF 'systemctl --user show rex.service -p ActiveState -p MainPID' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex: a server running the installed binary gets no restart warning" {
+  _rex_env
+  _rex_server_running 4242 "/usr/bin/rex"
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 0 ]
+  [[ "$stderr" != *"restart rex.service"* ]]
+}
+
+@test "rex: _rex_server_stale is 0 only for an active service whose exe reads (deleted)" {
+  _rex_env
+  _rex_server_running 77 "/usr/bin/rex (deleted)"
+  run _rex_server_stale
+  [ "$status" -eq 0 ]
+  STUB_REX_STATE=inactive run _rex_server_stale
+  [ "$status" -eq 1 ]
+  STUB_REX_PID=0 run _rex_server_stale
+  [ "$status" -eq 1 ]
+  STUB_REX_PID=78 run _rex_server_stale
+  [ "$status" -eq 1 ]
+}
+
+@test "rex: _rex_server_stale is 1 when systemctl itself fails" {
+  _rex_env
+  _rex_server_running 77 "/usr/bin/rex (deleted)"
+  # A well-formed active answer with a failing exit: only the guard on the call yields 1.
+  printf '#!/usr/bin/env bash\nprintf "ActiveState=active\\nMainPID=77\\n"\nexit 1\n' > "${_REX_SYSTEMCTL_BIN}"
+  run _rex_server_stale
+  [ "$status" -eq 1 ]
+}
+
+@test "rex: _rex_server_stale_warning names the restart command and that it ends open sessions" {
+  run _rex_server_stale_warning
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"systemctl --user restart rex.service"* ]]
+  [[ "$output" == *"ends open Rex sessions"* ]]
+}
+
+# ── _doctor_check_rex_server ─────────────────────────────────────────────────
+
+_rex_doctor_env() {
+  _rex_env
+  export LINUX=1 HAS_DEVTOOLS=1
+  export _REX_BIN="${BATS_TEST_TMPDIR}/rex-bin"
+  printf '#!/usr/bin/env bash\n' > "${_REX_BIN}"
+  /bin/chmod +x "${_REX_BIN}"
+}
+
+@test "rex: doctor warns with the restart command and caveat for a stale server, and never restarts it" {
+  _rex_doctor_env
+  _rex_server_running 4242 "/usr/bin/rex (deleted)"
+  run _doctor_check_rex_server
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[WARN]"* ]]
+  [[ "$output" == *"systemctl --user restart rex.service"* ]]
+  [[ "$output" == *"ends open Rex sessions"* ]]
+  refute_grep 'restart' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex: doctor passes when the server runs the installed binary" {
+  _rex_doctor_env
+  _rex_server_running 4242 "/usr/bin/rex"
+  run _doctor_check_rex_server
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[PASS]"* ]]
+  [[ "$output" != *"[WARN]"* ]]
+}
+
+@test "rex: doctor is silent when rex is not installed" {
+  _rex_doctor_env
+  _rex_server_running 4242 "/usr/bin/rex (deleted)"
+  export _REX_BIN="${BATS_TEST_TMPDIR}/no-such-rex"
+  run _doctor_check_rex_server
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "rex: doctor is silent without LINUX" {
+  _rex_doctor_env
+  _rex_server_running 4242 "/usr/bin/rex (deleted)"
+  unset LINUX
+  run _doctor_check_rex_server
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "rex: doctor is silent without HAS_DEVTOOLS" {
+  _rex_doctor_env
+  _rex_server_running 4242 "/usr/bin/rex (deleted)"
+  unset HAS_DEVTOOLS
+  run _doctor_check_rex_server
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "rex: the load_mocks defaults for every Linux seam point at missing paths or fail-closed binaries" {
+  local _v
+  for _v in _APT_PREFERENCES_DIR _REX_TMP_ROOT _REX_CURL_BIN _REX_SYSTEMCTL_BIN _REX_PROC_ROOT; do
+    [[ "${!_v}" == "${BATS_TEST_TMPDIR}"/* ]]
+    [ ! -e "${!_v}" ]
+  done
+  [[ "${_REX_KEY_URL}" == https://*.invalid/* ]]
+}
+
+@test "rex: install_ubuntu_packages runs the step on a HAS_DEVTOOLS host" {
+  unset MACOS
+  export LINUX=1 UBUNTU=1 NOBLE=1 HAS_DEVTOOLS=1
+  _stub_all_steps_but_docker
+  _install_ubuntu_docker() { :; }
+  _install_ubuntu_rex() { printf 'ran rex\n' >> "${MOCK_CALLS_FILE}"; }
+  run --separate-stderr install_ubuntu_packages
+  [ "$status" -eq 0 ]
+  grep -qx 'ran rex' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex: install_ubuntu_packages skips the step without HAS_DEVTOOLS" {
+  unset MACOS HAS_DEVTOOLS
+  export LINUX=1 UBUNTU=1 NOBLE=1
+  _stub_all_steps_but_docker
+  _install_ubuntu_docker() { :; }
+  _install_ubuntu_rex() { printf 'ran rex\n' >> "${MOCK_CALLS_FILE}"; }
+  run --separate-stderr install_ubuntu_packages
+  [ "$status" -eq 0 ]
+  refute_grep '^ran rex' "${MOCK_CALLS_FILE}"
+  # Positive control: a step AFTER rex ran, so the skip is a continue, not a break.
+  grep -q '^ran cloud_tools' "${MOCK_CALLS_FILE}"
+  grep -q '^ran misc' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex: a failing step is named, install_ubuntu_packages returns 2 and later steps still run" {
+  unset MACOS
+  export LINUX=1 UBUNTU=1 NOBLE=1 HAS_DEVTOOLS=1
+  _stub_all_steps_but_docker
+  _install_ubuntu_docker() { :; }
+  _install_ubuntu_rex() { return 1; }
+  run --separate-stderr install_ubuntu_packages
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *"ubuntu packages: failed: rex"* ]]
+  grep -q '^ran misc' "${MOCK_CALLS_FILE}"
 }
