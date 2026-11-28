@@ -1,7 +1,8 @@
 # Install Superlogical Rex on the development machines
 
 - **Date:** 2026-11-28
-- **Status:** Draft
+- **Status:** Approved
+- **Approved:** 2026-11-28
 
 ## Problem
 
@@ -327,7 +328,7 @@ TOFU framing and the 2028 subkey expiry are avoidable by fetching at install tim
 the function never ran. Superlogical's source adds `Architectures:`.
 Assumption: the work Macs run macOS 15+ with a writable `/Applications`; settled by the
 non-admin warn path and `LSMinimumSystemVersion`.
-Disposition:
+Disposition: Addressed (operator, 2026-11-28: "all good"). Revised at `2949828a`: live key fetch with fingerprint pin, single-source refresh, signer-remedy arm, systemd skip, stale-server warning and doctor check, staging cleanup and re-check, `load_mocks` defaults, tightened tests (R1-R16, V2).
 
 ### Ergonomics
 
@@ -345,7 +346,7 @@ presented upgrades as Sparkle-like. A systemd-less WSL would warn every run; the
 `SYSTEMD_RUN_DIR`. `ditto` merges into a leftover staging copy. The rename can nest into a
 `Rex.app` that appeared meanwhile. A plain `apt update` hides a failed source.
 Assumption: `cruncher` runs systemd with a user manager; now handled by the skip.
-Disposition:
+Disposition: Addressed (operator, 2026-11-28: "all good"). Revised at `2949828a`: live key fetch with fingerprint pin, single-source refresh, signer-remedy arm, systemd skip, stale-server warning and doctor check, staging cleanup and re-check, `load_mocks` defaults, tightened tests (R1-R16, V2).
 
 ### Risk
 
@@ -364,7 +365,7 @@ staging leftover makes the next `ditto` merge and `codesign` fail. A stale key f
 `apt update` on the host. R10's cleanup check was vacuous. The requirement string accepts Rex
 and rejects Safari and another team (measured on the Studio).
 Assumption: no design-breaking uncertain assumption remains.
-Disposition:
+Disposition: Addressed (operator, 2026-11-28: "all good"). Revised at `2949828a`: live key fetch with fingerprint pin, single-source refresh, signer-remedy arm, systemd skip, stale-server warning and doctor check, staging cleanup and re-check, `load_mocks` defaults, tightened tests (R1-R16, V2).
 
 ### Adversarial Spec Review (comparison/judge designs only)
 
@@ -380,12 +381,12 @@ Report: [round1.md](2026-11-28-rex-install-design.external-review/round1.md)
 
 | finding | disposition | evidence | reviewer verdict | operator (Step 9) |
 | ------- | ----------- | -------- | ---------------- | ----------------- |
-| F1.1 | Fixed | Key now fetched live from the public `REX_KEY_URL` (so the remedy is simply re-running `-t developer`, R14); single-source `apt-get update --error-on=any` (Design 2.4, R5); "Not handled" corrected. The reviewer's closing question rested on the login-gated premise, which the round-2 Goal-fit lens refuted. | unjudged | |
-| F1.2 | Fixed | R12: `codesign` stub accepts only the exact R9 requirement, called twice; separate `spctl` and staged-re-verify rejection cases. | unjudged | |
-| F1.3 | Fixed | R11: rc 0, empty call log for every stub, unchanged `Rex.app` mtime. | unjudged | |
-| F1.4 | Fixed | Design 6 and R9 remove any leftover staging copy before `ditto`; measured on the Studio by the Risk lens that `ditto` merges into an existing destination. | unjudged | |
-| F1.5 | Fixed | V2 moves the two files aside first and checks they are rewritten. | unjudged | |
-| F1.6 | Fixed | Design 2: each step warns naming the step and returns 1; R5 states it for the refresh. | unjudged | |
-| F1.7 | Fixed | Design 7 now says a `brew_update` hard failure before `install_macos_casks` still skips Rex. | unjudged | |
+| F1.1 | Fixed | Key now fetched live from the public `REX_KEY_URL` (so the remedy is simply re-running `-t developer`, R14); single-source `apt-get update --error-on=any` (Design 2.4, R5); "Not handled" corrected. The reviewer's closing question rested on the login-gated premise, which the round-2 Goal-fit lens refuted. | unjudged | operator: "all good" (2026-11-28) |
+| F1.2 | Fixed | R12: `codesign` stub accepts only the exact R9 requirement, called twice; separate `spctl` and staged-re-verify rejection cases. | unjudged | operator: "all good" (2026-11-28) |
+| F1.3 | Fixed | R11: rc 0, empty call log for every stub, unchanged `Rex.app` mtime. | unjudged | operator: "all good" (2026-11-28) |
+| F1.4 | Fixed | Design 6 and R9 remove any leftover staging copy before `ditto`; measured on the Studio by the Risk lens that `ditto` merges into an existing destination. | unjudged | operator: "all good" (2026-11-28) |
+| F1.5 | Fixed | V2 moves the two files aside first and checks they are rewritten. | unjudged | operator: "all good" (2026-11-28) |
+| F1.6 | Fixed | Design 2: each step warns naming the step and returns 1; R5 states it for the refresh. | unjudged | operator: "all good" (2026-11-28) |
+| F1.7 | Fixed | Design 7 now says a `brew_update` hard failure before `install_macos_casks` still skips Rex. | unjudged | operator: "all good" (2026-11-28) |
 
 Stopped: reviewer recommended stopping in round 1
