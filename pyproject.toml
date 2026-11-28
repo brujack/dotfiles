@@ -121,10 +121,11 @@ test-lint = [
 # and its CI `test` job had been running pytest serially for want of it. It
 # costs one package beyond itself (execnet). Same pin as test-lint.
 #
-# zizmor is admitted because a per-PR job runs it: ai-config's CI installs this
-# rendering and its pytest job runs the workflow-security core's own tests, which
-# invoke zizmor (no CI job uses it as a verdict on pushed workflows). It costs
-# no package beyond itself: one wheel, no dependencies (uv.lock, 2026-11-28).
+# zizmor is admitted because a per-PR job will run it: ai-config's CI already
+# installs this rendering, and once the workflow-security core lands there
+# (ai-config 3B), its pytest job runs the core's own tests, which invoke zizmor.
+# No CI job uses it as a verdict on pushed workflows. It costs no package beyond
+# itself: no dependencies in uv.lock (2026-11-28).
 ci-test = [
   "ruff==0.17.4",
   "zizmor==1.32.0",  # workflow security core (ai-config 3B); exact pin, never Renovate-automerged
