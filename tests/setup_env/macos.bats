@@ -574,6 +574,7 @@ _assert_rex_failed_clean() {
   [ ! -e "${_REX_APPS_DIR}/.Rex.app.dotfiles-staging" ]
   [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
   grep -q '^curl .*--connect-timeout 30 --max-time 900 .*https://rex-dmg.invalid/latest.dmg$' "${REX_CALLS}"
+  grep -q '^curl --proto =https --proto-redir =https ' "${REX_CALLS}"
   [ "$(grep '^hdiutil detach ' "${REX_CALLS}" | awk '{print $NF}')" = "$(cat "${REX_CALLS}.mnt")" ]
   grep -q '^hdiutil attach -readonly -nobrowse -noautoopen -mountpoint ' "${REX_CALLS}"
   grep -q '^hdiutil detach ' "${REX_CALLS}"
@@ -582,6 +583,31 @@ _assert_rex_failed_clean() {
   grep '^codesign ' "${REX_CALLS}" | sed -n 1p | grep -q '/mnt/Rex.app$'
   grep '^codesign ' "${REX_CALLS}" | sed -n 2p | grep -q '/Applications/.Rex.app.dotfiles-staging$'
   grep '^spctl ' "${REX_CALLS}" | sed -n 2p | grep -q '^spctl -a -t exec .*/Applications/.Rex.app.dotfiles-staging$'
+}
+
+@test "_install_macos_rex: a failed move of the staged copy fails clean and named" {
+  _rex_mac_env
+  export MOCK_MV_FAIL_ARGS=".Rex.app.dotfiles-staging"
+  run _install_macos_rex
+  _assert_rex_failed_clean
+  [[ "$output" == *"could not move the staged copy"* ]]
+}
+
+@test "_install_macos_rex: a temp dir failure returns 1, names it and calls nothing" {
+  _rex_mac_env
+  export _REX_TMP_ROOT="${BATS_TEST_TMPDIR}/no-such-rex-tmp"
+  run _install_macos_rex
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"rex: could not create a temp dir under ${_REX_TMP_ROOT}"* ]]
+  [ ! -s "${REX_CALLS}" ]
+}
+
+@test "_install_macos_rex: a dangling Rex.app symlink counts as present - rc 0, nothing called" {
+  _rex_mac_env
+  ln -s /nonexistent "${_REX_APPS_DIR}/Rex.app"
+  run _install_macos_rex
+  [ "$status" -eq 0 ]
+  [ ! -s "${REX_CALLS}" ]
 }
 
 @test "_install_macos_rex: codesign rejects the image - nothing installed, spctl and ditto never called" {

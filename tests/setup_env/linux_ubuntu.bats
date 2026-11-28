@@ -7448,6 +7448,23 @@ _rex_seed_existing() {
   refute_grep 'apt-get update' "${MOCK_CALLS_FILE}"
 }
 
+@test "rex: a failed pin rename returns 1 and leaves no staged pin and no source" {
+  _rex_env
+  export MOCK_MV_FAIL_ARGS="${_APT_PREFERENCES_DIR}/rex.new"
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [ ! -e "${_APT_PREFERENCES_DIR}/rex.new" ]
+  [ ! -e "${_APT_SOURCES_DIR}/rex.sources" ]
+}
+
+@test "rex: a failed source rename returns 1 and leaves no staged source" {
+  _rex_env
+  export MOCK_MV_FAIL_ARGS="${_APT_SOURCES_DIR}/rex.sources.new"
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [ ! -e "${_APT_SOURCES_DIR}/rex.sources.new" ]
+}
+
 @test "rex: a failed key fetch writes nothing and returns 1" {
   _rex_env
   export MOCK_CURL_EXIT=22
