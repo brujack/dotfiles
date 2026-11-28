@@ -1,5 +1,7 @@
 # Rex Install Implementation Plan
 
+> **Status: DONE** — merged in #506 (e5e46df1), 2026-11-28.
+
 spec: docs/superpowers/specs/2026-11-28-rex-install-design.md
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
