@@ -21,11 +21,15 @@ install_ubuntu_packages() {
   # so nvidia runs after docker and is skipped when docker's core failed (rc 3),
   # driver install included. It would otherwise rewrite a daemon.json docker's own
   # step rejected, then restart docker on a box running live CI runners.
-  for _step in inotify kernel_keys perf tmp_inodes workstation powershell go docker nvidia k8s_tools hashicorp \
+  for _step in inotify kernel_keys perf tmp_inodes workstation powershell go docker nvidia k8s_tools hashicorp rex \
     cloud_tools brew_packages rust gui_tools misc; do
     if [[ ${_step} == nvidia ]] && ((_docker_core == 1)); then
       printf 'ubuntu packages: skipping nvidia because docker failed\n' >&2
       _failed+=("${_step}")
+      continue
+    fi
+    # Rex is a development tool: only HAS_DEVTOOLS hosts get it.
+    if [[ ${_step} == rex && -z ${HAS_DEVTOOLS} ]]; then
       continue
     fi
     local _step_rc=0
@@ -2138,6 +2142,132 @@ _install_ubuntu_albert() {
   fi
   if [[ -x $(command -v albert) ]]; then
     printf "Albert is installed Ubuntu %s\\n" "${_release}"
+  fi
+  return 0
+}
+
+# Rc 0 when the user rex.service is active and its main process runs a binary dpkg
+# has since replaced (its /proc/<pid>/exe link reads "... (deleted)"); 1 otherwise,
+# including when there is no server, no user manager or an unreadable link. Never
+# restarts anything. Seams (honoured only under bats): _REX_SYSTEMCTL_BIN, _REX_PROC_ROOT.
+# Read by _install_ubuntu_rex and the -t doctor Rex check.
+_rex_server_stale() {
+  local _sc _proc _show _line _state="" _pid="" _exe
+  _sc="$(_bats_seam "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
+  _proc="$(_bats_seam "${_REX_PROC_ROOT:-}" /proc)"
+  _show="$("${_sc}" --user show rex.service -p ActiveState -p MainPID 2> /dev/null)" || return 1
+  while IFS= read -r _line; do
+    case ${_line} in
+      ActiveState=*) _state="${_line#ActiveState=}" ;;
+      MainPID=*) _pid="${_line#MainPID=}" ;;
+    esac
+  done <<< "${_show}"
+  [[ ${_state} == active ]] || return 1
+  [[ ${_pid} =~ ^[0-9]+$ ]] && ((_pid > 0)) || return 1
+  _exe="$(readlink "${_proc}/${_pid}/exe" 2> /dev/null)" || return 1
+  [[ ${_exe} == *" (deleted)" ]]
+}
+
+# The warning text for a stale Rex server, shared by the install step and -t doctor.
+_rex_server_stale_warning() {
+  printf '%s\n' "rex: the running Rex server is an old build (dpkg replaced its binary and a user service keeps running the old one until restarted); run: systemctl --user restart rex.service. That restart ends open Rex sessions, so dotfiles never does it for you"
+}
+
+# Superlogical's Rex server from its apt repo. Ubuntu's universe `rex` is an unrelated
+# Perl tool, so an apt pin (Superlogical's origin at 1001, every other `rex` at -1; first
+# match wins, so the order is load-bearing) keeps the right package selected. The key is
+# fetched live and accepted only when its primary fingerprint is REX_GPG_FPR; nothing
+# else is written until it is. The source is refreshed alone (the hashicorp way) with
+# --error-on=any so a bad key or an outage fails the step instead of passing silently.
+# Seams (honoured only under bats, because root apt trusts what they name):
+# _APT_KEYRINGS_DIR, _APT_SOURCES_DIR, _APT_PREFERENCES_DIR, _REX_KEY_URL,
+# _REX_TMP_ROOT, _REX_CURL_BIN, _REX_SYSTEMCTL_BIN, _REX_PROC_ROOT.
+# Returns 0 installed (a socket or stale-server problem only warns), 1 otherwise, each
+# failure named. No EXIT/RETURN trap (check-lib-exit-traps.sh): every path after the
+# mktemp reaches the one rm -rf.
+_install_ubuntu_rex() {
+  local _keyrings _sources _prefs _tmp _url _curl _dir _brc
+  _keyrings="$(_bats_seam "${_APT_KEYRINGS_DIR:-}" /etc/apt/keyrings)"
+  _sources="$(_bats_seam "${_APT_SOURCES_DIR:-}" /etc/apt/sources.list.d)"
+  _prefs="$(_bats_seam "${_APT_PREFERENCES_DIR:-}" /etc/apt/preferences.d)"
+  _tmp="$(_bats_seam "${_REX_TMP_ROOT:-}" "${TMPDIR:-/tmp}")"
+  _url="$(_bats_seam "${_REX_KEY_URL:-}" "${REX_KEY_URL}")"
+  _curl="$(_bats_seam "${_REX_CURL_BIN:-}" curl)"
+  local _ring="${_keyrings}/rex-archive-keyring.gpg"
+  local _pin="${_prefs}/rex" _src="${_sources}/rex.sources"
+
+  _dir="$(mktemp -d "${_tmp}/rex-key.XXXXXXXX")" || {
+    log_warn "rex: could not create a temp dir for the key from ${_url}"
+    return 1
+  }
+  if ! "${_curl}" --proto '=https' --proto-redir '=https' -fsSL -o "${_dir}/rex-key.asc" "${_url}"; then
+    rm -rf "${_dir}"
+    log_warn "rex: key fetch failed (${_url}); nothing installed"
+    return 1
+  fi
+  _build_pinned_keyring "${_dir}/rex-key.asc" "${_ring}" "${REX_GPG_FPR}"
+  _brc=$?
+  rm -rf "${_dir}"
+  case ${_brc} in
+    0) ;;
+    1)
+      log_warn "rex: the key from ${_url} is not the pinned one (REX_GPG_FPR ${REX_GPG_FPR}: not exactly one primary key, or a different fingerprint); nothing installed. Verify Superlogical's key out of band, then edit REX_GPG_FPR in lib/constants.sh"
+      return 1
+      ;;
+    2)
+      log_warn "rex: no key could be read from ${_url}; nothing installed"
+      return 1
+      ;;
+    *)
+      log_warn "rex: could not install the keyring ${_ring}; nothing installed"
+      return 1
+      ;;
+  esac
+
+  local _arch
+  _arch="$(dpkg --print-architecture 2> /dev/null)"
+  if [[ -z ${_arch} ]]; then
+    log_warn "rex: cannot determine architecture; pin and source not written"
+    return 1
+  fi
+  printf 'Package: rex\nPin: origin pkgs.superlogical.com\nPin-Priority: 1001\n\nPackage: rex\nPin: release *\nPin-Priority: -1\n' \
+    | sudo tee "${_pin}" > /dev/null || {
+    log_warn "rex: could not write ${_pin}"
+    return 1
+  }
+  printf 'Types: deb\nURIs: https://pkgs.superlogical.com/rex/apt\nSuites: snapshot\nComponents: main\nArchitectures: %s\nSigned-By: %s\n' \
+    "${_arch}" "${_ring}" | sudo tee "${_src}" > /dev/null || {
+    log_warn "rex: could not write ${_src}"
+    return 1
+  }
+
+  local _out _rc
+  printf 'rex: refreshing pkgs.superlogical.com\n'
+  # --error-on=any: without it an unreachable host or a bad key exits 0 with only W: lines.
+  # List-Cleanup=0: without it a single-source update deletes every other source's lists.
+  _out=$(sudo -H apt-get update --error-on=any \
+    -o "Dir::Etc::sourcelist=${_src}" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 2>&1)
+  _rc=$?
+  if ((_rc != 0)); then
+    [[ -n ${_out} ]] && printf '%s\n' "${_out}" >&2
+    log_warn "rex: apt-get update of ${_src} failed (rc ${_rc}); rex not installed. Re-run ./setup_env.sh -t developer once pkgs.superlogical.com is reachable"
+    return 1
+  fi
+  sudo -H DEBIAN_FRONTEND=noninteractive apt install "${APT_CONFFILE_OPTS[@]}" rex -y || {
+    log_warn "rex: apt install rex failed"
+    return 1
+  }
+
+  # The user socket, as the invoking user: sudo would enable it for root's manager.
+  local _rundir="${_SYSTEMD_RUN_DIR:-${SYSTEMD_RUN_DIR}}" _sc
+  if [[ ! -d ${_rundir} ]]; then
+    printf 'rex: socket skipped (no systemd at %s)\n' "${_rundir}"
+    return 0
+  fi
+  _sc="$(_bats_seam "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
+  "${_sc}" --user enable --now rex.socket || log_warn "rex: could not enable the user socket (no user bus, for example under su?); run: systemctl --user enable --now rex.socket"
+  if _rex_server_stale; then
+    log_warn "$(_rex_server_stale_warning)"
   fi
   return 0
 }
