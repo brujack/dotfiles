@@ -63,6 +63,7 @@ runtime = [
   "jupyterlab",
   "setuptools",                    # vendors wheel; explicit since a setuptools
                                    # bump silently changes the vendored copy
+  "zizmor==1.33.1",  # workflow security core (ai-config 3B); exact pin, Renovate-excluded
   "mlx ; sys_platform == 'darwin'",
 ]
 
@@ -86,6 +87,7 @@ test-lint = [
   "pre-commit",
   "radon",
   "ruff==0.17.4",
+  "zizmor==1.33.1",  # workflow security core (ai-config 3B); exact pin, Renovate-excluded
   "vulture",
 ]
 
@@ -120,6 +122,7 @@ test-lint = [
 # costs one package beyond itself (execnet). Same pin as test-lint.
 ci-test = [
   "ruff==0.17.4",
+  "zizmor==1.33.1",  # workflow security core (ai-config 3B); exact pin, Renovate-excluded
   "pytest",
   "pytest-cov",                    # pulls coverage transitively
   "pytest-xdist",                  # pulls execnet; lets the test job run pytest -n
