@@ -84,6 +84,9 @@ Alternatives rejected:
   must run the restart command knowingly.
 - **Preview-channel trust is a property of the signer.** A compromise of the `AG92C3PT77`
   Developer ID would pass the check.
+- **Rex is proprietary beta software.** Neither the apt Packages file, the dmg nor the vendor's
+  documentation states a licence; installing it accepts Superlogical's beta terms, which the
+  operator chose to do.
 
 ## Related
 
