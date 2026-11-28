@@ -326,7 +326,7 @@ _install_macos_tflint() {
     "${_sha}" zip "^TFLint version ${TFLINT_VER//./\\.}$"
   _rc=$?
   if brew_formula_installed tflint; then
-    log_warn "tflint: the orphaned homebrew-core tflint keg (Homebrew removed the formula) shadows /usr/local/bin/tflint; run: brew uninstall tflint"
+    log_warn "tflint: an orphaned homebrew-core tflint keg is still installed (Homebrew removed the formula); on Apple Silicon /opt/homebrew/bin/tflint shadows the pinned /usr/local/bin/tflint; run: brew uninstall tflint"
   fi
   return "${_rc}"
 }
