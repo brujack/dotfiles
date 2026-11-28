@@ -9,11 +9,14 @@ on:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
+permissions: {}
+
 jobs:
   pr-title-lint:
     name: PR Title Lint
     runs-on: ubuntu-latest
     timeout-minutes: 10 # p90 4s, floor, measured 2026-08-27
+    permissions: {} # the step only reads the event payload from env
     steps:
       - name: Check PR title follows Conventional Commits
         env:

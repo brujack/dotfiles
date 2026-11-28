@@ -18,6 +18,9 @@ concurrency:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
+# Every job declares the scopes it needs; none inherits the repo default.
+permissions: {}
+
 jobs:
   test-shard:
     strategy:
@@ -82,7 +85,10 @@ jobs:
       # gate all read this file. The matrix list is the only place the shard
       # count is written.
       - name: Compute shard list
-        run: bash scripts/bats-shard.sh "${{ matrix.shard }}" "${{ strategy.job-total }}" > "shard-${{ matrix.shard }}.files"
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARD_TOTAL: ${{ strategy.job-total }}
+        run: bash scripts/bats-shard.sh "${SHARD}" "${SHARD_TOTAL}" > "shard-${SHARD}.files"
 
       # Opens the root-writes window before any bats work, on every shard.
       - name: Mark root-writes window
@@ -213,6 +219,8 @@ jobs:
   lint-macos:
     runs-on: macos-latest
     timeout-minutes: 10 # p90 12s, floor, measured 2026-08-27
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -294,7 +302,10 @@ jobs:
       # gate all read this file. The matrix list is the only place the shard
       # count is written.
       - name: Compute shard list
-        run: bash scripts/bats-shard.sh "${{ matrix.shard }}" "${{ strategy.job-total }}" > "shard-${{ matrix.shard }}.files"
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARD_TOTAL: ${{ strategy.job-total }}
+        run: bash scripts/bats-shard.sh "${SHARD}" "${SHARD_TOTAL}" > "shard-${SHARD}.files"
 
       # Homebrew Python writes stdlib bytecode into /opt/homebrew/Cellar the first
       # time a module is imported; the suite's `python3 -I` callers ignore
@@ -447,6 +458,8 @@ jobs:
   secret-scan:
     runs-on: ubuntu-latest
     timeout-minutes: 10 # p90 8s, floor, measured 2026-08-27
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

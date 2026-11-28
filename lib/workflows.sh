@@ -1768,6 +1768,31 @@ _check_one_pin_version() {
   return "${_rc}"
 }
 
+# _check_one_installed_pin <tool> <pinned> <version-cmd> -- compares the
+# installed binary with a pin. No network: zizmor is pinned in uv.lock and
+# kept out of renovate's automerge rules (a bump still opens a PR, merged by
+# hand), so the pin, not upstream, is the reference. A
+# mismatch is a WARN (nothing here can be updated by an upstream bump). An
+# absent zizmor is a [SKIP], which _tally_cv_out counts: every dev host has
+# zizmor installed, so an absence there is a regression worth surfacing.
+_check_one_installed_pin() {
+  local _tool="$1" _pinned="$2" _cmd="$3"
+  if ! command -v "${_tool}" &>/dev/null; then
+    printf "  [SKIP]     %-12s not installed\n" "${_tool}"
+    return 0
+  fi
+  local _installed
+  _installed=$(${_cmd} 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+  if [[ -z "${_installed}" ]]; then
+    printf "  [WARN]     %-12s could not parse installed version\n" "${_tool}"
+  elif [[ "${_installed}" == "${_pinned}" ]]; then
+    printf "  [OK]       %-12s pinned=%-10s installed=%s\n" "${_tool}" "${_pinned}" "${_installed}"
+  else
+    printf "  [WARN]     %-12s pinned=%-10s installed=%s (differs from pin)\n" "${_tool}" "${_pinned}" "${_installed}"
+  fi
+  return 0
+}
+
 _check_one_version() {
   local _tool="$1" _pinned="$2" _repo="$3" _cmd="$4" _regex="$5"
 
@@ -2253,6 +2278,8 @@ run_check_versions() {
   _run_cv_pinned_release "gitleaks"   "${GITLEAKS_VER}"   "gitleaks/gitleaks"   "GITLEAKS_VER"
   _run_cv_pinned_release "kind"       "${KIND_VER}"       "kubernetes-sigs/kind" "KIND_VER"
   _check_cv_homebrew_install
+  _tally_cv_out "zizmor" "${ZIZMOR_VER}" "ZIZMOR_VER" \
+    "$(_check_one_installed_pin "zizmor" "${ZIZMOR_VER}" "zizmor --version" 2>&1)"
 
   local _cargo_pin _cargo_crate _cargo_version _cargo_out
   for _cargo_pin in "${CARGO_TOOLS[@]}"; do
