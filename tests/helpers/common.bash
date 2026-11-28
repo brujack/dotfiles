@@ -173,6 +173,16 @@ load_mocks() {
   export _REX_SYSTEMCTL_BIN="${BATS_TEST_TMPDIR:-/nonexistent}/no-rex-systemctl"
   export _REX_PROC_ROOT="${BATS_TEST_TMPDIR:-/nonexistent}/no-rex-proc"
   export _REX_BIN="${BATS_TEST_TMPDIR:-/nonexistent}/no-rex-bin"
+  # _install_macos_rex (install_macos_casks, HAS_DEVTOOLS) writes under /Applications
+  # and runs codesign, spctl, hdiutil and ditto. Same fail-closed shape: every seam is
+  # a missing path or an unresolvable host; tests/setup_env/macos.bats `_rex_mac_env`
+  # points them at stubs.
+  export _REX_APPS_DIR="${BATS_TEST_TMPDIR:-/nonexistent}/no-rex-applications"
+  export _REX_DMG_URL="https://rex-dmg.invalid/latest.dmg"
+  export _REX_HDIUTIL_BIN="${BATS_TEST_TMPDIR:-/nonexistent}/no-rex-hdiutil"
+  export _REX_CODESIGN_BIN="${BATS_TEST_TMPDIR:-/nonexistent}/no-rex-codesign"
+  export _REX_SPCTL_BIN="${BATS_TEST_TMPDIR:-/nonexistent}/no-rex-spctl"
+  export _REX_DITTO_BIN="${BATS_TEST_TMPDIR:-/nonexistent}/no-rex-ditto"
   # The tfenv symlinks and the pinned release binaries land in /usr/local/bin by
   # default, through `ln` and `install` (pass-through mocks) or `sudo` (exec-ing).
   # Both seams are honoured only under bats; a CI runner has no real tfenv link

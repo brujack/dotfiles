@@ -2163,3 +2163,14 @@ _npm_fixture() {
   run grep -qE "[\"'/]checkov[\"']" "${_root}/Brewfile.gui"
   [ "$status" -eq 1 ]
 }
+
+# ── Rex is not a Homebrew install ────────────────────────────────────────────
+
+@test "Brewfiles: no line names rex as a whole word (the macOS Rex is installed by _install_macos_rex)" {
+  cd "${REPO_ROOT}"
+  # positive control: the same search finds a word the Brewfile does hold
+  run command grep -Eiw 'brew' Brewfile
+  [ "$status" -eq 0 ]
+  run command grep -Eiw 'rex' Brewfile Brewfile.gui Brewfile.devtools
+  [ "$status" -eq 1 ]
+}
