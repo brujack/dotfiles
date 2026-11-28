@@ -2151,3 +2151,13 @@ _npm_fixture() {
   [ "$status" -eq 0 ]
   [ "$output" = "${_c}" ]
 }
+
+@test "checkov installs only from Brewfile.devtools" {
+  local _root="${BATS_TEST_DIRNAME}/../.."
+  grep -qx 'brew "ggshield"' "${_root}/Brewfile.devtools"   # positive control
+  grep -qx 'brew "checkov"' "${_root}/Brewfile.devtools"
+  run grep -q '"checkov"' "${_root}/Brewfile"
+  [ "$status" -eq 1 ]
+  run grep -q '"checkov"' "${_root}/Brewfile.gui"
+  [ "$status" -eq 1 ]
+}

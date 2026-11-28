@@ -1598,7 +1598,7 @@ _install_ubuntu_brew_packages() {
 
   local _f
   for _f in \
-    argocd bat cargo-nextest cargo-cyclonedx cyclonedx-python git-lfs fzf gh \
+    argocd bat cargo-nextest cargo-cyclonedx checkov cyclonedx-python git-lfs fzf gh \
     hadolint helm k9s kustomize lazydocker linkerd mongosh mongodb-atlas neovim node \
     pyenv pyenv-virtualenv rbenv ripgrep rustup \
     starship tgenv uv zig zoxide redpanda-data/tap/redpanda \

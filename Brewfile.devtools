@@ -1,6 +1,8 @@
 # Brewfile.devtools — installed on HAS_DEVTOOLS machines
 tap "redpanda-data/tap"
 tap "snyk/tap"
+# vendors asteval 1.0.6 and ecdsa 0.19.2 with open advisories; see docs/adr/0063-checkov-from-homebrew.md
+brew "checkov"
 brew "ggshield"
 brew "go-task"
 brew "ntfy"
