@@ -953,3 +953,12 @@ SHIM
   [[ "$output" == *"[WARN]"*"tflint: install failed"* ]]
   grep -q '^brew bundle' "${MOCK_CALLS_FILE}"
 }
+
+@test "_install_macos_tflint: _TFLINT_SHA256 is ignored outside bats, the pinned digest is passed" {
+  _tflint_stub_installer
+  export HAS_DEVTOOLS=1 _UNAME_M=arm64 _TFLINT_SHA256="override-sha-tflint"
+  BATS_TEST_TMPDIR='' run _install_macos_tflint
+  [ "$status" -eq 0 ]
+  grep -qF "|${TFLINT_SHA256_DARWIN_ARM64}|zip|" "${MOCK_CALLS_FILE}"
+  refute_grep "override-sha-tflint" "${MOCK_CALLS_FILE}"
+}
