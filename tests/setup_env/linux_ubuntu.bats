@@ -7356,6 +7356,46 @@ _rex_assert_nothing_written() {
   _rex_assert_nothing_written
 }
 
+_rex_seed_existing() {
+  printf 'OLDKEYRING' > "${_APT_KEYRINGS_DIR}/rex-archive-keyring.gpg"
+  printf 'old pin\n' > "${_APT_PREFERENCES_DIR}/rex"
+  printf 'old source\n' > "${_APT_SOURCES_DIR}/rex.sources"
+}
+
+@test "rex: a fingerprint mismatch removes an existing rex keyring, pin and source" {
+  _rex_env
+  _rex_seed_existing
+  _albert_wrong_key
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [ ! -e "${_APT_KEYRINGS_DIR}/rex-archive-keyring.gpg" ]
+  [ ! -e "${_APT_PREFERENCES_DIR}/rex" ]
+  [ ! -e "${_APT_SOURCES_DIR}/rex.sources" ]
+  refute_grep 'apt install' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex: an unreadable key (rc 2) keeps the last verified keyring, pin and source" {
+  _rex_env
+  _rex_seed_existing
+  export MOCK_CURL_STDOUT="not a key"
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [ "$(cat "${_APT_KEYRINGS_DIR}/rex-archive-keyring.gpg")" = "OLDKEYRING" ]
+  [ "$(cat "${_APT_PREFERENCES_DIR}/rex")" = "old pin" ]
+  [ "$(cat "${_APT_SOURCES_DIR}/rex.sources")" = "old source" ]
+}
+
+@test "rex: a failed key fetch keeps the last verified keyring, pin and source" {
+  _rex_env
+  _rex_seed_existing
+  export MOCK_CURL_EXIT=22
+  run --separate-stderr _install_ubuntu_rex
+  [ "$status" -eq 1 ]
+  [ -e "${_APT_KEYRINGS_DIR}/rex-archive-keyring.gpg" ]
+  [ -e "${_APT_PREFERENCES_DIR}/rex" ]
+  [ -e "${_APT_SOURCES_DIR}/rex.sources" ]
+}
+
 @test "rex: a failed key fetch writes nothing and returns 1" {
   _rex_env
   export MOCK_CURL_EXIT=22
@@ -7382,11 +7422,11 @@ _rex_assert_nothing_written() {
   [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
 }
 
-@test "rex: the pin file holds Superlogical's priority stanza first and the release block second, byte for byte" {
+@test "rex: the pin file holds the priority stanza, the release block and the origin-wide -1 stanza in order, byte for byte" {
   _rex_env
   run _install_ubuntu_rex
   [ "$status" -eq 0 ]
-  printf 'Package: rex\nPin: origin pkgs.superlogical.com\nPin-Priority: 1001\n\nPackage: rex\nPin: release *\nPin-Priority: -1\n' > "${BATS_TEST_TMPDIR}/pin.expect"
+  printf 'Package: rex\nPin: origin pkgs.superlogical.com\nPin-Priority: 1001\n\nPackage: rex\nPin: release *\nPin-Priority: -1\n\nPackage: *\nPin: origin pkgs.superlogical.com\nPin-Priority: -1\n' > "${BATS_TEST_TMPDIR}/pin.expect"
   cmp "${BATS_TEST_TMPDIR}/pin.expect" "${_APT_PREFERENCES_DIR}/rex"
 }
 

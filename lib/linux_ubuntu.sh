@@ -2174,8 +2174,9 @@ _rex_server_stale_warning() {
 }
 
 # Superlogical's Rex server from its apt repo. Ubuntu's universe `rex` is an unrelated
-# Perl tool, so an apt pin (Superlogical's origin at 1001, every other `rex` at -1; first
-# match wins, so the order is load-bearing) keeps the right package selected. The key is
+# Perl tool, so an apt pin (Superlogical's origin at 1001 for rex, every other `rex` at -1,
+# then every other package from Superlogical's origin at -1; first match wins, so the
+# order is load-bearing) keeps the right package selected. The key is
 # fetched live and accepted only when its primary fingerprint is REX_GPG_FPR; nothing
 # else is written until it is. The source is refreshed alone (the hashicorp way) with
 # --error-on=any so a bad key or an outage fails the step instead of passing silently.
@@ -2211,7 +2212,11 @@ _install_ubuntu_rex() {
   case ${_brc} in
     0) ;;
     1)
-      log_warn "rex: the key from ${_url} is not the pinned one (REX_GPG_FPR ${REX_GPG_FPR}: not exactly one primary key, or a different fingerprint); nothing installed. Verify Superlogical's key out of band, then edit REX_GPG_FPR in lib/constants.sh"
+      # An untrusted key means the keyring, pin and source built from the last good
+      # one can no longer be vouched for: remove them (as the edge source does) so
+      # apt stops trusting a source this run could not verify. rc 2 and 3 keep them.
+      sudo rm -f "${_ring}" "${_pin}" "${_src}" || log_warn "rex: could not remove ${_ring}, ${_pin} and ${_src}"
+      log_warn "rex: the key from ${_url} is not the pinned one (REX_GPG_FPR ${REX_GPG_FPR}: not exactly one primary key, or a different fingerprint); removed any existing rex keyring, pin and source, nothing installed. Verify Superlogical's key out of band, then edit REX_GPG_FPR in lib/constants.sh"
       return 1
       ;;
     2)
@@ -2230,7 +2235,7 @@ _install_ubuntu_rex() {
     log_warn "rex: cannot determine architecture; pin and source not written"
     return 1
   fi
-  printf 'Package: rex\nPin: origin pkgs.superlogical.com\nPin-Priority: 1001\n\nPackage: rex\nPin: release *\nPin-Priority: -1\n' \
+  printf 'Package: rex\nPin: origin pkgs.superlogical.com\nPin-Priority: 1001\n\nPackage: rex\nPin: release *\nPin-Priority: -1\n\nPackage: *\nPin: origin pkgs.superlogical.com\nPin-Priority: -1\n' \
     | sudo tee "${_pin}" > /dev/null || {
     log_warn "rex: could not write ${_pin}"
     return 1
