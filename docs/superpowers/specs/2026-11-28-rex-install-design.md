@@ -46,6 +46,14 @@ two machines only, both installed by hand:
   The dmg holds `Rex.app` and an `Applications` link.
 - **The app updates itself.** `/Applications/Rex.app` on the Studio carries
   `Sparkle.framework` and `SUFeedURL` `https://blob.superlogical.com/public/rex-app/preview/appcast.xml`.
+- **Rex's Claude integration writes into ai-config.** On the Studio, `rex skill setup` (run by
+  the operator) left ai-config's checkout dirty: `.claude/settings.json` gained a SessionStart
+  hook `/bin/sh -c 'rex __internal session-start --agent claude --feature-session-naming=false
+  2>/dev/null || true'` (timeout 5), and an untracked `.claude/skills/rex/SKILL.md` stub
+  ("Installed by \"rex skill setup\"", it tells Claude to run `rex __internal skill`). It wrote
+  there because `~/.claude/settings.json` and `~/.claude/skills` are symlinks into
+  `~/git-repos/personal/ai-config/.claude/`. `claude`'s ai-config checkout is clean, so the setup
+  never ran there.
 - **No precedent.** No code in `lib/`, `scripts/` or `setup_env.sh` installs from a dmg or checks
   `codesign`/`spctl` today.
 
@@ -89,6 +97,14 @@ two machines only, both installed by hand:
      The trust anchor is the Developer ID team plus notarization, not a checksum: the URL is a
      moving "latest" with no published digest.
 5. **Never a Homebrew `rex`.** No Brewfile names `rex`; a test pins that.
+
+### Claude integration
+
+7. **Owned by ai-config, not this change.** The operator chose to commit Rex's SessionStart hook
+   and skill stub to ai-config (`.claude/settings.json` `hooks` change, so an ai-config PR), where
+   every machine gets them and the hook is a no-op without `rex`. This dotfiles change installs
+   only the server and the app, and never runs `rex skill setup` or writes under `~/.claude`.
+   Once the ai-config PR merges, the Studio's uncommitted copy is discarded for the merged one.
 
 ### Records
 
@@ -152,3 +168,5 @@ two machines only, both installed by hand:
 - **N2.** `_install_macos_rex` never replaces or modifies an existing `/Applications/Rex.app`.
 - **N3.** No change to `-t update` (`run_update`).
 - **N4.** No test writes to the real `/etc/apt`, `/Applications` or downloads from the network.
+- **N5.** Nothing in this change runs `rex skill setup` or writes under `~/.claude` or
+  ai-config's `.claude/`.
