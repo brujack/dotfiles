@@ -67,3 +67,4 @@ Cross-cutting decisions that apply across personal repos. Repo-specific decision
 | [0061](0061-doctor-hook-identity-and-ggshield-probe.md) | Doctor judges hook identity by name-matched source and probes ggshield with `quota` | 2026-11-22 | Accepted |
 | [0062](0062-ci-root-writes-scan.md) | CI scans the real root directories for suite writes | 2026-11-27 | Accepted |
 | [0063](0063-checkov-from-homebrew.md) | Install checkov from Homebrew, outside the shared uv lock | 2026-11-28 | Accepted |
+| [0064](0064-superlogical-rex-install.md) | Install Superlogical Rex from its signed apt repo and notarized dmg | 2026-11-28 | Accepted |
