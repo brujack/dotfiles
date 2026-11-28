@@ -306,6 +306,11 @@ the Linux package once present.
 - **N6.** No `sudo` in `_install_macos_rex`, no change to linger, and nothing restarts the user
   `rex.service`.
 
+## Amendments
+
+- R2 -> `_install_ubuntu_rex` fetches `REX_KEY_URL`, builds the keyring with `_build_pinned_keyring` and `REX_GPG_FPR`, writes no pin, source or package when the fetch or that call fails, and when the fetched key is not the pinned one (rc 1) also removes any existing rex keyring, pin and source, as `_install_ubuntu_edge_source` does. — the security-guidance commit review (2026-11-28) found a fingerprint mismatch left a previously trusted source live; Phase 2.
+- R3 -> `_install_ubuntu_rex` writes `preferences.d/rex` with three stanzas in this order: `Package: rex` / `Pin: origin pkgs.superlogical.com` / `Pin-Priority: 1001`, then `Package: rex` / `Pin: release *` / `Pin-Priority: -1`, then `Package: *` / `Pin: origin pkgs.superlogical.com` / `Pin-Priority: -1`, before it writes the source. — the same review found the source trusted every package Superlogical might publish; the catch-all keeps the repo to `rex` (its Packages index holds only `rex` today); Phase 2.
+
 ## Multi-Lens Review
 
 Reviewed at commit: `6e5fcd2e`
