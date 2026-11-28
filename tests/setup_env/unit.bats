@@ -1040,6 +1040,7 @@ EOF
   _doctor_check_inotify_limits() { :; }
   _doctor_check_kernel_keys() { :; }
   _doctor_check_perf_paranoid() { :; }
+  _doctor_check_rex_server() { :; }
   _doctor_check_plugin_node_paths() { :; }
   _doctor_check_brew_links() { :; }
   _doctor_check_renovate_cadence() { :; }
@@ -1455,6 +1456,7 @@ EOF
   _doctor_check_inotify_limits() { :; }
   _doctor_check_kernel_keys() { :; }
   _doctor_check_perf_paranoid() { :; }
+  _doctor_check_rex_server() { :; }
   _doctor_check_plugin_node_paths() { :; }
   export PROFILE="unknown"
   _PROFILES_LOADED=1
@@ -2581,6 +2583,7 @@ STUB
   _doctor_check_inotify_limits() { :; }
   _doctor_check_kernel_keys() { :; }
   _doctor_check_perf_paranoid() { :; }
+  _doctor_check_rex_server() { :; }
   _doctor_check_plugin_node_paths() { :; }
   run_doctor
   [ "${_called}" -eq 1 ]

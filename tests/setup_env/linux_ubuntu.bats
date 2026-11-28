@@ -7630,6 +7630,63 @@ _rex_seed_existing() {
   [[ "$output" == *"ends open Rex sessions"* ]]
 }
 
+# ── _doctor_check_rex_server ─────────────────────────────────────────────────
+
+_rex_doctor_env() {
+  _rex_env
+  export LINUX=1 HAS_DEVTOOLS=1
+  export _REX_BIN="${BATS_TEST_TMPDIR}/rex-bin"
+  printf '#!/usr/bin/env bash\n' > "${_REX_BIN}"
+  /bin/chmod +x "${_REX_BIN}"
+}
+
+@test "rex: doctor warns with the restart command and caveat for a stale server, and never restarts it" {
+  _rex_doctor_env
+  _rex_server_running 4242 "/usr/bin/rex (deleted)"
+  run _doctor_check_rex_server
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[WARN]"* ]]
+  [[ "$output" == *"systemctl --user restart rex.service"* ]]
+  [[ "$output" == *"ends open Rex sessions"* ]]
+  refute_grep 'restart' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex: doctor passes when the server runs the installed binary" {
+  _rex_doctor_env
+  _rex_server_running 4242 "/usr/bin/rex"
+  run _doctor_check_rex_server
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[PASS]"* ]]
+  [[ "$output" != *"[WARN]"* ]]
+}
+
+@test "rex: doctor is silent when rex is not installed" {
+  _rex_doctor_env
+  _rex_server_running 4242 "/usr/bin/rex (deleted)"
+  export _REX_BIN="${BATS_TEST_TMPDIR}/no-such-rex"
+  run _doctor_check_rex_server
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "rex: doctor is silent without LINUX" {
+  _rex_doctor_env
+  _rex_server_running 4242 "/usr/bin/rex (deleted)"
+  unset LINUX
+  run _doctor_check_rex_server
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "rex: doctor is silent without HAS_DEVTOOLS" {
+  _rex_doctor_env
+  _rex_server_running 4242 "/usr/bin/rex (deleted)"
+  unset HAS_DEVTOOLS
+  run _doctor_check_rex_server
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
 @test "rex: the load_mocks defaults for every Linux seam point at missing paths or fail-closed binaries" {
   local _v
   for _v in _APT_PREFERENCES_DIR _REX_TMP_ROOT _REX_CURL_BIN _REX_SYSTEMCTL_BIN _REX_PROC_ROOT; do
