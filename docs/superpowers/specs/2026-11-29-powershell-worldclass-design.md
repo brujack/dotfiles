@@ -398,3 +398,7 @@ Report: [round1.md](2026-11-29-powershell-worldclass-design.external-review/roun
 | F1.9 | Fixed | V2: the elapsed time is an input to the deferred module-speed spec | unjudged | |
 
 Stopped: reviewer recommended stopping in round 1
+
+## Amendments
+
+- R12 -> `[P2]` `bootstrap.ps1` downloads with `Invoke-WebRequest -UseBasicParsing` under `$ProgressPreference = 'SilentlyContinue'`; it installs `powershell-core` with Chocolatey passing `--params "/USE_MU /ENABLE_MU"` (0 and 3010 succeed, 3010 printing `reboot required`; 1641 stops with `reboot required: restart in progress; re-run bootstrap.ps1 after it`; anything else stops), runs `choco pin add -n powershell-core` and stops on a non-zero exit, reloads the process PATH, refuses when `$env:ProgramFiles\PowerShell\7\pwsh.exe` is absent, runs it with `-NoProfile -File (Join-Path $PSScriptRoot 'setup_windows.ps1') -setup`, and `Invoke-Bootstrap` returns that exit code to the guard line `exit (Invoke-Bootstrap)`. — V6 (2026-11-29): the `powershell-core` 7.6.10 package's `tools/chocolateyinstall.ps1` appends `USE_MU=0` and `ENABLE_MU=0` unless package parameters name them, so a pinned install would never update; the operator chose pin plus Microsoft Update.
