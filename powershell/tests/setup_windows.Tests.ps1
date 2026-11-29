@@ -51,6 +51,14 @@ BeforeAll {
   # run otherwise. AfterAll restores APPDATA.
   # Compared as resolved paths, so 'TestDrive/..' and sibling prefixes are refused; an
   # unresolvable path fails closed.
+  # Expected paths are built exactly as production builds them: one Join-Path per segment,
+  # so a literal "/" never stands in for the platform separator.
+  function Join-Segments {
+    param([string]$Base, [string]$Rest)
+    $p = $Base
+    foreach ($part in ($Rest -split '/')) { $p = Join-Path $p $part }
+    $p
+  }
   function Test-UnderTestDrive {
     param([string]$Path)
     try {
@@ -67,7 +75,7 @@ BeforeAll {
   $script:DotfilesHomeOverride = Join-Path $TestDrive 'home'
   $env:APPDATA = Join-Path $TestDrive 'appdata'
   Assert-TestDriveHome
-  $script:aiConfigPath = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config'
+  $script:aiConfigPath = Join-Segments (Get-DotfilesHome) 'git-repos/personal/ai-config'
 
   # Real-effect helpers. Every one re-checks the TestDrive guard before it deletes or writes
   # anything, so a stray override fails before a single path under it is touched.
@@ -80,7 +88,7 @@ BeforeAll {
   }
   function New-ConfigFixture {
     Reset-TestHome
-    $ai = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config'
+    $ai = Join-Segments (Get-DotfilesHome) 'git-repos/personal/ai-config'
     foreach ($d in @('.claude/skills', '.claude/commands', '.claude/standards', '.cursor/plugins', '.cursor/rules',
         '.cursor/skills-cursor', '.cursor/User/snippets', '../dotfiles')) {
       $null = New-Item -ItemType Directory -Path (Join-Path $ai $d) -Force
@@ -88,7 +96,7 @@ BeforeAll {
     foreach ($f in @('.claude/settings.json', '.claude/CLAUDE.md', '.cursor/User/settings.json', '.cursor/User/keybindings.json')) {
       Set-Content -LiteralPath (Join-Path $ai $f) -Value "fixture $f"
     }
-    Set-Content -LiteralPath (Join-Path $ai '../dotfiles/.gitconfig_windows') -Value 'windows gitconfig'
+    Set-Content -LiteralPath (Join-Segments $ai '../dotfiles/.gitconfig_windows') -Value 'windows gitconfig'
   }
   # Links of a directory that this platform really creates: junctions only exist on Windows.
   function Get-RealLinks {
@@ -591,7 +599,7 @@ Describe "New-DirectoryStructure" {
   It "creates .config and git-repos/personal under the home" {
     New-DirectoryStructure | Out-Null
     Test-Path -LiteralPath (Join-Path (Get-DotfilesHome) '.config') -PathType Container | Should -BeTrue
-    Test-Path -LiteralPath (Join-Path (Get-DotfilesHome) 'git-repos/personal') -PathType Container | Should -BeTrue
+    Test-Path -LiteralPath (Join-Segments (Get-DotfilesHome) 'git-repos/personal') -PathType Container | Should -BeTrue
   }
 
   It "reports each directory it creates" {
@@ -601,7 +609,7 @@ Describe "New-DirectoryStructure" {
   }
 
   It "leaves existing directories and their contents alone" {
-    $keep = Join-Path (Get-DotfilesHome) '.config/keep.txt'
+    $keep = Join-Segments (Get-DotfilesHome) '.config/keep.txt'
     $null = New-Item -ItemType Directory -Path (Join-Path (Get-DotfilesHome) '.config')
     Set-Content -LiteralPath $keep -Value 'kept'
     $out = New-DirectoryStructure
@@ -645,14 +653,14 @@ Describe "Copy-GitConfig" {
   It "does nothing when the source is missing" {
     $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
     Set-Content -LiteralPath $dest -Value 'old'
-    Remove-Item -LiteralPath (Join-Path (Get-DotfilesHome) 'git-repos/personal/dotfiles/.gitconfig_windows') -Force
+    Remove-Item -LiteralPath (Join-Segments (Get-DotfilesHome) 'git-repos/personal/dotfiles/.gitconfig_windows') -Force
     @(Copy-GitConfig).Count | Should -Be 0
     Get-Content -LiteralPath $dest | Should -Be 'old'
   }
 
   It "rethrows when the copy fails" {
     # Holding the source open with no sharing makes the real Copy-Item fail on every OS.
-    $source = Join-Path (Get-DotfilesHome) 'git-repos/personal/dotfiles/.gitconfig_windows'
+    $source = Join-Segments (Get-DotfilesHome) 'git-repos/personal/dotfiles/.gitconfig_windows'
     $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
     $handle = [IO.File]::Open($source, 'Open', 'ReadWrite', 'None')
     try {
@@ -975,7 +983,7 @@ Describe "Set-ClaudeConfig" {
   It "creates the claude directory and links every item to the ai-config copy" {
     Set-ClaudeConfig | Out-Null
     $claude = Join-Path (Get-DotfilesHome) '.claude'
-    $ai = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config/.claude'
+    $ai = Join-Segments (Get-DotfilesHome) 'git-repos/personal/ai-config/.claude'
     foreach ($f in @('settings.json', 'CLAUDE.md')) {
       $item = Get-Item -LiteralPath (Join-Path $claude $f) -Force
       $item.LinkType | Should -Be 'SymbolicLink'
@@ -987,9 +995,9 @@ Describe "Set-ClaudeConfig" {
   It "links the directories as junctions" -Skip:(-not $IsWindows) {
     Set-ClaudeConfig | Out-Null
     foreach ($d in @('skills', 'commands', 'standards')) {
-      $item = Get-Item -LiteralPath (Join-Path (Get-DotfilesHome) ".claude/$d") -Force
+      $item = Get-Item -LiteralPath (Join-Segments (Get-DotfilesHome) ".claude/$d") -Force
       $item.LinkType | Should -Be 'Junction'
-      @($item.Target)[0] | Should -Be (Join-Path (Get-DotfilesHome) "git-repos/personal/ai-config/.claude/$d")
+      @($item.Target)[0] | Should -Be (Join-Segments (Get-DotfilesHome) "git-repos/personal/ai-config/.claude/$d")
     }
   }
 
@@ -1005,7 +1013,7 @@ Describe "Set-ClaudeConfig" {
     Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
     Set-ClaudeConfig | Out-Null
     $claude = Join-Path (Get-DotfilesHome) '.claude'
-    $ai = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config/.claude'
+    $ai = Join-Segments (Get-DotfilesHome) 'git-repos/personal/ai-config/.claude'
     foreach ($d in @('skills', 'commands', 'standards')) {
       $want = Join-Path $ai $d
       $at = Join-Path $claude $d
@@ -1047,41 +1055,41 @@ Describe "Set-CursorConfig" {
 
   It "creates the cursor and AppData Cursor User directories and links the files" {
     Set-CursorConfig | Out-Null
-    $ai = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config/.cursor'
-    $user = Join-Path $env:APPDATA 'Cursor/User'
+    $ai = Join-Segments (Get-DotfilesHome) 'git-repos/personal/ai-config/.cursor'
+    $user = Join-Segments $env:APPDATA 'Cursor/User'
     Test-Path -LiteralPath (Join-Path (Get-DotfilesHome) '.cursor') -PathType Container | Should -BeTrue
     foreach ($f in @('settings.json', 'keybindings.json')) {
       $item = Get-Item -LiteralPath (Join-Path $user $f) -Force
       $item.LinkType | Should -Be 'SymbolicLink'
-      $item.Target | Should -Be (Join-Path $ai "User/$f")
+      $item.Target | Should -Be (Join-Segments $ai "User/$f")
       Get-Content -LiteralPath $item.FullName | Should -Be "fixture .cursor/User/$f"
     }
   }
 
   It "links the directories as junctions" -Skip:(-not $IsWindows) {
     Set-CursorConfig | Out-Null
-    $ai = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config/.cursor'
+    $ai = Join-Segments (Get-DotfilesHome) 'git-repos/personal/ai-config/.cursor'
     foreach ($d in @('plugins', 'rules', 'skills-cursor')) {
-      $item = Get-Item -LiteralPath (Join-Path (Get-DotfilesHome) ".cursor/$d") -Force
+      $item = Get-Item -LiteralPath (Join-Segments (Get-DotfilesHome) ".cursor/$d") -Force
       $item.LinkType | Should -Be 'Junction'
       @($item.Target)[0] | Should -Be (Join-Path $ai $d)
     }
-    $snip = Get-Item -LiteralPath (Join-Path $env:APPDATA 'Cursor/User/snippets') -Force
+    $snip = Get-Item -LiteralPath (Join-Segments $env:APPDATA 'Cursor/User/snippets') -Force
     $snip.LinkType | Should -Be 'Junction'
-    @($snip.Target)[0] | Should -Be (Join-Path $ai 'User/snippets')
+    @($snip.Target)[0] | Should -Be (Join-Segments $ai 'User/snippets')
   }
 
   It "asks for one junction per directory, each to the matching ai-config directory" {
     Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
     Set-CursorConfig | Out-Null
-    $ai = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config/.cursor'
+    $ai = Join-Segments (Get-DotfilesHome) 'git-repos/personal/ai-config/.cursor'
     $cursor = Join-Path (Get-DotfilesHome) '.cursor'
-    $user = Join-Path $env:APPDATA 'Cursor/User'
+    $user = Join-Segments $env:APPDATA 'Cursor/User'
     $pairs = @(
       @((Join-Path $ai 'plugins'), (Join-Path $cursor 'plugins')),
       @((Join-Path $ai 'rules'), (Join-Path $cursor 'rules')),
       @((Join-Path $ai 'skills-cursor'), (Join-Path $cursor 'skills-cursor')),
-      @((Join-Path $ai 'User/snippets'), (Join-Path $user 'snippets')))
+      @((Join-Segments $ai 'User/snippets'), (Join-Segments $user 'snippets')))
     foreach ($pair in $pairs) {
       $want = $pair[0]; $at = $pair[1]
       Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'Junction' -and $Target -eq $want -and $Path -eq $at } -Times 1 -Exactly
@@ -1113,6 +1121,44 @@ Describe "Set-CursorConfig" {
       @($now.Target)[0] | Should -Be $targets[$path]
       Test-Path -LiteralPath $path | Should -BeTrue
     }
+  }
+}
+
+Describe "link paths passed to New-SafeLink" {
+  BeforeEach {
+    New-ConfigFixture
+    Mock New-SafeLink { }
+  }
+
+  It "Set-ClaudeConfig passes exactly the Join-Path form of every target and link" {
+    Set-ClaudeConfig | Out-Null
+    $ai = Join-Segments (Get-DotfilesHome) 'git-repos/personal/ai-config/.claude'
+    $claude = Join-Path (Get-DotfilesHome) '.claude'
+    foreach ($n in @('settings.json', 'CLAUDE.md', 'skills', 'commands', 'standards')) {
+      $want = Join-Path $ai $n
+      $at = Join-Path $claude $n
+      Should -Invoke New-SafeLink -ParameterFilter { $Target -ceq $want -and $Link -ceq $at } -Times 1 -Exactly
+    }
+    Should -Invoke New-SafeLink -Times 5 -Exactly
+  }
+
+  It "Set-CursorConfig passes exactly the Join-Path form of every target and link" {
+    Set-CursorConfig | Out-Null
+    $ai = Join-Segments (Get-DotfilesHome) 'git-repos/personal/ai-config/.cursor'
+    $cursor = Join-Path (Get-DotfilesHome) '.cursor'
+    $user = Join-Segments $env:APPDATA 'Cursor/User'
+    $pairs = @(
+      @((Join-Path $ai 'plugins'), (Join-Path $cursor 'plugins')),
+      @((Join-Path $ai 'rules'), (Join-Path $cursor 'rules')),
+      @((Join-Path $ai 'skills-cursor'), (Join-Path $cursor 'skills-cursor')),
+      @((Join-Segments $ai 'User/settings.json'), (Join-Path $user 'settings.json')),
+      @((Join-Segments $ai 'User/keybindings.json'), (Join-Path $user 'keybindings.json')),
+      @((Join-Segments $ai 'User/snippets'), (Join-Path $user 'snippets')))
+    foreach ($pair in $pairs) {
+      $want = $pair[0]; $at = $pair[1]
+      Should -Invoke New-SafeLink -ParameterFilter { $Target -ceq $want -and $Link -ceq $at } -Times 1 -Exactly
+    }
+    Should -Invoke New-SafeLink -Times 6 -Exactly
   }
 }
 

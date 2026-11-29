@@ -33,6 +33,18 @@ function Get-DotfilesHome {
   if ($script:DotfilesHomeOverride) { $script:DotfilesHomeOverride } else { [Environment]::GetFolderPath('UserProfile') }
 }
 
+# Joins path segments one Join-Path at a time (Windows PowerShell 5.1 has no multi-segment
+# form), so every separator is the platform's own and never a literal "/".
+function Join-DotfilesPath {
+  param(
+    [string]$Base,
+    [string[]]$Segment
+  )
+  $path = $Base
+  foreach ($part in $Segment) { $path = Join-Path $path $part }
+  $path
+}
+
 function New-SafeLink {
   param(
     [string]$Target,
@@ -79,7 +91,7 @@ function New-SafeLink {
 }
 
 function Install-AiConfig {
-  $aiConfigDir = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config'
+  $aiConfigDir = Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'ai-config'
   if (-Not (Test-Path -Path $aiConfigDir -PathType Container)) {
     Write-Output "Cloning ai-config..."
     git clone git@github.com:brujack/ai-config $aiConfigDir
@@ -92,7 +104,7 @@ function Install-AiConfig {
 }
 
 function Set-ClaudeConfig {
-  $aiClaude  = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config/.claude'
+  $aiClaude  = Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'ai-config', '.claude'
   $claudeDir = Join-Path (Get-DotfilesHome) '.claude'
 
   if (-Not (Test-Path -Path $claudeDir -PathType Container)) {
@@ -100,18 +112,18 @@ function Set-ClaudeConfig {
   }
 
   foreach ($file in @("settings.json", "CLAUDE.md")) {
-    New-SafeLink -Target "$aiClaude/$file" -Link "$claudeDir/$file" -Junction:$false
+    New-SafeLink -Target (Join-Path $aiClaude $file) -Link (Join-Path $claudeDir $file) -Junction:$false
   }
 
   foreach ($dir in @("skills", "commands", "standards")) {
-    New-SafeLink -Target "$aiClaude/$dir" -Link "$claudeDir/$dir" -Junction
+    New-SafeLink -Target (Join-Path $aiClaude $dir) -Link (Join-Path $claudeDir $dir) -Junction
   }
 }
 
 function Set-CursorConfig {
-  $aiCursor      = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config/.cursor'
+  $aiCursor      = Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'ai-config', '.cursor'
   $cursorDir     = Join-Path (Get-DotfilesHome) '.cursor'
-  $cursorUserDir = "$env:APPDATA/Cursor/User"
+  $cursorUserDir = Join-DotfilesPath $env:APPDATA 'Cursor', 'User'
 
   if (-Not (Test-Path -Path $cursorDir -PathType Container)) {
     $null = New-Item -ItemType Directory -Path $cursorDir -Force
@@ -121,14 +133,14 @@ function Set-CursorConfig {
   }
 
   foreach ($dir in @("plugins", "rules", "skills-cursor")) {
-    New-SafeLink -Target "$aiCursor/$dir" -Link "$cursorDir/$dir" -Junction
+    New-SafeLink -Target (Join-Path $aiCursor $dir) -Link (Join-Path $cursorDir $dir) -Junction
   }
 
   foreach ($file in @("settings.json", "keybindings.json")) {
-    New-SafeLink -Target "$aiCursor/User/$file" -Link "$cursorUserDir/$file" -Junction:$false
+    New-SafeLink -Target (Join-DotfilesPath $aiCursor 'User', $file) -Link (Join-Path $cursorUserDir $file) -Junction:$false
   }
 
-  New-SafeLink -Target "$aiCursor/User/snippets" -Link "$cursorUserDir/snippets" -Junction
+  New-SafeLink -Target (Join-DotfilesPath $aiCursor 'User', 'snippets') -Link (Join-Path $cursorUserDir 'snippets') -Junction
 }
 
 function Set-NpmGlobalPackages {
@@ -303,7 +315,7 @@ function Install-WSL {
 }
 
 function New-DirectoryStructure {
-  $Dirs = @((Join-Path (Get-DotfilesHome) '.config'), (Join-Path (Get-DotfilesHome) 'git-repos/personal'))
+  $Dirs = @((Join-Path (Get-DotfilesHome) '.config'), (Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal'))
   foreach ($dir in $Dirs) {
     if (-Not (Test-Path -Path $dir -PathType Container)) {
       try {
@@ -318,7 +330,7 @@ function New-DirectoryStructure {
 }
 
 function Copy-GitConfig {
-  $GitConfigSource = Join-Path (Get-DotfilesHome) 'git-repos/personal/dotfiles/.gitconfig_windows'
+  $GitConfigSource = Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'dotfiles', '.gitconfig_windows'
   $GitConfigDest = Join-Path (Get-DotfilesHome) '.gitconfig'
   if (Test-Path -Path $GitConfigSource -PathType Leaf) {
     try {
