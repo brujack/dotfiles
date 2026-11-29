@@ -8,29 +8,43 @@ BeforeAll {
   }
   $script:savedProviderHome = (Get-PSProvider FileSystem).Home
 
-  # Every command that could install or change repository state is stubbed if absent and
-  # mocked BEFORE anything else runs.
-  foreach ($name in @('Install-Module', 'Update-Module', 'Save-Module', 'Set-PSRepository', 'Install-PSResource')) {
+  # Every command that could install or change repository state, and every command the
+  # profile runs at its top level, is stubbed if absent and mocked before anything else
+  # runs. The stubs this file defines are recorded so AfterAll removes exactly those.
+  $script:definedStubs = @()
+  $script:installNames = @('Install-Module', 'Update-Module', 'Save-Module', 'Set-PSRepository', 'Install-PSResource')
+  foreach ($name in $script:installNames) {
     if (-Not (Get-Command $name -ErrorAction SilentlyContinue)) {
       Set-Item -Path "function:global:$name" -Value { param($Name, $RequiredVersion, $Repository, $Scope, [switch]$Force, [switch]$AcceptLicense) }
+      $script:definedStubs += $name
     }
-    Mock $name { }
+  }
+  # The native-command stubs bind no parameters: their arguments (such as --hook) land in
+  # $args, which is also what a mock of a real application sees in a ParameterFilter.
+  $script:profileStubs = @{
+    'starship'                 = { }
+    'starship.exe'             = { }
+    'zoxide'                   = { }
+    'zoxide.exe'               = { }
+    'Set-PSReadLineOption'     = { param([switch]$HistorySearchCursorMovesToEnd) }
+    'Set-PSReadLineKeyHandler' = { param($Key, $Function, $ScriptBlock) }
+    'Set-PsFzfOption'          = { param($PSReadlineChordProvider, $PSReadlineChordReverseHistory, [switch]$TabExpansion) }
+    'Invoke-FzfTabCompletion'  = { }
+  }
+  foreach ($name in $script:profileStubs.Keys) {
+    if (-Not (Get-Command $name -ErrorAction SilentlyContinue)) {
+      Set-Item -Path "function:global:$name" -Value $script:profileStubs[$name]
+      $script:definedStubs += $name
+    }
   }
 
-  # profile.ps1 runs starship, zoxide and PSReadLine setup at top level, so it cannot be
-  # dot-sourced in a test. Extract just the two functions under test from its AST.
-  $profilePath = Join-Path $PSScriptRoot '..' '..' 'profile.ps1'
-  $ast = [System.Management.Automation.Language.Parser]::ParseFile($profilePath, [ref]$null, [ref]$null)
-  $fns = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
-      $n.Name -in @('Get-ModulePinFile', 'Import-PinnedModule') }, $true)
-  $script:profileFunctionText = @($fns | ForEach-Object { $_.Extent.Text })
-  foreach ($fn in $fns) { Invoke-Expression $fn.Extent.Text }
-
+  $script:profilePath = (Resolve-Path (Join-Path $PSScriptRoot '..' '..' 'profile.ps1')).Path
   $script:realPinFile = (Resolve-Path (Join-Path $PSScriptRoot '..' '..' 'powershell_module_pins.psd1')).Path
   $global:ProfileTestPins = @{}
   $data = Import-PowerShellDataFile -LiteralPath $script:realPinFile
   foreach ($g in 'Common', 'Unix') { foreach ($k in $data[$g].Keys) { $global:ProfileTestPins[$k] = $data[$g][$k] } }
-  $script:expectedCount = if ($IsLinux -or $IsMacOS) { 6 } else { 5 }
+  $script:unixModules = @('Microsoft.PowerShell.UnixTabCompletion', 'posh-awsp', 'posh-git', 'PSFzf', 'Terminal-Icons')
+  $script:windowsModules = @('posh-awsp', 'posh-git', 'PSFzf', 'Terminal-Icons')
 }
 
 AfterAll {
@@ -44,59 +58,232 @@ AfterAll {
     }
     (Get-PSProvider FileSystem).Home = $script:savedProviderHome
   }
-  Remove-Variable -Name ProfileTestPins -Scope Global -ErrorAction SilentlyContinue
+  foreach ($name in $script:definedStubs) {
+    Remove-Item -LiteralPath "function:$name" -ErrorAction SilentlyContinue
+  }
+  foreach ($v in 'ProfileTestPins', 'PsrImports', 'PsrWarnings', 'PsrHide', 'PsrVersions', 'PsrNotInstalled') {
+    Remove-Variable -Name $v -Scope Global -ErrorAction SilentlyContinue
+  }
+}
+
+BeforeAll {
+  $script:setupMocks = {
+  $global:PsrImports = @()
+  $global:PsrWarnings = @()
+  $global:PsrHide = @()          # modules the Get-Module mock reports as not installed
+  $global:PsrVersions = @{}      # per-module installed version, default: the pin
+  $global:PsrNotInstalled = @()  # commands Get-Command reports as absent
+
+  foreach ($name in $script:installNames) { Mock $name { } }
+  foreach ($name in @('starship', 'starship.exe', 'zoxide', 'zoxide.exe')) { Mock $name { '# init' } }
+  Mock Get-Command {
+    if ($global:PsrNotInstalled -contains $Name) { return $null }
+    [PSCustomObject]@{ Name = $Name }
+  }
+  Mock Invoke-Expression { }
+  Mock Set-PSReadLineOption { }
+  Mock Set-PSReadLineKeyHandler { }
+  Mock Set-PsFzfOption { }
+  Mock Invoke-FzfTabCompletion { }
+  Mock Import-Module { $global:PsrImports += [PSCustomObject]@{ Name = $Name; RequiredVersion = $RequiredVersion } }
+  Mock Write-Warning { $global:PsrWarnings += $Message }
+  # Every module is installed at its pinned version unless the test says otherwise.
+  Mock Get-Module {
+    foreach ($n in @($Name)) {
+      if ($global:PsrHide -contains $n) { continue }
+      $v = if ($global:PsrVersions.ContainsKey($n)) { $global:PsrVersions[$n] } else { $global:ProfileTestPins[[string]$n] }
+      if ($v) { [PSCustomObject]@{ Name = $n; Version = [version]$v } }
+    }
+  }
+  Mock Set-Location { }
+  Mock Get-ChildItem { }
+  }
+}
+
+Describe "profile.ps1 loaded whole" {
+  BeforeEach { . $script:setupMocks }
+  It "-OnUnix `$true initialises starship and zoxide by their Unix names" {
+    . $script:profilePath -OnUnix $true
+
+    Should -Invoke starship -Exactly -Times 1 -ParameterFilter { $args[0] -eq 'init' -and $args[1] -eq 'powershell' }
+    Should -Invoke zoxide -Exactly -Times 1 -ParameterFilter { $args -contains 'init' -and $args -contains 'powershell' }
+    Should -Invoke starship.exe -Exactly -Times 0
+    Should -Invoke zoxide.exe -Exactly -Times 0
+    Should -Invoke Invoke-Expression -Exactly -Times 2
+  }
+
+  It "-OnUnix `$false initialises starship and zoxide by their .exe names" {
+    . $script:profilePath -OnUnix $false
+
+    Should -Invoke starship.exe -Exactly -Times 1 -ParameterFilter { $args[0] -eq 'init' -and $args[1] -eq 'powershell' }
+    Should -Invoke zoxide.exe -Exactly -Times 1 -ParameterFilter { $args -contains 'init' -and $args -contains 'powershell' }
+    Should -Invoke starship -Exactly -Times 0
+    Should -Invoke zoxide -Exactly -Times 0
+    Should -Invoke Invoke-Expression -Exactly -Times 2
+  }
+
+  It "feeds the init text to Invoke-Expression" {
+    . $script:profilePath -OnUnix $true
+    Should -Invoke Invoke-Expression -Exactly -Times 2 -ParameterFilter { "$Command" -like '# init*' }
+  }
+
+  It "uses the zoxide pwd hook on PowerShell 6 and later" {
+    . $script:profilePath -OnUnix $true
+    Should -Invoke zoxide -Exactly -Times 1 -ParameterFilter { $args -contains '--hook' -and $args -contains 'pwd' }
+  }
+
+  It "-OnUnix `$<value> says so when starship and zoxide are missing" -ForEach @(
+    @{ Value = $true;  Names = @('starship', 'zoxide');         Tail = '' }
+    @{ Value = $false; Names = @('starship.exe', 'zoxide.exe'); Tail = '.exe' }
+  ) {
+    $global:PsrNotInstalled = $Names
+    $out = . $script:profilePath -OnUnix $Value
+    $out | Should -Contain "starship$Tail not installed"
+    $out | Should -Contain "zoxide$Tail not installed"
+    Should -Invoke Invoke-Expression -Exactly -Times 0
+  }
+
+  It "sets the PSReadLine and PSFzf options" {
+    . $script:profilePath -OnUnix $true
+    Should -Invoke Set-PSReadLineKeyHandler -Exactly -Times 1 -ParameterFilter { $Key -eq 'UpArrow' -and $Function -eq 'HistorySearchBackward' }
+    Should -Invoke Set-PSReadLineKeyHandler -Exactly -Times 1 -ParameterFilter { $Key -eq 'Tab' -and $null -ne $ScriptBlock }
+    Should -Invoke Set-PSReadLineOption -Exactly -Times 1 -ParameterFilter { $HistorySearchCursorMovesToEnd }
+    Should -Invoke Set-PsFzfOption -Exactly -Times 1 -ParameterFilter { $PSReadlineChordProvider -eq 'Ctrl+t' -and $PSReadlineChordReverseHistory -eq 'Ctrl+r' }
+    Should -Invoke Set-PsFzfOption -Exactly -Times 1 -ParameterFilter { $TabExpansion }
+  }
+
+  It "imports the Unix module list on load with -OnUnix `$true" {
+    . $script:profilePath -OnUnix $true
+    Should -Invoke Get-Module -Exactly -Times 1
+    $global:PsrImports.Name | Sort-Object | Should -Be ($script:unixModules | Sort-Object)
+  }
+
+  It "imports the Windows module list on load with -OnUnix `$false" {
+    . $script:profilePath -OnUnix $false
+    Should -Invoke Get-Module -Exactly -Times 1
+    $global:PsrImports.Name | Sort-Object | Should -Be ($script:windowsModules | Sort-Object)
+  }
+
+  It "does not leave `$OnUnix defined after loading" {
+    . $script:profilePath -OnUnix $true
+    Get-Variable -Name OnUnix -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+  }
+
+  It "can be dot-sourced twice without an alias error" {
+    { $ErrorActionPreference = 'Stop'; . $script:profilePath -OnUnix $true; . $script:profilePath -OnUnix $true } | Should -Not -Throw
+  }
+
+  It "keeps no AWS helper or module in the profile" {
+    . $script:profilePath -OnUnix $true
+    foreach ($fn in 'AWSProfilePrd', 'AWSProfileTest', 'ShowIdleDisconnect') {
+      Get-Item -LiteralPath "function:$fn" -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+    }
+    $global:PsrImports.Name | Should -Not -Contain 'AWSPowerShell.NetCore'
+  }
+}
+
+Describe "profile navigation helpers and aliases" {
+  BeforeEach { . $script:setupMocks }
+  It "BackOne goes up one directory" {
+    . $script:profilePath -OnUnix $true
+    BackOne
+    Should -Invoke Set-Location -Exactly -Times 1 -ParameterFilter { $Path -eq '..' }
+  }
+
+  It "BackTwo goes up two directories" {
+    . $script:profilePath -OnUnix $true
+    BackTwo
+    Should -Invoke Set-Location -Exactly -Times 1 -ParameterFilter { $Path -eq '../..' }
+  }
+
+  It "ShowIcons lists the current directory including hidden files" {
+    . $script:profilePath -OnUnix $true
+    ShowIcons
+    Should -Invoke Get-ChildItem -Exactly -Times 1 -ParameterFilter { $Path -eq '.' -and $Force }
+  }
+
+  It "defines <Alias> as an alias of <Target>" -ForEach @(
+    @{ Alias = '..';  Target = 'BackOne' }
+    @{ Alias = '...'; Target = 'BackTwo' }
+    @{ Alias = 'll';  Target = 'ShowIcons' }
+    @{ Alias = 'vim'; Target = 'nvim' }
+  ) {
+    . $script:profilePath -OnUnix $true
+    (Get-Alias -Name $Alias).Definition | Should -Be $Target
+  }
 }
 
 Describe "Import-PinnedModule" {
   BeforeEach {
-    Mock Import-Module { }
-    Mock Write-Warning { }
-    # Every module is installed at exactly its pinned version.
-    Mock Get-Module { [PSCustomObject]@{ Name = $Name; Version = [version]$global:ProfileTestPins[[string]$Name] } }
+    . $script:setupMocks
+    # Load the profile, then forget what loading itself recorded.
+    . $script:profilePath -OnUnix $true
+    $global:PsrImports = @()
+    $global:PsrWarnings = @()
   }
 
-  It "imports each module with -RequiredVersion from the shared pin table" {
-    Import-PinnedModule -PinFile $script:realPinFile
-    Should -Invoke Import-Module -Times $script:expectedCount -Exactly
-    Should -Invoke Import-Module -Times $script:expectedCount -Exactly -ParameterFilter {
-      $RequiredVersion -eq $global:ProfileTestPins[[string]$Name]
-    }
-    Should -Invoke Write-Warning -Times 0
+  It "imports the Unix list with -RequiredVersion from the pin table" {
+    Import-PinnedModule -PinFile $script:realPinFile -OnUnix $true
+    $global:PsrImports.Name | Sort-Object | Should -Be ($script:unixModules | Sort-Object)
+    foreach ($i in $global:PsrImports) { $i.RequiredVersion | Should -Be $global:ProfileTestPins[[string]$i.Name] }
+    $global:PsrWarnings | Should -BeNullOrEmpty
+  }
+
+  It "imports the Windows list, without the Unix completer, with -OnUnix `$false" {
+    Import-PinnedModule -PinFile $script:realPinFile -OnUnix $false
+    $global:PsrImports.Name | Sort-Object | Should -Be ($script:windowsModules | Sort-Object)
+    $global:PsrImports.Name | Should -Not -Contain 'Microsoft.PowerShell.UnixTabCompletion'
+  }
+
+  It "never lists AWSPowerShell.NetCore for either value" {
+    Import-PinnedModule -PinFile $script:realPinFile -OnUnix $true
+    Import-PinnedModule -PinFile $script:realPinFile -OnUnix $false
+    $global:PsrImports.Name | Should -Not -Contain 'AWSPowerShell.NetCore'
+  }
+
+  It "scans the installed modules once per call" {
+    Should -Invoke Get-Module -Exactly -Times 1   # the profile's own load
+    Import-PinnedModule -PinFile $script:realPinFile -OnUnix $true
+    Should -Invoke Get-Module -Exactly -Times 2
+    Import-PinnedModule -PinFile $script:realPinFile -OnUnix $false
+    Should -Invoke Get-Module -Exactly -Times 3
   }
 
   It "never imports without -RequiredVersion" {
-    Import-PinnedModule -PinFile $script:realPinFile
-    Should -Invoke Import-Module -Times 0 -ParameterFilter { -not $RequiredVersion }
+    Import-PinnedModule -PinFile $script:realPinFile -OnUnix $true
+    $global:PsrImports | Where-Object { -not $_.RequiredVersion } | Should -BeNullOrEmpty
   }
 
   It "skips and warns with the remedy when the pinned version is not installed" {
-    Mock Get-Module { $null } -ParameterFilter { $Name -eq 'posh-git' }
-    Import-PinnedModule -PinFile $script:realPinFile
-    Should -Invoke Import-Module -Times 0 -ParameterFilter { $Name -eq 'posh-git' }
-    Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter {
-      $Message -like "*posh-git*install_powershell_modules.ps1*"
-    }
-    Should -Invoke Import-Module -Times ($script:expectedCount - 1) -Exactly
+    $global:PsrHide = @('posh-git')
+    Import-PinnedModule -PinFile $script:realPinFile -OnUnix $true
+    $global:PsrImports.Name | Should -Not -Contain 'posh-git'
+    @($global:PsrWarnings).Count | Should -Be 1
+    $global:PsrWarnings[0] | Should -BeLike "*posh-git*install_powershell_modules.ps1*"
+    @($global:PsrImports).Count | Should -Be ($script:unixModules.Count - 1)
   }
 
   It "does not fall back to a different installed version" {
-    Mock Get-Module { [PSCustomObject]@{ Name = 'posh-git'; Version = [version]'0.7.3' } } -ParameterFilter { $Name -eq 'posh-git' }
-    Import-PinnedModule -PinFile $script:realPinFile
-    Should -Invoke Import-Module -Times 0 -ParameterFilter { $Name -eq 'posh-git' }
-    Should -Invoke Write-Warning -Times 1 -Exactly
+    $global:PsrVersions = @{ 'posh-git' = '0.7.3' }
+    Import-PinnedModule -PinFile $script:realPinFile -OnUnix $true
+    $global:PsrImports.Name | Should -Not -Contain 'posh-git'
+    @($global:PsrWarnings).Count | Should -Be 1
   }
 
   It "skips and warns for a module that has no pin" {
     $pinFile = Join-Path $TestDrive 'pins.psd1'
     Set-Content -LiteralPath $pinFile -Value "@{ Common = @{ 'posh-git' = '1.1.0' }; Unix = @{} }"
-    Import-PinnedModule -PinFile $pinFile
-    Should -Invoke Import-Module -Times 1 -Exactly -ParameterFilter { $Name -eq 'posh-git' -and $RequiredVersion -eq '1.1.0' }
-    Should -Invoke Import-Module -Times 0 -ParameterFilter { $Name -ne 'posh-git' }
-    Should -Invoke Write-Warning -Times ($script:expectedCount - 1) -Exactly -ParameterFilter { $Message -like "*no pin*" }
+    Import-PinnedModule -PinFile $pinFile -OnUnix $true
+    @($global:PsrImports).Count | Should -Be 1
+    $global:PsrImports[0].Name | Should -Be 'posh-git'
+    $global:PsrImports[0].RequiredVersion | Should -Be '1.1.0'
+    @($global:PsrWarnings | Where-Object { $_ -like '*no pin*' }).Count | Should -Be ($script:unixModules.Count - 1)
   }
 }
 
 Describe "Get-ModulePinFile" {
+  BeforeEach { . $script:setupMocks; . $script:profilePath -OnUnix $true }
+
   It "finds the pin file next to a regular profile.ps1" {
     $dir = Join-Path $TestDrive 'plain'
     $null = New-Item -ItemType Directory -Path $dir
@@ -105,7 +292,7 @@ Describe "Get-ModulePinFile" {
     Get-ModulePinFile -ProfilePath $profileFile | Should -Be (Join-Path $dir 'powershell_module_pins.psd1')
   }
 
-  It "follows a symlinked profile.ps1 to the repo directory" -Skip:($IsWindows) {
+  It "follows a symlinked profile.ps1 to the repo directory" {
     $repo = Join-Path $TestDrive 'repo'
     $cfg  = Join-Path $TestDrive 'config'
     $null = New-Item -ItemType Directory -Path $repo, $cfg
@@ -117,26 +304,19 @@ Describe "Get-ModulePinFile" {
 }
 
 Describe "profile reached through a symlink" {
-  It "finds the pin file by default (no -PinFile) via the profile's own path" -Skip:($IsWindows) {
-    Mock Import-Module { }
-    Mock Write-Warning { }
-    Mock Get-Module { [PSCustomObject]@{ Name = $Name; Version = [version]$global:ProfileTestPins[[string]$Name] } }
-
+  BeforeEach { . $script:setupMocks }
+  It "finds the pin file by default (no -PinFile) via the profile's own path" {
     $repo = Join-Path $TestDrive 'linkrepo'
     $cfg  = Join-Path $TestDrive 'linkcfg'
     $null = New-Item -ItemType Directory -Path $repo, $cfg
     Copy-Item -LiteralPath $script:realPinFile -Destination (Join-Path $repo 'powershell_module_pins.psd1')
-    # A profile made of the real functions plus the call, so $PSCommandPath is this file's path.
-    $fnText = ($script:profileFunctionText -join [Environment]::NewLine)
-    Set-Content -LiteralPath (Join-Path $repo 'profile.ps1') -Value ($fnText + [Environment]::NewLine + 'Import-PinnedModule')
+    Copy-Item -LiteralPath $script:profilePath -Destination (Join-Path $repo 'profile.ps1')
     $link = Join-Path $cfg 'profile.ps1'
     $null = New-Item -ItemType SymbolicLink -Path $link -Target (Join-Path $repo 'profile.ps1')
 
-    . $link
+    . $link -OnUnix $true
 
-    Should -Invoke Import-Module -Times $script:expectedCount -Exactly -ParameterFilter {
-      $RequiredVersion -eq $global:ProfileTestPins[[string]$Name]
-    }
-    Should -Invoke Write-Warning -Times 0
+    $global:PsrImports.Name | Sort-Object | Should -Be ($script:unixModules | Sort-Object)
+    $global:PsrWarnings | Should -BeNullOrEmpty
   }
 }
