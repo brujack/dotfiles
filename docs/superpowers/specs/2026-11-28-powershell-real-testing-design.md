@@ -48,7 +48,8 @@ windows-latest -- .github` finds none ever). Tests needing Windows carry `-Skip:
   2.8 s import, `PSFzf` 2.4 s import and `Terminal-Icons` 1.4 s import. `Import-PinnedModule` calls
   `Get-Module -ListAvailable -Name` once per module, each a fresh scan of every module path, and
   imports `AWSPowerShell.NetCore`, the AWS monolith, at every start. The Windows breakdown comes
-  from the operator (V4).
+  from the operator (V4). No code has ever installed `profile.ps1` on Windows, so which file
+  cruncher loads is itself unknown (V4).
 
 **What a Windows runner cannot test.** GitHub-hosted Windows runners have WSL installed but no
 Hyper-V, so no WSL2 VM runs (actions/runner-images `Windows2025-Readme.md` lists WSL 3.0.5.0;
@@ -59,61 +60,95 @@ and a green Windows job says nothing about it. This harness covers provisioning,
 profile code.
 
 Population note: every measured figure is from `claude` (Linux). Every Windows claim is a
-prediction for the Windows job to settle (V1 to V3).
+prediction for the Windows job or the operator to settle (V1 to V4).
 
 ## Design
 
 ### 1. CI
 
-- A new job `powershell-windows` in `.github/workflows/ci.yml`, `runs-on: windows-2025` with a
-  comment to move to `windows-latest` once its image is stable for this job (the same pattern as
-  `powershell` on `ubuntu-24.04`), `permissions: contents: read`, `timeout-minutes: 10`. In
-  `powershell/` it installs the pinned test modules, then runs `pwsh -NoProfile -File
-./run-lint.ps1` and `pwsh -NoProfile -File ./run-tests.ps1` (no `make` on Windows runners). It
-  does not publish the coverage badge.
+- A new job `powershell-windows` in `.github/workflows/ci.yml`, `runs-on: windows-2025`,
+  `permissions: contents: read`, `timeout-minutes: 10`. The image is pinned rather than
+  `windows-latest` (which resolves to the same image today) so the next image migration cannot
+  turn a required job red with no code change; the comment says so. In `powershell/` it reads the
+  `Test` pins from `powershell_module_pins.psd1`, installs exactly those versions (with
+  `-SkipPublisherCheck`, since the image ships a Microsoft-signed Pester 3.4.0), then runs
+  `pwsh -NoProfile -File ./run-lint.ps1` and `pwsh -NoProfile -File ./run-tests.ps1` (no `make` on
+  Windows runners). It does not publish the coverage badge.
+- The job runs on every PR, with no `paths` filter. Only 3 of 1159 master commits since 2026-08-28
+  touched PowerShell, but a path-scoped required job is skipped on the rest, and a skipped job
+  makes `auto-merge` need its own allow-path for `skipped`, which is a looser gate than running a
+  free job (the repo is public) that sits off the critical path (the slowest job is a macOS shard
+  at about 600 s).
 - `auto-merge`'s `needs:` gains `powershell-windows`, with no `continue-on-error`.
-- The Linux `powershell` job stays, so every test runs on both.
+- The Linux `powershell` job stays, so every test runs on both, and reads its pins from the same
+  file.
 - Pester `6.2.0` and PSScriptAnalyzer `1.25.0` are pinned in a `Test` section of the existing
-  `powershell_module_pins.psd1`, its one source of PowerShell module versions. Both CI jobs install
-  exactly those versions, and `run-tests.ps1` and `run-lint.ps1` import them with
-  `-RequiredVersion`, failing closed with the install command when the pinned version is missing.
+  `powershell_module_pins.psd1`, its one source of PowerShell module versions. `run-tests.ps1` and
+  `run-lint.ps1` import them with `-RequiredVersion` and fail closed with the install command, so
+  the pin holds locally as well as in CI. This also keeps the runner tests' child process from
+  loading the image's Pester 5.9.0 on Windows.
 - A Windows-only failure cannot be reproduced on any development machine here; each fix costs a CI
   round trip of roughly ten minutes.
 
 ### 2. A home seam, and the `~` fix
 
 - `setup_windows.ps1` gains `function Get-DotfilesHome { if ($script:DotfilesHomeOverride) {
-$script:DotfilesHomeOverride } else { [Environment]::GetFolderPath('UserProfile') } }`.
-  `New-DirectoryStructure`, `Copy-GitConfig`, `Set-ClaudeConfig` and `Set-CursorConfig` build every
-  path with `Join-Path (Get-DotfilesHome) ...`, never `~`. `Set-CursorConfig` keeps `$env:APPDATA`
-  for the Cursor user directory.
-- So `New-SafeLink` receives absolute targets. This fixes the dangling-link, relink-every-run and
-  junction-refused defects above, on every platform.
-- Tests set `$script:DotfilesHomeOverride` to a TestDrive directory. Every real-effect test file has
-  a guard in `BeforeAll` that throws unless `(Get-DotfilesHome)` starts with `$TestDrive`, so a
-  missed override fails before anything runs.
+  $script:DotfilesHomeOverride } else { [Environment]::GetFolderPath('UserProfile') } }`.
+  `Install-AiConfig`, `New-DirectoryStructure`, `Copy-GitConfig`, `Set-ClaudeConfig` and
+  `Set-CursorConfig` build every path with `Join-Path (Get-DotfilesHome) ...`, never `~`.
+  `Set-CursorConfig` keeps `$env:APPDATA` for the Cursor user directory.
+- So `New-SafeLink` receives absolute targets. This fixes the dangling-link and junction-refused
+  defects above, on every platform. `New-SafeLink` also compares the existing link's target and the
+  wanted target as normalised full paths (`[IO.Path]::GetFullPath`, trailing separators trimmed),
+  so a junction whose stored target Windows normalised (backslashes, a short `RUNNER~1` form) still
+  counts as already linked and is not deleted and recreated.
+- Tests set `$script:DotfilesHomeOverride` and `$env:APPDATA` to TestDrive directories. Every
+  real-effect test file has a guard in `BeforeAll` that throws unless both `(Get-DotfilesHome)` and
+  `$env:APPDATA` start with `$TestDrive`, so a missed override fails before anything runs.
 
-### 3. Test kinds
+### 3. Installing the profile on Windows
 
-- **Real effect**, against TestDrive through the seam: `New-DirectoryStructure`, `Copy-GitConfig`,
-  `New-SafeLink`, `Set-ClaudeConfig`, `Set-CursorConfig`. Tests assert the files, directories and
-  link targets on disk. Junctions exist only on Windows: `New-Item -ItemType Junction` on Linux
-  returns nothing, raises no error and creates nothing (measured), so every junction assertion runs
-  only on Windows, and the Linux runs assert the symlink halves.
-- **Argument-checking mock**, only where a real run would change the machine: Chocolatey,
-  `Enable-WindowsOptionalFeature`, `Set-NetFirewallProfile`, the Windows Update COM objects,
-  `shutdown.exe`, `Set-ItemProperty` on `HKLM:`, `Set-ExecutionPolicy`, and `wsl`. Each test asserts
-  exact arguments with `Should -Invoke -Exactly` and a `-ParameterFilter`.
+- No code has ever installed `profile.ps1` on Windows: the only installers link
+  `~/.config/powershell/profile.ps1` on Linux and macOS, and `git log -S` finds no Windows profile
+  path in any `.ps1`. The profile cruncher runs was placed by hand or synced, so profile fixes in
+  this repo may never reach it.
+- `setup_windows.ps1` gains `Set-PowerShellProfile`, called from `Invoke-DotfilesSetup`. It links
+  `<Documents>\PowerShell\profile.ps1` (Documents from `[Environment]::GetFolderPath('MyDocuments')`,
+  which follows OneDrive redirection) to the repo's `profile.ps1` through `New-SafeLink`, which
+  backs up any existing file. If `<Documents>\PowerShell\Microsoft.PowerShell_profile.ps1` exists
+  and is not a link to the repo's profile, it is renamed to
+  `Microsoft.PowerShell_profile.ps1.bak-<UTC timestamp>` with a warning naming the new path,
+  because pwsh loads it after `profile.ps1` and an old hand copy would otherwise still run.
+  Its tests run against TestDrive through a `$script:DocumentsOverride` seam guarded like the home
+  seam.
+
+### 4. Test kinds
+
+- **Real effect**, against TestDrive through the seams: `New-DirectoryStructure`, `Copy-GitConfig`,
+  `New-SafeLink`, `Set-ClaudeConfig`, `Set-CursorConfig`, `Set-PowerShellProfile`. Tests assert the
+  files, directories and link targets on disk. Junctions exist only on Windows: `New-Item -ItemType
+  Junction` on Linux returns nothing, raises no error and creates nothing (measured), so every
+  junction assertion runs only on Windows, and the Linux runs assert the symlink links only.
+- **Untouched on a second run.** The second-run test spies on `Remove-Item` and `New-Item` with
+  mocks that call through to the real cmdlets, and asserts neither was called for an existing
+  correct link. A call-through spy is the one permitted mock of these cmdlets.
+- **Argument-checking mock**, only where a real run would change the machine: `choco`,
+  `Enable-WindowsOptionalFeature`, `Set-NetFirewallProfile`, `Get-UpdateSession`,
+  `Get-UpdateSearcher`, `Get-UpdateInstaller`, `shutdown.exe`, `Set-ItemProperty`,
+  `Set-ExecutionPolicy`, `wsl`, `git` and `npm`. Each test asserts exact arguments with
+  `Should -Invoke -Exactly` and a `-ParameterFilter`, and no test mocks one of them without a
+  `-ParameterFilter` (an unfiltered inner mock silently replaces the fail-closed default, measured).
 - **Fail-closed defaults.** `setup_windows.Tests.ps1` defines, for each of those commands, a stub
   function when it is absent and then an unfiltered `Mock <command> { throw "unmocked call: <command> $args" }`
   whether or not it exists. A call no specific mock matches therefore fails the test on both
-  platforms instead of reaching the real command.
+  platforms instead of reaching the real command (measured: an inner filtered mock still wins, and
+  an unmatched call throws).
 - **Environment isolation.** Every test file saves `$env:HOME`, `$env:USERPROFILE`, `$env:APPDATA`
   and `(Get-PSProvider FileSystem).Home` in `BeforeAll` and restores them in `AfterAll`; nothing
   sets one without restoring it (today `setup_windows.Tests.ps1` sets `$env:APPDATA` and never
   restores it).
 
-### 4. `Install-WSL`
+### 5. `Install-WSL`
 
 - `Install-WSL` reads `wsl --status` with `$env:WSL_UTF8 = '1'` set for the call (restored after)
   and also strips NUL characters before matching, so it works whether the output arrives as UTF-8
@@ -122,48 +157,66 @@ $script:DotfilesHomeOverride } else { [Environment]::GetFolderPath('UserProfile'
 - Tests mock `wsl --status` returning three shapes: plain text with `Default Version: 2`, the same
   text NUL-interleaved as pwsh reads UTF-16, and text without it. They assert `--install` is called
   exactly once for the third and never for the first two, and that `--status` is called exactly
-  once in each.
+  once in each. The NUL-interleaved case fails on the current code, so it discriminates.
 - The real bytes come from the operator: `wsl --status | Format-Hex` on cruncher, recorded in the
   PR (V3). No fixture is captured on a CI runner, whose WSL has no distribution and so cannot
   produce cruncher's shape.
 
-### 5. `profile.ps1`
+### 6. `profile.ps1`
 
 - The profile gains `param([bool]$OnUnix = ($IsLinux -or $IsMacOS))` as its first statement, uses
-  `$OnUnix` for every platform check, and turns each `elseif ($IsWindows)` into `else`, so either
-  value selects a branch on any OS. It calls `starship.exe` and `zoxide.exe` by name (they are
-  already found with `Get-Command` first) rather than by full path. Its last statement is
-  `Remove-Variable -Name OnUnix -ErrorAction SilentlyContinue`, so nothing named `OnUnix` is left in
-  an interactive session.
+  `$OnUnix` for every platform check in its top-level code, and turns each `elseif ($IsWindows)`
+  into `else`, so either value selects a branch on any OS. It calls `starship.exe` and `zoxide.exe`
+  by name (they are already found with `Get-Command` first) rather than by full path. Its last
+  statement is `Remove-Variable -Name OnUnix -ErrorAction SilentlyContinue`.
+- `Import-PinnedModule` takes its own `[bool]$OnUnix = ($IsLinux -or $IsMacOS)` parameter and the
+  profile passes `-OnUnix $OnUnix`, so a later call by hand, after the profile removed the
+  variable, still picks the right module list.
 - `Import-PinnedModule` scans once: a single `Get-Module -ListAvailable -Name <every wanted module>`
-  call, then picks the pinned version of each from that result.
-- `AWSPowerShell.NetCore` is no longer imported at startup; PowerShell autoloads it the first time
-  one of its cmdlets runs.
-- Whether `PSFzf` and `Terminal-Icons` loading is also deferred, and the startup target, follow the
-  operator's Windows timings (V4); if the module scan dominates because of accumulated versions, the
-  fix is version cleanup rather than more profile change, recorded as a Backlog row.
+  call, then picks the pinned version of each from that result (measured on `claude` with 717
+  dummy modules: six per-name scans about 600 ms, one combined scan about 180 ms).
+- `AWSPowerShell.NetCore` is removed from the profile's module lists. Nothing the operator runs
+  needs it at startup: `posh-awsp` declares no dependency on it and works on `AWS_PROFILE`, and the
+  deleted helpers were the only callers of `Set-AWSCredential`. Its cmdlets now autoload on first
+  use at the newest installed version, not the pin; the profile's "never import an unpinned
+  module" comment is reworded to cover only the modules the profile imports, and removing old
+  installed versions is a Backlog row.
+- `PSFzf` and `Terminal-Icons` stay imported at startup: `Set-PsFzfOption` runs at the top level
+  and would autoload PSFzf anyway, and Terminal-Icons' format data does not autoload.
+- These changes cut measured cost on the Studio (the AWS module's 5 s and the repeated scans) but
+  do not explain "minutes". V4 records where the Windows time goes; OneDrive-redirected Documents
+  in the module path and Defender scanning are the untested candidates, and any fix for them is a
+  separate change.
 - `AWSProfilePrd`, `AWSProfileTest` and `ShowIdleDisconnect` are deleted (operator decision: an old
   employer's AWS profiles and AppStream fleets, called from nowhere).
 - `profile.Tests.ps1` dot-sources the whole profile inside each `It`, with `-OnUnix $true` and
   `-OnUnix $false`, after stubbing (when absent) and mocking `starship`, `starship.exe`, `zoxide`,
-  `zoxide.exe`, `Get-Command`, `Invoke-Expression`, `Set-PSReadLineOption`,
-  `Set-PSReadLineKeyHandler`, `Set-PsFzfOption`, `Invoke-FzfTabCompletion` and `Import-Module`. Each
-  test asserts which of those were called and with what (for example the starship init for the
-  branch chosen), not only that loading did not throw. `BackOne`, `BackTwo`, `ShowIcons` and the
-  aliases get direct tests.
+  `zoxide.exe` (each returning non-empty init text, since `Invoke-Expression` refuses an empty
+  string), `Get-Command`, `Get-Module`, `Invoke-Expression`, `Set-PSReadLineOption`,
+  `Set-PSReadLineKeyHandler`, `Set-PsFzfOption`, `Invoke-FzfTabCompletion` and `Import-Module`.
+  Each test asserts which of those were called and with what (for example the starship init for
+  the branch chosen), not only that loading did not throw. `BackOne`, `BackTwo`, `ShowIcons` and
+  the aliases get direct tests.
 
-### 6. Coverage
+### 7. Coverage
 
 - `run-tests.ps1`'s `CodeCoverage.Path` lists all four scripts and fails below 90%, measured per
   job, so each OS must reach it alone. The floor is never lowered. If a job is below 90% after the
   rework, this change adds tests until it is not.
 
-### 7. Fixes the runs expose
+### 8. Order of work, and fixes the runs expose
 
+- The Windows job and the reworked tests land before the code fixes, in their own commits, so the
+  first Windows run shows which tests fail on the unfixed code; that run's failing test names are
+  V2's evidence.
 - A test that fails on one OS only is a finding: either the code is wrong there (fix it, the test
   is the regression) or the test assumes the other OS (fix the test).
 - The `-Skip:$IsWindows` tests are unskipped and adapted where Windows differs: module paths come
   from Documents, not `HOME`, and links need Developer Mode or elevation (the runner is elevated).
+  `runners.Tests.ps1`'s assertion of the old `Pester >= 5.0` message changes to the pinned-version
+  message.
+- `CLAUDE.md`'s PowerShell prerequisites (`-MinimumVersion 5.0`) go stale; `CLAUDE.md` is at its
+  size ceiling, so the fix is a Backlog row, not an edit here.
 
 ### Not handled
 
@@ -172,42 +225,47 @@ $script:DotfilesHomeOverride } else { [Environment]::GetFolderPath('UserProfile'
 - `.wslconfig`, the Hyper-V firewall and sshd inside WSL: the follow-on cruncher ssh spec, which
   these runners cannot test.
 - Splitting `setup_windows.ps1` into a module.
+- Windows PowerShell 5.1: the operator's slow shell is pwsh 7, and nothing links the profile into
+  5.1's folder.
 
 ## Requirements
 
-- **R1.** `.github/workflows/ci.yml` has a job `powershell-windows` with `runs-on: windows-2025`, `permissions: contents: read` and `timeout-minutes: 10`, which runs `pwsh -NoProfile -File ./run-lint.ps1` and then `pwsh -NoProfile -File ./run-tests.ps1` with `working-directory: powershell`.
+- **R1.** `.github/workflows/ci.yml` has a job `powershell-windows` with `runs-on: windows-2025`, `permissions: contents: read`, `timeout-minutes: 10` and no `paths` filter, which runs `pwsh -NoProfile -File ./run-lint.ps1` and then `pwsh -NoProfile -File ./run-tests.ps1` with `working-directory: powershell`.
 - **R2.** `auto-merge`'s `needs:` includes `powershell-windows`, and `powershell-windows` has no `continue-on-error`.
 - **R3.** The Linux `powershell` job remains and still runs the Pester suite.
-- **R4.** `powershell_module_pins.psd1` has a `Test` section pinning `Pester` to `6.2.0` and `PSScriptAnalyzer` to `1.25.0`; both CI jobs install those versions with `-RequiredVersion`; `run-tests.ps1` and `run-lint.ps1` import them with `-RequiredVersion` and exit 1 with the install command when the pinned version cannot be loaded.
-- **R5.** `setup_windows.ps1` defines `Get-DotfilesHome`, returning `$script:DotfilesHomeOverride` when it is set and `[Environment]::GetFolderPath('UserProfile')` otherwise, and `New-DirectoryStructure`, `Copy-GitConfig`, `Set-ClaudeConfig` and `Set-CursorConfig` contain no `~` in any path.
-- **R6.** `New-SafeLink` is called only with absolute `-Target` and `-Link` paths, and a test asserts that a second `Set-ClaudeConfig` run against the same TestDrive home leaves every link in place without deleting and recreating it.
-- **R7.** `New-DirectoryStructure`, `Copy-GitConfig`, `New-SafeLink`, `Set-ClaudeConfig` and `Set-CursorConfig` are tested by running them against TestDrive through `$script:DotfilesHomeOverride` and asserting files, directories and link targets on disk; no test of these five mocks `New-Item`, `Copy-Item`, `Remove-Item` or `Move-Item`.
-- **R8.** Every test file that runs those five for real throws in `BeforeAll` unless `(Get-DotfilesHome)` starts with `$TestDrive`.
-- **R9.** Every junction assertion runs only on Windows (`-Skip:(-not $IsWindows)`); on Linux the symlink assertions run.
-- **R10.** `setup_windows.Tests.ps1` defines an unfiltered throwing default mock, plus a stub when the command is absent, for `choco`, `Enable-WindowsOptionalFeature`, `Set-NetFirewallProfile`, `shutdown.exe`, `Set-ItemProperty`, `Set-ExecutionPolicy` and `wsl`, and every test of those commands asserts exact arguments with `Should -Invoke -Exactly` and a `-ParameterFilter`.
-- **R11.** Every test file restores `$env:HOME`, `$env:USERPROFILE`, `$env:APPDATA` and `(Get-PSProvider FileSystem).Home` to their values before the file ran.
-- **R12.** `Install-WSL` sets `$env:WSL_UTF8 = '1'` for the `wsl --status` call and restores the previous value, strips NUL characters from the output before matching `Default Version: 2`, and runs `wsl --install` only when that text is absent.
-- **R13.** Tests of `Install-WSL` cover plain `Default Version: 2` output, the same output NUL-interleaved, and output without it, asserting `wsl --install` exactly once only for the last, and `wsl --status` exactly once in each.
-- **R14.** `profile.ps1` starts with `param([bool]$OnUnix = ($IsLinux -or $IsMacOS))`, uses `$OnUnix` for every platform check, has no `elseif ($IsWindows)`, calls `starship.exe` and `zoxide.exe` by name, and ends with `Remove-Variable -Name OnUnix -ErrorAction SilentlyContinue`.
-- **R15.** `profile.ps1` no longer defines `AWSProfilePrd`, `AWSProfileTest` or `ShowIdleDisconnect`.
-- **R16.** `profile.Tests.ps1` dot-sources the whole `profile.ps1` with `-OnUnix $true` and with `-OnUnix $false`, with `starship`, `starship.exe`, `zoxide`, `zoxide.exe`, `Get-Command`, `Invoke-Expression`, `Set-PSReadLineOption`, `Set-PSReadLineKeyHandler`, `Set-PsFzfOption`, `Invoke-FzfTabCompletion` and `Import-Module` stubbed when absent and mocked, asserts which of them each branch called, and no longer extracts functions from the AST.
-- **R17.** `run-tests.ps1` measures coverage over `setup_windows.ps1`, `install_powershell_modules.ps1`, `update_powershell_modules.ps1` and `profile.ps1`, and fails below 90%.
-- **R18.** No test in `powershell/tests/` carries `-Skip:$IsWindows`.
-- **R19.** `Import-PinnedModule` calls `Get-Module -ListAvailable` exactly once per invocation, and a test asserts it with `Should -Invoke Get-Module -Exactly -Times 1`.
-- **R20.** `profile.ps1` does not import `AWSPowerShell.NetCore`, and no module list in it names `AWSPowerShell.NetCore`.
+- **R4.** `powershell_module_pins.psd1` has a `Test` section pinning `Pester` to `6.2.0` and `PSScriptAnalyzer` to `1.25.0`; both CI jobs read the versions from that file, not from literals in `ci.yml`, and install them with `-RequiredVersion`, the Windows job adding `-SkipPublisherCheck`; `run-tests.ps1` and `run-lint.ps1` import them with `-RequiredVersion` and exit 1 with an install command naming the pinned version when it cannot be loaded.
+- **R5.** `setup_windows.ps1` defines `Get-DotfilesHome`, returning `$script:DotfilesHomeOverride` when it is set and `[Environment]::GetFolderPath('UserProfile')` otherwise, and `Install-AiConfig`, `New-DirectoryStructure`, `Copy-GitConfig`, `Set-ClaudeConfig` and `Set-CursorConfig` contain no `~` in any path.
+- **R6.** `New-SafeLink` treats an existing link as already linked when `[IO.Path]::GetFullPath` of its target and of the wanted target are equal after trimming trailing separators, and is called only with absolute `-Target` and `-Link` paths.
+- **R7.** A test runs `Set-ClaudeConfig` twice against the same TestDrive home with call-through spies on `Remove-Item` and `New-Item`, and asserts neither is invoked for any link during the second run; on Linux it covers the symlink links, on Windows every link.
+- **R8.** `New-DirectoryStructure`, `Copy-GitConfig`, `New-SafeLink`, `Set-ClaudeConfig`, `Set-CursorConfig` and `Set-PowerShellProfile` are tested by running them against TestDrive and asserting files, directories and link targets on disk; the only mocks of `New-Item`, `Copy-Item`, `Remove-Item` or `Move-Item` in those tests call through to the real cmdlet.
+- **R9.** Every test file that runs those six for real throws in `BeforeAll` unless `(Get-DotfilesHome)`, `$env:APPDATA` and, where `Set-PowerShellProfile` runs, `$script:DocumentsOverride` all start with `$TestDrive`.
+- **R10.** Every junction assertion runs only on Windows (`-Skip:(-not $IsWindows)`); on Linux the symlink assertions run.
+- **R11.** `setup_windows.Tests.ps1` defines an unfiltered throwing default mock, plus a stub when the command is absent, for `choco`, `Enable-WindowsOptionalFeature`, `Set-NetFirewallProfile`, `Get-UpdateSession`, `Get-UpdateSearcher`, `Get-UpdateInstaller`, `shutdown.exe`, `Set-ItemProperty`, `Set-ExecutionPolicy`, `wsl`, `git` and `npm`; every other mock of those commands has a `-ParameterFilter`, and every test of them asserts exact arguments with `Should -Invoke -Exactly`.
+- **R12.** Every test file restores `$env:HOME`, `$env:USERPROFILE`, `$env:APPDATA` and `(Get-PSProvider FileSystem).Home` to their values before the file ran.
+- **R13.** `Install-WSL` sets `$env:WSL_UTF8 = '1'` for the `wsl --status` call and restores the previous value, strips NUL characters from the output before matching `Default Version: 2`, and runs `wsl --install` only when that text is absent.
+- **R14.** Tests of `Install-WSL` cover plain `Default Version: 2` output, the same output NUL-interleaved, and output without it, asserting `wsl --install` exactly once only for the last, and `wsl --status` exactly once in each.
+- **R15.** `setup_windows.ps1` defines `Set-PowerShellProfile`, called from `Invoke-DotfilesSetup`, which links `<Documents>\PowerShell\profile.ps1` to the repo's `profile.ps1` through `New-SafeLink`, taking Documents from `$script:DocumentsOverride` when set and `[Environment]::GetFolderPath('MyDocuments')` otherwise, and renames an existing `<Documents>\PowerShell\Microsoft.PowerShell_profile.ps1` that is not a link to the repo's profile to `Microsoft.PowerShell_profile.ps1.bak-<UTC timestamp>` with a warning naming the new path.
+- **R16.** `profile.ps1` starts with `param([bool]$OnUnix = ($IsLinux -or $IsMacOS))`, uses `$OnUnix` for every platform check in its top-level code, has no `elseif ($IsWindows)`, calls `starship.exe` and `zoxide.exe` by name, and ends with `Remove-Variable -Name OnUnix -ErrorAction SilentlyContinue`.
+- **R17.** `Import-PinnedModule` has a `[bool]$OnUnix = ($IsLinux -or $IsMacOS)` parameter used for its platform choice, the profile calls it with `-OnUnix $OnUnix`, and a test calls it after loading the profile with each value and asserts the matching module list.
+- **R18.** `Import-PinnedModule` calls `Get-Module -ListAvailable` exactly once per invocation, and a test asserts it with `Should -Invoke Get-Module -Exactly -Times 1`.
+- **R19.** No module list in `profile.ps1` names `AWSPowerShell.NetCore`.
+- **R20.** `profile.ps1` no longer defines `AWSProfilePrd`, `AWSProfileTest` or `ShowIdleDisconnect`.
+- **R21.** `profile.Tests.ps1` dot-sources the whole `profile.ps1` with `-OnUnix $true` and with `-OnUnix $false`, with `starship`, `starship.exe`, `zoxide`, `zoxide.exe`, `Get-Command`, `Get-Module`, `Invoke-Expression`, `Set-PSReadLineOption`, `Set-PSReadLineKeyHandler`, `Set-PsFzfOption`, `Invoke-FzfTabCompletion` and `Import-Module` stubbed when absent and mocked, the four starship and zoxide mocks returning non-empty text; it asserts which of them each branch called, and no longer extracts functions from the AST.
+- **R22.** `run-tests.ps1` measures coverage over `setup_windows.ps1`, `install_powershell_modules.ps1`, `update_powershell_modules.ps1` and `profile.ps1`, and fails below 90%.
+- **R23.** No test in `powershell/tests/` carries `-Skip:$IsWindows`.
 
-- **V1.** The first `powershell-windows` run on the PR passes every test on `windows-2025`, and its log shows coverage of 90% or more; the Linux `powershell` job also shows 90% or more.
-- **V2.** On the Windows run, the `Set-ClaudeConfig` and `New-SafeLink` real-effect tests pass with junctions created and resolvable, and the PR body records whether the `~` defect reproduced on Windows before the fix.
+- **V1.** The first `powershell-windows` run with every commit applied passes every test on `windows-2025`, and its log shows coverage of 90% or more; the Linux `powershell` job also shows 90% or more.
+- **V2.** A `powershell-windows` run on the reworked tests before the code fixes is recorded in the PR body with its failing test names, and the final run shows the `Set-ClaudeConfig`, `New-SafeLink` and `Set-PowerShellProfile` real-effect tests passing with junctions and links created and resolvable.
 - **V3.** The operator runs `wsl --status | Format-Hex` on cruncher; the PR body records whether the output is UTF-16LE and contains `Default Version: 2`.
-
-- **V4.** The operator runs the per-module timing script on the slow Windows machine before and after the change; the PR body records both, and the profile's own load time after the change.
+- **V4.** On cruncher the operator records what `$PROFILE` resolved to and whether it was a link, before and after `setup_windows.ps1 -setup`, and the profile's load time and per-module timings before and after; the PR body or a follow-up comment records them.
 
 - **N1.** No change to what `Set-WindowsOption`, `Enable-RequiredWindowsOptionalFeature`, `Install-ChocolateyPackage` or `Install-WindowsUpdate` do on a real machine.
 - **N2.** No `.wslconfig`, Hyper-V firewall or WSL sshd code.
-- **N3.** No test runs a real Chocolatey, Windows Update, optional-feature, firewall, registry (`HKLM:`), execution-policy or `wsl` command.
+- **N3.** No test runs a real Chocolatey, Windows Update, optional-feature, firewall, registry (`HKLM:`), execution-policy, `wsl`, `git` or `npm` command.
 - **N4.** No test writes outside TestDrive.
 - **N5.** The 90% coverage floor is not lowered and no script is dropped from the coverage path.
 - **N6.** `setup_windows.ps1` is not split into a module.
+- **N7.** No existing Windows profile file is deleted; one that is replaced is kept as a backup.
 
 ## Multi-Lens Review
 
@@ -238,3 +296,16 @@ N/A — spec has no comparison/evaluator/ambiguous-criteria trigger.
 ### Revision after round 1
 
 Revised at the commit that adds this section: Windows-runner limits stated in the Problem; a `Get-DotfilesHome` seam with a fail-closed TestDrive guard, and the `~` defect fixed through it; junction assertions Windows-only; fail-closed default mocks and environment restore; `Install-WSL` fixed unconditionally (`WSL_UTF8=1` plus NUL stripping) with mocked shapes and the real bytes from the operator (V3); profile `elseif` arms made `else`, `starship.exe`/`zoxide.exe` called by name, `$OnUnix` removed at the end, full mock list, the three old AWS helpers deleted (operator decision); `windows-2025` pinned; Pester and PSScriptAnalyzer pinned in the existing `powershell_module_pins.psd1` and honoured by the local runners; old R14 dropped. Added after the operator reported minutes-long `pwsh` starts on Windows: a single module scan and no `AWSPowerShell.NetCore` import at startup (R19, R20), with the Windows timings to come from the operator (V4).
+
+### Round 2
+
+Reviewed at commit: `242bf829`
+
+- **Goal-Fit.** Finding: nothing installs `profile.ps1` on Windows, so the startup fixes may never reach cruncher; R19 counts calls and passes with startup still slow; R20 gives up the AWS module pin; deferring PSFzf saves nothing (top-level `Set-PsFzfOption`) and deferring Terminal-Icons loses icons; the Windows job gates every PR; `Install-AiConfig` keeps `~`; the default-mock list misses `git` and `npm`; V2 needs the tests committed before the fix. Assumption: cruncher runs this repo's profile, linked, in pwsh 7 (operator: pwsh 7, origin unknown; `git log -S` finds no code that ever installed it on Windows).
+- **Ergonomics.** Finding: `Remove-Variable OnUnix` makes a later `Import-PinnedModule` call take the Windows list (probed); AWS autoload ignores the pin; Pester install on `windows-2025` may need `-SkipPublisherCheck`; CI must read pins from the psd1; `runners.Tests.ps1` asserts the old Pester message and `CLAUDE.md`'s prerequisites go stale; the `windows-2025` unpin condition cannot trigger; the second-run check cannot see delete-and-recreate without a spy. Assumption: Pester 6.2.0 installs and imports on `windows-2025` beside the signed 3.4.0.
+- **Risk.** Finding: the guard ignored `$env:APPDATA`, so `Set-CursorConfig` could write outside TestDrive; the default-mock list missed `git`, `npm` and the three Windows Update wrappers, and bare inner `Mock choco` replaces the default (mock precedence measured 6/6); the starship and zoxide mocks must return non-empty text; `Get-Module` should be mocked in profile tests; the Linux second-run check is vacuous for junctions. Assumption: `$existing.Target -eq $Target` matches on Windows for normalised junction targets; settled by a `windows-2025` probe.
+- **Adversarial gate.** N/A — no comparison, evaluator or ambiguous-criteria trigger.
+
+### Revision after round 2
+
+Revised at the commit that adds this section: `Set-PowerShellProfile` links the profile on Windows and backs up a hand-placed `Microsoft.PowerShell_profile.ps1` (R15, N7); `Install-AiConfig` joins the home seam; `New-SafeLink` compares normalised full paths (R6); the guard covers `$env:APPDATA` and the Documents seam (R9); call-through spies prove a second run leaves links alone (R7); the default-mock list adds `git`, `npm` and the update wrappers and bans unfiltered inner mocks (R11); `Import-PinnedModule` takes its own `-OnUnix` (R17); `AWSPowerShell.NetCore` leaves the profile with the pin change stated; PSFzf and Terminal-Icons stay; the Windows job runs on every PR with the reason stated; pins read from the psd1 with `-SkipPublisherCheck` on Windows; the tests land before the fixes (V2); V4 records which profile cruncher loads and its timings.
