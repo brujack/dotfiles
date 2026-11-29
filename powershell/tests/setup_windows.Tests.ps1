@@ -488,19 +488,75 @@ Describe "Set-WindowsOption" {
   }
 }
 
-Describe "Install-WSL" {
-  It "calls wsl --install when WSL2 is not configured" {
-    Mock wsl { @() } -ParameterFilter { $args -contains '--status' }
-    Mock wsl { } -ParameterFilter { $args -contains '--install' }
-    Install-WSL
-    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 1 -Exactly
+Describe "ConvertTo-NormalisedPath" {
+  It "keeps the separator of a root path" {
+    $root = [IO.Path]::GetPathRoot((Get-Location).Path)
+    ConvertTo-NormalisedPath $root | Should -Be $root
   }
 
-  It "skips wsl --install when WSL2 is already the default" {
-    Mock wsl { "WSL version: 2.3.26`nDefault Version: 2`nKernel version: 5.15.0" } -ParameterFilter { $args -contains '--status' }
-    Mock wsl { } -ParameterFilter { $args -contains '--install' }
+  It "returns an empty path unchanged" {
+    ConvertTo-NormalisedPath '' | Should -Be ''
+  }
+}
+
+Describe "Install-WSL" {
+  BeforeAll {
+    # The caller's real value, restored in AfterAll so no test leaks WSL_UTF8.
+    $script:realWslUtf8 = [Environment]::GetEnvironmentVariable('WSL_UTF8')
+    $script:plainStatus = "WSL version: 2.3.26`nDefault Version: 2`nKernel version: 5.15.0"
+  }
+  AfterAll {
+    if ($null -eq $script:realWslUtf8) {
+      Remove-Item -LiteralPath 'Env:WSL_UTF8' -ErrorAction SilentlyContinue
+    } else {
+      $env:WSL_UTF8 = $script:realWslUtf8
+    }
+  }
+  BeforeEach {
+    $script:seenWslUtf8 = 'not-called'
+    Mock wsl { } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' }
+  }
+
+  It "skips wsl --install when WSL2 is already the default (plain output)" {
+    Mock wsl { $script:plainStatus } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
     Install-WSL
-    Should -Invoke wsl -ParameterFilter { $args -contains '--install' } -Times 0 -Exactly
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 0 -Exactly
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' } -Times 1 -Exactly
+  }
+
+  It "skips wsl --install when the output is NUL-interleaved (UTF-16LE read as text)" {
+    Mock wsl { ($script:plainStatus.ToCharArray() | ForEach-Object { "$_`0" }) -join '' } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    Install-WSL
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 0 -Exactly
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' } -Times 1 -Exactly
+  }
+
+  It "calls wsl --install once when the output lacks Default Version: 2" {
+    Mock wsl { "Default Distribution: Ubuntu`nDefault Version: 1" } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    Install-WSL
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 1 -Exactly
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' } -Times 1 -Exactly
+  }
+
+  It "sets WSL_UTF8=1 while reading wsl --status" {
+    Remove-Item -LiteralPath 'Env:WSL_UTF8' -ErrorAction SilentlyContinue
+    Mock wsl { $script:seenWslUtf8 = $env:WSL_UTF8; $script:plainStatus } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    Install-WSL
+    $script:seenWslUtf8 | Should -Be '1'
+  }
+
+  It "restores WSL_UTF8 to its previous value" {
+    $env:WSL_UTF8 = 'x'
+    Mock wsl { $script:plainStatus } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    Install-WSL
+    $env:WSL_UTF8 | Should -Be 'x'
+  }
+
+  It "removes WSL_UTF8 again when it was unset" {
+    Remove-Item -LiteralPath 'Env:WSL_UTF8' -ErrorAction SilentlyContinue
+    Mock wsl { $script:plainStatus } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    Install-WSL
+    Test-Path -LiteralPath 'Env:WSL_UTF8' | Should -BeFalse
   }
 }
 
