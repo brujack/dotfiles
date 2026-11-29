@@ -145,7 +145,35 @@ Describe "runner scripts fail closed on a missing or wrong pin" {
     $root = Join-Path $TestDrive "nopin-$runner"
     $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot $root -StubAnalyzer -PesterVersion '9.9.9' -MissingPinFile
     $r.ExitCode | Should -Be 1
-    $r.Output | Should -Match 'has no pin in powershell_module_pins\.psd1 \(Test section\)'
+    $r.Output | Should -Match 'cannot read pin file .*absent-pins\.psd1: '
+    $r.Output | Should -Not -Match 'has no pin'
+  }
+
+  It "<runner> reports the parse error, not a missing pin, when the pin file is malformed" -ForEach @(
+    @{ runner = 'run-lint.ps1' }
+    @{ runner = 'run-tests.ps1' }
+  ) {
+    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot (Join-Path $TestDrive "badpin-$runner") -StubAnalyzer -PesterVersion '9.9.9' -PinFileContent "@{ Test = @{ 'Pester' = "
+    $r.TimedOut | Should -BeFalse
+    $r.ExitCode | Should -Be 1
+    $r.Output | Should -Match 'cannot read pin file .*pins\.psd1: .+'
+    $r.Output | Should -Not -Match 'has no pin'
+  }
+
+  It "<runner> announces a pin file override on stderr" -ForEach @(
+    @{ runner = 'run-lint.ps1' }
+    @{ runner = 'run-tests.ps1' }
+  ) {
+    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot (Join-Path $TestDrive "announce-$runner") -StubAnalyzer -PesterVersion '9.9.9' -PinFileContent "@{ Common = @{} }"
+    $r.Output | Should -Match 'using pin file override: .*pins\.psd1'
+  }
+
+  It "<runner> says nothing about an override when none is set" -ForEach @(
+    @{ runner = 'run-lint.ps1' }
+    @{ runner = 'run-tests.ps1' }
+  ) {
+    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot (Join-Path $TestDrive "noannounce-$runner")
+    $r.Output | Should -Not -Match 'pin file override'
   }
 
   It "<runner> rejects a PSScriptAnalyzer whose version is not the pin" -ForEach @(

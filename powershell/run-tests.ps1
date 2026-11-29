@@ -8,10 +8,14 @@ $sep = [IO.Path]::PathSeparator
 # DOTFILES_PS_DOCUMENTS overrides it: on Windows the known folder ignores USERPROFILE, so
 # only an override can move it (tests use it to hide the real modules).
 $docs = if ($env:DOTFILES_PS_DOCUMENTS) { $env:DOTFILES_PS_DOCUMENTS } else { [Environment]::GetFolderPath('MyDocuments') }
-# DOTFILES_PS_PIN_FILE points the runner at a fixture pin file (tests only). A missing or
-# unreadable file leaves $testPins empty, which the checks below turn into a failure.
+# DOTFILES_PS_PIN_FILE points the runner at a fixture pin file (tests only) and says so on
+# stderr. A missing or unreadable file leaves $testPins empty and $pinError set; the checks
+# below report that error instead of a misleading "has no pin".
 $pinFile = if ($env:DOTFILES_PS_PIN_FILE) { $env:DOTFILES_PS_PIN_FILE } else { Join-Path $PSScriptRoot '..' 'powershell_module_pins.psd1' }
-$testPins = try { (Import-PowerShellDataFile -LiteralPath $pinFile -ErrorAction Stop).Test } catch { $null }
+if ($env:DOTFILES_PS_PIN_FILE) { Write-Warning "using pin file override: $pinFile" }
+$pinError = $null
+$testPins = try { (Import-PowerShellDataFile -LiteralPath $pinFile -ErrorAction Stop).Test } catch { $pinError = "cannot read pin file ${pinFile}: $($_.Exception.Message)"; $null }
+if ($pinError) { Write-Error $pinError; exit 1 }
 @(
     (Join-Path $HOME '.local' 'share' 'powershell' 'Modules')   # pwsh, macOS/Linux
     if ($docs) {
@@ -68,7 +72,7 @@ $config.Run.Exit = $true
 $config.Run.PassThru = $true
 $config.Output.Verbosity = 'Detailed'
 $config.CodeCoverage.Enabled = $true
-$config.CodeCoverage.Path = './setup_windows.ps1'
+$config.CodeCoverage.Path = @('./setup_windows.ps1', '../install_powershell_modules.ps1', '../update_powershell_modules.ps1', '../profile.ps1')
 $config.CodeCoverage.OutputFormat = 'JaCoCo'
 $config.CodeCoverage.OutputPath = './coverage.xml'
 $result = Invoke-Pester -Configuration $config

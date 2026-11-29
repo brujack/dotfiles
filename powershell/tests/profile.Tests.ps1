@@ -270,6 +270,16 @@ Describe "Import-PinnedModule" {
     @($global:PsrWarnings).Count | Should -Be 1
   }
 
+  It "matches an installed module by name, not by version alone" {
+    # posh-git (pinned 1.1.0) is absent while Terminal-Icons sits at 1.1.0: a scan result
+    # matched on version alone would import posh-git from Terminal-Icons's entry.
+    $global:PsrHide = @('posh-git')
+    $global:PsrVersions = @{ 'Terminal-Icons' = '1.1.0' }
+    Import-PinnedModule -PinFile $script:realPinFile -OnUnix $true
+    $global:PsrImports.Name | Should -Not -Contain 'posh-git'
+    @($global:PsrWarnings | Where-Object { $_ -like "*'posh-git'*install_powershell_modules.ps1*" }).Count | Should -Be 1
+  }
+
   It "skips and warns for a module that has no pin" {
     $pinFile = Join-Path $TestDrive 'pins.psd1'
     Set-Content -LiteralPath $pinFile -Value "@{ Common = @{ 'posh-git' = '1.1.0' }; Unix = @{} }"

@@ -69,3 +69,4 @@ Cross-cutting decisions that apply across personal repos. Repo-specific decision
 | [0063](0063-checkov-from-homebrew.md) | Install checkov from Homebrew, outside the shared uv lock | 2026-11-28 | Accepted |
 | [0064](0064-superlogical-rex-install.md) | Install Superlogical Rex from its signed apt repo and notarized dmg | 2026-11-28 | Accepted |
 | [0065](0065-tflint-pinned-release-binary.md) | Install tflint as a pinned release binary on every platform, accepting its BUSL terms | 2026-11-28 | Accepted |
+| [0066](0066-powershell-windows-ci-and-real-effect-tests.md) | Gate every PR on a Windows PowerShell job, and test setup_windows.ps1 by its effects | 2026-11-29 | Accepted |
