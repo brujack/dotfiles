@@ -66,9 +66,9 @@ function New-SafeLink {
   $madeBackup = $false
   $existing = Get-Item -LiteralPath $Link -Force -ErrorAction SilentlyContinue
   if ($null -ne $existing) {
-    $isReparse = $existing.Attributes -and ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)
-    $isLink = ($existing.LinkType -in @('SymbolicLink', 'Junction')) -or $isReparse
-    if ($isLink) {
+    # Only a real symlink or junction is deleted. Any other reparse point (a OneDrive Files
+    # On-Demand placeholder has LinkType $null) holds the user's data and takes the backup path.
+    if ($existing.LinkType -in @('SymbolicLink', 'Junction')) {
       # A relative stored target resolves against the link's directory for the OS but against the
 # process cwd for GetFullPath, so it never counts as already linked; callers pass absolute targets.
       $storedTarget = @($existing.Target)[0]

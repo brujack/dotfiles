@@ -1032,6 +1032,26 @@ Describe "New-SafeLink" {
     $out | Should -Contain "Backed up: $($script:link) -> $($script:link).bak"
   }
 
+  # A OneDrive Files On-Demand placeholder has the ReparsePoint attribute but is neither a
+  # symlink nor a junction (LinkType and Target are $null); it holds the user's data.
+  It "backs up an item that only carries the ReparsePoint attribute instead of deleting it" {
+    Set-Content -LiteralPath $script:link -Value 'placeholder data'
+    $script:deleteCalls = 0
+    $placeholder = [PSCustomObject]@{
+      Attributes = [IO.FileAttributes]'Archive, ReparsePoint'
+      LinkType   = $null
+      Target     = $null
+    }
+    $placeholder | Add-Member -MemberType ScriptMethod -Name Delete -Value { $script:deleteCalls++ }
+    $linkPath = $script:link
+    Mock Get-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('Get-Item') @PesterBoundParameters }
+    Mock Get-Item { $placeholder }.GetNewClosure() -ParameterFilter { $LiteralPath -eq $linkPath }
+    $out = New-SafeLink -Target $script:target -Link $script:link
+    $script:deleteCalls | Should -Be 0
+    Get-Content -LiteralPath "$($script:link).bak" | Should -Be 'placeholder data'
+    $out | Should -Contain "Backed up: $($script:link) -> $($script:link).bak"
+  }
+
   It "keeps a real directory and its contents as .bak before linking" {
     $null = New-Item -ItemType Directory -Path $script:link
     Set-Content -LiteralPath (Join-Path $script:link 'inside.txt') -Value 'inside'
