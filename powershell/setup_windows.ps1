@@ -45,6 +45,17 @@ function Join-DotfilesPath {
   $path
 }
 
+# Full path without a trailing separator, so "a/./b" and "a/b/" compare equal to "a/b".
+# A root ("/" or "C:\") keeps its separator, and an empty path is returned unchanged so
+# the caller's own failure (New-Item -Target '') still happens where it always did.
+function ConvertTo-NormalisedPath {
+  param([string]$Path)
+  if ([string]::IsNullOrEmpty($Path)) { return $Path }
+  $full = [IO.Path]::GetFullPath($Path)
+  if ($full -eq [IO.Path]::GetPathRoot($full)) { return $full }
+  $full.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+}
+
 function New-SafeLink {
   param(
     [string]$Target,
@@ -58,7 +69,7 @@ function New-SafeLink {
     $isReparse = $existing.Attributes -and ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)
     $isLink = ($existing.LinkType -in @('SymbolicLink', 'Junction')) -or $isReparse
     if ($isLink) {
-      if ($existing.Target -eq $Target) {
+      if ((ConvertTo-NormalisedPath $existing.Target) -eq (ConvertTo-NormalisedPath $Target)) {
         Write-Output "Already linked: $Link"
         return
       }
