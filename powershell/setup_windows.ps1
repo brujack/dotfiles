@@ -232,7 +232,7 @@ function Install-ChocolateyPackage {
     "awscli",
     "azure-cli",
     "bat",
-    "bambustudio"
+    "bambustudio",
     "beyondcompare",
     "boxstarter",
     "claude",

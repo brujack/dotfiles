@@ -191,6 +191,8 @@ Describe "Install-ChocolateyPackage" {
     Should -Invoke Invoke-Expression -ParameterFilter { [string]::Equals($Command, 'Write-Output stub', [StringComparison]::Ordinal) } -Times 1 -Exactly
     Should -Invoke Get-Boxstarter -Times 1 -Exactly
     Should -Invoke Set-ExecutionPolicy -Times 1 -Exactly -ParameterFilter { $ExecutionPolicy -eq 'Bypass' -and $Scope -eq 'Process' }
+    Should -Invoke choco -Exactly -Times 66 -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
+    Should -Invoke choco -Exactly -Times 66 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
     Should -Invoke choco -Times 0 -Exactly -ParameterFilter { $args[0] -eq 'upgrade' }
   }
 
@@ -1160,13 +1162,15 @@ Describe "Install-AiConfig" {
   It "throws when git clone fails" {
     Mock Test-Path { $false } -ParameterFilter { $Path -eq $script:aiConfigPath }
     Mock git { $global:LASTEXITCODE = 1 } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'clone' -and $args[1] -eq 'git@github.com:brujack/ai-config' -and $args[2] -eq $script:aiConfigPath }
-    { Install-AiConfig } | Should -Throw
+    { Install-AiConfig } | Should -Throw '*git clone failed*'
+    Should -Invoke git -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'clone' -and $args[1] -eq 'git@github.com:brujack/ai-config' -and $args[2] -eq $script:aiConfigPath } -Times 1 -Exactly
   }
 
   It "throws when git pull fails" {
     Mock Test-Path { $true } -ParameterFilter { $Path -eq $script:aiConfigPath }
     Mock git { $global:LASTEXITCODE = 1 } -ParameterFilter { $args.Count -eq 5 -and $args[0] -eq '-C' -and $args[1] -eq $script:aiConfigPath -and $args[2] -eq 'pull' -and $args[3] -eq '--rebase' -and $args[4] -eq '--autostash' }
-    { Install-AiConfig } | Should -Throw
+    { Install-AiConfig } | Should -Throw '*git pull failed*'
+    Should -Invoke git -ParameterFilter { $args.Count -eq 5 -and $args[0] -eq '-C' -and $args[1] -eq $script:aiConfigPath -and $args[2] -eq 'pull' -and $args[3] -eq '--rebase' -and $args[4] -eq '--autostash' } -Times 1 -Exactly
   }
 }
 
