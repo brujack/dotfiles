@@ -1,7 +1,8 @@
 # PowerShell tests that run on Windows and check real effects
 
 - **Date:** 2026-11-28
-- **Status:** Draft
+- **Status:** Approved
+- **Approved:** 2026-11-28
 
 ## Problem
 
