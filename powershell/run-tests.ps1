@@ -1,8 +1,14 @@
 # Restore user module paths not added when running with -NoProfile.
 # Use GetFolderPath('MyDocuments') instead of $HOME/Documents so that
 # OneDrive-redirected Documents folders on Windows are resolved correctly.
+# Relative paths below (settings, targets, tests/) resolve against this directory, whatever
+# the caller's working directory.
+Set-Location -LiteralPath $PSScriptRoot
 $sep = [IO.Path]::PathSeparator
-$docs = [Environment]::GetFolderPath('MyDocuments')
+# DOTFILES_PS_DOCUMENTS overrides it: on Windows the known folder ignores USERPROFILE, so
+# only an override can move it (tests use it to hide the real modules).
+$docs = if ($env:DOTFILES_PS_DOCUMENTS) { $env:DOTFILES_PS_DOCUMENTS } else { [Environment]::GetFolderPath('MyDocuments') }
+$testPins = (Import-PowerShellDataFile -LiteralPath (Join-Path $PSScriptRoot '..' 'powershell_module_pins.psd1')).Test
 @(
     (Join-Path $HOME '.local' 'share' 'powershell' 'Modules')   # pwsh, macOS/Linux
     (Join-Path $docs 'PowerShell' 'Modules')                    # pwsh, Windows
@@ -13,9 +19,10 @@ $docs = [Environment]::GetFolderPath('MyDocuments')
 # Fail closed when a tool module is missing: a bare Import-Module error is non-terminating
 # and the run would carry on (and exit 0) without analysing anything.
 foreach ($tool in @('PSScriptAnalyzer')) {
-    try { Import-Module $tool -ErrorAction Stop }
+    $version = $testPins[$tool]
+    try { Import-Module $tool -RequiredVersion $version -ErrorAction Stop }
     catch {
-        Write-Error "$tool cannot be loaded. Install it: pwsh -Command ""Install-Module $tool -Force -Scope CurrentUser"""
+        Write-Error "$tool $version cannot be loaded. Install it: pwsh -NoProfile -File ./install-test-modules.ps1"
         exit 1
     }
 }
@@ -36,9 +43,10 @@ foreach ($file in $targets) {
 }
 if ($r.Count -gt 0) { $r | Format-Table -AutoSize; exit 1 }
 
-try { Import-Module Pester -MinimumVersion 5.0 -ErrorAction Stop }
+$pesterVersion = $testPins['Pester']
+try { Import-Module Pester -RequiredVersion $pesterVersion -ErrorAction Stop }
 catch {
-    Write-Error "Pester >= 5.0 cannot be loaded. Install it: pwsh -Command ""Install-Module Pester -Force -Scope CurrentUser -MinimumVersion 5.0"""
+    Write-Error "Pester $pesterVersion cannot be loaded. Install it: pwsh -NoProfile -File ./install-test-modules.ps1"
     exit 1
 }
 $config = New-PesterConfiguration

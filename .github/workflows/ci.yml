@@ -418,10 +418,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y powershell
 
+      # Versions come from the Test section of powershell_module_pins.psd1.
       - name: Install Pester + PSScriptAnalyzer
-        run: |
-          pwsh -Command "Install-Module Pester -Force -Scope CurrentUser -MinimumVersion 5.0"
-          pwsh -Command "Install-Module PSScriptAnalyzer -Force -Scope CurrentUser"
+        run: pwsh -NoProfile -File ./powershell/install-test-modules.ps1
 
       - name: Run tests with coverage gate
         working-directory: powershell
@@ -454,6 +453,31 @@ jobs:
             git push origin coverage-data && break
             sleep $((RANDOM % 5 + 1))
           done
+
+  # Pinned rather than windows-latest (same image today) so an image migration cannot
+  # turn this required job red with no code change.
+  powershell-windows:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # Versions come from the Test section of powershell_module_pins.psd1.
+      - name: Install Pester + PSScriptAnalyzer
+        shell: pwsh
+        run: pwsh -NoProfile -File ./powershell/install-test-modules.ps1
+
+      - name: Lint
+        shell: pwsh
+        working-directory: powershell
+        run: pwsh -NoProfile -File ./run-lint.ps1
+
+      - name: Run tests with coverage gate
+        shell: pwsh
+        working-directory: powershell
+        run: pwsh -NoProfile -File ./run-tests.ps1
 
   secret-scan:
     runs-on: ubuntu-latest
@@ -513,7 +537,7 @@ jobs:
         run: make check-requirements-install
 
   auto-merge:
-    needs: [test, lint-macos, test-macos, powershell, secret-scan, renderings-install]
+    needs: [test, lint-macos, test-macos, powershell, powershell-windows, secret-scan, renderings-install]
     if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 10 # p90 11s, floor, measured 2026-08-27
