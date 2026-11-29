@@ -132,6 +132,14 @@ Describe "profile.ps1 loaded whole" {
     Should -Invoke zoxide -Exactly -Times 1 -ParameterFilter { $args -contains '--hook' -and $args -contains 'pwd' }
   }
 
+  It "passes the init arguments in order: starship init powershell, zoxide init --hook pwd powershell" {
+    . $script:profilePath -OnUnix $true
+    Should -Invoke starship -Exactly -Times 1 -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'init' -and $args[1] -eq 'powershell' }
+    Should -Invoke zoxide -Exactly -Times 1 -ParameterFilter {
+      $args.Count -eq 4 -and $args[0] -eq 'init' -and $args[1] -eq '--hook' -and $args[2] -eq 'pwd' -and $args[3] -eq 'powershell'
+    }
+  }
+
   It "-OnUnix `$<value> says so when starship and zoxide are missing" -ForEach @(
     @{ Value = $true;  Names = @('starship', 'zoxide');         Tail = '' }
     @{ Value = $false; Names = @('starship.exe', 'zoxide.exe'); Tail = '.exe' }
