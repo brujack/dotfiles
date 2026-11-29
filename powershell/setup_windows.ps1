@@ -322,7 +322,7 @@ function Copy-GitConfig {
   $GitConfigDest = Join-Path (Get-DotfilesHome) '.gitconfig'
   if (Test-Path -Path $GitConfigSource -PathType Leaf) {
     try {
-      $null = Remove-Item $GitConfigDest -ErrorAction SilentlyContinue
+      $null = Remove-Item -LiteralPath $GitConfigDest -Force -ErrorAction SilentlyContinue
       $null = Copy-Item -Path $GitConfigSource -Destination $GitConfigDest -ErrorAction Stop
       Write-Output "copied $GitConfigDest"
     }

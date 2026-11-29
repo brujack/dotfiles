@@ -49,20 +49,28 @@ BeforeAll {
   # Home guard (R9): every function below resolves its paths through Get-DotfilesHome and
   # $env:APPDATA, so both are moved into TestDrive before any test runs and the file refuses to
   # run otherwise. AfterAll restores APPDATA.
+  # Compared as resolved paths, so 'TestDrive/..' and sibling prefixes are refused; an
+  # unresolvable path fails closed.
+  function Test-UnderTestDrive {
+    param([string]$Path)
+    try {
+      $td = [IO.Path]::GetFullPath($TestDrive)
+      $full = [IO.Path]::GetFullPath($Path)
+    } catch { return $false }
+    $full -eq $td -or $full.StartsWith($td + [IO.Path]::DirectorySeparatorChar)
+  }
+  function Assert-TestDriveHome {
+    if (-not ((Test-UnderTestDrive (Get-DotfilesHome)) -and (Test-UnderTestDrive $env:APPDATA))) {
+      throw 'real-effect tests refuse a home outside TestDrive'
+    }
+  }
   $script:DotfilesHomeOverride = Join-Path $TestDrive 'home'
   $env:APPDATA = Join-Path $TestDrive 'appdata'
-  if (-not ((Get-DotfilesHome).StartsWith($TestDrive) -and $env:APPDATA.StartsWith($TestDrive))) {
-    throw 'real-effect tests refuse a home outside TestDrive'
-  }
+  Assert-TestDriveHome
   $script:aiConfigPath = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config'
 
   # Real-effect helpers. Every one re-checks the TestDrive guard before it deletes or writes
   # anything, so a stray override fails before a single path under it is touched.
-  function Assert-TestDriveHome {
-    if (-not ((Get-DotfilesHome).StartsWith($TestDrive) -and $env:APPDATA.StartsWith($TestDrive))) {
-      throw 'real-effect tests refuse a home outside TestDrive'
-    }
-  }
   function Reset-TestHome {
     Assert-TestDriveHome
     foreach ($root in @((Get-DotfilesHome), $env:APPDATA)) {
@@ -549,6 +557,18 @@ Describe "Get-DotfilesHome" {
     }
   }
 
+  It "refuses a home that resolves outside TestDrive through .." {
+    $saved = $script:DotfilesHomeOverride
+    try {
+      $script:DotfilesHomeOverride = Join-Path $TestDrive '..'
+      { Assert-TestDriveHome } | Should -Throw '*outside TestDrive*'
+      $script:DotfilesHomeOverride = "$TestDrive-sibling"
+      { Assert-TestDriveHome } | Should -Throw '*outside TestDrive*'
+    } finally {
+      $script:DotfilesHomeOverride = $saved
+    }
+  }
+
   It "refuses real-effect helpers once the override points outside TestDrive" {
     $saved = $script:DotfilesHomeOverride
     $marker = Join-Path $TestDrive 'must-survive.txt'
@@ -594,15 +614,16 @@ Describe "New-DirectoryStructure" {
     @(New-DirectoryStructure).Count | Should -Be 0
   }
 
-  It "rethrows when a directory cannot be created" -Skip:($IsWindows) {
-    # A read-only home makes the real New-Item fail (file modes only exist off Windows).
-    chmod 555 (Get-DotfilesHome)
+  It "rethrows when a directory cannot be created" {
+    # .NET rejects a NUL in a path on every OS, so the real New-Item fails and writes nothing.
+    $saved = $script:DotfilesHomeOverride
     try {
-      { New-DirectoryStructure } | Should -Throw
+      $script:DotfilesHomeOverride = Join-Path $TestDrive "bad`0home"
+      (Get-DotfilesHome).StartsWith($TestDrive) | Should -BeTrue
+      { New-DirectoryStructure 2>$null } | Should -Throw '*Null character in path*'
     } finally {
-      chmod 755 (Get-DotfilesHome)
+      $script:DotfilesHomeOverride = $saved
     }
-    Test-Path -LiteralPath (Join-Path (Get-DotfilesHome) '.config') | Should -BeFalse
   }
 }
 
@@ -629,15 +650,28 @@ Describe "Copy-GitConfig" {
     Get-Content -LiteralPath $dest | Should -Be 'old'
   }
 
-  It "rethrows when the copy fails" -Skip:($IsWindows) {
-    # An unreadable source makes the real Copy-Item fail (file modes only exist off Windows).
+  It "rethrows when the copy fails" {
+    # Holding the source open with no sharing makes the real Copy-Item fail on every OS.
     $source = Join-Path (Get-DotfilesHome) 'git-repos/personal/dotfiles/.gitconfig_windows'
-    chmod 000 $source
+    $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
+    $handle = [IO.File]::Open($source, 'Open', 'ReadWrite', 'None')
     try {
       { Copy-GitConfig } | Should -Throw
     } finally {
-      chmod 644 $source
+      $handle.Close()
     }
+    Test-Path -LiteralPath $dest | Should -BeFalse
+  }
+
+  It "never writes through a symlinked destination" {
+    $fixture = Join-Path (Get-DotfilesHome) 'repo-gitconfig'
+    Set-Content -LiteralPath $fixture -Value 'linux gitconfig'
+    $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
+    $null = New-Item -ItemType SymbolicLink -Path $dest -Target $fixture
+    Copy-GitConfig | Out-Null
+    Get-Content -LiteralPath $fixture | Should -Be 'linux gitconfig'
+    (Get-Item -LiteralPath $dest -Force).LinkType | Should -BeNullOrEmpty
+    Get-Content -LiteralPath $dest | Should -Be 'windows gitconfig'
   }
 }
 
@@ -864,21 +898,38 @@ Describe "New-SafeLink" {
     (Get-Item -LiteralPath $script:link -Force).LinkType | Should -BeNullOrEmpty
   }
 
-  # A relative junction target is refused by New-Item on Linux (measured), a real failure with
-  # no mock; Windows resolves it, so these two run off Windows only.
-  It "restores the backup and rethrows when link creation fails" -Skip:($IsWindows) {
+  # An empty -Target makes the real New-Item throw on every OS, with no mock.
+  It "restores the backup and rethrows when link creation fails" {
     Set-Content -LiteralPath $script:link -Value 'user data'
-    { New-SafeLink -Target 'relative/target' -Link $script:link -Junction } | Should -Throw
+    { New-SafeLink -Target '' -Link $script:link } | Should -Throw
     Get-Content -LiteralPath $script:link | Should -Be 'user data'
+    (Get-Item -LiteralPath $script:link -Force).LinkType | Should -BeNullOrEmpty
     Test-Path -LiteralPath "$($script:link).bak" | Should -BeFalse
   }
 
-  It "restores nothing when creation fails after only a link was removed" -Skip:($IsWindows) {
+  It "restores nothing when creation fails after only a link was removed" {
     New-SafeLink -Target $script:target -Link $script:link | Out-Null
-    { New-SafeLink -Target 'relative/target' -Link $script:link -Junction } | Should -Throw
+    { New-SafeLink -Target '' -Link $script:link } | Should -Throw
     Test-Path -LiteralPath "$($script:link).bak" | Should -BeFalse
     Get-Item -LiteralPath $script:link -Force -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
     Get-Content -LiteralPath $script:target | Should -Be 'target data'
+  }
+
+  It "removes only the link, never the old target's contents, when relinking a directory" {
+    $old = Join-Path $script:work 'old-dir'
+    $new = Join-Path $script:work 'new-dir'
+    $null = New-Item -ItemType Directory -Path $old, $new
+    Set-Content -LiteralPath (Join-Path $old 'keep.txt') -Value 'keep'
+    $dl = Join-Path $script:work 'dirlink'
+    New-SafeLink -Target $old -Link $dl -Junction:$IsWindows | Out-Null
+    # Remove-Item -Recurse can walk into a link's target under Windows PowerShell 5.1, and on
+    # Linux it removes the link alone, so the data check cannot tell the two apart: assert the
+    # link is removed without Remove-Item at all.
+    Mock Remove-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('Remove-Item') @PesterBoundParameters }
+    New-SafeLink -Target $new -Link $dl -Junction:$IsWindows | Out-Null
+    Should -Invoke Remove-Item -Times 0 -Exactly
+    Get-Content -LiteralPath (Join-Path $old 'keep.txt') | Should -Be 'keep'
+    @((Get-Item -LiteralPath $dl -Force).Target)[0] | Should -Be $new
   }
 }
 
@@ -950,6 +1001,19 @@ Describe "Set-ClaudeConfig" {
     Get-Content -LiteralPath (Join-Path $claude 'settings.json.bak') | Should -Be 'mine'
   }
 
+  It "asks for one junction per directory, each to the matching ai-config directory" {
+    Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+    Set-ClaudeConfig | Out-Null
+    $claude = Join-Path (Get-DotfilesHome) '.claude'
+    $ai = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config/.claude'
+    foreach ($d in @('skills', 'commands', 'standards')) {
+      $want = Join-Path $ai $d
+      $at = Join-Path $claude $d
+      Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'Junction' -and $Target -eq $want -and $Path -eq $at } -Times 1 -Exactly
+    }
+    Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'Junction' } -Times 3 -Exactly
+  }
+
   It "is idempotent: a second run creates no link and every link still resolves" {
     Set-ClaudeConfig | Out-Null
     $claude = Join-Path (Get-DotfilesHome) '.claude'
@@ -1005,6 +1069,24 @@ Describe "Set-CursorConfig" {
     $snip = Get-Item -LiteralPath (Join-Path $env:APPDATA 'Cursor/User/snippets') -Force
     $snip.LinkType | Should -Be 'Junction'
     @($snip.Target)[0] | Should -Be (Join-Path $ai 'User/snippets')
+  }
+
+  It "asks for one junction per directory, each to the matching ai-config directory" {
+    Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+    Set-CursorConfig | Out-Null
+    $ai = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config/.cursor'
+    $cursor = Join-Path (Get-DotfilesHome) '.cursor'
+    $user = Join-Path $env:APPDATA 'Cursor/User'
+    $pairs = @(
+      @((Join-Path $ai 'plugins'), (Join-Path $cursor 'plugins')),
+      @((Join-Path $ai 'rules'), (Join-Path $cursor 'rules')),
+      @((Join-Path $ai 'skills-cursor'), (Join-Path $cursor 'skills-cursor')),
+      @((Join-Path $ai 'User/snippets'), (Join-Path $user 'snippets')))
+    foreach ($pair in $pairs) {
+      $want = $pair[0]; $at = $pair[1]
+      Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'Junction' -and $Target -eq $want -and $Path -eq $at } -Times 1 -Exactly
+    }
+    Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'Junction' } -Times 4 -Exactly
   }
 
   It "is idempotent: a second run creates no link and every link still resolves" {
