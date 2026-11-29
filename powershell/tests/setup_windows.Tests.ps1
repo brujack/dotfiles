@@ -870,6 +870,37 @@ Describe "New-SafeLink" {
     Should -Invoke New-Item -Times 0 -Exactly
   }
 
+  It "treats a target with a . segment as already linked (normalised)" {
+    New-SafeLink -Target $script:target -Link $script:link | Out-Null
+    $dotted = Join-Path (Join-Path $script:work '.') 'target.json'
+    Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+    New-SafeLink -Target $dotted -Link $script:link | Out-Null
+    Should -Invoke New-Item -Times 0 -Exactly
+    (Get-Item -LiteralPath $script:link -Force).Target | Should -Be $script:target
+  }
+
+  It "treats a target with a trailing separator as already linked (normalised)" {
+    $dir = Join-Path $script:work 'dir'
+    $null = New-Item -ItemType Directory -Path $dir
+    $dl = Join-Path $script:work 'dirlink'
+    New-SafeLink -Target $dir -Link $dl | Out-Null
+    Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+    New-SafeLink -Target ($dir + [IO.Path]::DirectorySeparatorChar) -Link $dl | Out-Null
+    Should -Invoke New-Item -Times 0 -Exactly
+    (Get-Item -LiteralPath $dl -Force).Target | Should -Be $dir
+  }
+
+  It "treats a junction target with a . segment as already linked (normalised)" -Skip:(-not $IsWindows) {
+    $dir = Join-Path $script:work 'dir'
+    $null = New-Item -ItemType Directory -Path $dir
+    $jl = Join-Path $script:work 'junc'
+    New-SafeLink -Target $dir -Link $jl -Junction | Out-Null
+    Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+    New-SafeLink -Target (Join-Path (Join-Path $script:work '.') 'dir') -Link $jl -Junction | Out-Null
+    Should -Invoke New-Item -Times 0 -Exactly
+    @((Get-Item -LiteralPath $jl -Force).Target)[0] | Should -Be $dir
+  }
+
   It "repoints a link whose target changed, without touching either target" {
     $other = Join-Path $script:work 'other.json'
     Set-Content -LiteralPath $other -Value 'other data'
