@@ -1,4 +1,13 @@
 BeforeAll {
+  # Save the home-related environment first, so AfterAll can restore it even if the rest of
+  # BeforeAll fails (R12).
+  $script:savedEnv = @{
+    HOME        = $env:HOME
+    USERPROFILE = $env:USERPROFILE
+    APPDATA     = $env:APPDATA
+  }
+  $script:savedProviderHome = (Get-PSProvider FileSystem).Home
+
   # Stubs for commands absent on some hosts; nothing here touches PSGallery. Every command
   # that could install or change repository state is mocked BEFORE any dot-source, so a
   # broken guard in the script under test can never reach the real cmdlets.
@@ -18,27 +27,22 @@ BeforeAll {
   Mock Install-PSResource { throw "unmocked call: Install-PSResource $args" }
   Mock Write-Output { }
   Mock Get-Module   { $null }
-  # Save the home-related environment so AfterAll can restore it (R12).
-  $script:savedEnv = @{
-    HOME        = $env:HOME
-    USERPROFILE = $env:USERPROFILE
-    APPDATA     = $env:APPDATA
-  }
-  $script:savedProviderHome = (Get-PSProvider FileSystem).Home
   $script:installScript = Join-Path $PSScriptRoot '..' '..' 'install_powershell_modules.ps1'
   # Dot-sourcing must only define functions; the guard keeps Install-PinnedModule from running.
   . $script:installScript
 }
 
 AfterAll {
-  foreach ($name in $script:savedEnv.Keys) {
-    if ($null -eq $script:savedEnv[$name]) {
-      Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
-    } else {
-      Set-Item -LiteralPath "Env:$name" -Value $script:savedEnv[$name]
+  if ($null -ne $script:savedEnv) {
+    foreach ($name in $script:savedEnv.Keys) {
+      if ($null -eq $script:savedEnv[$name]) {
+        Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+      } else {
+        Set-Item -LiteralPath "Env:$name" -Value $script:savedEnv[$name]
+      }
     }
+    (Get-PSProvider FileSystem).Home = $script:savedProviderHome
   }
-  (Get-PSProvider FileSystem).Home = $script:savedProviderHome
 }
 
 Describe "dot-sourcing install_powershell_modules.ps1" {

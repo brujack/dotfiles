@@ -1,4 +1,13 @@
 BeforeAll {
+  # Save the home-related environment first, so AfterAll can restore it even if the rest of
+  # BeforeAll fails (R12).
+  $script:savedEnv = @{
+    HOME        = $env:HOME
+    USERPROFILE = $env:USERPROFILE
+    APPDATA     = $env:APPDATA
+  }
+  $script:savedProviderHome = (Get-PSProvider FileSystem).Home
+
   # Every command that could install or change repository state is stubbed if absent and
   # mocked BEFORE any dot-source or script run.
   foreach ($name in @('Install-Module', 'Update-Module', 'Save-Module', 'Set-PSRepository', 'Install-PSResource')) {
@@ -17,27 +26,22 @@ BeforeAll {
   Mock Install-PSResource { throw "unmocked call: Install-PSResource $args" }
   Mock Write-Output { }
   Mock Get-Module   { $null }
-  # Save the home-related environment so AfterAll can restore it (R12).
-  $script:savedEnv = @{
-    HOME        = $env:HOME
-    USERPROFILE = $env:USERPROFILE
-    APPDATA     = $env:APPDATA
-  }
-  $script:savedProviderHome = (Get-PSProvider FileSystem).Home
   # Only to get Get-ModulePin; the guard stops it installing anything.
   . (Join-Path $PSScriptRoot '..' '..' 'install_powershell_modules.ps1')
   $script:updateScript = Join-Path $PSScriptRoot '..' '..' 'update_powershell_modules.ps1'
 }
 
 AfterAll {
-  foreach ($name in $script:savedEnv.Keys) {
-    if ($null -eq $script:savedEnv[$name]) {
-      Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
-    } else {
-      Set-Item -LiteralPath "Env:$name" -Value $script:savedEnv[$name]
+  if ($null -ne $script:savedEnv) {
+    foreach ($name in $script:savedEnv.Keys) {
+      if ($null -eq $script:savedEnv[$name]) {
+        Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+      } else {
+        Set-Item -LiteralPath "Env:$name" -Value $script:savedEnv[$name]
+      }
     }
+    (Get-PSProvider FileSystem).Home = $script:savedProviderHome
   }
-  (Get-PSProvider FileSystem).Home = $script:savedProviderHome
 }
 
 Describe "update_powershell_modules.ps1" {
