@@ -1813,6 +1813,11 @@ Describe "setup and update order and failure paths" {
       $script:joinStandIn = $false
       try {
         $docs = [Environment]::GetFolderPath('MyDocuments')
+        # On Windows the folder is never empty, so the real Join-Path runs and a wrong folder
+        # choice changes the expected path: the powershell-windows job is what proves the branch.
+        # On Linux every special folder is empty, so there this test proves only one link and no
+        # writes, not which folder was chosen.
+        if ($IsWindows) { $docs | Should -Not -BeNullOrEmpty }
         if ([string]::IsNullOrEmpty($docs)) {
           # .NET on Linux returns an empty MyDocuments when no XDG documents dir is set, and the
           # real Join-Path rejects an empty path. A global stand-in tolerates it for this test only
