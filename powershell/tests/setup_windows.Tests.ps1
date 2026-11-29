@@ -555,6 +555,20 @@ Describe "Install-WSL" {
     $env:WSL_UTF8 | Should -Be 'x'
   }
 
+  It "throws and still restores WSL_UTF8 (was set) when wsl --status fails" {
+    $env:WSL_UTF8 = 'x'
+    Mock wsl { throw 'status failed' } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    { Install-WSL } | Should -Throw '*status failed*'
+    $env:WSL_UTF8 | Should -Be 'x'
+  }
+
+  It "throws and removes WSL_UTF8 (was unset) when wsl --status fails" {
+    Remove-Item -LiteralPath 'Env:WSL_UTF8' -ErrorAction SilentlyContinue
+    Mock wsl { throw 'status failed' } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    { Install-WSL } | Should -Throw '*status failed*'
+    Test-Path -LiteralPath 'Env:WSL_UTF8' | Should -BeFalse
+  }
+
   It "removes WSL_UTF8 again when it was unset" {
     Remove-Item -LiteralPath 'Env:WSL_UTF8' -ErrorAction SilentlyContinue
     Mock wsl { $script:plainStatus } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
@@ -804,6 +818,10 @@ Describe "Invoke-DotfilesSetup" {
     Invoke-DotfilesSetup
     Should -Invoke Set-PowerShellProfile -Times 1 -Exactly
   }
+  It "fails hard when the profile cannot be linked" {
+    Mock Set-PowerShellProfile { throw 'link refused' }
+    { Invoke-DotfilesSetup } | Should -Throw '*link refused*'
+  }
   It "calls Set-NpmGlobalPackages" {
     Invoke-DotfilesSetup
     Should -Invoke Set-NpmGlobalPackages -Times 1 -Exactly
@@ -844,6 +862,14 @@ Describe "Invoke-DotfilesUpdate" {
   It "calls Set-NpmGlobalPackages to update npm globals" {
     Invoke-DotfilesUpdate
     Should -Invoke Set-NpmGlobalPackages -Times 1 -Exactly
+  }
+  It "warns and carries on when the profile cannot be linked" {
+    Mock Set-PowerShellProfile { throw 'link refused' }
+    Mock Write-Warning { }
+    { Invoke-DotfilesUpdate } | Should -Not -Throw
+    Should -Invoke Write-Warning -ParameterFilter { $Message -like 'PowerShell profile not linked:*link refused*' } -Times 1 -Exactly
+    Should -Invoke Set-NpmGlobalPackages -Times 1 -Exactly
+    Should -Invoke Install-WindowsUpdate -Times 1 -Exactly
   }
 }
 
@@ -1343,17 +1369,14 @@ Describe "Set-NpmGlobalPackages" {
   }
 }
 
-Describe "Update-PowerShellModule" {
-  # Never invoked: the real script installs modules. The wrapper's source is read from the
-  # parsed file, so the test shows where it points without running it.
-  It "points at update_powershell_modules.ps1 relative to the script, not the current directory" {
-    $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..' 'setup_windows.ps1'), [ref]$null, [ref]$null)
-    $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Update-PowerShellModule' }, $true)
-    $fn | Should -Not -BeNullOrEmpty
-    $fn.Body.Extent.Text | Should -Match 'PSScriptRoot'
-    $fn.Body.Extent.Text | Should -Match 'update_powershell_modules\.ps1'
-    $fn.Body.Extent.Text | Should -Not -Match '\./update_powershell_modules'
-    Test-Path -LiteralPath (Join-DotfilesPath $PSScriptRoot '..', '..', 'update_powershell_modules.ps1') | Should -BeTrue
+Describe "Get-UpdateModulesScriptPath" {
+  # Update-PowerShellModule runs this path with &, and the real script installs modules, so
+  # the test checks the path it resolves and never runs it.
+  It "names update_powershell_modules.ps1 at the repo root, whatever the cwd" {
+    $path = Get-UpdateModulesScriptPath
+    Test-Path -LiteralPath $path -PathType Leaf | Should -BeTrue
+    Split-Path -Leaf $path | Should -Be 'update_powershell_modules.ps1'
+    [IO.Path]::GetFullPath((Split-Path -Parent $path)) | Should -Be ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..' '..')))
   }
 }
 
@@ -1398,6 +1421,39 @@ Describe "Set-PowerShellProfile" {
     $bak[0].Name | Should -Match '^Microsoft\.PowerShell_profile\.ps1\.bak-\d{8}T\d{6}Z$'
     Get-Content -LiteralPath $bak[0].FullName | Should -Be 'hand copy'
     @($script:warned | Where-Object { $_ -like "*$($bak[0].FullName)*" }).Count | Should -Be 1
+  }
+
+  It "names the backup with the UTC instant, not the local one" {
+    $null = New-Item -ItemType Directory -Path $script:psDir -Force
+    Set-Content -LiteralPath $script:curHost -Value 'hand copy'
+    # A fake clock whose local rendering differs from its UTC one, so a box whose zone is UTC
+    # still tells the two apart.
+    $clock = [pscustomobject]@{}
+    $clock | Add-Member -MemberType ScriptMethod -Name ToString -Value { param($f) 'LOCAL' } -Force
+    $clock | Add-Member -MemberType ScriptMethod -Name ToUniversalTime -Value {
+      $u = [pscustomobject]@{}
+      $u | Add-Member -MemberType ScriptMethod -Name ToString -Value { param($f) ([datetime]::new(2026, 11, 29, 13, 4, 5)).ToString($f) } -Force
+      $u
+    } -Force
+    Mock Get-Date { $clock }
+    Mock Write-Warning { }
+    Set-PowerShellProfile | Out-Null
+    Test-Path -LiteralPath "$($script:curHost).bak-20261129T130405Z" | Should -BeTrue
+  }
+
+  It "renames a CurrentHost link with a relative target instead of deleting it" {
+    $null = New-Item -ItemType Directory -Path $script:psDir -Force
+    # Relative to the link's own directory it names a file that does not exist; against the
+    # repo profile's directory as cwd it would look like the repo profile.
+    $null = New-Item -ItemType SymbolicLink -Path $script:curHost -Target 'profile.ps1'
+    Mock Write-Warning { }
+    $oldCwd = [Environment]::CurrentDirectory
+    try {
+      [Environment]::CurrentDirectory = Split-Path -Parent $script:repoProfile
+      Set-PowerShellProfile | Out-Null
+    } finally { [Environment]::CurrentDirectory = $oldCwd }
+    Test-Path -LiteralPath $script:curHost | Should -BeFalse
+    @(Get-ChildItem -LiteralPath $script:psDir -Force -Filter 'Microsoft.PowerShell_profile.ps1.bak-*').Count | Should -Be 1
   }
 
   It "renames a CurrentHost link to some other target instead of deleting it" {

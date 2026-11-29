@@ -423,9 +423,15 @@ function Invoke-DotfilesSetup {
   Set-NpmGlobalPackages
 }
 
-# Wrapper so tests mock the call; the script sits at the repo root, one above this directory.
+# The updater sits at the repo root, one above this directory; a function so a test checks
+# the path without running the script.
+function Get-UpdateModulesScriptPath {
+  Join-DotfilesPath $PSScriptRoot '..', 'update_powershell_modules.ps1'
+}
+
+# Wrapper so tests mock the call.
 function Update-PowerShellModule {
-  & (Join-DotfilesPath $PSScriptRoot '..', 'update_powershell_modules.ps1')
+  & (Get-UpdateModulesScriptPath)
 }
 
 function Invoke-DotfilesUpdate {
@@ -441,7 +447,10 @@ function Invoke-DotfilesUpdate {
   }
 
   Install-AiConfig
-  Set-PowerShellProfile
+  # The profile is a convenience: a failure (no symlink right, locked file) must not stop npm
+  # and Windows Update, unlike -setup where it fails hard.
+  try { Set-PowerShellProfile }
+  catch { Write-Warning "PowerShell profile not linked: $($_.Exception.Message)" }
   Set-NpmGlobalPackages
 
   Write-Output "Installing Windows Updates"
