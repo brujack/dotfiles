@@ -16,17 +16,27 @@ BeforeAll {
   # so PSScriptAnalyzer and Pester cannot load. Bounded by a timeout; a child that overruns
   # it is killed by PID (only the one started here).
   function global:Invoke-RunnerWithoutModules {
-    param([string]$Runner, [string]$FixtureRoot, [int]$TimeoutSeconds = 90, [switch]$StubAnalyzer)
+    param([string]$Runner, [string]$FixtureRoot, [int]$TimeoutSeconds = 90, [switch]$StubAnalyzer, [string]$AnalyzerVersion, [string]$PesterVersion, [string]$PinFileContent, [switch]$MissingPinFile)
     $emptyHome = Join-Path $FixtureRoot 'home'
     $emptyModules = Join-Path $FixtureRoot 'modules'
     $null = New-Item -ItemType Directory -Path $emptyHome, $emptyModules -Force
+    if (-not $AnalyzerVersion) { $AnalyzerVersion = $script:pins['PSScriptAnalyzer'] }
     if ($StubAnalyzer) {
       # A PSScriptAnalyzer that loads and finds nothing, so the runner reaches the Pester check.
       $stubDir = Join-Path $emptyModules 'PSScriptAnalyzer'
       $null = New-Item -ItemType Directory -Path $stubDir -Force
       Set-Content -LiteralPath (Join-Path $stubDir 'PSScriptAnalyzer.psm1') -Value 'function Invoke-ScriptAnalyzer { [CmdletBinding()] param([string]$Path, [string]$Settings) }'
-      Set-Content -LiteralPath (Join-Path $stubDir 'PSScriptAnalyzer.psd1') -Value "@{ RootModule = 'PSScriptAnalyzer.psm1'; ModuleVersion = '$($script:pins['PSScriptAnalyzer'])'; GUID = '11111111-2222-3333-4444-555555555555'; FunctionsToExport = @('Invoke-ScriptAnalyzer') }"
+      Set-Content -LiteralPath (Join-Path $stubDir 'PSScriptAnalyzer.psd1') -Value "@{ RootModule = 'PSScriptAnalyzer.psm1'; ModuleVersion = '$AnalyzerVersion'; GUID = '11111111-2222-3333-4444-555555555555'; FunctionsToExport = @('Invoke-ScriptAnalyzer') }"
     }
+    if ($PesterVersion) {
+      # A Pester that loads but is not the pinned version.
+      $pDir = Join-Path $emptyModules 'Pester'
+      $null = New-Item -ItemType Directory -Path $pDir -Force
+      Set-Content -LiteralPath (Join-Path $pDir 'Pester.psm1') -Value ''
+      Set-Content -LiteralPath (Join-Path $pDir 'Pester.psd1') -Value "@{ RootModule = 'Pester.psm1'; ModuleVersion = '$PesterVersion'; GUID = '66666666-7777-8888-9999-000000000000' }"
+    }
+    $pinPath = Join-Path $FixtureRoot 'pins.psd1'
+    if ($PSBoundParameters.ContainsKey('PinFileContent')) { Set-Content -LiteralPath $pinPath -Value $PinFileContent }
     $psi = [System.Diagnostics.ProcessStartInfo]::new($script:pwshExe)
     # pwsh always appends the shared AllUsers module path (/usr/local/share/powershell/Modules),
     # where CI runner images install Pester and PSScriptAnalyzer, so the PSModulePath variable
@@ -45,6 +55,8 @@ BeforeAll {
     $psi.RedirectStandardError = $true
     $psi.RedirectStandardInput = $true
     $psi.Environment['HOME'] = $emptyHome
+    if ($PSBoundParameters.ContainsKey('PinFileContent')) { $psi.Environment['DOTFILES_PS_PIN_FILE'] = $pinPath }
+    if ($MissingPinFile) { $psi.Environment['DOTFILES_PS_PIN_FILE'] = Join-Path $FixtureRoot 'absent-pins.psd1' }
     # On Windows the user module path comes from the Documents known folder, which ignores
     # HOME and USERPROFILE; only DOTFILES_PS_DOCUMENTS can move it.
     $psi.Environment['USERPROFILE'] = $emptyHome
@@ -89,6 +101,48 @@ Describe "runner scripts fail closed when a tool module cannot load" {
     $r.ExitCode | Should -Not -Be 0
     $r.Output | Should -Match 'Pester 6\.2\.0 cannot be loaded\. Install it: pwsh -NoProfile -File \./install-test-modules\.ps1'
     $r.Output | Should -Not -Match 'PSScriptAnalyzer cannot be loaded|not recognized|Pester returned no CodeCoverage|Describing'
+  }
+}
+
+Describe "runner scripts fail closed on a missing or wrong pin" {
+  It "<runner> exits 1 naming the pin when the pin file <case>" -ForEach @(
+    @{ runner = 'run-lint.ps1'; case = 'has no Test section'; content = "@{ Common = @{} }" }
+    @{ runner = 'run-lint.ps1'; case = 'lacks the module key'; content = "@{ Test = @{ 'Pester' = '6.2.0' } }" }
+    @{ runner = 'run-tests.ps1'; case = 'has no Test section'; content = "@{ Common = @{} }" }
+    @{ runner = 'run-tests.ps1'; case = 'lacks the module key'; content = "@{ Test = @{ 'PSScriptAnalyzer' = '1.25.0' } }" }
+  ) {
+    # Stubs that would load (any version) prove a missing pin does not fall through to "any version".
+    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot (Join-Path $TestDrive "pin-$runner-$case") -StubAnalyzer -PesterVersion '9.9.9' -PinFileContent $content
+    $r.TimedOut | Should -BeFalse
+    $r.ExitCode | Should -Be 1
+    $r.Output | Should -Match 'has no pin in powershell_module_pins\.psd1 \(Test section\)'
+  }
+
+  It "<runner> exits 1 naming the pin when the pin file is missing" -ForEach @(
+    @{ runner = 'run-lint.ps1' }
+    @{ runner = 'run-tests.ps1' }
+  ) {
+    $root = Join-Path $TestDrive "nopin-$runner"
+    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot $root -StubAnalyzer -PesterVersion '9.9.9' -MissingPinFile
+    $r.ExitCode | Should -Be 1
+    $r.Output | Should -Match 'has no pin in powershell_module_pins\.psd1 \(Test section\)'
+  }
+
+  It "<runner> rejects a PSScriptAnalyzer whose version is not the pin" -ForEach @(
+    @{ runner = 'run-lint.ps1' }
+    @{ runner = 'run-tests.ps1' }
+  ) {
+    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot (Join-Path $TestDrive "wrongpsa-$runner") -StubAnalyzer -AnalyzerVersion '1.24.0'
+    $r.TimedOut | Should -BeFalse
+    $r.ExitCode | Should -Be 1
+    $r.Output | Should -Match 'PSScriptAnalyzer 1\.25\.0 cannot be loaded'
+  }
+
+  It "run-tests.ps1 rejects a Pester whose version is not the pin" {
+    $r = Invoke-RunnerWithoutModules -Runner 'run-tests.ps1' -FixtureRoot (Join-Path $TestDrive 'wrongpester') -StubAnalyzer -PesterVersion '6.1.0'
+    $r.TimedOut | Should -BeFalse
+    $r.ExitCode | Should -Be 1
+    $r.Output | Should -Match 'Pester 6\.2\.0 cannot be loaded'
   }
 }
 
@@ -140,10 +194,12 @@ Describe "install-test-modules.ps1" {
     Should -Invoke Install-Module -Times 2 -Exactly
   }
 
-  It "adds -SkipPublisherCheck on Windows only" {
-    Mock Install-Module { } -ParameterFilter { $SkipPublisherCheck }
+  It "adds -SkipPublisherCheck to Pester only, and only on Windows" {
+    Mock Install-Module { } -ParameterFilter { $Name -eq 'Pester' -and $SkipPublisherCheck }
+    Mock Install-Module { } -ParameterFilter { $Name -eq 'PSScriptAnalyzer' -and -not $SkipPublisherCheck }
     Install-TestModule -Windows $true
-    Should -Invoke Install-Module -Times 2 -Exactly -ParameterFilter { $SkipPublisherCheck }
+    Should -Invoke Install-Module -Times 1 -Exactly -ParameterFilter { $Name -eq 'Pester' -and $SkipPublisherCheck }
+    Should -Invoke Install-Module -Times 1 -Exactly -ParameterFilter { $Name -eq 'PSScriptAnalyzer' -and -not $SkipPublisherCheck }
   }
 
   It "does not pass -SkipPublisherCheck off Windows" {

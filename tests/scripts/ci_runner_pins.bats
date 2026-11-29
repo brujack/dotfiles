@@ -60,8 +60,8 @@ _job_count() {
 
 @test "powershell-windows runs lint then tests from the powershell directory" {
   [ "$(_job_count powershell-windows '^        working-directory: powershell$')" -ge 2 ]
-  [ "$(_job_count powershell-windows 'pwsh -NoProfile -File \./run-lint\.ps1')" -eq 1 ]
-  [ "$(_job_count powershell-windows 'pwsh -NoProfile -File \./run-tests\.ps1')" -eq 1 ]
+  [ "$(_job_count powershell-windows '^        run: pwsh -NoProfile -File \./run-lint\.ps1$')" -eq 1 ]
+  [ "$(_job_count powershell-windows '^        run: pwsh -NoProfile -File \./run-tests\.ps1$')" -eq 1 ]
 }
 
 @test "auto-merge needs both PowerShell jobs" {

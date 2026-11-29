@@ -14,8 +14,8 @@ function Install-TestModule {
       ErrorAction     = 'Stop'
     }
     # Windows PowerShell ships its own signed Pester, so a publisher mismatch would
-    # otherwise stop the install there.
-    if ($Windows) { $installArgs['SkipPublisherCheck'] = $true }
+    # otherwise stop the Pester install there. Scoped to Pester: no other module needs it.
+    if ($Windows -and $name -eq 'Pester') { $installArgs['SkipPublisherCheck'] = $true }
     Write-Output "Installing '$name' $($pins[$name])"
     Install-Module @installArgs
   }

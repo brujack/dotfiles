@@ -8,18 +8,27 @@ $sep = [IO.Path]::PathSeparator
 # DOTFILES_PS_DOCUMENTS overrides it: on Windows the known folder ignores USERPROFILE, so
 # only an override can move it (tests use it to hide the real modules).
 $docs = if ($env:DOTFILES_PS_DOCUMENTS) { $env:DOTFILES_PS_DOCUMENTS } else { [Environment]::GetFolderPath('MyDocuments') }
-$testPins = (Import-PowerShellDataFile -LiteralPath (Join-Path $PSScriptRoot '..' 'powershell_module_pins.psd1')).Test
+# DOTFILES_PS_PIN_FILE points the runner at a fixture pin file (tests only). A missing or
+# unreadable file leaves $testPins empty, which the checks below turn into a failure.
+$pinFile = if ($env:DOTFILES_PS_PIN_FILE) { $env:DOTFILES_PS_PIN_FILE } else { Join-Path $PSScriptRoot '..' 'powershell_module_pins.psd1' }
+$testPins = try { (Import-PowerShellDataFile -LiteralPath $pinFile -ErrorAction Stop).Test } catch { $null }
 @(
     (Join-Path $HOME '.local' 'share' 'powershell' 'Modules')   # pwsh, macOS/Linux
-    (Join-Path $docs 'PowerShell' 'Modules')                    # pwsh, Windows
-    (Join-Path $docs 'WindowsPowerShell' 'Modules')             # Windows PowerShell, Windows
+    if ($docs) {
+        (Join-Path $docs 'PowerShell' 'Modules')                # pwsh, Windows
+        (Join-Path $docs 'WindowsPowerShell' 'Modules')         # Windows PowerShell, Windows
+    }
 ) | Where-Object { $_ -and (Test-Path $_) -and ($env:PSModulePath -split $sep) -notcontains $_ } |
     ForEach-Object { $env:PSModulePath = $_ + $sep + $env:PSModulePath }
 
 # Fail closed when a tool module is missing: a bare Import-Module error is non-terminating
 # and the run would carry on (and exit 0) without analysing anything.
 foreach ($tool in @('PSScriptAnalyzer')) {
-    $version = $testPins[$tool]
+    $version = if ($testPins) { $testPins[$tool] }
+    if (-not $version) {
+        Write-Error "$tool has no pin in powershell_module_pins.psd1 (Test section)"
+        exit 1
+    }
     try { Import-Module $tool -RequiredVersion $version -ErrorAction Stop }
     catch {
         Write-Error "$tool $version cannot be loaded. Install it: pwsh -NoProfile -File ./install-test-modules.ps1"
