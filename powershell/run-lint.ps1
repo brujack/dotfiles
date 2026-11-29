@@ -1,7 +1,7 @@
 # Restore user module paths not added when running with -NoProfile.
 # Use GetFolderPath('MyDocuments') instead of $HOME/Documents so that
 # OneDrive-redirected Documents folders on Windows are resolved correctly.
-# Relative paths below (settings, targets, tests/) resolve against this directory, whatever
+# Relative paths below (settings, targets) resolve against this directory, whatever
 # the caller's working directory.
 Set-Location -LiteralPath $PSScriptRoot
 $sep = [IO.Path]::PathSeparator

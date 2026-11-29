@@ -194,6 +194,27 @@ Describe "runner scripts fail closed on a missing or wrong pin" {
   }
 }
 
+Describe "run-lint.ps1 resolves its inputs against its own directory" {
+  It "lints from a cwd elsewhere with a valid pin and finds every input" {
+    # The helper's cwd is an empty fixture dir: without run-lint.ps1's own Set-Location the
+    # relative settings and target paths would not exist there.
+    $content = "@{ Test = @{ 'PSScriptAnalyzer' = '$($script:pins['PSScriptAnalyzer'])' } }"
+    $r = Invoke-RunnerWithoutModules -Runner 'run-lint.ps1' -FixtureRoot (Join-Path $TestDrive 'lint-cwd') -StubAnalyzer -PinFileContent $content
+    $r.TimedOut | Should -BeFalse
+    $r.Output | Should -Not -BeLike '*lint input missing*'
+    $r.ExitCode | Should -Be 0
+  }
+
+  It "lints install-test-modules.ps1 along with the other scripts" {
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:powershellDir 'run-lint.ps1'), [ref]$null, [ref]$null)
+    $assign = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$targets' }, $true)
+    $assign | Should -Not -BeNullOrEmpty
+    $strings = @($assign.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
+    $strings | Should -Contain './install-test-modules.ps1'
+    $strings | Should -Contain './setup_windows.ps1'
+  }
+}
+
 Describe "runner module isolation" {
   It "<runner>'s child PSModulePath names nothing outside the fixture, PSHOME and the AllUsers path" -ForEach @(
     @{ runner = 'run-lint.ps1' }
@@ -248,6 +269,30 @@ Describe "install-test-modules.ps1" {
     Install-TestModule -Windows $true
     Should -Invoke Install-Module -Times 1 -Exactly -ParameterFilter { $Name -eq 'Pester' -and $SkipPublisherCheck }
     Should -Invoke Install-Module -Times 1 -Exactly -ParameterFilter { $Name -eq 'PSScriptAnalyzer' -and -not $SkipPublisherCheck }
+  }
+
+  It "stops at the first failed install and never reaches the next module" {
+    # A non-terminating error: only the call's own -ErrorAction Stop turns it into a throw.
+    Mock Install-Module { Write-Error 'gallery unreachable' } -ParameterFilter { $Name -eq 'Pester' }
+    Mock Install-Module { } -ParameterFilter { $Name -eq 'PSScriptAnalyzer' }
+    { Install-TestModule -Windows $false } | Should -Throw '*gallery unreachable*'
+    Should -Invoke Install-Module -Times 0 -Exactly -ParameterFilter { $Name -eq 'PSScriptAnalyzer' }
+  }
+
+  It "installs nothing when dot-sourced" {
+    . (Join-Path $script:powershellDir 'install-test-modules.ps1')
+    Should -Invoke Install-Module -Times 0 -Exactly
+  }
+
+  It "decides -SkipPublisherCheck from the host OS when -Windows is not passed" {
+    Mock Install-Module { } -ParameterFilter { $Name -eq 'Pester' }
+    Mock Install-Module { } -ParameterFilter { $Name -eq 'PSScriptAnalyzer' }
+    Install-TestModule
+    if ($IsWindows) {
+      Should -Invoke Install-Module -Times 1 -Exactly -ParameterFilter { $Name -eq 'Pester' -and $SkipPublisherCheck }
+    } else {
+      Should -Invoke Install-Module -Times 0 -Exactly -ParameterFilter { $SkipPublisherCheck }
+    }
   }
 
   It "does not pass -SkipPublisherCheck off Windows" {

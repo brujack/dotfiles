@@ -1400,6 +1400,30 @@ Describe "Get-UpdateModulesScriptPath" {
   }
 }
 
+Describe "Update-PowerShellModule" {
+  # The real updater installs modules, so a fixture script stands in for it. A decoy of the
+  # same name sits in the cwd: only the path Get-UpdateModulesScriptPath names may run.
+  It "runs the script that Get-UpdateModulesScriptPath names, not one in the cwd" {
+    $fixtureDir = Join-Path $TestDrive 'updater-fixture'
+    $decoyDir = Join-Path $TestDrive 'updater-decoy'
+    $null = New-Item -ItemType Directory -Path $fixtureDir, $decoyDir
+    $marker = Join-Path $TestDrive 'updater-marker.txt'
+    $fixture = Join-Path $fixtureDir 'fixture_updater.ps1'
+    Set-Content -LiteralPath $fixture -Value "Set-Content -LiteralPath '$marker' -Value 'fixture ran'"
+    Set-Content -LiteralPath (Join-Path $decoyDir 'update_powershell_modules.ps1') -Value "Set-Content -LiteralPath '$marker' -Value 'decoy ran'"
+    Mock Get-UpdateModulesScriptPath { $fixture }.GetNewClosure()
+    # The file-level default mock replaces Update-PowerShellModule, so run the real body,
+    # taken from the script's own definition.
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..' 'setup_windows.ps1'), [ref]$null, [ref]$null)
+    $def = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Update-PowerShellModule' }, $true)
+    $real = $def.Body.GetScriptBlock()
+    Push-Location -LiteralPath $decoyDir
+    try { & $real } finally { Pop-Location }
+    Get-Content -LiteralPath $marker | Should -Be 'fixture ran'
+    Should -Invoke Get-UpdateModulesScriptPath -Times 1 -Exactly
+  }
+}
+
 Describe "Set-PowerShellProfile" {
   BeforeEach {
     Reset-TestHome
@@ -1413,7 +1437,15 @@ Describe "Set-PowerShellProfile" {
 
   It "creates the PowerShell directory when absent and links profile.ps1 to the repo profile" {
     Test-Path -LiteralPath $script:psDir | Should -BeFalse
-    Set-PowerShellProfile | Out-Null
+    $script:warned = @()
+    Mock Write-Warning { $script:warned += [string]$Message }
+    # An absent CurrentHost file is the normal case: nothing to warn about or back up, and
+    # a non-terminating error becomes a thrown one here.
+    $savedPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Stop'
+    try { Set-PowerShellProfile | Out-Null } finally { $ErrorActionPreference = $savedPref }
+    $script:warned | Should -BeNullOrEmpty
+    Get-ChildItem -LiteralPath $script:psDir -Force -Filter '*.bak*' | Should -BeNullOrEmpty
     $item = Get-Item -LiteralPath $script:allHosts -Force
     $item.LinkType | Should -Be 'SymbolicLink'
     @($item.Target)[0] | Should -Be $script:repoProfile

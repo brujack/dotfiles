@@ -164,6 +164,20 @@ Describe "profile.ps1 loaded whole" {
     $global:PsrImports.Name | Sort-Object | Should -Be ($script:windowsModules | Sort-Object)
   }
 
+  It "with no -OnUnix picks the host's starship and zoxide names and module list" {
+    $hostUnix = [bool]($IsLinux -or $IsMacOS)
+    . $script:profilePath
+
+    $used = if ($hostUnix) { @('starship', 'zoxide') } else { @('starship.exe', 'zoxide.exe') }
+    $unused = if ($hostUnix) { @('starship.exe', 'zoxide.exe') } else { @('starship', 'zoxide') }
+    Should -Invoke $used[0] -Exactly -Times 1 -ParameterFilter { $args[0] -eq 'init' -and $args[1] -eq 'powershell' }
+    Should -Invoke $used[1] -Exactly -Times 1 -ParameterFilter { $args -contains 'init' -and $args -contains 'powershell' }
+    Should -Invoke $unused[0] -Exactly -Times 0
+    Should -Invoke $unused[1] -Exactly -Times 0
+    $expected = if ($hostUnix) { $script:unixModules } else { $script:windowsModules }
+    $global:PsrImports.Name | Sort-Object | Should -Be ($expected | Sort-Object)
+  }
+
   It "does not leave `$OnUnix defined after loading" {
     . $script:profilePath -OnUnix $true
     Get-Variable -Name OnUnix -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
@@ -233,6 +247,13 @@ Describe "Import-PinnedModule" {
     Import-PinnedModule -PinFile $script:realPinFile -OnUnix $false
     $global:PsrImports.Name | Sort-Object | Should -Be ($script:windowsModules | Sort-Object)
     $global:PsrImports.Name | Should -Not -Contain 'Microsoft.PowerShell.UnixTabCompletion'
+  }
+
+  It "with no -OnUnix imports the host's list" {
+    $hostUnix = [bool]($IsLinux -or $IsMacOS)
+    Import-PinnedModule -PinFile $script:realPinFile
+    $expected = if ($hostUnix) { $script:unixModules } else { $script:windowsModules }
+    $global:PsrImports.Name | Sort-Object | Should -Be ($expected | Sort-Object)
   }
 
   It "never lists AWSPowerShell.NetCore for either value" {

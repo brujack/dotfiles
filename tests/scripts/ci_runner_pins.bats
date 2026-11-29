@@ -64,6 +64,19 @@ _job_count() {
   [ "$(_job_count powershell-windows '^        run: pwsh -NoProfile -File \./run-tests\.ps1$')" -eq 1 ]
 }
 
+@test "powershell-windows lints before it tests" {
+  # A lint failure must be what stops the job, not a slower test run that starts first.
+  _lint="$(awk -v want=powershell-windows '/^[^ #]/ { job=""; next } /^  [A-Za-z_][A-Za-z0-9_-]*:[[:space:]]*$/ { job=$1; sub(/:$/, "", job); next } job == want && /run-lint\.ps1/ { print NR; exit }' "${WF}")"
+  _tests="$(awk -v want=powershell-windows '/^[^ #]/ { job=""; next } /^  [A-Za-z_][A-Za-z0-9_-]*:[[:space:]]*$/ { job=$1; sub(/:$/, "", job); next } job == want && /run-tests\.ps1/ { print NR; exit }' "${WF}")"
+  [ -n "${_lint}" ]
+  [ -n "${_tests}" ]
+  [ "${_lint}" -lt "${_tests}" ]
+}
+
+@test "powershell-windows installs modules only through install-test-modules.ps1" {
+  [ "$(_job_count powershell-windows 'Install-Module')" -eq 0 ]
+}
+
 @test "auto-merge needs both PowerShell jobs" {
   _needs="$(awk '/^  auto-merge:/{f=1} f && /^    needs:/{print; exit}' "${WF}")"
   [[ "${_needs}" == *"powershell,"* ]]
