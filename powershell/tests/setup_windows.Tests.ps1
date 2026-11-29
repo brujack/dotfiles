@@ -1562,7 +1562,9 @@ Describe "Invoke-Main" {
     $script:calls | Should -BeNullOrEmpty
   }
 
-  It "runs when the script is executed, not when it is dot-sourced" {
+  # This does not prove the dot-source guard: with no switch Invoke-Main runs nothing whether
+  # or not the guard is there. The guard becomes testable once Invoke-Main returns an exit code.
+  It "exits 0 with no output when run with no switch" {
     # A child process with a TestDrive home: with no switch, Invoke-Main runs and does nothing.
     $home2 = Join-Path $TestDrive 'guard-home'
     $null = New-Item -ItemType Directory -Path $home2
