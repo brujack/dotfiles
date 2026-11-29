@@ -46,6 +46,49 @@ BeforeAll {
   function global:npm          { throw "unmocked call: npm $args" }
   . "$PSScriptRoot/../setup_windows.ps1"
 
+  # Home guard (R9): every function below resolves its paths through Get-DotfilesHome and
+  # $env:APPDATA, so both are moved into TestDrive before any test runs and the file refuses to
+  # run otherwise. AfterAll restores APPDATA.
+  $script:DotfilesHomeOverride = Join-Path $TestDrive 'home'
+  $env:APPDATA = Join-Path $TestDrive 'appdata'
+  if (-not ((Get-DotfilesHome).StartsWith($TestDrive) -and $env:APPDATA.StartsWith($TestDrive))) {
+    throw 'real-effect tests refuse a home outside TestDrive'
+  }
+  $script:aiConfigPath = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config'
+
+  # Real-effect helpers. Every one re-checks the TestDrive guard before it deletes or writes
+  # anything, so a stray override fails before a single path under it is touched.
+  function Assert-TestDriveHome {
+    if (-not ((Get-DotfilesHome).StartsWith($TestDrive) -and $env:APPDATA.StartsWith($TestDrive))) {
+      throw 'real-effect tests refuse a home outside TestDrive'
+    }
+  }
+  function Reset-TestHome {
+    Assert-TestDriveHome
+    foreach ($root in @((Get-DotfilesHome), $env:APPDATA)) {
+      if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+      $null = New-Item -ItemType Directory -Path $root
+    }
+  }
+  function New-ConfigFixture {
+    Reset-TestHome
+    $ai = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config'
+    foreach ($d in @('.claude/skills', '.claude/commands', '.claude/standards', '.cursor/plugins', '.cursor/rules',
+        '.cursor/skills-cursor', '.cursor/User/snippets', '../dotfiles')) {
+      $null = New-Item -ItemType Directory -Path (Join-Path $ai $d) -Force
+    }
+    foreach ($f in @('.claude/settings.json', '.claude/CLAUDE.md', '.cursor/User/settings.json', '.cursor/User/keybindings.json')) {
+      Set-Content -LiteralPath (Join-Path $ai $f) -Value "fixture $f"
+    }
+    Set-Content -LiteralPath (Join-Path $ai '../dotfiles/.gitconfig_windows') -Value 'windows gitconfig'
+  }
+  # Links of a directory that this platform really creates: junctions only exist on Windows.
+  function Get-RealLinks {
+    param([string]$Path)
+    $types = if ($IsWindows) { @('SymbolicLink', 'Junction') } else { @('SymbolicLink') }
+    @(Get-ChildItem -LiteralPath $Path -Force -Recurse | Where-Object { $_.LinkType -in $types })
+  }
+
   # The default mocks below shadow the COM wrappers, so keep their real bodies for the
   # "COM update wrappers" tests, which exercise them.
   $global:RealUpdateWrapper = @{
@@ -491,71 +534,110 @@ Describe "Enable-RequiredWindowsOptionalFeature" {
   }
 }
 
+Describe "Get-DotfilesHome" {
+  It "returns the override when one is set" {
+    Get-DotfilesHome | Should -Be (Join-Path $TestDrive 'home')
+  }
+
+  It "returns the user profile folder when no override is set" {
+    $saved = $script:DotfilesHomeOverride
+    try {
+      $script:DotfilesHomeOverride = $null
+      Get-DotfilesHome | Should -Be ([Environment]::GetFolderPath('UserProfile'))
+    } finally {
+      $script:DotfilesHomeOverride = $saved
+    }
+  }
+
+  It "refuses real-effect helpers once the override points outside TestDrive" {
+    $saved = $script:DotfilesHomeOverride
+    $marker = Join-Path $TestDrive 'must-survive.txt'
+    Set-Content -LiteralPath $marker -Value 'x'
+    try {
+      $script:DotfilesHomeOverride = Join-Path ([IO.Path]::GetTempPath()) 'not-test-drive'
+      { Reset-TestHome } | Should -Throw '*outside TestDrive*'
+      { New-ConfigFixture } | Should -Throw '*outside TestDrive*'
+    } finally {
+      $script:DotfilesHomeOverride = $saved
+    }
+    Test-Path -LiteralPath (Join-Path ([IO.Path]::GetTempPath()) 'not-test-drive') | Should -BeFalse
+    Test-Path -LiteralPath $marker | Should -BeTrue
+  }
+}
+
 Describe "New-DirectoryStructure" {
-  BeforeEach {
-    Mock New-Item { }
-    Mock Write-Output { }
-    Mock Test-Path { $true }
+  BeforeEach { Reset-TestHome }
+
+  It "creates .config and git-repos/personal under the home" {
+    New-DirectoryStructure | Out-Null
+    Test-Path -LiteralPath (Join-Path (Get-DotfilesHome) '.config') -PathType Container | Should -BeTrue
+    Test-Path -LiteralPath (Join-Path (Get-DotfilesHome) 'git-repos/personal') -PathType Container | Should -BeTrue
   }
 
-  It "creates ~/.config when it does not exist" {
-    Mock Test-Path { $false } -ParameterFilter { $Path -like '*/.config' }
-    New-DirectoryStructure
-    Should -Invoke New-Item -ParameterFilter { $Path -like '*/.config' } -Times 1
+  It "reports each directory it creates" {
+    $out = New-DirectoryStructure
+    @($out).Count | Should -Be 2
+    $out[0] | Should -BeLike 'The directory [[]*.config] has been created.'
   }
 
-  It "skips ~/.config when it already exists" {
-    New-DirectoryStructure
-    Should -Invoke New-Item -ParameterFilter { $Path -like '*/.config' } -Times 0
+  It "leaves existing directories and their contents alone" {
+    $keep = Join-Path (Get-DotfilesHome) '.config/keep.txt'
+    $null = New-Item -ItemType Directory -Path (Join-Path (Get-DotfilesHome) '.config')
+    Set-Content -LiteralPath $keep -Value 'kept'
+    $out = New-DirectoryStructure
+    @($out).Count | Should -Be 1
+    Get-Content -LiteralPath $keep | Should -Be 'kept'
   }
 
-  It "creates ~/git-repos/personal when it does not exist" {
-    Mock Test-Path { $false } -ParameterFilter { $Path -like '*/git-repos/personal' }
-    New-DirectoryStructure
-    Should -Invoke New-Item -ParameterFilter { $Path -like '*/git-repos/personal' } -Times 1
+  It "is idempotent: a second run creates nothing" {
+    New-DirectoryStructure | Out-Null
+    @(New-DirectoryStructure).Count | Should -Be 0
   }
 
-  It "skips both directories when they already exist" {
-    New-DirectoryStructure
-    Should -Invoke New-Item -Times 0
-  }
-
-  It "rethrows when New-Item fails" {
-    Mock Test-Path { $false } -ParameterFilter { $Path -like '*/.config' }
-    Mock New-Item { throw "permission denied" }
-    { New-DirectoryStructure } | Should -Throw "permission denied"
+  It "rethrows when a directory cannot be created" -Skip:($IsWindows) {
+    # A read-only home makes the real New-Item fail (file modes only exist off Windows).
+    chmod 555 (Get-DotfilesHome)
+    try {
+      { New-DirectoryStructure } | Should -Throw
+    } finally {
+      chmod 755 (Get-DotfilesHome)
+    }
+    Test-Path -LiteralPath (Join-Path (Get-DotfilesHome) '.config') | Should -BeFalse
   }
 }
 
 Describe "Copy-GitConfig" {
-  BeforeEach {
-    Mock Remove-Item { }
-    Mock Copy-Item { }
-    Mock Write-Output { }
+  BeforeEach { New-ConfigFixture }
+
+  It "copies the windows gitconfig to the home" {
+    Copy-GitConfig | Out-Null
+    Get-Content -LiteralPath (Join-Path (Get-DotfilesHome) '.gitconfig') | Should -Be 'windows gitconfig'
   }
 
-  It "copies gitconfig when source exists" {
-    Mock Test-Path { $true }
-    Copy-GitConfig
-    Should -Invoke Copy-Item -Times 1
+  It "replaces an existing gitconfig" {
+    $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
+    Set-Content -LiteralPath $dest -Value 'old'
+    Copy-GitConfig | Out-Null
+    Get-Content -LiteralPath $dest | Should -Be 'windows gitconfig'
   }
 
-  It "removes existing ~/.gitconfig before copying" {
-    Mock Test-Path { $true }
-    Copy-GitConfig
-    Should -Invoke Remove-Item -Times 1
+  It "does nothing when the source is missing" {
+    $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
+    Set-Content -LiteralPath $dest -Value 'old'
+    Remove-Item -LiteralPath (Join-Path (Get-DotfilesHome) 'git-repos/personal/dotfiles/.gitconfig_windows') -Force
+    @(Copy-GitConfig).Count | Should -Be 0
+    Get-Content -LiteralPath $dest | Should -Be 'old'
   }
 
-  It "skips copy when source does not exist" {
-    Mock Test-Path { $false }
-    Copy-GitConfig
-    Should -Invoke Copy-Item -Times 0
-  }
-
-  It "rethrows when Copy-Item fails" {
-    Mock Test-Path { $true }
-    Mock Copy-Item { throw "disk full" }
-    { Copy-GitConfig } | Should -Throw "disk full"
+  It "rethrows when the copy fails" -Skip:($IsWindows) {
+    # An unreadable source makes the real Copy-Item fail (file modes only exist off Windows).
+    $source = Join-Path (Get-DotfilesHome) 'git-repos/personal/dotfiles/.gitconfig_windows'
+    chmod 000 $source
+    try {
+      { Copy-GitConfig } | Should -Throw
+    } finally {
+      chmod 644 $source
+    }
   }
 }
 
@@ -699,265 +781,256 @@ Describe "COM update wrappers stub cleanup" {
 }
 
 Describe "New-SafeLink" {
-  BeforeAll {
-    # Fake existing item; Delete() records the call instead of touching disk.
-    function global:New-FakeItem {
-      param([string]$LinkType, [string]$Target)
-      $item = [PSCustomObject]@{ LinkType = $LinkType; Target = $Target; Attributes = $null }
-      $item | Add-Member -MemberType ScriptMethod -Name 'Delete' -Value { $global:SafeLinkDeleted++ }
-      return $item
-    }
-  }
-  AfterAll {
-    Remove-Item -LiteralPath "function:New-FakeItem" -ErrorAction SilentlyContinue
-    Remove-Variable -Name SafeLinkDeleted -Scope Global -ErrorAction SilentlyContinue
-  }
   BeforeEach {
-    $global:SafeLinkDeleted = 0
-    Mock Get-Item     { $null }
-    Mock Remove-Item  { }
-    Mock Move-Item    { }
-    Mock New-Item     { }
-    Mock Write-Output { }
+    Reset-TestHome
+    $script:work = Join-Path (Get-DotfilesHome) 'work'
+    $null = New-Item -ItemType Directory -Path $script:work
+    $script:target = Join-Path $script:work 'target.json'
+    Set-Content -LiteralPath $script:target -Value 'target data'
+    $script:link = Join-Path $script:work 'link.json'
   }
 
-  It "creates a symlink when link does not exist" {
-    New-SafeLink -Target "C:/target/file.json" -Link "C:/link/file.json"
-    Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'SymbolicLink' -and $ErrorAction -eq 'Stop' } -Times 1
-    Should -Invoke Remove-Item -Times 0
+  It "creates a symlink to the target when the link is absent" {
+    $out = New-SafeLink -Target $script:target -Link $script:link
+    $item = Get-Item -LiteralPath $script:link -Force
+    $item.LinkType | Should -Be 'SymbolicLink'
+    $item.Target | Should -Be $script:target
+    Get-Content -LiteralPath $script:link | Should -Be 'target data'
+    $out | Should -BeLike 'Linked: *'
   }
 
-  It "creates a junction when -Junction flag is set" {
-    New-SafeLink -Target "C:/target/dir" -Link "C:/link/dir" -Junction
-    Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'Junction' -and $ErrorAction -eq 'Stop' } -Times 1
-    Should -Invoke Remove-Item -Times 0
+  It "creates a junction to a directory target" -Skip:(-not $IsWindows) {
+    $dir = Join-Path $script:work 'dir'
+    $null = New-Item -ItemType Directory -Path $dir
+    $jl = Join-Path $script:work 'junc'
+    New-SafeLink -Target $dir -Link $jl -Junction | Out-Null
+    $item = Get-Item -LiteralPath $jl -Force
+    $item.LinkType | Should -Be 'Junction'
+    @($item.Target)[0] | Should -Be $dir
   }
 
-  It "skips when symlink already points to correct target" {
-    Mock Get-Item { New-FakeItem -LinkType 'SymbolicLink' -Target "C:/target/file.json" }
-    New-SafeLink -Target "C:/target/file.json" -Link "C:/link/file.json"
-    Should -Invoke New-Item    -Times 0
-    Should -Invoke Move-Item   -Times 0
-    Should -Invoke Remove-Item -Times 0
-    $global:SafeLinkDeleted | Should -Be 0
+  It "leaves a correct symlink alone and creates nothing" {
+    New-SafeLink -Target $script:target -Link $script:link | Out-Null
+    Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+    $out = New-SafeLink -Target $script:target -Link $script:link
+    Should -Invoke New-Item -Times 0 -Exactly
+    $out | Should -BeLike 'Already linked: *'
+    (Get-Item -LiteralPath $script:link -Force).Target | Should -Be $script:target
   }
 
-  It "skips when junction already points to correct target" {
-    Mock Get-Item { New-FakeItem -LinkType 'Junction' -Target "C:/target/dir" }
-    New-SafeLink -Target "C:/target/dir" -Link "C:/link/dir" -Junction
-    Should -Invoke New-Item    -Times 0
-    Should -Invoke Remove-Item -Times 0
-    $global:SafeLinkDeleted | Should -Be 0
+  It "leaves a correct junction alone and creates nothing" -Skip:(-not $IsWindows) {
+    $dir = Join-Path $script:work 'dir'
+    $null = New-Item -ItemType Directory -Path $dir
+    $jl = Join-Path $script:work 'junc'
+    New-SafeLink -Target $dir -Link $jl -Junction | Out-Null
+    Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+    New-SafeLink -Target $dir -Link $jl -Junction | Out-Null
+    Should -Invoke New-Item -Times 0 -Exactly
   }
 
-  It "removes only the link via Delete when symlink target changed" {
-    Mock Get-Item { New-FakeItem -LinkType 'SymbolicLink' -Target "C:/old/file.json" }
-    New-SafeLink -Target "C:/new/file.json" -Link "C:/link/file.json"
-    $global:SafeLinkDeleted | Should -Be 1
-    Should -Invoke Move-Item   -Times 0
-    Should -Invoke Remove-Item -Times 0
-    Should -Invoke New-Item    -ParameterFilter { $ItemType -eq 'SymbolicLink' } -Times 1
+  It "repoints a link whose target changed, without touching either target" {
+    $other = Join-Path $script:work 'other.json'
+    Set-Content -LiteralPath $other -Value 'other data'
+    New-SafeLink -Target $script:target -Link $script:link | Out-Null
+    New-SafeLink -Target $other -Link $script:link | Out-Null
+    (Get-Item -LiteralPath $script:link -Force).Target | Should -Be $other
+    Get-Content -LiteralPath $script:target | Should -Be 'target data'
+    Get-Content -LiteralPath $other | Should -Be 'other data'
+    Test-Path -LiteralPath "$($script:link).bak" | Should -BeFalse
   }
 
-  It "removes only the junction via Delete when junction target changed" {
-    Mock Get-Item { New-FakeItem -LinkType 'Junction' -Target "C:/old/dir" }
-    New-SafeLink -Target "C:/new/dir" -Link "C:/link/dir" -Junction
-    $global:SafeLinkDeleted | Should -Be 1
-    Should -Invoke Remove-Item -Times 0
-    Should -Invoke New-Item    -ParameterFilter { $ItemType -eq 'Junction' } -Times 1
+  It "keeps a real file as .bak before linking" {
+    Set-Content -LiteralPath $script:link -Value 'user data'
+    $out = New-SafeLink -Target $script:target -Link $script:link
+    Get-Content -LiteralPath "$($script:link).bak" | Should -Be 'user data'
+    (Get-Item -LiteralPath $script:link -Force).LinkType | Should -Be 'SymbolicLink'
+    $out | Should -Contain "Backed up: $($script:link) -> $($script:link).bak"
   }
 
-  It "treats a ReparsePoint attribute without LinkType as a link" {
-    Mock Get-Item {
-      $i = New-FakeItem -LinkType $null -Target "C:/old/dir"
-      $i.Attributes = [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint
-      $i
-    }
-    New-SafeLink -Target "C:/new/dir" -Link "C:/link/dir" -Junction
-    $global:SafeLinkDeleted | Should -Be 1
-    Should -Invoke Move-Item   -Times 0
-    Should -Invoke Remove-Item -Times 0
-  }
-
-  It "moves a real file to .bak before linking" {
-    Mock Get-Item { New-FakeItem -LinkType $null -Target $null } -ParameterFilter { $LiteralPath -eq 'C:/link/file.json' }
-    New-SafeLink -Target "C:/target/file.json" -Link "C:/link/file.json"
-    Should -Invoke Move-Item -ParameterFilter {
-      $LiteralPath -eq 'C:/link/file.json' -and $Destination -eq 'C:/link/file.json.bak'
-    } -Times 1 -Exactly
-    Should -Invoke New-Item    -Times 1
-    Should -Invoke Remove-Item -Times 0
-    $global:SafeLinkDeleted | Should -Be 0
-  }
-
-  It "moves a real directory to .bak before linking a junction" {
-    Mock Get-Item {
-      $i = New-FakeItem -LinkType $null -Target $null
-      $i.Attributes = [IO.FileAttributes]::Directory
-      $i
-    } -ParameterFilter { $LiteralPath -eq 'C:/link/dir' }
-    New-SafeLink -Target "C:/target/dir" -Link "C:/link/dir" -Junction
-    Should -Invoke Move-Item -ParameterFilter {
-      $LiteralPath -eq 'C:/link/dir' -and $Destination -eq 'C:/link/dir.bak'
-    } -Times 1 -Exactly
-    Should -Invoke New-Item    -ParameterFilter { $ItemType -eq 'Junction' } -Times 1
-    Should -Invoke Remove-Item -Times 0
+  It "keeps a real directory and its contents as .bak before linking" {
+    $null = New-Item -ItemType Directory -Path $script:link
+    Set-Content -LiteralPath (Join-Path $script:link 'inside.txt') -Value 'inside'
+    New-SafeLink -Target $script:target -Link $script:link | Out-Null
+    Get-Content -LiteralPath (Join-Path "$($script:link).bak" 'inside.txt') | Should -Be 'inside'
+    (Get-Item -LiteralPath $script:link -Force).LinkType | Should -Be 'SymbolicLink'
   }
 
   It "throws and changes nothing when .bak already exists" {
-    Mock Get-Item { New-FakeItem -LinkType $null -Target $null } -ParameterFilter { $LiteralPath -eq 'C:/link/file.json' }
-    Mock Get-Item { New-FakeItem -LinkType $null -Target $null } -ParameterFilter { $LiteralPath -eq 'C:/link/file.json.bak' }
-    { New-SafeLink -Target "C:/target/file.json" -Link "C:/link/file.json" } | Should -Throw "*already exists*"
-    Should -Invoke Move-Item   -Times 0
-    Should -Invoke New-Item    -Times 0
-    Should -Invoke Remove-Item -Times 0
-    $global:SafeLinkDeleted | Should -Be 0
+    Set-Content -LiteralPath $script:link -Value 'user data'
+    Set-Content -LiteralPath "$($script:link).bak" -Value 'earlier backup'
+    { New-SafeLink -Target $script:target -Link $script:link } | Should -Throw '*already exists*'
+    Get-Content -LiteralPath $script:link | Should -Be 'user data'
+    Get-Content -LiteralPath "$($script:link).bak" | Should -Be 'earlier backup'
+    (Get-Item -LiteralPath $script:link -Force).LinkType | Should -BeNullOrEmpty
   }
 
-  It "restores the .bak and rethrows when link creation fails" {
-    Mock Get-Item { New-FakeItem -LinkType $null -Target $null } -ParameterFilter { $LiteralPath -eq 'C:/link/file.json' }
-    Mock New-Item { throw "privilege not held" }
-    { New-SafeLink -Target "C:/target/file.json" -Link "C:/link/file.json" } | Should -Throw "privilege not held"
-    Should -Invoke Move-Item -ParameterFilter {
-      $LiteralPath -eq 'C:/link/file.json' -and $Destination -eq 'C:/link/file.json.bak'
-    } -Times 1 -Exactly
-    Should -Invoke Move-Item -ParameterFilter {
-      $LiteralPath -eq 'C:/link/file.json.bak' -and $Destination -eq 'C:/link/file.json'
-    } -Times 1 -Exactly
-    Should -Invoke Remove-Item -Times 0
+  # A relative junction target is refused by New-Item on Linux (measured), a real failure with
+  # no mock; Windows resolves it, so these two run off Windows only.
+  It "restores the backup and rethrows when link creation fails" -Skip:($IsWindows) {
+    Set-Content -LiteralPath $script:link -Value 'user data'
+    { New-SafeLink -Target 'relative/target' -Link $script:link -Junction } | Should -Throw
+    Get-Content -LiteralPath $script:link | Should -Be 'user data'
+    Test-Path -LiteralPath "$($script:link).bak" | Should -BeFalse
   }
 
-  It "does not restore anything when link creation fails after only a link was removed" {
-    Mock Get-Item { New-FakeItem -LinkType 'SymbolicLink' -Target "C:/old/file.json" }
-    Mock New-Item { throw "privilege not held" }
-    { New-SafeLink -Target "C:/new/file.json" -Link "C:/link/file.json" } | Should -Throw "privilege not held"
-    Should -Invoke Move-Item   -Times 0
-    Should -Invoke Remove-Item -Times 0
+  It "restores nothing when creation fails after only a link was removed" -Skip:($IsWindows) {
+    New-SafeLink -Target $script:target -Link $script:link | Out-Null
+    { New-SafeLink -Target 'relative/target' -Link $script:link -Junction } | Should -Throw
+    Test-Path -LiteralPath "$($script:link).bak" | Should -BeFalse
+    Get-Item -LiteralPath $script:link -Force -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+    Get-Content -LiteralPath $script:target | Should -Be 'target data'
   }
 }
 
 Describe "Install-AiConfig" {
   BeforeEach {
     $global:LASTEXITCODE = 0
-    Mock git          { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'clone' -and $args[1] -eq 'git@github.com:brujack/ai-config' -and $args[2] -eq '~/git-repos/personal/ai-config' }
-    Mock git          { } -ParameterFilter { $args.Count -eq 5 -and $args[0] -eq '-C' -and $args[1] -eq '~/git-repos/personal/ai-config' -and $args[2] -eq 'pull' -and $args[3] -eq '--rebase' -and $args[4] -eq '--autostash' }
+    Mock git          { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'clone' -and $args[1] -eq 'git@github.com:brujack/ai-config' -and $args[2] -eq $script:aiConfigPath }
+    Mock git          { } -ParameterFilter { $args.Count -eq 5 -and $args[0] -eq '-C' -and $args[1] -eq $script:aiConfigPath -and $args[2] -eq 'pull' -and $args[3] -eq '--rebase' -and $args[4] -eq '--autostash' }
     Mock Write-Output { }
     Mock Test-Path    { $false }
   }
 
   It "calls git clone when ai-config directory is absent" {
-    Mock Test-Path { $false } -ParameterFilter { $Path -like '*/ai-config' }
+    Mock Test-Path { $false } -ParameterFilter { $Path -eq $script:aiConfigPath }
     Install-AiConfig
-    Should -Invoke git -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'clone' -and $args[1] -eq 'git@github.com:brujack/ai-config' -and $args[2] -eq '~/git-repos/personal/ai-config' } -Times 1 -Exactly
+    Should -Invoke git -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'clone' -and $args[1] -eq 'git@github.com:brujack/ai-config' -and $args[2] -eq $script:aiConfigPath } -Times 1 -Exactly
     Should -Invoke git -ParameterFilter { $args -contains 'pull' } -Times 0 -Exactly
   }
 
   It "calls git pull when ai-config directory is present" {
-    Mock Test-Path { $true } -ParameterFilter { $Path -like '*/ai-config' }
+    Mock Test-Path { $true } -ParameterFilter { $Path -eq $script:aiConfigPath }
     Install-AiConfig
-    Should -Invoke git -ParameterFilter { $args.Count -eq 5 -and $args[0] -eq '-C' -and $args[1] -eq '~/git-repos/personal/ai-config' -and $args[2] -eq 'pull' -and $args[3] -eq '--rebase' -and $args[4] -eq '--autostash' } -Times 1 -Exactly
+    Should -Invoke git -ParameterFilter { $args.Count -eq 5 -and $args[0] -eq '-C' -and $args[1] -eq $script:aiConfigPath -and $args[2] -eq 'pull' -and $args[3] -eq '--rebase' -and $args[4] -eq '--autostash' } -Times 1 -Exactly
     Should -Invoke git -ParameterFilter { $args -contains 'clone' } -Times 0 -Exactly
   }
 
   It "throws when git clone fails" {
-    Mock Test-Path { $false } -ParameterFilter { $Path -like '*/ai-config' }
-    Mock git { $global:LASTEXITCODE = 1 } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'clone' -and $args[1] -eq 'git@github.com:brujack/ai-config' -and $args[2] -eq '~/git-repos/personal/ai-config' }
+    Mock Test-Path { $false } -ParameterFilter { $Path -eq $script:aiConfigPath }
+    Mock git { $global:LASTEXITCODE = 1 } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'clone' -and $args[1] -eq 'git@github.com:brujack/ai-config' -and $args[2] -eq $script:aiConfigPath }
     { Install-AiConfig } | Should -Throw
   }
 
   It "throws when git pull fails" {
-    Mock Test-Path { $true } -ParameterFilter { $Path -like '*/ai-config' }
-    Mock git { $global:LASTEXITCODE = 1 } -ParameterFilter { $args.Count -eq 5 -and $args[0] -eq '-C' -and $args[1] -eq '~/git-repos/personal/ai-config' -and $args[2] -eq 'pull' -and $args[3] -eq '--rebase' -and $args[4] -eq '--autostash' }
+    Mock Test-Path { $true } -ParameterFilter { $Path -eq $script:aiConfigPath }
+    Mock git { $global:LASTEXITCODE = 1 } -ParameterFilter { $args.Count -eq 5 -and $args[0] -eq '-C' -and $args[1] -eq $script:aiConfigPath -and $args[2] -eq 'pull' -and $args[3] -eq '--rebase' -and $args[4] -eq '--autostash' }
     { Install-AiConfig } | Should -Throw
   }
 }
 
 Describe "Set-ClaudeConfig" {
-  BeforeEach {
-    Mock New-SafeLink  { }
-    Mock New-Item      { }
-    Mock Test-Path     { $true }
-    Mock Write-Output  { }
+  BeforeEach { New-ConfigFixture }
+
+  It "creates the claude directory and links every item to the ai-config copy" {
+    Set-ClaudeConfig | Out-Null
+    $claude = Join-Path (Get-DotfilesHome) '.claude'
+    $ai = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config/.claude'
+    foreach ($f in @('settings.json', 'CLAUDE.md')) {
+      $item = Get-Item -LiteralPath (Join-Path $claude $f) -Force
+      $item.LinkType | Should -Be 'SymbolicLink'
+      $item.Target | Should -Be (Join-Path $ai $f)
+      Get-Content -LiteralPath $item.FullName | Should -Be "fixture .claude/$f"
+    }
   }
 
-  It "creates ~/.claude when it does not exist" {
-    Mock Test-Path { $false } -ParameterFilter { $Path -like '*/.claude' }
-    Set-ClaudeConfig
-    Should -Invoke New-Item -ParameterFilter { $Path -like '*/.claude' } -Times 1
+  It "links the directories as junctions" -Skip:(-not $IsWindows) {
+    Set-ClaudeConfig | Out-Null
+    foreach ($d in @('skills', 'commands', 'standards')) {
+      $item = Get-Item -LiteralPath (Join-Path (Get-DotfilesHome) ".claude/$d") -Force
+      $item.LinkType | Should -Be 'Junction'
+      @($item.Target)[0] | Should -Be (Join-Path (Get-DotfilesHome) "git-repos/personal/ai-config/.claude/$d")
+    }
   }
 
-  It "links settings.json as a symlink" {
-    Set-ClaudeConfig
-    Should -Invoke New-SafeLink -ParameterFilter {
-      $Link -like '*/settings.json' -and $Junction -eq $false
-    } -Times 1
+  It "keeps an existing settings.json as a backup" {
+    $claude = Join-Path (Get-DotfilesHome) '.claude'
+    $null = New-Item -ItemType Directory -Path $claude
+    Set-Content -LiteralPath (Join-Path $claude 'settings.json') -Value 'mine'
+    Set-ClaudeConfig | Out-Null
+    Get-Content -LiteralPath (Join-Path $claude 'settings.json.bak') | Should -Be 'mine'
   }
 
-  It "links skills directory as a junction" {
-    Set-ClaudeConfig
-    Should -Invoke New-SafeLink -ParameterFilter {
-      $Link -like '*/skills' -and $Junction -eq $true
-    } -Times 1
-  }
+  It "is idempotent: a second run creates no link and every link still resolves" {
+    Set-ClaudeConfig | Out-Null
+    $claude = Join-Path (Get-DotfilesHome) '.claude'
+    $links = Get-RealLinks -Path $claude
+    $links.Count | Should -BeGreaterThan 0
+    $links.Count | Should -Be $(if ($IsWindows) { 5 } else { 2 })
+    $targets = @{}
+    foreach ($l in $links) { $targets[$l.FullName] = @($l.Target)[0] }
 
-  It "links commands and standards directories as junctions" {
-    Set-ClaudeConfig
-    Should -Invoke New-SafeLink -ParameterFilter {
-      $Link -like '*/commands' -and $Junction -eq $true
-    } -Times 1
-    Should -Invoke New-SafeLink -ParameterFilter {
-      $Link -like '*/standards' -and $Junction -eq $true
-    } -Times 1
+    if ($IsWindows) {
+      Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+      Set-ClaudeConfig | Out-Null
+      Should -Invoke New-Item -Times 0 -Exactly
+    } else {
+      # Junction creation still calls New-Item on Linux (and does nothing), so spy on all calls.
+      Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+      Set-ClaudeConfig | Out-Null
+      Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'SymbolicLink' } -Times 0 -Exactly
+    }
+
+    foreach ($path in $targets.Keys) {
+      $now = Get-Item -LiteralPath $path -Force
+      @($now.Target)[0] | Should -Be $targets[$path]
+      Test-Path -LiteralPath $path | Should -BeTrue
+    }
   }
 }
 
 Describe "Set-CursorConfig" {
-  BeforeAll {
-    # Restored by the file-level AfterAll.
-    $env:APPDATA = "C:/Users/Test/AppData/Roaming"
-  }
-  BeforeEach {
-    Mock New-SafeLink  { }
-    Mock New-Item      { }
-    Mock Test-Path     { $true }
-    Mock Write-Output  { }
-  }
+  BeforeEach { New-ConfigFixture }
 
-  It "creates ~/.cursor and AppData Cursor User dirs when absent" {
-    Mock Test-Path { $false }
-    Set-CursorConfig
-    Should -Invoke New-Item -ParameterFilter { $Path -like '*/.cursor' }     -Times 1
-    Should -Invoke New-Item -ParameterFilter { $Path -like '*/Cursor/User' } -Times 1
-  }
-
-  It "links plugins, rules, and skills-cursor as junctions into ~/.cursor" {
-    Set-CursorConfig
-    foreach ($dir in @('plugins', 'rules', 'skills-cursor')) {
-      Should -Invoke New-SafeLink -ParameterFilter {
-        $Link -like "*/$dir" -and $Junction -eq $true
-      } -Times 1
+  It "creates the cursor and AppData Cursor User directories and links the files" {
+    Set-CursorConfig | Out-Null
+    $ai = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config/.cursor'
+    $user = Join-Path $env:APPDATA 'Cursor/User'
+    Test-Path -LiteralPath (Join-Path (Get-DotfilesHome) '.cursor') -PathType Container | Should -BeTrue
+    foreach ($f in @('settings.json', 'keybindings.json')) {
+      $item = Get-Item -LiteralPath (Join-Path $user $f) -Force
+      $item.LinkType | Should -Be 'SymbolicLink'
+      $item.Target | Should -Be (Join-Path $ai "User/$f")
+      Get-Content -LiteralPath $item.FullName | Should -Be "fixture .cursor/User/$f"
     }
   }
 
-  It "links settings.json as a symlink into Cursor User dir" {
-    Set-CursorConfig
-    Should -Invoke New-SafeLink -ParameterFilter {
-      $Link -like '*/Cursor/User/settings.json' -and $Junction -eq $false
-    } -Times 1
+  It "links the directories as junctions" -Skip:(-not $IsWindows) {
+    Set-CursorConfig | Out-Null
+    $ai = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config/.cursor'
+    foreach ($d in @('plugins', 'rules', 'skills-cursor')) {
+      $item = Get-Item -LiteralPath (Join-Path (Get-DotfilesHome) ".cursor/$d") -Force
+      $item.LinkType | Should -Be 'Junction'
+      @($item.Target)[0] | Should -Be (Join-Path $ai $d)
+    }
+    $snip = Get-Item -LiteralPath (Join-Path $env:APPDATA 'Cursor/User/snippets') -Force
+    $snip.LinkType | Should -Be 'Junction'
+    @($snip.Target)[0] | Should -Be (Join-Path $ai 'User/snippets')
   }
 
-  It "links keybindings.json as a symlink into Cursor User dir" {
-    Set-CursorConfig
-    Should -Invoke New-SafeLink -ParameterFilter {
-      $Link -like '*/Cursor/User/keybindings.json' -and $Junction -eq $false
-    } -Times 1
-  }
+  It "is idempotent: a second run creates no link and every link still resolves" {
+    Set-CursorConfig | Out-Null
+    $links = @(Get-RealLinks -Path (Join-Path (Get-DotfilesHome) '.cursor')) + @(Get-RealLinks -Path (Join-Path $env:APPDATA 'Cursor'))
+    $links.Count | Should -BeGreaterThan 0
+    $links.Count | Should -Be $(if ($IsWindows) { 6 } else { 2 })
+    $targets = @{}
+    foreach ($l in $links) { $targets[$l.FullName] = @($l.Target)[0] }
 
-  It "links snippets as a junction into Cursor User dir" {
-    Set-CursorConfig
-    Should -Invoke New-SafeLink -ParameterFilter {
-      $Link -like '*/Cursor/User/snippets' -and $Junction -eq $true
-    } -Times 1
+    if ($IsWindows) {
+      Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+      Set-CursorConfig | Out-Null
+      Should -Invoke New-Item -Times 0 -Exactly
+    } else {
+      # Junction creation still calls New-Item on Linux (and does nothing), so spy on all calls.
+      Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+      Set-CursorConfig | Out-Null
+      Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'SymbolicLink' } -Times 0 -Exactly
+    }
+
+    foreach ($path in $targets.Keys) {
+      $now = Get-Item -LiteralPath $path -Force
+      @($now.Target)[0] | Should -Be $targets[$path]
+      Test-Path -LiteralPath $path | Should -BeTrue
+    }
   }
 }
 

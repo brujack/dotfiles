@@ -27,6 +27,12 @@ $FirecrawlCliVersion = '1.26.3'
 # to Invoke-Expression unverified; that is out of scope here.
 $BoxstarterBootstrapperSha256 = '24bb07429d03f98657b33fa2bc53b146283b759ffb92f81d9ce65c3c90d6ac76'
 
+# Single source of the home directory; tests set $script:DotfilesHomeOverride so no
+# test resolves to the real profile.
+function Get-DotfilesHome {
+  if ($script:DotfilesHomeOverride) { $script:DotfilesHomeOverride } else { [Environment]::GetFolderPath('UserProfile') }
+}
+
 function New-SafeLink {
   param(
     [string]$Target,
@@ -73,7 +79,7 @@ function New-SafeLink {
 }
 
 function Install-AiConfig {
-  $aiConfigDir = "~/git-repos/personal/ai-config"
+  $aiConfigDir = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config'
   if (-Not (Test-Path -Path $aiConfigDir -PathType Container)) {
     Write-Output "Cloning ai-config..."
     git clone git@github.com:brujack/ai-config $aiConfigDir
@@ -86,8 +92,8 @@ function Install-AiConfig {
 }
 
 function Set-ClaudeConfig {
-  $aiClaude  = "~/git-repos/personal/ai-config/.claude"
-  $claudeDir = "~/.claude"
+  $aiClaude  = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config/.claude'
+  $claudeDir = Join-Path (Get-DotfilesHome) '.claude'
 
   if (-Not (Test-Path -Path $claudeDir -PathType Container)) {
     $null = New-Item -ItemType Directory -Path $claudeDir -Force
@@ -103,8 +109,8 @@ function Set-ClaudeConfig {
 }
 
 function Set-CursorConfig {
-  $aiCursor      = "~/git-repos/personal/ai-config/.cursor"
-  $cursorDir     = "~/.cursor"
+  $aiCursor      = Join-Path (Get-DotfilesHome) 'git-repos/personal/ai-config/.cursor'
+  $cursorDir     = Join-Path (Get-DotfilesHome) '.cursor'
   $cursorUserDir = "$env:APPDATA/Cursor/User"
 
   if (-Not (Test-Path -Path $cursorDir -PathType Container)) {
@@ -297,7 +303,7 @@ function Install-WSL {
 }
 
 function New-DirectoryStructure {
-  $Dirs = @("~/.config", "~/git-repos/personal")
+  $Dirs = @((Join-Path (Get-DotfilesHome) '.config'), (Join-Path (Get-DotfilesHome) 'git-repos/personal'))
   foreach ($dir in $Dirs) {
     if (-Not (Test-Path -Path $dir -PathType Container)) {
       try {
@@ -312,12 +318,13 @@ function New-DirectoryStructure {
 }
 
 function Copy-GitConfig {
-  $GitConfigSource = "~/git-repos/personal/dotfiles/.gitconfig_windows"
+  $GitConfigSource = Join-Path (Get-DotfilesHome) 'git-repos/personal/dotfiles/.gitconfig_windows'
+  $GitConfigDest = Join-Path (Get-DotfilesHome) '.gitconfig'
   if (Test-Path -Path $GitConfigSource -PathType Leaf) {
     try {
-      $null = Remove-Item ~/.gitconfig -ErrorAction SilentlyContinue
-      $null = Copy-Item -Path $GitConfigSource -Destination ~/.gitconfig -ErrorAction Stop
-      Write-Output "copied ~/.gitconfig"
+      $null = Remove-Item $GitConfigDest -ErrorAction SilentlyContinue
+      $null = Copy-Item -Path $GitConfigSource -Destination $GitConfigDest -ErrorAction Stop
+      Write-Output "copied $GitConfigDest"
     }
     catch {
       throw $_.Exception.Message
