@@ -115,90 +115,120 @@ Two PRs, one plan each, in order. Requirements carry their PR label.
 
 Each defect gets a failing test first, then the fix.
 
-- **Bootstrap.** `powershell/bootstrap.ps1`, written for Windows PowerShell 5.1 and started with
-  `powershell -ExecutionPolicy Bypass -File <path>\bootstrap.ps1` from an elevated prompt. It sets
-  `$ErrorActionPreference = 'Stop'` and TLS 1.2, then in order: refuses without elevation; refuses,
-  with the remedy `put a GitHub-registered key in %USERPROFILE%\.ssh (or run gh auth login), then
-  re-run`, unless `ssh -T git@github.com` reports `successfully authenticated` (ai-config is
-  private and cloned over SSH); installs Chocolatey when absent through the existing
-  SHA256-pinned Boxstarter bootstrapper (no unpinned `install.ps1`); installs `powershell-core` and
-  `git` with Chocolatey, checking exit codes (0, 3010 and 1641 succeed); pins `powershell-core`
-  in Chocolatey (`choco pin add -n powershell-core`) so `choco upgrade all` never upgrades the
-  running pwsh; resolves pwsh by full path (`$env:ProgramFiles\PowerShell\7\pwsh.exe`, refusing if
-  absent); runs it with `-NoProfile -File (Join-Path $PSScriptRoot 'setup_windows.ps1') -setup`
-  and no `-ExecutionPolicy` override; exits with its exit code. The dotfiles checkout must already
-  be at `%USERPROFILE%\git-repos\personal\dotfiles` (cloned over HTTPS; the repo is public), and
-  the bootstrap refuses, naming that path, when `$PSScriptRoot` is elsewhere.
+- **Fresh-box order (documented in `powershell/README.md` and printed by the bootstrap's
+  refusals).** In an elevated Windows PowerShell 5.1 prompt: (1) `winget install --id Git.Git -e`;
+  (2) `& "$env:ProgramFiles\Git\cmd\git.exe" clone https://github.com/brujack/dotfiles.git
+  "$env:USERPROFILE\git-repos\personal\dotfiles"`; (3) put a GitHub-registered key in
+  `%USERPROFILE%\.ssh`; (4) `powershell -ExecutionPolicy Bypass -File
+  "$env:USERPROFILE\git-repos\personal\dotfiles\powershell\bootstrap.ps1"`. No ZIP route: a
+  downloaded ZIP carries Mark-of-the-Web, which pwsh's shipped RemoteSigned policy refuses, and
+  it can never be pulled.
+- **Bootstrap.** `powershell/bootstrap.ps1`, written for Windows PowerShell 5.1, sets
+  `$ErrorActionPreference = 'Stop'` and TLS 1.2, then in order:
+  1. refuses without elevation;
+  2. refuses, printing steps (1) and (2) above, unless `$PSScriptRoot` is
+     `%USERPROFILE%\git-repos\personal\dotfiles\powershell`, the parent holds `.git`, and
+     `$env:ProgramFiles\Git\cmd\git.exe` exists;
+  3. adds GitHub's published ed25519 host key, pinned in the script, to
+     `%USERPROFILE%\.ssh\known_hosts` when no `github.com` line is present;
+  4. runs `git ls-remote git@github.com:brujack/ai-config HEAD` through git's full path with
+     `GIT_SSH_COMMAND` set to `ssh -o BatchMode=yes` (the same client the later ai-config clone
+     uses), inside a local `$ErrorActionPreference = 'Continue'` so stderr is not fatal under 5.1,
+     and refuses on a non-zero exit with `put a GitHub-registered key in %USERPROFILE%\.ssh,
+     then re-run`;
+  5. installs Chocolatey when `choco.exe` is absent from a pinned `chocolatey.<version>.nupkg`
+     downloaded from `community.chocolatey.org`, checking its SHA256 against a constant in
+     `bootstrap.ps1` before extracting it and running its `tools\chocolateyInstall.ps1`; a
+     mismatch stops with both hashes and runs nothing;
+  6. installs `powershell-core` with Chocolatey, where 0 and 3010 succeed (3010 is reported as
+     `reboot required`) and 1641 stops the bootstrap with `reboot required: restart in progress;
+     re-run bootstrap.ps1 after it`;
+  7. runs `choco pin add -n powershell-core`, refusing on a non-zero exit;
+  8. resolves `$env:ProgramFiles\PowerShell\7\pwsh.exe`, refusing if absent, and runs it with
+     `-NoProfile -File (Join-Path $PSScriptRoot 'setup_windows.ps1') -setup`, then exits with its
+     exit code.
+  The child pwsh inherits the Bypass policy through `$env:PSExecutionPolicyPreference`; that is
+  expected and is why the execution-policy step reports an override as a note.
+- **pwsh updates.** With `powershell-core` pinned in Chocolatey, pwsh is updated through Microsoft
+  Update, which its MSI enables by default; V5 records whether the box receives it.
 - **`setup_windows.ps1` stays pwsh-only and parses under 5.1.** Its first statements check
   `$PSVersionTable.PSEdition -eq 'Desktop'` and, if so, print
   `setup_windows.ps1 needs PowerShell 7; on a new machine run bootstrap.ps1` and exit 1; under pwsh
   without elevation they print `setup_windows.ps1 must run as Administrator` and exit 1 (the
-  elevation check has a test seam). The 5.1 compatibility rules (`PSUseCompatibleSyntax`,
-  `PSUseCompatibleCommands`, `PSUseCompatibleTypes`, target 5.1) apply to `bootstrap.ps1` and to
-  `setup_windows.ps1`'s syntax, so the refusal stays reachable.
-- **Steps run independently and failures are collected.** `Invoke-Main` runs each setup or update
-  step through `Invoke-Step <name> { ... }`, which catches a terminating error, prints
-  `failed: <name>: <message>`, records it, and moves on. There is no global
-  `$ErrorActionPreference = 'Stop'`. Native commands are checked by exit code where they are
-  called. At the end `Invoke-Main` prints `reboot required` (when a reboot was collected) and, if
-  any step failed, `<n> step(s) failed: <names>`, and exits 1; otherwise it exits 0. The
-  `reboot required` and failure summary are printed from a `finally` block.
-- **Order.** `-setup` runs: machine settings (firewall, RDP, features) and the marker first; then
-  Chocolatey packages; then a refresh of PATH and PSModulePath from the machine and user
-  environment; then Explorer options, execution policy, WSL, directories, `.gitconfig`, ai-config,
-  Claude and Cursor links, profile link and npm.
-- **Explorer options.** `Set-WindowsExplorerOptions` runs only when the command resolves after the
-  refresh (importing `Boxstarter.WinConfig` from `$env:ProgramData\Boxstarter` when present);
-  otherwise its step fails with `Boxstarter not loaded`.
+  elevation check has a test seam). The in-script Boxstarter bootstrapper branch and
+  `$BoxstarterBootstrapperSha256` are removed: with `choco.exe` absent the package step fails
+  with `Chocolatey not found; run bootstrap.ps1`.
+- **Steps run independently and failures are collected.** `Invoke-Main` runs each step through
+  `Invoke-Step <name> { ... }`, which sets `$ErrorActionPreference = 'Stop'` in its own scope (so
+  cmdlet errors in the step become terminating; native commands still are not and are checked by
+  exit code where they are called), catches a terminating error, prints `failed: <name>: <message>`,
+  records it and moves on. There is no script-wide `Stop`. Calls into module functions
+  (Boxstarter) pass `-ErrorAction Stop`. At the end `Invoke-Main` prints, from a `finally` block,
+  `reboot required` when a reboot was collected and `<n> step(s) failed: <names>` when any step
+  failed, and exits 1 when any step failed, else 0.
+- **Order and dependencies.** `-setup` runs: machine settings, then the marker only when the
+  machine-settings step recorded no failure; Chocolatey packages; a refresh of PATH and
+  PSModulePath from the machine and user environment; Explorer options; execution policy; WSL;
+  directories; `.gitconfig`; ai-config; Claude and Cursor links; profile link; npm. The Claude and
+  Cursor link steps fail with `ai-config missing at <path>` and change nothing when the ai-config
+  checkout does not exist. A Chocolatey exit 1641 ends the run immediately after the package step:
+  no later step runs, and the summary prints `reboot required: restart in progress`.
+- **Explorer options.** Run in Windows PowerShell, which Boxstarter targets:
+  `powershell.exe -NoProfile -Command "Import-Module Boxstarter.WinConfig; Set-WindowsExplorerOptions ..."`
+  with its exit code checked; a non-zero exit fails that step.
 - **Execution policy.** `Set-ExecutionPolicy Unrestricted -Scope CurrentUser -Force` runs only when
-  `Get-ExecutionPolicy -Scope CurrentUser` is not already `Unrestricted`, and an
-  `ExecutionPolicyOverride` error (a Process-scope policy outranking it) is reported as a note,
-  not a failure.
+  `Get-ExecutionPolicy -Scope CurrentUser` is not already `Unrestricted`; an error whose
+  `FullyQualifiedErrorId` starts with `ExecutionPolicyOverride` is printed as
+  `note: execution policy overridden by a higher scope` and does not fail the step.
 - **Packages.** `Install-ChocolateyPackage` requires Chocolatey 2 or later (`choco --version`;
-  otherwise the step fails with `Chocolatey 2 or later is required (found <version>)`, because on
+  otherwise its step fails with `Chocolatey 2 or later is required (found <version>)`, because on
   1.x `choco list` queries the remote feed). It calls `choco list --limit-output` once, parses
-  `name|version` lines with a case-insensitive name match, and installs every listed package that
-  is missing, on every `-setup`. Exit 0 or 3010 prints `Installed <package>` (3010 records a
-  reboot); 1641 prints `Installed <package>; restart in progress`, records a reboot and stops the
-  package loop; anything else prints `Failed to install <package>: exit <code>`; the step fails
-  after the loop when any install failed. `Invoke-DotfilesUpdate` checks `choco upgrade all -y`
-  with the same codes (its step fails on anything else; the other update steps still run).
-  `powershell-core` is not in the package list.
+  `name|version` lines case-insensitively, and installs every listed package that is missing, on
+  every `-setup`. Exit 0 or 3010 prints `Installed <package>` (3010 records a reboot); 1641 prints
+  `Installed <package>; restart in progress` and ends the run as above; anything else prints
+  `Failed to install <package>: exit <code>`; the step fails after the loop when any install
+  failed. `Invoke-DotfilesUpdate` checks `choco upgrade all -y` with the same codes (its step fails
+  on anything else; the other update steps still run). `powershell-core` is not in the list.
 - **Machine settings and drift.** The settings: all three firewall profiles disabled, RDP enabled
   (`fDenyTSConnections` 0), and `Microsoft-Hyper-V` and `Containers-DisposableClientVM` enabled.
   `Enabled` and `EnablePending` count as enabled; `Disabled`, `DisablePending` and
-  `DisabledWithPayloadRemoved` as not; a feature the edition does not have is skipped with
-  `note: <feature> not available on this edition`. A marker `%ProgramData%\dotfiles\setup-applied`
-  (path overridable through a test seam) holding the UTC date is written right after these
-  settings are applied. With no marker, or with `-Enforce`, `-setup` applies them; with the marker
-  and no `-Enforce` it prints one line per differing setting, from `drift: firewall <profile>
-  enabled`, `drift: rdp disabled` and `drift: feature <name> not enabled`, then
-  `run setup_windows.ps1 -setup -Enforce to apply`, and changes none of them; drift alone does not
-  make the run fail.
-- **Switches.** `-Enforce` without `-setup`, `-Reboot` without `-update`, or no switch prints the
-  usage line `usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]` and exits 1.
+  `DisabledWithPayloadRemoved` as not; a feature the edition does not have prints
+  `note: <feature> not available on this edition` and is skipped. The marker
+  `%ProgramData%\dotfiles\setup-applied` (path overridable through a test seam) holds the UTC date.
+  With no marker, or with `-Enforce`, `-setup` applies the settings; with the marker and no
+  `-Enforce` it prints one line per differing setting from `drift: firewall <profile> enabled`,
+  `drift: rdp disabled` and `drift: feature <name> not enabled`, then
+  `run setup_windows.ps1 -setup -Enforce to apply`, changes none of them, and drift alone does not
+  fail the run.
+- **Switches.** Exactly one of `-setup` or `-update` is required; `-Enforce` only with `-setup`,
+  `-Reboot` only with `-update`. Anything else prints
+  `usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]` and exits 1.
 - **Restarts.** `Enable-WindowsOptionalFeature` gets `-NoRestart`. A reboot needed by a feature,
-  a Chocolatey exit 3010 or 1641, or `wsl --install` is collected for the final
-  `reboot required`. `-update` prints `reboot required` instead of calling `shutdown.exe`;
-  `-Reboot` restores the Windows Update restart and affects nothing else.
+  a Chocolatey exit 3010 or `wsl --install` is collected for the final `reboot required`. `-update`
+  collects the Windows Update restart instead of calling `shutdown.exe`; `-Reboot` restores the
+  restart and affects nothing else.
 - **`.gitconfig`.** `Copy-GitConfig` becomes `Set-GitConfigLink`: when the repo's
   `.gitconfig_windows` exists, `New-SafeLink` links `~/.gitconfig` to it (a regular file is backed
   up once); when it does not, the step fails with `.gitconfig_windows not found at <path>`.
   `git config --global` then writes into the tracked file, as on Linux and macOS.
 - **Module failures reach `-update`.** `Install-PinnedModule` installs each module with
-  `-ErrorAction Stop`, continues after a failure, and throws at the end naming every failed
-  module; the install and update scripts let that throw end them with exit 1, and
-  `Update-PowerShellModule` treats a non-zero `$LASTEXITCODE` from the update script as a step
-  failure.
+  `-ErrorAction Stop`, continues after a failure, and throws at the end naming every failed module;
+  the install and update scripts end with `exit 1` on that throw and `exit 0` otherwise, and
+  `Update-PowerShellModule` sets `$global:LASTEXITCODE = 0` before calling the update script and
+  fails its step when the script's exit code is non-zero.
 - **npm.** `Set-NpmGlobalPackages` skips the install when the pinned version is installed and its
   step fails when `npm` exits non-zero.
 - **Profile.** `Get-Command` uses `-ErrorAction SilentlyContinue`; the PSFzf options and the Tab
   handler run only when PSFzf was imported.
-- **5.1 CI.** The `powershell-windows` job adds steps under `shell: powershell` that extend the
-  module path to the pwsh CurrentUser module folder, import Pester with `-RequiredVersion` from the
-  pin file, run `bootstrap.ps1`'s tests with a failure exit and at least one executed test, and run
-  `powershell -File setup_windows.ps1 -setup`, asserting exit 1 and the "needs PowerShell 7"
-  message.
+- **Lint, coverage and 5.1 CI.** `bootstrap.ps1` joins the production lint list and the coverage
+  path. The 5.1 compatibility rules run with `Enable = $true` and `TargetVersions`/profiles for 5.1,
+  and a canary file under `powershell/tests/` with one 7-only construct must yield exactly one
+  finding, so the rules are proven live. The test lint list is the `tests/*.Tests.ps1` glob and
+  fails when it matches nothing. The `powershell-windows` job adds steps under `shell: powershell`
+  that put the pwsh CurrentUser module folder on the module path, import Pester with
+  `-RequiredVersion` from the pin file, run `bootstrap.ps1`'s tests with a failure exit and at
+  least one executed test, and run `powershell -File setup_windows.ps1 -setup`, asserting exit 1
+  and the "needs PowerShell 7" message.
 - **Not changed here:** module-install speed (PSResourceGet, pruning, a single module scan in
   `Install-PinnedModule`) waits for the cruncher measurements and a later spec.
 
@@ -213,34 +243,38 @@ Each defect gets a failing test first, then the fix.
 - **R7.** `[P1]` `PSScriptAnalyzerSettings.psd1` excludes neither `PSUseShouldProcessForStateChangingFunctions` nor `PSAvoidUsingInvokeExpression`; each remaining site carries a `[Diagnostics.CodeAnalysis.SuppressMessageAttribute]` with a justification.
 - **R8.** `[P1]` `setup_windows.ps1` runs its dispatcher from `Invoke-Main`, called only when `$MyInvocation.InvocationName -ne '.'`; tests cover `Invoke-Main` and call `Update-PowerShellModule` itself.
 - **R9.** `[P1]` `run-tests.ps1`'s CodeCoverage-missing message names the pinned Pester version, and `New-SafeLink`'s comment on its backup branch says it takes any item that is not a symbolic link or junction.
-- **R10.** `[P2]` `powershell/bootstrap.ps1` sets `$ErrorActionPreference = 'Stop'`, refuses without elevation, refuses with `put a GitHub-registered key in %USERPROFILE%\.ssh (or run gh auth login), then re-run` unless `ssh -T git@github.com` reports `successfully authenticated`, refuses naming `%USERPROFILE%\git-repos\personal\dotfiles` when its own folder is elsewhere, installs Chocolatey when absent only through the SHA256-pinned Boxstarter bootstrapper, installs `powershell-core` and `git` checking exit codes (0, 3010, 1641 succeed), runs `choco pin add -n powershell-core`, runs `$env:ProgramFiles\PowerShell\7\pwsh.exe -NoProfile -File (Join-Path $PSScriptRoot 'setup_windows.ps1') -setup` with no `-ExecutionPolicy` argument, refusing if that pwsh is absent, and exits with its exit code.
-- **R11.** `[P2]` `bootstrap.ps1` and `setup_windows.ps1` have 0 findings under `PSUseCompatibleSyntax` targeting Windows PowerShell 5.1, and `bootstrap.ps1` also under `PSUseCompatibleCommands` and `PSUseCompatibleTypes`.
-- **R12.** `[P2]` The `powershell-windows` job runs, under `shell: powershell`, `bootstrap.ps1`'s tests with Pester imported with `-RequiredVersion` from the pin file, failing when any test fails or none runs, and `powershell -File setup_windows.ps1 -setup`, asserting exit 1 and `setup_windows.ps1 needs PowerShell 7; on a new machine run bootstrap.ps1`.
-- **R13.** `[P2]` Under pwsh without elevation `setup_windows.ps1` prints `setup_windows.ps1 must run as Administrator` and exits 1, through a testable elevation seam; with no switch, `-Enforce` without `-setup` or `-Reboot` without `-update` it prints `usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]` and exits 1.
-- **R14.** `[P2]` `Invoke-Main` runs every step through `Invoke-Step`, which catches a terminating error, prints `failed: <name>: <message>` and continues; `Invoke-Main` sets no global `$ErrorActionPreference = 'Stop'`, prints `<n> step(s) failed: <names>` and exits 1 when any step failed, exits 0 otherwise, and prints the summary and `reboot required` from a `finally` block.
-- **R15.** `[P2]` `-setup` runs the machine settings and writes the marker before `Install-ChocolateyPackage`, refreshes PATH and PSModulePath from the machine and user environment after it, and runs Explorer options only after that refresh, failing that step with `Boxstarter not loaded` when `Set-WindowsExplorerOptions` does not resolve.
-- **R16.** `[P2]` `Set-ExecutionPolicy Unrestricted -Scope CurrentUser -Force` runs only when `Get-ExecutionPolicy -Scope CurrentUser` is not `Unrestricted`, and an `ExecutionPolicyOverride` error is printed as a note and does not fail the step.
-- **R17.** `[P2]` `Install-ChocolateyPackage` fails its step with `Chocolatey 2 or later is required (found <version>)` when `choco --version` is below 2; otherwise it calls `choco list --limit-output` once, matches names case-insensitively, installs every listed package that is missing on every run, prints `Installed <package>` for exit 0 or 3010, prints `Installed <package>; restart in progress` and stops the loop for 1641, prints `Failed to install <package>: exit <code>` otherwise, records a reboot for 3010 and 1641, and fails its step after the loop when any install failed.
+- **R10.** `[P2]` `powershell/bootstrap.ps1` sets `$ErrorActionPreference = 'Stop'` and TLS 1.2; refuses without elevation; refuses, printing `winget install --id Git.Git -e` and the `git.exe clone https://github.com/brujack/dotfiles.git` command, unless it runs from `%USERPROFILE%\git-repos\personal\dotfiles\powershell`, the parent holds `.git` and `$env:ProgramFiles\Git\cmd\git.exe` exists; adds a pinned GitHub ed25519 host key to `%USERPROFILE%\.ssh\known_hosts` when no `github.com` line is present; refuses with `put a GitHub-registered key in %USERPROFILE%\.ssh, then re-run` when `git ls-remote git@github.com:brujack/ai-config HEAD`, run through git's full path with `GIT_SSH_COMMAND='ssh -o BatchMode=yes'` under a local `$ErrorActionPreference = 'Continue'`, exits non-zero.
+- **R11.** `[P2]` When `choco.exe` is absent, `bootstrap.ps1` downloads a pinned `chocolatey.<version>.nupkg`, compares its SHA256 with a constant in the script, stops printing both hashes and running nothing on a mismatch, and otherwise extracts it and runs its `tools\chocolateyInstall.ps1`; no code downloads and executes `install.ps1` or the Boxstarter bootstrapper.
+- **R12.** `[P2]` `bootstrap.ps1` installs `powershell-core` with Chocolatey (0 and 3010 succeed, 3010 printing `reboot required`; 1641 stops with `reboot required: restart in progress; re-run bootstrap.ps1 after it`; anything else stops), runs `choco pin add -n powershell-core` and stops on a non-zero exit, refuses when `$env:ProgramFiles\PowerShell\7\pwsh.exe` is absent, runs it with `-NoProfile -File (Join-Path $PSScriptRoot 'setup_windows.ps1') -setup`, and exits with its exit code.
+- **R13.** `[P2]` Under Windows PowerShell (`$PSVersionTable.PSEdition -eq 'Desktop'`) `setup_windows.ps1` prints `setup_windows.ps1 needs PowerShell 7; on a new machine run bootstrap.ps1` and exits 1; under pwsh without elevation it prints `setup_windows.ps1 must run as Administrator` and exits 1, through a testable elevation seam; unless exactly one of `-setup` or `-update` is given, with `-Enforce` only alongside `-setup` and `-Reboot` only alongside `-update`, it prints `usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]` and exits 1; `setup_windows.ps1` contains no `$BoxstarterBootstrapperSha256` and no `Get-Boxstarter`, and the package step fails with `Chocolatey not found; run bootstrap.ps1` when `choco.exe` is absent.
+- **R14.** `[P2]` `Invoke-Main` runs every step through `Invoke-Step`, which sets `$ErrorActionPreference = 'Stop'` in its own scope, catches a terminating error, prints `failed: <name>: <message>` and continues; no script-wide `$ErrorActionPreference = 'Stop'` exists; `Invoke-Main` prints `<n> step(s) failed: <names>` and exits 1 when any step failed, exits 0 otherwise, and prints the summary and `reboot required` from a `finally` block; a test shows a step whose cmdlet writes a non-terminating error is reported as failed.
+- **R15.** `[P2]` `-setup` runs the machine settings first, writes the marker only when that step recorded no failure, then the package step, then a refresh of PATH and PSModulePath from the machine and user environment, then Explorer options; a Chocolatey exit 1641 ends the run after the package step with no later step run and `reboot required: restart in progress` printed; the Claude and Cursor link steps fail with `ai-config missing at <path>` and change nothing when the ai-config checkout does not exist.
+- **R16.** `[P2]` Explorer options run as `powershell.exe -NoProfile -Command` importing `Boxstarter.WinConfig` and calling `Set-WindowsExplorerOptions`, and a non-zero exit fails that step; `Set-ExecutionPolicy Unrestricted -Scope CurrentUser -Force` runs only when `Get-ExecutionPolicy -Scope CurrentUser` is not `Unrestricted`, and an error whose `FullyQualifiedErrorId` starts with `ExecutionPolicyOverride` prints `note: execution policy overridden by a higher scope` without failing the step.
+- **R17.** `[P2]` `Install-ChocolateyPackage` fails its step with `Chocolatey 2 or later is required (found <version>)` when `choco --version` is below 2; otherwise it calls `choco list --limit-output` once, matches names case-insensitively, installs every listed package that is missing on every run, prints `Installed <package>` for exit 0 or 3010, prints `Installed <package>; restart in progress` for 1641, prints `Failed to install <package>: exit <code>` otherwise, records a reboot for 3010 and 1641, and fails its step after the loop when any install failed.
 - **R18.** `[P2]` `Invoke-DotfilesUpdate` checks `choco upgrade all -y` with the same exit codes and fails only that step on any other code; `choco_packages.psd1` does not list `powershell-core`.
-- **R19.** `[P2]` The machine settings are all three firewall profiles disabled, `fDenyTSConnections` 0, and `Microsoft-Hyper-V` and `Containers-DisposableClientVM` in `Enabled` or `EnablePending`; a feature missing on the edition prints `note: <feature> not available on this edition` and is skipped; `-setup` writes `%ProgramData%\dotfiles\setup-applied` (overridable through a test seam) holding the UTC date right after applying them; with the marker present and no `-Enforce` it prints `drift: firewall <profile> enabled`, `drift: rdp disabled` or `drift: feature <name> not enabled` per differing setting, then `run setup_windows.ps1 -setup -Enforce to apply`, changes none of them, and does not fail the run for drift; with no marker or with `-Enforce` it applies them.
-- **R20.** `[P2]` `Enable-WindowsOptionalFeature` is called with `-NoRestart`; a reboot needed by a feature, a Chocolatey exit 3010 or 1641, or `wsl --install` is collected for the final `reboot required`; `Install-WindowsUpdate` collects its restart instead of calling `shutdown.exe` unless `-Reboot` was passed, and `-Reboot` affects nothing else.
+- **R19.** `[P2]` The machine settings are all three firewall profiles disabled, `fDenyTSConnections` 0, and `Microsoft-Hyper-V` and `Containers-DisposableClientVM` in `Enabled` or `EnablePending`; `Disabled`, `DisablePending` and `DisabledWithPayloadRemoved` count as not enabled; a feature missing on the edition prints `note: <feature> not available on this edition` and is skipped; the marker is `%ProgramData%\dotfiles\setup-applied` (overridable through a test seam) holding the UTC date; with the marker present and no `-Enforce`, `-setup` prints `drift: firewall <profile> enabled`, `drift: rdp disabled` or `drift: feature <name> not enabled` per differing setting, then `run setup_windows.ps1 -setup -Enforce to apply`, changes none of them, and does not fail the run for drift; with no marker or with `-Enforce` it applies them.
+- **R20.** `[P2]` `Enable-WindowsOptionalFeature` is called with `-NoRestart`; a reboot needed by a feature, a Chocolatey exit 3010, or `wsl --install` is collected for the final `reboot required`; `Install-WindowsUpdate` collects its restart instead of calling `shutdown.exe` unless `-Reboot` was passed, and `-Reboot` affects nothing else.
 - **R21.** `[P2]` `Set-GitConfigLink` links `~/.gitconfig` to the repo's `.gitconfig_windows` through `New-SafeLink` when that file exists, fails its step with `.gitconfig_windows not found at <path>` when it does not, and no code deletes `~/.gitconfig`.
-- **R22.** `[P2]` `Install-PinnedModule` installs each module with `-ErrorAction Stop`, continues after a failure and throws at the end naming every failed module; `install_powershell_modules.ps1` and `update_powershell_modules.ps1` exit 1 on that throw; `Update-PowerShellModule` fails its step when the update script's `$LASTEXITCODE` is non-zero.
+- **R22.** `[P2]` `Install-PinnedModule` installs each module with `-ErrorAction Stop`, continues after a failure and throws at the end naming every failed module; `install_powershell_modules.ps1` and `update_powershell_modules.ps1` end with `exit 1` on that throw and `exit 0` otherwise; `Update-PowerShellModule` sets `$global:LASTEXITCODE = 0` before calling the update script and fails its step when the script's exit code is non-zero.
 - **R23.** `[P2]` `Set-NpmGlobalPackages` skips the install when the pinned version is installed and fails its step when `npm` exits non-zero; `profile.ps1` calls `Get-Command` with `-ErrorAction SilentlyContinue` and calls `Set-PsFzfOption` and registers the Tab handler only when PSFzf was imported.
-- **R24.** Coverage over the four scripts stays at or above 90% on each OS after each PR.
+- **R24.** `[P2]` `bootstrap.ps1` is in the production lint list and the coverage path; `bootstrap.ps1` has 0 findings and `setup_windows.ps1` 0 `PSUseCompatibleSyntax` findings under the compatibility rules enabled for Windows PowerShell 5.1, and a canary file under `powershell/tests/` with one 7-only construct yields exactly one finding under the same settings; the test lint list is the `tests/*.Tests.ps1` glob and the runner fails when it matches nothing.
+- **R25.** `[P2]` The `powershell-windows` job runs, under `shell: powershell`, `bootstrap.ps1`'s tests with Pester imported with `-RequiredVersion` from the pin file, failing when any test fails or none runs, and `powershell -File setup_windows.ps1 -setup`, asserting exit 1 and `setup_windows.ps1 needs PowerShell 7; on a new machine run bootstrap.ps1`.
+- **R26.** `[P2]` `powershell/README.md` documents the fresh-box order: `winget install --id Git.Git -e`, the HTTPS clone with git's full path, the SSH key, then `powershell -ExecutionPolicy Bypass -File <path>\bootstrap.ps1`.
+- **R27.** Coverage over the scripts on the coverage path stays at or above 90% on each OS after each PR.
 
 - **V1.** Each PR shows the `powershell` and `powershell-windows` jobs green with coverage of 90% or more, and PR 2 shows the Windows PowerShell 5.1 steps green.
 - **V2.** After PR 2 merges, on cruncher: `choco --version` is recorded; a first `setup_windows.ps1 -setup` records the number of `Installed` and `Failed to install` lines, any `failed:` step lines, whether `reboot required` appears, and its elapsed time against a run before PR 2; the operator then enables one firewall profile and runs `-setup` again, which must print `drift: firewall <profile> enabled` and leave the profile enabled.
 - **V3.** The operator runs `setup_windows.ps1 -update` on cruncher and records the elapsed time and whether any `Installing '...'` lines appear.
-- **V4.** In Windows Sandbox (a fresh Windows PowerShell 5.1 box), with the dotfiles checkout cloned over HTTPS to `%USERPROFILE%\git-repos\personal\dotfiles` and an SSH key present, `bootstrap.ps1` reaches `setup_windows.ps1` and the run's output shows every step's result; `Set-WindowsExplorerOptions` resolving after the package step is recorded.
+- **V4.** In Windows Sandbox (a fresh Windows PowerShell 5.1 box, no git or winget), the operator installs Git from its installer, clones dotfiles over HTTPS to `%USERPROFILE%\git-repos\personal\dotfiles`, copies in an SSH key, and runs `bootstrap.ps1`; it reaches `setup_windows.ps1`, every step prints a result, and whether the Explorer-options step succeeds is recorded.
+- **V5.** On cruncher, `choco pin list` shows `powershell-core`, and the operator records whether Microsoft Update offers PowerShell updates (`HKLM:\SOFTWARE\Microsoft\PowerShellCore` `UseMU`).
 
 - **N1.** No module split (`.psm1`) of `setup_windows.ps1`.
 - **N2.** No PSResourceGet migration, no pruning of installed module versions and no change to how `Install-PinnedModule` scans installed modules.
 - **N3.** No firewall policy change: on first setup and with `-Enforce` all three profiles are disabled, as today.
 - **N4.** PR 1 changes no behaviour on a real machine; in PR 1 `Invoke-Main` keeps today's `$IsWindows` guard.
-- **N5.** No test runs a real Chocolatey, Windows Update, optional-feature, firewall, registry, execution-policy, `wsl`, `git`, `ssh`, `npm`, `Install-Module`, `Update-Module`, `Set-PSRepository` or `shutdown.exe` command, and none writes outside TestDrive.
+- **N5.** No test runs a real Chocolatey, Windows Update, optional-feature, firewall, registry, execution-policy, `wsl`, `git`, `ssh`, `npm`, `Install-Module`, `Update-Module`, `Set-PSRepository`, `shutdown.exe` or `powershell.exe -Command` command, and none writes outside TestDrive, except R25's `powershell -File setup_windows.ps1 -setup`, which exits at the edition check before any effect.
 - **N6.** The 90% coverage floor is not lowered and no script leaves the coverage path.
-- **N7.** No unpinned script is downloaded and executed to install Chocolatey.
+- **N7.** No unpinned script is downloaded and executed to install Chocolatey or Boxstarter.
 
 ## Multi-Lens Review
 
@@ -284,3 +318,16 @@ Reviewed at commit: `37479856`
 ### Revision after round 2
 
 Revised at the commit that adds this section, with the operator's SSH decision (check up front): no global `Stop`; `Invoke-Step` collects failures and every step runs, exit 1 at the end; bootstrap with `Stop`, TLS 1.2, SSH check, pinned Boxstarter bootstrapper for Chocolatey (N7), `choco pin` for `powershell-core`, full-path pwsh, `$PSScriptRoot` hand-off, no policy override, checkout location check; `setup_windows.ps1` parses under 5.1 and the 5.1 CI step proves the refusal; machine settings and marker first, PATH/PSModulePath refresh after packages, Explorer options after the refresh; `Set-ExecutionPolicy` only when needed, override reported as a note; 1641 stops the loop; drift lines, remedy and no failure for drift; usage line for bad switch combinations; `DisablePending` and missing features defined; marker seam; module failures reach `-update`; V4 runs the bootstrap in Windows Sandbox.
+
+### Round 3
+
+Reviewed at commit: `70529541`
+
+- **Goal-Fit.** Finding: the bootstrap required a git checkout that only the bootstrap could produce; N7 was false (the pinned Boxstarter bootstrapper runs an unpinned `chocolatey.org/install.ps1`); `Invoke-Step` without a step-local `Stop` reported cmdlet failures as success (probed on pwsh 7.7: 0 failures, rc 0); the `ssh -T` check throws on success under 5.1 `Stop` (prediction). Assumption: Boxstarter's `Set-WindowsExplorerOptions` runs under pwsh 7; unverified, so it now runs under Windows PowerShell.
+- **Ergonomics.** Finding: the same checkout circularity, with a ZIP's Mark-of-the-Web refused by pwsh's shipped RemoteSigned policy; the same N7 and SSH defects plus a host-key prompt and a `gh auth login` remedy naming an uninstalled tool; 1641 let later steps race a restart; `bootstrap.ps1` outside lint and coverage; compatibility rules vacuous unless enabled (probed); `-setup -update` unspecified. Assumption: the checkout is a real git clone; operator chose winget git then HTTPS clone.
+- **Risk.** Finding: N7/R10 contradiction and a silently swallowed bootstrapper failure; SSH under 5.1 `Stop`; `Invoke-Step` misses non-terminating errors so the marker lands on a half-applied box (probed); stale `$LASTEXITCODE` after a 3010 fails the module step (probed); 1641 race; continue-on-failure lets link steps back up real files and link to a missing ai-config; the pin's interaction with Microsoft Update; the removed `-ExecutionPolicy` override is inherited anyway through `PSExecutionPolicyPreference`. Assumption: Windows OpenSSH authenticating implies git's bundled ssh does; the gate now tests with git itself.
+- **Adversarial gate.** N/A.
+
+### Revision after round 3
+
+Revised at the commit that adds this section, with the operator's decisions (winget git then HTTPS clone; Chocolatey from a pinned nupkg): documented fresh-box order and a checkout refusal; host key pinned and the SSH gate run as `git ls-remote` with BatchMode under a local `Continue`; Chocolatey from a SHA256-checked nupkg, Boxstarter bootstrapper and its pin removed; 1641 ends the bootstrap and the setup run; `Invoke-Step` sets `Stop` in its own scope with a non-terminating-error test; marker only when the settings step succeeded; link steps refuse without ai-config; Explorer options run under Windows PowerShell; `$LASTEXITCODE` reset and explicit exits in the module scripts; `bootstrap.ps1` in lint and coverage, a canary for the compatibility rules, a non-empty test glob; exactly one of `-setup`/`-update`; pwsh updates through Microsoft Update (V5).
