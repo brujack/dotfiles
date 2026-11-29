@@ -1728,3 +1728,120 @@ Describe "Set-PowerShellProfile" {
     @((Get-Item -LiteralPath $script:allHosts -Force).Target)[0] | Should -Be $script:repoProfile
   }
 }
+
+Describe "setup and update order and failure paths" {
+  Context "Invoke-DotfilesSetup call order" {
+    It "calls its 12 steps in source order" {
+      $script:order = [System.Collections.Generic.List[string]]::new()
+      foreach ($name in @('Set-WindowsOption', 'Install-ChocolateyPackage', 'Enable-RequiredWindowsOptionalFeature',
+          'Install-WSL', 'New-DirectoryStructure', 'Copy-GitConfig', 'Install-AiConfig', 'Set-ClaudeConfig',
+          'Set-CursorConfig', 'Set-PowerShellProfile', 'Set-NpmGlobalPackages')) {
+        $sb = [scriptblock]::Create("`$script:order.Add('$name')")
+        Mock $name $sb
+      }
+      Mock Set-ExecutionPolicy { $script:order.Add('Set-ExecutionPolicy') }
+
+      Invoke-DotfilesSetup
+
+      $script:order -join ',' | Should -Be ('Set-WindowsOption,Install-ChocolateyPackage,Enable-RequiredWindowsOptionalFeature,' +
+        'Install-WSL,Set-ExecutionPolicy,New-DirectoryStructure,Copy-GitConfig,Install-AiConfig,Set-ClaudeConfig,' +
+        'Set-CursorConfig,Set-PowerShellProfile,Set-NpmGlobalPackages')
+    }
+  }
+
+  Context "Invoke-DotfilesUpdate" {
+    BeforeEach {
+      $script:order = [System.Collections.Generic.List[string]]::new()
+      Mock choco { $script:order.Add('choco') }
+      Mock Update-PowerShellModule { $script:order.Add('modules') }
+      Mock Install-AiConfig { $script:order.Add('ai-config') }
+      Mock Set-PowerShellProfile { $script:order.Add('profile') }
+      Mock Set-NpmGlobalPackages { $script:order.Add('npm') }
+      Mock Install-WindowsUpdate { $script:order.Add('windows-update') }
+      Mock Write-Output { }
+    }
+
+    It "runs choco, modules, ai-config, profile, npm, Windows Update in that order" {
+      Invoke-DotfilesUpdate
+      $script:order -join ',' | Should -Be 'choco,modules,ai-config,profile,npm,windows-update'
+    }
+
+    It "rethrows the module update error with its message and runs no later step" {
+      Mock Update-PowerShellModule { $script:order.Add('modules'); throw 'module update boom' }
+      { Invoke-DotfilesUpdate } | Should -Throw -ExpectedMessage 'module update boom'
+      $script:order -join ',' | Should -Be 'choco,modules'
+      Should -Invoke Install-AiConfig -Times 0 -Exactly
+      Should -Invoke Set-PowerShellProfile -Times 0 -Exactly
+      Should -Invoke Set-NpmGlobalPackages -Times 0 -Exactly
+      Should -Invoke Install-WindowsUpdate -Times 0 -Exactly
+    }
+  }
+
+  Context "Enable-RequiredWindowsOptionalFeature on an edition without the feature" {
+    It "neither enables the absent feature nor throws" {
+      Mock Write-Output { }
+      Mock Get-WindowsOptionalFeature { $null }
+      Mock Enable-WindowsOptionalFeature { }
+      { Enable-RequiredWindowsOptionalFeature } | Should -Not -Throw
+      Should -Invoke Get-WindowsOptionalFeature -Times 2 -Exactly
+      Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
+    }
+  }
+
+  Context "Install-WindowsUpdate when the search throws" {
+    It "propagates the error and downloads, installs and reboots nothing" {
+      $searcher = [PSCustomObject]@{}
+      $searcher | Add-Member -MemberType ScriptMethod -Name 'Search' -Value { throw 'search unavailable' }
+      $script:failingSearcher = $searcher
+      Mock Get-UpdateSearcher { $script:failingSearcher }
+      Mock Get-UpdateSession { }
+      Mock Get-UpdateInstaller { }
+      Mock 'shutdown.exe' { }
+
+      { Install-WindowsUpdate } | Should -Throw -ExpectedMessage '*search unavailable*'
+
+      Should -Invoke Get-UpdateSession -Times 0 -Exactly
+      Should -Invoke Get-UpdateInstaller -Times 0 -Exactly
+      Should -Invoke 'shutdown.exe' -Times 0 -Exactly
+    }
+  }
+
+  Context "Set-PowerShellProfile with no Documents override" {
+    It "links under the real MyDocuments folder and writes nothing" {
+      $savedDocs = $script:DocumentsOverride
+      $script:linkCalls = @()
+      $script:joinStandIn = $false
+      try {
+        $docs = [Environment]::GetFolderPath('MyDocuments')
+        if ([string]::IsNullOrEmpty($docs)) {
+          # .NET on Linux returns an empty MyDocuments when no XDG documents dir is set, and the
+          # real Join-Path rejects an empty path. A global stand-in tolerates it for this test only
+          # (removed in finally); the expected value below is built through the same stand-in.
+          function global:Join-Path {
+            param([string]$Path, [string]$ChildPath)
+            if ([string]::IsNullOrEmpty($Path)) { return $ChildPath }
+            & $ExecutionContext.InvokeCommand.GetCmdlet('Join-Path') -Path $Path -ChildPath $ChildPath
+          }
+          $script:joinStandIn = $true
+        }
+        Remove-Variable -Name DocumentsOverride -Scope Script
+        Mock Test-Path { $true }
+        Mock New-Item { throw 'unexpected New-Item' }
+        Mock New-SafeLink { $script:linkCalls += $Link }
+        Mock Get-Item { $null }
+        Mock Move-Item { throw 'unexpected Move-Item' }
+
+        Set-PowerShellProfile
+
+        $expected = Join-Path (Join-Path $docs 'PowerShell') 'profile.ps1'
+        $script:linkCalls.Count | Should -Be 1
+        $script:linkCalls[0] | Should -Be $expected
+        Should -Invoke New-Item -Times 0 -Exactly
+        Should -Invoke Move-Item -Times 0 -Exactly
+      } finally {
+        $script:DocumentsOverride = $savedDocs
+        if ($script:joinStandIn) { Remove-Item -Path function:Join-Path }
+      }
+    }
+  }
+}
