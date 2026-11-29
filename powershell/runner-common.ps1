@@ -1,10 +1,7 @@
 # Shared opening of run-lint.ps1 and run-tests.ps1, dot-sourced by each. The setup is a function
 # because an exit in a dot-sourced file's top level ends only that file, not the runner; an exit
-# in a function ends the runner. Returns the Test pins. Restore user module paths not added when running with -NoProfile.
-# Use GetFolderPath('MyDocuments') instead of $HOME/Documents so that
-# OneDrive-redirected Documents folders on Windows are resolved correctly.
-# Relative paths below (settings, targets) resolve against this directory, whatever
-# the caller's working directory.
+# in a function ends the runner.
+
 # Reports a failure and ends the runner. Write-Error from inside a function is rendered with a
 # source-line frame that word-wraps the message at 80 columns; one plain stderr line keeps the
 # message greppable and identical for every failure.
@@ -14,6 +11,10 @@ function Invoke-RunnerFailure {
     exit 1
 }
 
+# Returns the Test pins. Restores user module paths not added when running with -NoProfile.
+# Uses GetFolderPath('MyDocuments') instead of $HOME/Documents so that OneDrive-redirected
+# Documents folders on Windows are resolved correctly. Relative paths in this file (settings,
+# targets) resolve against this directory, whatever the caller's working directory.
 function Initialize-Runner {
     Set-Location -LiteralPath $PSScriptRoot
     $sep = [IO.Path]::PathSeparator
