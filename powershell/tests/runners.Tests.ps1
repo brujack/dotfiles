@@ -160,7 +160,7 @@ Describe "runner scripts fail closed on a missing or wrong pin" {
     $r.Output | Should -Not -Match 'has no pin'
   }
 
-  It "<runner> announces a pin file override on stderr" -ForEach @(
+  It "<runner> announces a pin file override with a warning" -ForEach @(
     @{ runner = 'run-lint.ps1' }
     @{ runner = 'run-tests.ps1' }
   ) {

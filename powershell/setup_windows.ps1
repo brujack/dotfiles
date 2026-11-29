@@ -70,7 +70,7 @@ function New-SafeLink {
     # On-Demand placeholder has LinkType $null) holds the user's data and takes the backup path.
     if ($existing.LinkType -in @('SymbolicLink', 'Junction')) {
       # A relative stored target resolves against the link's directory for the OS but against the
-# process cwd for GetFullPath, so it never counts as already linked; callers pass absolute targets.
+      # process cwd for GetFullPath, so it never counts as already linked; callers pass absolute targets.
       $storedTarget = @($existing.Target)[0]
       if ([IO.Path]::IsPathRooted($storedTarget) -and
           (ConvertTo-NormalisedPath $storedTarget) -eq (ConvertTo-NormalisedPath $Target)) {

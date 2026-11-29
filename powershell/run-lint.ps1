@@ -8,9 +8,9 @@ $sep = [IO.Path]::PathSeparator
 # DOTFILES_PS_DOCUMENTS overrides it: on Windows the known folder ignores USERPROFILE, so
 # only an override can move it (tests use it to hide the real modules).
 $docs = if ($env:DOTFILES_PS_DOCUMENTS) { $env:DOTFILES_PS_DOCUMENTS } else { [Environment]::GetFolderPath('MyDocuments') }
-# DOTFILES_PS_PIN_FILE points the runner at a fixture pin file (tests only) and says so on
-# stderr. A missing or unreadable file leaves $testPins empty and $pinError set; the checks
-# below report that error instead of a misleading "has no pin".
+# DOTFILES_PS_PIN_FILE points the runner at a fixture pin file (tests only) and says so with
+# a warning (the warning stream, which pwsh -File prints on stdout). A missing or unreadable
+# file sets $pinError, and the runner exits 1 with that error instead of a misleading "has no pin".
 $pinFile = if ($env:DOTFILES_PS_PIN_FILE) { $env:DOTFILES_PS_PIN_FILE } else { Join-Path $PSScriptRoot '..' 'powershell_module_pins.psd1' }
 if ($env:DOTFILES_PS_PIN_FILE) { Write-Warning "using pin file override: $pinFile" }
 $pinError = $null
