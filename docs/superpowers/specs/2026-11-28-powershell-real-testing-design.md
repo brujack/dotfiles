@@ -100,8 +100,8 @@ prediction for the Windows job or the operator to settle (V1 to V4).
 - So `New-SafeLink` receives absolute targets. This fixes the dangling-link and junction-refused
   defects above, on every platform. `New-SafeLink` also compares the existing link's target and the
   wanted target as normalised full paths (`[IO.Path]::GetFullPath`, trailing separators trimmed),
-  so a junction whose stored target Windows normalised (backslashes, a short `RUNNER~1` form) still
-  counts as already linked and is not deleted and recreated.
+  so a junction whose stored target Windows normalised (backslashes, `.` segments) still
+  counts as already linked (whether 8.3 short names also need expanding is left to the V2 run) and is not deleted and recreated.
 - Tests set `$script:DotfilesHomeOverride` and `$env:APPDATA` to TestDrive directories. Every
   real-effect test file has a guard in `BeforeAll` that throws unless both `(Get-DotfilesHome)` and
   `$env:APPDATA` start with `$TestDrive`, so a missed override fails before anything runs.
@@ -234,6 +234,12 @@ prediction for the Windows job or the operator to settle (V1 to V4).
 - `CLAUDE.md`'s PowerShell prerequisites (`-MinimumVersion 5.0`) go stale; `CLAUDE.md` is at its
   size ceiling, so the fix is a Backlog row, not an edit here.
 
+### Scope note
+
+- `Set-PowerShellProfile`, the profile startup changes and the deletion of the three AWS helpers
+  are production changes, not testing. They ride on this harness by operator choice: they need its
+  real-effect tests and Windows job to land safely.
+
 ### Not handled
 
 - The firewall policy in `Set-WindowsOption` (it disables every profile); tested as an
@@ -252,15 +258,15 @@ prediction for the Windows job or the operator to settle (V1 to V4).
 - **R4.** `powershell_module_pins.psd1` has a `Test` section pinning `Pester` to `6.2.0` and `PSScriptAnalyzer` to `1.25.0`; both CI jobs read the versions from that file, not from literals in `ci.yml`, and install them with `-RequiredVersion`, the Windows job adding `-SkipPublisherCheck`; `run-tests.ps1` and `run-lint.ps1` import them with `-RequiredVersion` and exit 1 with an install command naming the pinned version when it cannot be loaded.
 - **R5.** `setup_windows.ps1` defines `Get-DotfilesHome`, returning `$script:DotfilesHomeOverride` when it is set and `[Environment]::GetFolderPath('UserProfile')` otherwise, and `Install-AiConfig`, `New-DirectoryStructure`, `Copy-GitConfig`, `Set-ClaudeConfig` and `Set-CursorConfig` contain no `~` in any path.
 - **R6.** `New-SafeLink` treats an existing link as already linked when `[IO.Path]::GetFullPath` of its target and of the wanted target are equal after trimming trailing separators, and is called only with absolute `-Target` and `-Link` paths.
-- **R7.** A test runs `Set-ClaudeConfig` against a TestDrive home, asserts the first run created as many links as the fixture defines and more than zero, runs it again with a call-through spy `Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }`, and asserts `New-Item` was not invoked during the second run and every link still resolves to its target; on Linux it covers the symlink links, on Windows every link.
+- **R7.** A test runs `Set-ClaudeConfig` against a TestDrive home, asserts the first run created as many links as the fixture defines and more than zero (on Linux, counting only the symbolic links, since junction creation does nothing there), runs it again with a call-through spy `Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }`, and asserts every counted link still resolves to its target and `New-Item` was not invoked during the second run: on Windows with no filter, on Linux with `-ParameterFilter { $ItemType -eq 'SymbolicLink' }`; the same test shape covers `Set-CursorConfig`.
 - **R8.** `New-DirectoryStructure`, `Copy-GitConfig`, `New-SafeLink`, `Set-ClaudeConfig`, `Set-CursorConfig` and `Set-PowerShellProfile` are tested by running them against TestDrive and asserting files, directories and link targets on disk; the only mocks of `New-Item`, `Copy-Item`, `Remove-Item` or `Move-Item` in those tests call through to the real cmdlet.
 - **R9.** Every test file that runs those six for real throws in `BeforeAll` unless `(Get-DotfilesHome)`, `$env:APPDATA` and, where `Set-PowerShellProfile` runs, `$script:DocumentsOverride` all start with `$TestDrive`.
 - **R10.** Every junction assertion runs only on Windows (`-Skip:(-not $IsWindows)`); on Linux the symlink assertions run.
-- **R11.** `setup_windows.Tests.ps1` defines an unfiltered throwing default mock, plus a stub when the command is absent, for `choco`, `Enable-WindowsOptionalFeature`, `Set-NetFirewallProfile`, `Get-UpdateSession`, `Get-UpdateSearcher`, `Get-UpdateInstaller`, `shutdown.exe`, `Set-ItemProperty`, `Set-ExecutionPolicy`, `wsl`, `git` and `npm`; every other mock of those commands has a `-ParameterFilter`, and every test of them asserts exact arguments with `Should -Invoke -Exactly`.
+- **R11.** `setup_windows.Tests.ps1` defines an unfiltered throwing default mock, plus a stub when the command is absent, for `choco`, `Enable-WindowsOptionalFeature`, `Set-NetFirewallProfile`, `Get-UpdateSession`, `Get-UpdateSearcher`, `Get-UpdateInstaller`, `shutdown.exe`, `Set-ItemProperty`, `Set-ExecutionPolicy`, `wsl`, `git` and `npm`; every other mock of those commands has a `-ParameterFilter`, and every test of them asserts exact arguments with `Should -Invoke -Exactly`. `install_powershell_modules.Tests.ps1` and `update_powershell_modules.Tests.ps1` define the same unfiltered throwing defaults for `Install-Module`, `Update-Module` and `Set-PSRepository`, with every other mock of them filtered.
 - **R12.** Every test file restores `$env:HOME`, `$env:USERPROFILE`, `$env:APPDATA` and `(Get-PSProvider FileSystem).Home` to their values before the file ran.
 - **R13.** `Install-WSL` sets `$env:WSL_UTF8 = '1'` for the `wsl --status` call and restores the previous value, strips NUL characters from the output before matching `Default Version: 2`, and runs `wsl --install` only when that text is absent.
-- **R14.** Tests of `Install-WSL` cover plain `Default Version: 2` output, the same output NUL-interleaved, and output without it, asserting `wsl --install` exactly once only for the last, and `wsl --status` exactly once in each.
-- **R15.** `setup_windows.ps1` defines `Set-PowerShellProfile`, called from both `Invoke-DotfilesSetup` and `Invoke-DotfilesUpdate`, which creates `<Documents>\PowerShell` when absent and links `<Documents>\PowerShell\profile.ps1` to the repo's `profile.ps1` through `New-SafeLink`, taking Documents from `$script:DocumentsOverride` when set and `[Environment]::GetFolderPath('MyDocuments')` otherwise; an existing `<Documents>\PowerShell\Microsoft.PowerShell_profile.ps1` that is a link resolving to the repo's profile is removed, and any other file there is renamed to `Microsoft.PowerShell_profile.ps1.bak-<UTC timestamp>` with a warning naming the new path; its tests include one starting with no `PowerShell` directory and one with a `Microsoft.PowerShell_profile.ps1` link to the repo's profile.
+- **R14.** Tests of `Install-WSL` cover plain `Default Version: 2` output, the same output NUL-interleaved, and output without it, asserting `wsl --install` exactly once only for the last, `wsl --status` exactly once in each, `$env:WSL_UTF8` equal to `'1'` inside the `--status` mock, and `$env:WSL_UTF8` back to its previous value after the call, including when it was unset.
+- **R15.** `setup_windows.ps1` defines `Set-PowerShellProfile`, called from both `Invoke-DotfilesSetup` and `Invoke-DotfilesUpdate`, which creates `<Documents>\PowerShell` when absent and links `<Documents>\PowerShell\profile.ps1` to `Join-Path (Get-DotfilesHome) 'git-repos/personal/dotfiles/profile.ps1'` (the repo's profile below) through `New-SafeLink`, taking Documents from `$script:DocumentsOverride` when set and `[Environment]::GetFolderPath('MyDocuments')` otherwise; an existing `<Documents>\PowerShell\Microsoft.PowerShell_profile.ps1` that is a link resolving to the repo's profile is removed, and any other file there is renamed to `Microsoft.PowerShell_profile.ps1.bak-<UTC timestamp>` with a warning naming the new path; its tests include one starting with no `PowerShell` directory and one with a `Microsoft.PowerShell_profile.ps1` link to the repo's profile.
 - **R16.** `profile.ps1` starts with `param([bool]$OnUnix = ($IsLinux -or $IsMacOS))`, uses `$OnUnix` for every platform check in its top-level code, has no `elseif ($IsWindows)`, calls `starship.exe` and `zoxide.exe` by name, creates every alias with `New-Alias -Force`, and ends with `Remove-Variable -Name OnUnix -ErrorAction SilentlyContinue`.
 - **R17.** `Import-PinnedModule` has a `[bool]$OnUnix = ($IsLinux -or $IsMacOS)` parameter used for its platform choice, the profile calls it with `-OnUnix $OnUnix`, and a test calls it after loading the profile with each value and asserts the matching module list.
 - **R18.** `Import-PinnedModule` calls `Get-Module -ListAvailable` exactly once per invocation, and a test asserts it with `Should -Invoke Get-Module -Exactly -Times 1`.
@@ -277,7 +283,7 @@ prediction for the Windows job or the operator to settle (V1 to V4).
 
 - **N1.** No change to what `Set-WindowsOption`, `Enable-RequiredWindowsOptionalFeature`, `Install-ChocolateyPackage` or `Install-WindowsUpdate` do on a real machine.
 - **N2.** No `.wslconfig`, Hyper-V firewall or WSL sshd code.
-- **N3.** No test runs a real Chocolatey, Windows Update, optional-feature, firewall, registry (`HKLM:`), execution-policy, `wsl`, `git` or `npm` command.
+- **N3.** No test runs a real Chocolatey, Windows Update, optional-feature, firewall, registry (`HKLM:`), execution-policy, `wsl`, `git`, `npm`, `Install-Module`, `Update-Module` or `Set-PSRepository` command.
 - **N4.** No test writes outside TestDrive.
 - **N5.** The 90% coverage floor is not lowered and no script is dropped from the coverage path.
 - **N6.** `setup_windows.ps1` is not split into a module.
@@ -338,3 +344,22 @@ Reviewed at commit: `fb709701`
 ### Revision after round 3
 
 Revised at the commit that adds this section: `Set-PowerShellProfile` also runs from `-update`, creates the directory, removes a redundant `Microsoft.PowerShell_profile.ps1` link to the repo and backs up any other file (R15); aliases use `New-Alias -Force` (R16); the second-run test asserts links were created, spies only `New-Item` through the working call-through form and checks links still resolve (R7); V4 adds the `-NoProfile` comparison and the OneDrive link check.
+
+## External Review
+
+### Round 1 (reviewed at `141e34cf`)
+
+Report: [round1.md](2026-11-28-powershell-real-testing-design.external-review/round1.md)
+
+#### Author response
+
+| finding | disposition | evidence | reviewer verdict | operator (Step 9) |
+| ------- | ----------- | -------- | ---------------- | ----------------- |
+| F1.1 | Fixed | R7 counts only symbolic links on Linux and filters the `New-Item` spy to `SymbolicLink` there; unfiltered on Windows; same shape for `Set-CursorConfig`. Chose the test split over making `New-SafeLink -Junction` symlink on Linux, to keep production code free of a test-only branch. | unjudged | |
+| F1.2 | Fixed | R14 asserts `$env:WSL_UTF8` is `'1'` inside the `--status` mock and restored after, including the unset case. | unjudged | |
+| F1.3 | Fixed | The `RUNNER~1` claim is removed from Design section 2; whether 8.3 names need expanding is left to the V2 run, where a mismatch shows as a red second-run test. | unjudged | |
+| F1.4 | Fixed | R15 names the target: `Join-Path (Get-DotfilesHome) 'git-repos/personal/dotfiles/profile.ps1'`. | unjudged | |
+| F1.5 | Fixed | R11 adds throwing defaults for `Install-Module`, `Update-Module` and `Set-PSRepository` in the install and update test files; N3 names them. | unjudged | |
+| F1.6 | Fixed | New Design "Scope note" says the profile and helper changes are production work riding on the harness by operator choice. | unjudged | |
+
+Stopped: reviewer recommended stopping in round 1
