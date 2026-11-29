@@ -8,6 +8,14 @@ BeforeAll {
     Mock $name { }
   }
 
+  # Save the home-related environment so AfterAll can restore it (R12).
+  $script:savedEnv = @{
+    HOME        = $env:HOME
+    USERPROFILE = $env:USERPROFILE
+    APPDATA     = $env:APPDATA
+  }
+  $script:savedProviderHome = (Get-PSProvider FileSystem).Home
+
   $script:powershellDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
   $script:pwshExe = Join-Path $PSHOME 'pwsh'
   $script:pins = (Import-PowerShellDataFile -LiteralPath (Join-Path $script:powershellDir '..' 'powershell_module_pins.psd1')).Test
@@ -79,6 +87,14 @@ BeforeAll {
 }
 
 AfterAll {
+  foreach ($name in $script:savedEnv.Keys) {
+    if ($null -eq $script:savedEnv[$name]) {
+      Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+    } else {
+      Set-Item -LiteralPath "Env:$name" -Value $script:savedEnv[$name]
+    }
+  }
+  (Get-PSProvider FileSystem).Home = $script:savedProviderHome
   Remove-Item function:global:Invoke-RunnerWithoutModules -ErrorAction SilentlyContinue
 }
 

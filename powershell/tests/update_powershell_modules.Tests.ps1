@@ -5,20 +5,44 @@ BeforeAll {
     if (-Not (Get-Command $name -ErrorAction SilentlyContinue)) {
       Set-Item -Path "function:global:$name" -Value { param($Name, $RequiredVersion, $Repository, $Scope, [switch]$Force, [switch]$AcceptLicense) }
     }
-    Mock $name { }
   }
+  # Fail closed: these throw unless a test mocks them with a -ParameterFilter that matches
+  # the call. An unfiltered inner mock would replace these defaults, so inner mocks of
+  # Install-Module must always be filtered, and Update-Module and Set-PSRepository are never
+  # mocked again (a call to either is a failure).
+  Mock Install-Module   { throw "unmocked call: Install-Module $args" }
+  Mock Update-Module    { throw "unmocked call: Update-Module $args" }
+  Mock Set-PSRepository { throw "unmocked call: Set-PSRepository $args" }
+  Mock Save-Module      { throw "unmocked call: Save-Module $args" }
+  Mock Install-PSResource { throw "unmocked call: Install-PSResource $args" }
   Mock Write-Output { }
   Mock Get-Module   { $null }
+  # Save the home-related environment so AfterAll can restore it (R12).
+  $script:savedEnv = @{
+    HOME        = $env:HOME
+    USERPROFILE = $env:USERPROFILE
+    APPDATA     = $env:APPDATA
+  }
+  $script:savedProviderHome = (Get-PSProvider FileSystem).Home
   # Only to get Get-ModulePin; the guard stops it installing anything.
   . (Join-Path $PSScriptRoot '..' '..' 'install_powershell_modules.ps1')
   $script:updateScript = Join-Path $PSScriptRoot '..' '..' 'update_powershell_modules.ps1'
 }
 
+AfterAll {
+  foreach ($name in $script:savedEnv.Keys) {
+    if ($null -eq $script:savedEnv[$name]) {
+      Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+    } else {
+      Set-Item -LiteralPath "Env:$name" -Value $script:savedEnv[$name]
+    }
+  }
+  (Get-PSProvider FileSystem).Home = $script:savedProviderHome
+}
+
 Describe "update_powershell_modules.ps1" {
   BeforeEach {
-    Mock Install-Module   { }
-    Mock Update-Module    { }
-    Mock Set-PSRepository { }
+    Mock Install-Module   { } -ParameterFilter { $Repository -eq 'PSGallery' -and $Scope -eq 'CurrentUser' -and $Force -and $RequiredVersion -match '^\d+(\.\d+)+$' }
     Mock Write-Output     { }
     Mock Get-Module       { $null }
   }

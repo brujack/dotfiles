@@ -10,16 +10,19 @@ BeforeAll {
     function global:shutdown.exe { }
   }
   if (-Not (Get-Command Get-WindowsOptionalFeature -ErrorAction SilentlyContinue)) {
-    function global:Get-WindowsOptionalFeature { }
+    function global:Get-WindowsOptionalFeature { param([switch]$Online, [string]$FeatureName) }
   }
   if (-Not (Get-Command Enable-WindowsOptionalFeature -ErrorAction SilentlyContinue)) {
-    function global:Enable-WindowsOptionalFeature { }
+    function global:Enable-WindowsOptionalFeature { param([switch]$Online, [string]$FeatureName) }
   }
   if (-Not (Get-Command Set-NetFirewallProfile -ErrorAction SilentlyContinue)) {
-    function global:Set-NetFirewallProfile { }
+    function global:Set-NetFirewallProfile { param([string[]]$Profile, [string]$Enabled) }
   }
   if (-Not (Get-Command Set-WindowsExplorerOptions -ErrorAction SilentlyContinue)) {
-    function global:Set-WindowsExplorerOptions { }
+    function global:Set-WindowsExplorerOptions {
+      param([switch]$EnableShowHiddenFilesFoldersDrives, [switch]$EnableShowProtectedOSFiles,
+        [switch]$EnableShowFileExtensions, [switch]$EnableShowFullPathInTitleBar)
+    }
   }
   if (-Not (Get-Command wsl -ErrorAction SilentlyContinue)) {
     function global:wsl { }
@@ -27,7 +30,64 @@ BeforeAll {
   if (-Not (Get-Command npm -ErrorAction SilentlyContinue)) {
     function global:npm { }
   }
+  foreach ($name in @('Install-Module', 'Update-Module', 'Set-PSRepository')) {
+    if (-Not (Get-Command $name -ErrorAction SilentlyContinue)) {
+      Set-Item -Path "function:global:$name" -Value { param($Name, $RequiredVersion, $Repository, $Scope, [switch]$Force) }
+    }
+  }
+  if (-Not (Get-Command git -ErrorAction SilentlyContinue)) {
+    function global:git { }
+  }
   . "$PSScriptRoot/../setup_windows.ps1"
+
+  # The default mocks below shadow the COM wrappers, so keep their real bodies for the
+  # "COM update wrappers" tests, which exercise them.
+  $global:RealUpdateWrapper = @{
+    'Get-UpdateSearcher'  = ${function:Get-UpdateSearcher}
+    'Get-UpdateSession'   = ${function:Get-UpdateSession}
+    'Get-UpdateInstaller' = ${function:Get-UpdateInstaller}
+  }
+
+  # Fail closed: every command that changes the machine throws unless a test mocks it with a
+  # -ParameterFilter that matches the call. An unfiltered inner mock would replace these
+  # defaults, so inner mocks of these commands must always be filtered. The Get-Update*
+  # wrappers are script functions, so they are mocked here, after the dot-source.
+  Mock choco                          { throw "unmocked call: choco $args" }
+  Mock Enable-WindowsOptionalFeature  { throw "unmocked call: Enable-WindowsOptionalFeature $args" }
+  Mock Set-NetFirewallProfile         { throw "unmocked call: Set-NetFirewallProfile $args" }
+  Mock Set-WindowsExplorerOptions     { throw "unmocked call: Set-WindowsExplorerOptions $args" }
+  Mock Get-UpdateSession              { throw "unmocked call: Get-UpdateSession $args" }
+  Mock Get-UpdateSearcher             { throw "unmocked call: Get-UpdateSearcher $args" }
+  Mock Get-UpdateInstaller            { throw "unmocked call: Get-UpdateInstaller $args" }
+  Mock 'shutdown.exe'                 { throw "unmocked call: shutdown.exe $args" }
+  Mock Set-ItemProperty               { throw "unmocked call: Set-ItemProperty $args" }
+  Mock Set-ExecutionPolicy            { throw "unmocked call: Set-ExecutionPolicy $args" }
+  Mock wsl                            { throw "unmocked call: wsl $args" }
+  Mock git                            { throw "unmocked call: git $args" }
+  Mock npm                            { throw "unmocked call: npm $args" }
+  Mock Install-Module                 { throw "unmocked call: Install-Module $args" }
+  Mock Update-Module                  { throw "unmocked call: Update-Module $args" }
+  Mock Set-PSRepository               { throw "unmocked call: Set-PSRepository $args" }
+
+  # Save the home-related environment so AfterAll can restore it (R12).
+  $script:savedEnv = @{
+    HOME        = $env:HOME
+    USERPROFILE = $env:USERPROFILE
+    APPDATA     = $env:APPDATA
+  }
+  $script:savedProviderHome = (Get-PSProvider FileSystem).Home
+}
+
+AfterAll {
+  foreach ($name in $script:savedEnv.Keys) {
+    if ($null -eq $script:savedEnv[$name]) {
+      Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+    } else {
+      Set-Item -LiteralPath "Env:$name" -Value $script:savedEnv[$name]
+    }
+  }
+  (Get-PSProvider FileSystem).Home = $script:savedProviderHome
+  Remove-Variable -Name RealUpdateWrapper -Scope Global -ErrorAction SilentlyContinue
 }
 
 Describe "Install-ChocolateyPackage" {
@@ -47,7 +107,7 @@ Describe "Install-ChocolateyPackage" {
     $global:bootstrapBytes = [Text.Encoding]::UTF8.GetBytes('Write-Output stub')
     Mock Invoke-Expression { }
     Mock Get-Boxstarter { }
-    Mock Set-ExecutionPolicy { }
+    Mock Set-ExecutionPolicy { } -ParameterFilter { $ExecutionPolicy -eq 'Bypass' -and $Scope -eq 'Process' }
     Mock New-Object {
       $fakeWC = [PSCustomObject]@{}
       $fakeWC | Add-Member -MemberType ScriptMethod -Name 'DownloadData' -Value { param($Url) , $global:bootstrapBytes }
@@ -58,16 +118,20 @@ Describe "Install-ChocolateyPackage" {
 
   It "runs exactly the hashed bytes, decoded, when the SHA256 matches the pin" {
     Mock Get-Command { return $null } -ParameterFilter { $Name -eq 'choco.exe' }
-    Mock choco { @() }
+    Mock choco { @() } -ParameterFilter { $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
+    Mock choco { } -ParameterFilter { $args[0] -eq 'install' -and $args[2] -eq '-y' }
     $BoxstarterBootstrapperSha256 = Set-PinFor $global:bootstrapBytes
     Install-ChocolateyPackage
     Should -Invoke Invoke-Expression -ParameterFilter { [string]::Equals($Command, 'Write-Output stub', [StringComparison]::Ordinal) } -Times 1 -Exactly
     Should -Invoke Get-Boxstarter -Times 1 -Exactly
+    Should -Invoke Set-ExecutionPolicy -Times 1 -Exactly -ParameterFilter { $ExecutionPolicy -eq 'Bypass' -and $Scope -eq 'Process' }
+    Should -Invoke choco -Times 0 -Exactly -ParameterFilter { $args[0] -eq 'upgrade' }
   }
 
   It "strips a UTF-8 BOM before executing" {
     Mock Get-Command { return $null } -ParameterFilter { $Name -eq 'choco.exe' }
-    Mock choco { @() }
+    Mock choco { @() } -ParameterFilter { $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
+    Mock choco { } -ParameterFilter { $args[0] -eq 'install' -and $args[2] -eq '-y' }
     $global:bootstrapBytes = [byte[]](0xEF, 0xBB, 0xBF) + [Text.Encoding]::UTF8.GetBytes('Write-Output stub')
     $BoxstarterBootstrapperSha256 = Set-PinFor $global:bootstrapBytes
     Install-ChocolateyPackage
@@ -76,32 +140,37 @@ Describe "Install-ChocolateyPackage" {
 
   It "throws naming expected and actual hash and never executes on mismatch" {
     Mock Get-Command { return $null } -ParameterFilter { $Name -eq 'choco.exe' }
-    Mock choco { @() }
     $actual = (Set-PinFor $global:bootstrapBytes).ToUpper()
     { Install-ChocolateyPackage } | Should -Throw "*$BoxstarterBootstrapperSha256*$actual*"
     Should -Invoke Invoke-Expression -Times 0
     Should -Invoke Get-Boxstarter    -Times 0
+    Should -Invoke choco             -Times 0 -Exactly
   }
 
   It "skips the download entirely when choco.exe is already present" {
     Mock Get-Command {
       return [PSCustomObject]@{ Name = 'choco.exe' }
     } -ParameterFilter { $Name -eq 'choco.exe' }
-    Mock choco { @() }
+    Mock choco { @() } -ParameterFilter { $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
+    Mock choco { } -ParameterFilter { $args[0] -eq 'install' -and $args[2] -eq '-y' }
     Install-ChocolateyPackage
     Should -Invoke New-Object        -Times 0
     Should -Invoke Invoke-Expression -Times 0
     Should -Invoke Get-Boxstarter    -Times 0
+    Should -Invoke Set-ExecutionPolicy -Times 0 -Exactly
   }
 
   It "calls choco install for packages not in the installed list" {
     Mock Get-Command {
       return [PSCustomObject]@{ Name = 'choco.exe' }
     } -ParameterFilter { $Name -eq 'choco.exe' }
-    Mock choco { @() } -ParameterFilter { $args[0] -eq 'list' }
-    Mock choco { } -ParameterFilter { $args[0] -eq 'install' }
+    Mock choco { @() } -ParameterFilter { $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
+    Mock choco { } -ParameterFilter { $args[0] -eq 'install' -and $args[2] -eq '-y' }
     Install-ChocolateyPackage
-    Should -Invoke choco -ParameterFilter { $args[0] -eq 'install' } -Times 1
+    # Nothing is installed, so each package is installed once, with -y.
+    Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args[0] -eq 'install' -and $args[1] -eq 'zoxide' -and $args[2] -eq '-y' }
+    Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args[0] -eq 'install' -and $args[1] -eq 'git' -and $args[2] -eq '-y' }
+    Should -Invoke choco -Exactly -Times 0 -ParameterFilter { $args[0] -eq 'install' -and $args[1] -eq 'not-a-listed-package' }
   }
 
   It "skips choco install for packages already in the installed list" {
@@ -177,16 +246,16 @@ Describe "Install-ChocolateyPackage" {
         "zoxide 1.0",
         "7zip 1.0"
       )
-    } -ParameterFilter { $args[0] -eq 'list' }
-    Mock choco { } -ParameterFilter { $args[0] -eq 'install' }
+    } -ParameterFilter { $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
+    Mock choco { } -ParameterFilter { $args[0] -eq 'install' -and $args[2] -eq '-y' }
     Install-ChocolateyPackage
-    Should -Invoke choco -ParameterFilter { $args[0] -eq 'install' } -Times 0
+    Should -Invoke choco -ParameterFilter { $args[0] -eq 'install' } -Times 0 -Exactly
   }
 }
 
 Describe "Install-WindowsUpdate" {
   BeforeEach {
-    Mock 'shutdown.exe' { }
+    Mock 'shutdown.exe' { } -ParameterFilter { $args[0] -eq '/t' -and $args[1] -eq '0' -and $args[2] -eq '/r' }
   }
 
   It "calls Download and Install when updates are found" {
@@ -223,14 +292,18 @@ Describe "Install-WindowsUpdate" {
     $script:session      = $fakeSession
     $script:installer    = $fakeInstaller
 
-    Mock Get-UpdateSearcher  { return $script:searcher  }
-    Mock Get-UpdateSession   { return $script:session   }
-    Mock Get-UpdateInstaller { return $script:installer }
+    Mock Get-UpdateSearcher  { return $script:searcher  } -ParameterFilter { $args.Count -eq 0 }
+    Mock Get-UpdateSession   { return $script:session   } -ParameterFilter { $args.Count -eq 0 }
+    Mock Get-UpdateInstaller { return $script:installer } -ParameterFilter { $args.Count -eq 0 }
 
     Install-WindowsUpdate
 
     $script:downloadCalled | Should -Be $true
     $script:installCalled  | Should -Be $true
+    Should -Invoke Get-UpdateSearcher  -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
+    Should -Invoke Get-UpdateSession   -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
+    Should -Invoke Get-UpdateInstaller -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
+    Should -Invoke 'shutdown.exe' -Exactly -Times 0
   }
 
   It "skips Download and Install when no updates are found" {
@@ -265,14 +338,15 @@ Describe "Install-WindowsUpdate" {
     $script:session      = $fakeSession
     $script:installer    = $fakeInstaller
 
-    Mock Get-UpdateSearcher  { return $script:searcher  }
-    Mock Get-UpdateSession   { return $script:session   }
-    Mock Get-UpdateInstaller { return $script:installer }
+    Mock Get-UpdateSearcher  { return $script:searcher  } -ParameterFilter { $args.Count -eq 0 }
+    Mock Get-UpdateSession   { return $script:session   } -ParameterFilter { $args.Count -eq 0 }
+    Mock Get-UpdateInstaller { return $script:installer } -ParameterFilter { $args.Count -eq 0 }
 
     Install-WindowsUpdate
 
     $script:downloadCalled | Should -Be $false
     $script:installCalled  | Should -Be $false
+    Should -Invoke 'shutdown.exe' -Exactly -Times 0
   }
 
   It "calls shutdown when rebootRequired is true" {
@@ -304,36 +378,50 @@ Describe "Install-WindowsUpdate" {
     $script:session      = $fakeSession
     $script:installer    = $fakeInstaller
 
-    Mock Get-UpdateSearcher  { return $script:searcher  }
-    Mock Get-UpdateSession   { return $script:session   }
-    Mock Get-UpdateInstaller { return $script:installer }
+    Mock Get-UpdateSearcher  { return $script:searcher  } -ParameterFilter { $args.Count -eq 0 }
+    Mock Get-UpdateSession   { return $script:session   } -ParameterFilter { $args.Count -eq 0 }
+    Mock Get-UpdateInstaller { return $script:installer } -ParameterFilter { $args.Count -eq 0 }
 
     Install-WindowsUpdate
 
-    Should -Invoke 'shutdown.exe' -Times 1
+    Should -Invoke 'shutdown.exe' -Exactly -Times 1 -ParameterFilter { $args[0] -eq '/t' -and $args[1] -eq '0' -and $args[2] -eq '/r' }
   }
 }
 
 Describe "Set-WindowsOption" {
   BeforeEach {
-    Mock Set-ItemProperty { }
-    Mock Set-NetFirewallProfile { }
-    Mock Set-WindowsExplorerOptions { }
+    Mock Set-ItemProperty { } -ParameterFilter {
+      $Path -eq 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -and $Name -eq 'fDenyTSConnections'
+    }
+    Mock Set-NetFirewallProfile { } -ParameterFilter {
+      ($Profile -join ',') -eq 'Domain,Public,Private' -and $Enabled -eq 'False'
+    }
+    Mock Set-WindowsExplorerOptions { } -ParameterFilter {
+      $EnableShowHiddenFilesFoldersDrives -and $EnableShowProtectedOSFiles -and
+      $EnableShowFileExtensions -and $EnableShowFullPathInTitleBar
+    }
   }
 
   It "calls Set-ItemProperty to enable RDP" {
     Set-WindowsOption
-    Should -Invoke Set-ItemProperty -ParameterFilter { $Name -eq 'fDenyTSConnections' } -Times 1
+    Should -Invoke Set-ItemProperty -Exactly -Times 1 -ParameterFilter {
+      $Path -eq 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -and $Name -eq 'fDenyTSConnections' -and $Value -eq 0
+    }
   }
 
   It "calls Set-NetFirewallProfile to disable all profiles" {
     Set-WindowsOption
-    Should -Invoke Set-NetFirewallProfile -Times 1
+    Should -Invoke Set-NetFirewallProfile -Exactly -Times 1 -ParameterFilter {
+      ($Profile -join ',') -eq 'Domain,Public,Private' -and $Enabled -eq 'False'
+    }
   }
 
   It "calls Set-WindowsExplorerOptions with correct flags" {
     Set-WindowsOption
-    Should -Invoke Set-WindowsExplorerOptions -Times 1
+    Should -Invoke Set-WindowsExplorerOptions -Exactly -Times 1 -ParameterFilter {
+      $EnableShowHiddenFilesFoldersDrives -and $EnableShowProtectedOSFiles -and
+      $EnableShowFileExtensions -and $EnableShowFullPathInTitleBar
+    }
   }
 }
 
@@ -342,14 +430,14 @@ Describe "Install-WSL" {
     Mock wsl { @() } -ParameterFilter { $args -contains '--status' }
     Mock wsl { } -ParameterFilter { $args -contains '--install' }
     Install-WSL
-    Should -Invoke wsl -ParameterFilter { $args -contains '--install' } -Times 1
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 1 -Exactly
   }
 
   It "skips wsl --install when WSL2 is already the default" {
     Mock wsl { "WSL version: 2.3.26`nDefault Version: 2`nKernel version: 5.15.0" } -ParameterFilter { $args -contains '--status' }
     Mock wsl { } -ParameterFilter { $args -contains '--install' }
     Install-WSL
-    Should -Invoke wsl -ParameterFilter { $args -contains '--install' } -Times 0
+    Should -Invoke wsl -ParameterFilter { $args -contains '--install' } -Times 0 -Exactly
   }
 }
 
@@ -362,22 +450,23 @@ Describe "Enable-RequiredWindowsOptionalFeature" {
     Mock Get-WindowsOptionalFeature {
       [PSCustomObject]@{ FeatureName = $FeatureName; State = 'Disabled' }
     }
-    Mock Enable-WindowsOptionalFeature { }
+    Mock Enable-WindowsOptionalFeature { } -ParameterFilter { $Online -and $FeatureName -in @('Microsoft-Hyper-V', 'Containers-DisposableClientVM') }
 
     Enable-RequiredWindowsOptionalFeature
 
-    Should -Invoke Enable-WindowsOptionalFeature -Times 1
+    Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $Online -and $FeatureName -eq 'Microsoft-Hyper-V' }
+    Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $Online -and $FeatureName -eq 'Containers-DisposableClientVM' }
   }
 
   It "skips enabling features that are already enabled" {
     Mock Get-WindowsOptionalFeature {
       [PSCustomObject]@{ FeatureName = $FeatureName; State = 'Enabled' }
     }
-    Mock Enable-WindowsOptionalFeature { }
+    Mock Enable-WindowsOptionalFeature { } -ParameterFilter { $Online -and $FeatureName -in @('Microsoft-Hyper-V', 'Containers-DisposableClientVM') }
 
     Enable-RequiredWindowsOptionalFeature
 
-    Should -Invoke Enable-WindowsOptionalFeature -Times 0
+    Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
   }
 
   It "enables only the disabled feature when one is disabled and one is already enabled" {
@@ -389,11 +478,12 @@ Describe "Enable-RequiredWindowsOptionalFeature" {
         [PSCustomObject]@{ FeatureName = $FeatureName; State = 'Enabled' }
       }
     }
-    Mock Enable-WindowsOptionalFeature { }
+    Mock Enable-WindowsOptionalFeature { } -ParameterFilter { $Online -and $FeatureName -in @('Microsoft-Hyper-V', 'Containers-DisposableClientVM') }
 
     Enable-RequiredWindowsOptionalFeature
 
     Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly
+    Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $Online -and $FeatureName -eq 'Microsoft-Hyper-V' }
   }
 }
 
@@ -471,7 +561,7 @@ Describe "Invoke-DotfilesSetup" {
     Mock Install-ChocolateyPackage             { }
     Mock Enable-RequiredWindowsOptionalFeature { }
     Mock Install-WSL                           { }
-    Mock Set-ExecutionPolicy                   { }
+    Mock Set-ExecutionPolicy                   { } -ParameterFilter { $ExecutionPolicy -eq 'Unrestricted' -and $Scope -eq 'CurrentUser' }
     Mock New-DirectoryStructure                { }
     Mock Copy-GitConfig                        { }
     Mock Install-AiConfig                      { }
@@ -530,7 +620,7 @@ Describe "Invoke-DotfilesSetup" {
 
 Describe "Invoke-DotfilesUpdate" {
   BeforeEach {
-    Mock choco                 { }
+    Mock choco                 { } -ParameterFilter { $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' }
     Mock Install-WindowsUpdate { }
     Mock Install-AiConfig      { }
     Mock Set-NpmGlobalPackages { }
@@ -540,7 +630,7 @@ Describe "Invoke-DotfilesUpdate" {
 
   It "runs choco upgrade all -y" {
     Invoke-DotfilesUpdate
-    Should -Invoke choco -ParameterFilter { $args -contains 'upgrade' -and $args -contains 'all' } -Times 1
+    Should -Invoke choco -ParameterFilter { $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' } -Times 1 -Exactly
   }
   It "calls Install-WindowsUpdate" {
     Invoke-DotfilesUpdate
@@ -575,6 +665,10 @@ Describe "COM update wrappers" {
       )
       [PSCustomObject]@{ ComObject = $ComObject; TypeName = $TypeName }
     }
+    # Route the mocked wrappers to their real bodies, which call the New-Object stub above.
+    Mock Get-UpdateSearcher  { & $global:RealUpdateWrapper['Get-UpdateSearcher']  } -ParameterFilter { $args.Count -eq 0 }
+    Mock Get-UpdateSession   { & $global:RealUpdateWrapper['Get-UpdateSession']   } -ParameterFilter { $args.Count -eq 0 }
+    Mock Get-UpdateInstaller { & $global:RealUpdateWrapper['Get-UpdateInstaller'] } -ParameterFilter { $args.Count -eq 0 }
   }
   AfterAll {
     Remove-Item function:global:New-Object -ErrorAction SilentlyContinue
@@ -735,7 +829,8 @@ Describe "New-SafeLink" {
 Describe "Install-AiConfig" {
   BeforeEach {
     $global:LASTEXITCODE = 0
-    Mock git          { }
+    Mock git          { } -ParameterFilter { $args[0] -eq 'clone' -and $args[1] -eq 'git@github.com:brujack/ai-config' }
+    Mock git          { } -ParameterFilter { $args[0] -eq '-C' -and $args[2] -eq 'pull' -and $args[3] -eq '--rebase' -and $args[4] -eq '--autostash' }
     Mock Write-Output { }
     Mock Test-Path    { $false }
   }
@@ -743,24 +838,26 @@ Describe "Install-AiConfig" {
   It "calls git clone when ai-config directory is absent" {
     Mock Test-Path { $false } -ParameterFilter { $Path -like '*/ai-config' }
     Install-AiConfig
-    Should -Invoke git -ParameterFilter { $args -contains 'clone' } -Times 1
+    Should -Invoke git -ParameterFilter { $args[0] -eq 'clone' -and $args[1] -eq 'git@github.com:brujack/ai-config' } -Times 1 -Exactly
+    Should -Invoke git -ParameterFilter { $args -contains 'pull' } -Times 0 -Exactly
   }
 
   It "calls git pull when ai-config directory is present" {
     Mock Test-Path { $true } -ParameterFilter { $Path -like '*/ai-config' }
     Install-AiConfig
-    Should -Invoke git -ParameterFilter { $args -contains 'pull' } -Times 1
+    Should -Invoke git -ParameterFilter { $args[0] -eq '-C' -and $args[2] -eq 'pull' -and $args[3] -eq '--rebase' -and $args[4] -eq '--autostash' } -Times 1 -Exactly
+    Should -Invoke git -ParameterFilter { $args -contains 'clone' } -Times 0 -Exactly
   }
 
   It "throws when git clone fails" {
     Mock Test-Path { $false } -ParameterFilter { $Path -like '*/ai-config' }
-    Mock git { $global:LASTEXITCODE = 1 } -ParameterFilter { $args -contains 'clone' }
+    Mock git { $global:LASTEXITCODE = 1 } -ParameterFilter { $args[0] -eq 'clone' -and $args[1] -eq 'git@github.com:brujack/ai-config' }
     { Install-AiConfig } | Should -Throw
   }
 
   It "throws when git pull fails" {
     Mock Test-Path { $true } -ParameterFilter { $Path -like '*/ai-config' }
-    Mock git { $global:LASTEXITCODE = 1 } -ParameterFilter { $args -contains 'pull' }
+    Mock git { $global:LASTEXITCODE = 1 } -ParameterFilter { $args[0] -eq '-C' -and $args[2] -eq 'pull' -and $args[3] -eq '--rebase' -and $args[4] -eq '--autostash' }
     { Install-AiConfig } | Should -Throw
   }
 }
@@ -805,8 +902,11 @@ Describe "Set-ClaudeConfig" {
 }
 
 Describe "Set-CursorConfig" {
-  BeforeEach {
+  BeforeAll {
+    # Restored by the file-level AfterAll.
     $env:APPDATA = "C:/Users/Test/AppData/Roaming"
+  }
+  BeforeEach {
     Mock New-SafeLink  { }
     Mock New-Item      { }
     Mock Test-Path     { $true }
@@ -853,7 +953,7 @@ Describe "Set-CursorConfig" {
 
 Describe "Set-NpmGlobalPackages" {
   BeforeEach {
-    Mock npm           { }
+    Mock npm           { } -ParameterFilter { $args[0] -eq 'install' -and $args[1] -eq '-g' -and $args[2] -eq "firecrawl-cli@$FirecrawlCliVersion" }
     Mock Write-Output  { }
     Mock Write-Warning { }
   }
@@ -866,14 +966,14 @@ Describe "Set-NpmGlobalPackages" {
     Set-NpmGlobalPackages
     Should -Invoke npm -ParameterFilter {
       $args -contains 'install' -and $args -contains '-g' -and $args -contains "firecrawl-cli@$FirecrawlCliVersion"
-    } -Times 1
-    Should -Invoke npm -ParameterFilter { $args -contains 'firecrawl-cli' } -Times 0
+    } -Times 1 -Exactly
+    Should -Invoke npm -ParameterFilter { $args -contains 'firecrawl-cli' } -Times 0 -Exactly
   }
 
   It "skips npm and warns when node is not in PATH" {
     Mock Get-Command { $null } -ParameterFilter { $Name -eq 'node' }
     Set-NpmGlobalPackages
-    Should -Invoke npm           -Times 0
+    Should -Invoke npm           -Times 0 -Exactly
     Should -Invoke Write-Warning -Times 1
   }
 }
