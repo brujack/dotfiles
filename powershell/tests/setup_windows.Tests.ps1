@@ -574,7 +574,26 @@ Describe "Test-IsLinkTo" {
   It "is false for a relative stored target" {
     $link = Join-Path $script:work 'rel.json'
     $null = New-Item -ItemType SymbolicLink -Path $link -Target 'target.json'
-    Test-IsLinkTo -Item (Get-Item -LiteralPath $link -Force) -Target $script:target | Should -BeFalse
+    # GetFullPath resolves against the .NET process directory, so with it set to the link's
+    # directory the relative target would equal the absolute one if the rooted check were gone.
+    $savedDir = [Environment]::CurrentDirectory
+    [Environment]::CurrentDirectory = $script:work
+    try {
+      Test-IsLinkTo -Item (Get-Item -LiteralPath $link -Force) -Target $script:target | Should -BeFalse
+    } finally {
+      [Environment]::CurrentDirectory = $savedDir
+    }
+  }
+
+  # Linux PowerShell 7 reports a HardLink with an empty Target, which would hide a missing
+  # LinkType check behind the null-target short-circuit; Windows lists the other absolute name.
+  It "is false for a hard link whose Target is the target path but whose LinkType is HardLink" -Skip:(-not $IsWindows) {
+    $hard = Join-Path $script:work 'hard.json'
+    $null = New-Item -ItemType HardLink -Path $hard -Target $script:target
+    $item = Get-Item -LiteralPath $hard -Force
+    $item.LinkType | Should -Be 'HardLink'
+    @($item.Target) | Should -Contain $script:target
+    Test-IsLinkTo -Item $item -Target $script:target | Should -BeFalse
   }
 
   It "is false for a regular file, whose LinkType is null" {
