@@ -99,7 +99,7 @@ AfterAll {
     }
     (Get-PSProvider FileSystem).Home = $script:savedProviderHome
   }
-  Remove-Item function:global:Invoke-RunnerWithoutModules -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath "function:Invoke-RunnerWithoutModules" -ErrorAction SilentlyContinue
 }
 
 Describe "runner scripts fail closed when a tool module cannot load" {

@@ -90,7 +90,7 @@ AfterAll {
   }
   Remove-Variable -Name RealUpdateWrapper -Scope Global -ErrorAction SilentlyContinue
   foreach ($name in @($script:stubbedNames) + @('choco', 'wsl', 'shutdown.exe', 'git', 'npm')) {
-    Remove-Item -LiteralPath "function:global:$name" -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath "function:$name" -ErrorAction SilentlyContinue
   }
 }
 
@@ -104,7 +104,7 @@ Describe "Install-ChocolateyPackage" {
     }
   }
   AfterAll {
-    Remove-Item function:global:Set-PinFor -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath "function:Set-PinFor" -ErrorAction SilentlyContinue
     Remove-Variable -Name bootstrapBytes -Scope Global -ErrorAction SilentlyContinue
   }
   BeforeEach {
@@ -675,7 +675,7 @@ Describe "COM update wrappers" {
     Mock Get-UpdateInstaller { & $global:RealUpdateWrapper['Get-UpdateInstaller'] } -ParameterFilter { $args.Count -eq 0 }
   }
   AfterAll {
-    Remove-Item function:global:New-Object -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath "function:New-Object" -ErrorAction SilentlyContinue
   }
 
   It "Get-UpdateSearcher creates Microsoft.Update.Searcher COM object" {
@@ -692,6 +692,12 @@ Describe "COM update wrappers" {
   }
 }
 
+Describe "COM update wrappers stub cleanup" {
+  It "leaves the real New-Object cmdlet in place once the stub's Describe has finished" {
+    (Get-Command New-Object).CommandType | Should -Be 'Cmdlet'
+  }
+}
+
 Describe "New-SafeLink" {
   BeforeAll {
     # Fake existing item; Delete() records the call instead of touching disk.
@@ -703,7 +709,7 @@ Describe "New-SafeLink" {
     }
   }
   AfterAll {
-    Remove-Item function:global:New-FakeItem -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath "function:New-FakeItem" -ErrorAction SilentlyContinue
     Remove-Variable -Name SafeLinkDeleted -Scope Global -ErrorAction SilentlyContinue
   }
   BeforeEach {
@@ -986,7 +992,10 @@ Describe "Set-NpmGlobalPackages" {
       Set-Content -LiteralPath $fakeGit -Value "#!/bin/sh`necho git > '$marker'"
       [IO.File]::SetUnixFileMode($fakeGit, [IO.UnixFileMode]'UserRead, UserWrite, UserExecute')
     }
-    # Pester cannot mock an ExternalScript, so the shadows must be real global functions.
+    # The PATH and marker half below only discriminates on Windows, where npm is an npm.ps1
+    # ExternalScript Pester cannot mock; on Linux the root Mock was created while npm resolved
+    # to an Application, so it intercepts regardless. The function:global pin is what bites
+    # everywhere. Pester cannot mock an ExternalScript, so the shadows must be real functions.
     foreach ($cmd in 'choco', 'wsl', 'shutdown.exe', 'git', 'npm') {
       Test-Path -LiteralPath "function:global:$cmd" | Should -BeTrue -Because "$cmd must be shadowed by a global function"
     }
