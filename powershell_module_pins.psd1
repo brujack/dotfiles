@@ -30,4 +30,10 @@
     # archived), 0.5.0 published 2022-04-20.
     'Microsoft.PowerShell.UnixTabCompletion' = '0.5.0'
   }
+  # Test tooling for the PowerShell runners and CI. Get-ModulePin and Import-PinnedModule
+  # read only Common and Unix, so these are never installed into a user profile.
+  Test = @{
+    'Pester'           = '6.2.0'
+    'PSScriptAnalyzer' = '1.25.0'
+  }
 }

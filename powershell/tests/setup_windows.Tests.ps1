@@ -1,33 +1,159 @@
 BeforeAll {
-  # Stub commands that don't exist on macOS so dot-sourcing and mocking work
+  # Save the home-related environment first, so AfterAll can restore it even if the rest of
+  # BeforeAll fails (R12).
+  $script:savedEnv = @{
+    HOME        = $env:HOME
+    USERPROFILE = $env:USERPROFILE
+    APPDATA     = $env:APPDATA
+  }
+  $script:savedProviderHome = (Get-PSProvider FileSystem).Home
+
+  # Stub commands that don't exist on macOS so dot-sourcing and mocking work. The ones this
+  # file defines are recorded and removed again in AfterAll.
+  $script:stubbedNames = @('Get-Boxstarter', 'Get-WindowsOptionalFeature', 'Enable-WindowsOptionalFeature',
+    'Set-NetFirewallProfile', 'Set-WindowsExplorerOptions', 'Install-Module', 'Update-Module',
+    'Set-PSRepository') | Where-Object { -Not (Get-Command $_ -ErrorAction SilentlyContinue) }
   if (-Not (Get-Command Get-Boxstarter -ErrorAction SilentlyContinue)) {
     function global:Get-Boxstarter { }
   }
-  if (-Not (Get-Command choco -ErrorAction SilentlyContinue)) {
-    function global:choco { }
-  }
-  if (-Not (Get-Command 'shutdown.exe' -ErrorAction SilentlyContinue)) {
-    function global:shutdown.exe { }
-  }
   if (-Not (Get-Command Get-WindowsOptionalFeature -ErrorAction SilentlyContinue)) {
-    function global:Get-WindowsOptionalFeature { }
+    function global:Get-WindowsOptionalFeature { param([switch]$Online, [string]$FeatureName) }
   }
   if (-Not (Get-Command Enable-WindowsOptionalFeature -ErrorAction SilentlyContinue)) {
-    function global:Enable-WindowsOptionalFeature { }
+    function global:Enable-WindowsOptionalFeature { param([switch]$Online, [string]$FeatureName) }
   }
   if (-Not (Get-Command Set-NetFirewallProfile -ErrorAction SilentlyContinue)) {
-    function global:Set-NetFirewallProfile { }
+    function global:Set-NetFirewallProfile { param([string[]]$Profile, [string]$Enabled) }
   }
   if (-Not (Get-Command Set-WindowsExplorerOptions -ErrorAction SilentlyContinue)) {
-    function global:Set-WindowsExplorerOptions { }
+    function global:Set-WindowsExplorerOptions {
+      param([switch]$EnableShowHiddenFilesFoldersDrives, [switch]$EnableShowProtectedOSFiles,
+        [switch]$EnableShowFileExtensions, [switch]$EnableShowFullPathInTitleBar)
+    }
   }
-  if (-Not (Get-Command wsl -ErrorAction SilentlyContinue)) {
-    function global:wsl { }
+  foreach ($name in @('Install-Module', 'Update-Module', 'Set-PSRepository')) {
+    if (-Not (Get-Command $name -ErrorAction SilentlyContinue)) {
+      Set-Item -Path "function:global:$name" -Value { param($Name, $RequiredVersion, $Repository, $Scope, [switch]$Force) }
+    }
   }
-  if (-Not (Get-Command npm -ErrorAction SilentlyContinue)) {
-    function global:npm { }
-  }
+  # Native commands are shadowed by throwing global functions, always: a function outranks an
+  # Application or ExternalScript (npm.ps1) in command resolution, and Pester cannot mock
+  # those, so a missed mock could otherwise reach the real binary. The Mocks below wrap these.
+  function global:choco        { throw "unmocked call: choco $args" }
+  function global:wsl          { throw "unmocked call: wsl $args" }
+  function global:shutdown.exe { throw "unmocked call: shutdown.exe $args" }
+  function global:git          { throw "unmocked call: git $args" }
+  function global:npm          { throw "unmocked call: npm $args" }
   . "$PSScriptRoot/../setup_windows.ps1"
+
+  # Home guard (R9): every function below resolves its paths through Get-DotfilesHome and
+  # $env:APPDATA, so both are moved into TestDrive before any test runs and the file refuses to
+  # run otherwise. AfterAll restores APPDATA.
+  # Compared as resolved paths, so 'TestDrive/..' and sibling prefixes are refused; an
+  # unresolvable path fails closed.
+  # Expected paths are built exactly as production builds them: one Join-Path per segment,
+  # so a literal "/" never stands in for the platform separator.
+  function Join-Segments {
+    param([string]$Base, [string]$Rest)
+    $p = $Base
+    foreach ($part in ($Rest -split '/')) { $p = Join-Path $p $part }
+    $p
+  }
+  function Test-UnderTestDrive {
+    param([string]$Path)
+    try {
+      $td = [IO.Path]::GetFullPath($TestDrive)
+      $full = [IO.Path]::GetFullPath($Path)
+    } catch { return $false }
+    $full -eq $td -or $full.StartsWith($td + [IO.Path]::DirectorySeparatorChar)
+  }
+  function Assert-TestDriveHome {
+    if (-not ((Test-UnderTestDrive (Get-DotfilesHome)) -and (Test-UnderTestDrive $env:APPDATA) -and
+          (Test-UnderTestDrive $script:DocumentsOverride))) {
+      throw 'real-effect tests refuse a home, AppData or Documents outside TestDrive'
+    }
+  }
+  $script:DotfilesHomeOverride = Join-Path $TestDrive 'home'
+  $env:APPDATA = Join-Path $TestDrive 'appdata'
+  $script:DocumentsOverride = Join-Path $TestDrive 'documents'
+  Assert-TestDriveHome
+  $script:aiConfigPath = Join-Segments (Get-DotfilesHome) 'git-repos/personal/ai-config'
+
+  # Real-effect helpers. Every one re-checks the TestDrive guard before it deletes or writes
+  # anything, so a stray override fails before a single path under it is touched.
+  function Reset-TestHome {
+    Assert-TestDriveHome
+    foreach ($root in @((Get-DotfilesHome), $env:APPDATA, $script:DocumentsOverride)) {
+      if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+      $null = New-Item -ItemType Directory -Path $root
+    }
+  }
+  function New-ConfigFixture {
+    Reset-TestHome
+    $ai = Join-Segments (Get-DotfilesHome) 'git-repos/personal/ai-config'
+    foreach ($d in @('.claude/skills', '.claude/commands', '.claude/standards', '.cursor/plugins', '.cursor/rules',
+        '.cursor/skills-cursor', '.cursor/User/snippets', '../dotfiles')) {
+      $null = New-Item -ItemType Directory -Path (Join-Path $ai $d) -Force
+    }
+    foreach ($f in @('.claude/settings.json', '.claude/CLAUDE.md', '.cursor/User/settings.json', '.cursor/User/keybindings.json')) {
+      Set-Content -LiteralPath (Join-Path $ai $f) -Value "fixture $f"
+    }
+    Set-Content -LiteralPath (Join-Segments $ai '../dotfiles/.gitconfig_windows') -Value 'windows gitconfig'
+  }
+  # Links of a directory that this platform really creates: junctions only exist on Windows.
+  function Get-RealLinks {
+    param([string]$Path)
+    $types = if ($IsWindows) { @('SymbolicLink', 'Junction') } else { @('SymbolicLink') }
+    @(Get-ChildItem -LiteralPath $Path -Force -Recurse | Where-Object { $_.LinkType -in $types })
+  }
+
+  # The default mocks below shadow the COM wrappers, so keep their real bodies for the
+  # "COM update wrappers" tests, which exercise them.
+  $global:RealUpdateWrapper = @{
+    'Get-UpdateSearcher'  = ${function:Get-UpdateSearcher}
+    'Get-UpdateSession'   = ${function:Get-UpdateSession}
+    'Get-UpdateInstaller' = ${function:Get-UpdateInstaller}
+  }
+
+  # Fail closed: every command that changes the machine throws unless a test mocks it with a
+  # -ParameterFilter that matches the call. An unfiltered inner mock would replace these
+  # defaults, so inner mocks of these commands must always be filtered. The Get-Update*
+  # wrappers are script functions, so they are mocked here, after the dot-source.
+  Mock choco                          { throw "unmocked call: choco $args" }
+  Mock Enable-WindowsOptionalFeature  { throw "unmocked call: Enable-WindowsOptionalFeature $args" }
+  Mock Set-NetFirewallProfile         { throw "unmocked call: Set-NetFirewallProfile $args" }
+  Mock Set-WindowsExplorerOptions     { throw "unmocked call: Set-WindowsExplorerOptions $args" }
+  Mock Get-UpdateSession              { throw "unmocked call: Get-UpdateSession $args" }
+  Mock Get-UpdateSearcher             { throw "unmocked call: Get-UpdateSearcher $args" }
+  Mock Get-UpdateInstaller            { throw "unmocked call: Get-UpdateInstaller $args" }
+  Mock 'shutdown.exe'                 { throw "unmocked call: shutdown.exe $args" }
+  Mock Set-ItemProperty               { throw "unmocked call: Set-ItemProperty $args" }
+  Mock Set-ExecutionPolicy            { throw "unmocked call: Set-ExecutionPolicy $args" }
+  Mock wsl                            { throw "unmocked call: wsl $args" }
+  Mock git                            { throw "unmocked call: git $args" }
+  Mock npm                            { throw "unmocked call: npm $args" }
+  Mock Install-Module                 { throw "unmocked call: Install-Module $args" }
+  Mock Update-Module                  { throw "unmocked call: Update-Module $args" }
+  Mock Set-PSRepository               { throw "unmocked call: Set-PSRepository $args" }
+  Mock Update-PowerShellModule        { throw "unmocked call: Update-PowerShellModule $args" }
+
+}
+
+AfterAll {
+  if ($null -ne $script:savedEnv) {
+    foreach ($name in $script:savedEnv.Keys) {
+      if ($null -eq $script:savedEnv[$name]) {
+        Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+      } else {
+        Set-Item -LiteralPath "Env:$name" -Value $script:savedEnv[$name]
+      }
+    }
+    (Get-PSProvider FileSystem).Home = $script:savedProviderHome
+  }
+  Remove-Variable -Name RealUpdateWrapper -Scope Global -ErrorAction SilentlyContinue
+  foreach ($name in @($script:stubbedNames) + @('choco', 'wsl', 'shutdown.exe', 'git', 'npm')) {
+    Remove-Item -LiteralPath "function:$name" -ErrorAction SilentlyContinue
+  }
 }
 
 Describe "Install-ChocolateyPackage" {
@@ -40,14 +166,14 @@ Describe "Install-ChocolateyPackage" {
     }
   }
   AfterAll {
-    Remove-Item function:global:Set-PinFor -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath "function:Set-PinFor" -ErrorAction SilentlyContinue
     Remove-Variable -Name bootstrapBytes -Scope Global -ErrorAction SilentlyContinue
   }
   BeforeEach {
     $global:bootstrapBytes = [Text.Encoding]::UTF8.GetBytes('Write-Output stub')
     Mock Invoke-Expression { }
     Mock Get-Boxstarter { }
-    Mock Set-ExecutionPolicy { }
+    Mock Set-ExecutionPolicy { } -ParameterFilter { $ExecutionPolicy -eq 'Bypass' -and $Scope -eq 'Process' }
     Mock New-Object {
       $fakeWC = [PSCustomObject]@{}
       $fakeWC | Add-Member -MemberType ScriptMethod -Name 'DownloadData' -Value { param($Url) , $global:bootstrapBytes }
@@ -58,50 +184,69 @@ Describe "Install-ChocolateyPackage" {
 
   It "runs exactly the hashed bytes, decoded, when the SHA256 matches the pin" {
     Mock Get-Command { return $null } -ParameterFilter { $Name -eq 'choco.exe' }
-    Mock choco { @() }
+    Mock choco { @() } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
+    Mock choco { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
     $BoxstarterBootstrapperSha256 = Set-PinFor $global:bootstrapBytes
     Install-ChocolateyPackage
     Should -Invoke Invoke-Expression -ParameterFilter { [string]::Equals($Command, 'Write-Output stub', [StringComparison]::Ordinal) } -Times 1 -Exactly
     Should -Invoke Get-Boxstarter -Times 1 -Exactly
+    Should -Invoke Set-ExecutionPolicy -Times 1 -Exactly -ParameterFilter { $ExecutionPolicy -eq 'Bypass' -and $Scope -eq 'Process' }
+    Should -Invoke choco -Exactly -Times 66 -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
+    Should -Invoke choco -Exactly -Times 66 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
+    Should -Invoke choco -Times 0 -Exactly -ParameterFilter { $args[0] -eq 'upgrade' }
   }
 
   It "strips a UTF-8 BOM before executing" {
     Mock Get-Command { return $null } -ParameterFilter { $Name -eq 'choco.exe' }
-    Mock choco { @() }
+    Mock choco { @() } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
+    Mock choco { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
     $global:bootstrapBytes = [byte[]](0xEF, 0xBB, 0xBF) + [Text.Encoding]::UTF8.GetBytes('Write-Output stub')
     $BoxstarterBootstrapperSha256 = Set-PinFor $global:bootstrapBytes
     Install-ChocolateyPackage
     Should -Invoke Invoke-Expression -ParameterFilter { [string]::Equals($Command, 'Write-Output stub', [StringComparison]::Ordinal) } -Times 1 -Exactly
+    # One list per package in the 66-entry list; nothing is installed, so one install each.
+    Should -Invoke choco -Exactly -Times 66 -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
+    Should -Invoke choco -Exactly -Times 66 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
+    Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq 'git' -and $args[2] -eq '-y' }
   }
 
   It "throws naming expected and actual hash and never executes on mismatch" {
     Mock Get-Command { return $null } -ParameterFilter { $Name -eq 'choco.exe' }
-    Mock choco { @() }
     $actual = (Set-PinFor $global:bootstrapBytes).ToUpper()
     { Install-ChocolateyPackage } | Should -Throw "*$BoxstarterBootstrapperSha256*$actual*"
     Should -Invoke Invoke-Expression -Times 0
     Should -Invoke Get-Boxstarter    -Times 0
+    Should -Invoke choco             -Times 0 -Exactly
   }
 
   It "skips the download entirely when choco.exe is already present" {
     Mock Get-Command {
       return [PSCustomObject]@{ Name = 'choco.exe' }
     } -ParameterFilter { $Name -eq 'choco.exe' }
-    Mock choco { @() }
+    Mock choco { @() } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
+    Mock choco { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
     Install-ChocolateyPackage
     Should -Invoke New-Object        -Times 0
     Should -Invoke Invoke-Expression -Times 0
     Should -Invoke Get-Boxstarter    -Times 0
+    Should -Invoke Set-ExecutionPolicy -Times 0 -Exactly
+    # One list per package in the 66-entry list; nothing is installed, so one install each.
+    Should -Invoke choco -Exactly -Times 66 -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
+    Should -Invoke choco -Exactly -Times 66 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
+    Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq 'git' -and $args[2] -eq '-y' }
   }
 
   It "calls choco install for packages not in the installed list" {
     Mock Get-Command {
       return [PSCustomObject]@{ Name = 'choco.exe' }
     } -ParameterFilter { $Name -eq 'choco.exe' }
-    Mock choco { @() } -ParameterFilter { $args[0] -eq 'list' }
-    Mock choco { } -ParameterFilter { $args[0] -eq 'install' }
+    Mock choco { @() } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
+    Mock choco { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
     Install-ChocolateyPackage
-    Should -Invoke choco -ParameterFilter { $args[0] -eq 'install' } -Times 1
+    # Nothing is installed, so each package is installed once, with -y.
+    Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq 'zoxide' -and $args[2] -eq '-y' }
+    Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq 'git' -and $args[2] -eq '-y' }
+    Should -Invoke choco -Exactly -Times 0 -ParameterFilter { $args[0] -eq 'install' -and $args[1] -eq 'not-a-listed-package' }
   }
 
   It "skips choco install for packages already in the installed list" {
@@ -177,16 +322,16 @@ Describe "Install-ChocolateyPackage" {
         "zoxide 1.0",
         "7zip 1.0"
       )
-    } -ParameterFilter { $args[0] -eq 'list' }
-    Mock choco { } -ParameterFilter { $args[0] -eq 'install' }
+    } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
+    Mock choco { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
     Install-ChocolateyPackage
-    Should -Invoke choco -ParameterFilter { $args[0] -eq 'install' } -Times 0
+    Should -Invoke choco -ParameterFilter { $args[0] -eq 'install' } -Times 0 -Exactly
   }
 }
 
 Describe "Install-WindowsUpdate" {
   BeforeEach {
-    Mock 'shutdown.exe' { }
+    Mock 'shutdown.exe' { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq '/t' -and $args[1] -eq '0' -and $args[2] -eq '/r' }
   }
 
   It "calls Download and Install when updates are found" {
@@ -223,14 +368,18 @@ Describe "Install-WindowsUpdate" {
     $script:session      = $fakeSession
     $script:installer    = $fakeInstaller
 
-    Mock Get-UpdateSearcher  { return $script:searcher  }
-    Mock Get-UpdateSession   { return $script:session   }
-    Mock Get-UpdateInstaller { return $script:installer }
+    Mock Get-UpdateSearcher  { return $script:searcher  } -ParameterFilter { $args.Count -eq 0 }
+    Mock Get-UpdateSession   { return $script:session   } -ParameterFilter { $args.Count -eq 0 }
+    Mock Get-UpdateInstaller { return $script:installer } -ParameterFilter { $args.Count -eq 0 }
 
     Install-WindowsUpdate
 
     $script:downloadCalled | Should -Be $true
     $script:installCalled  | Should -Be $true
+    Should -Invoke Get-UpdateSearcher  -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
+    Should -Invoke Get-UpdateSession   -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
+    Should -Invoke Get-UpdateInstaller -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
+    Should -Invoke 'shutdown.exe' -Exactly -Times 0
   }
 
   It "skips Download and Install when no updates are found" {
@@ -265,14 +414,18 @@ Describe "Install-WindowsUpdate" {
     $script:session      = $fakeSession
     $script:installer    = $fakeInstaller
 
-    Mock Get-UpdateSearcher  { return $script:searcher  }
-    Mock Get-UpdateSession   { return $script:session   }
-    Mock Get-UpdateInstaller { return $script:installer }
+    Mock Get-UpdateSearcher  { return $script:searcher  } -ParameterFilter { $args.Count -eq 0 }
+    Mock Get-UpdateSession   { return $script:session   } -ParameterFilter { $args.Count -eq 0 }
+    Mock Get-UpdateInstaller { return $script:installer } -ParameterFilter { $args.Count -eq 0 }
 
     Install-WindowsUpdate
 
     $script:downloadCalled | Should -Be $false
     $script:installCalled  | Should -Be $false
+    Should -Invoke Get-UpdateSearcher  -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
+    Should -Invoke Get-UpdateSession   -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
+    Should -Invoke Get-UpdateInstaller -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
+    Should -Invoke 'shutdown.exe' -Exactly -Times 0
   }
 
   It "calls shutdown when rebootRequired is true" {
@@ -304,52 +457,149 @@ Describe "Install-WindowsUpdate" {
     $script:session      = $fakeSession
     $script:installer    = $fakeInstaller
 
-    Mock Get-UpdateSearcher  { return $script:searcher  }
-    Mock Get-UpdateSession   { return $script:session   }
-    Mock Get-UpdateInstaller { return $script:installer }
+    Mock Get-UpdateSearcher  { return $script:searcher  } -ParameterFilter { $args.Count -eq 0 }
+    Mock Get-UpdateSession   { return $script:session   } -ParameterFilter { $args.Count -eq 0 }
+    Mock Get-UpdateInstaller { return $script:installer } -ParameterFilter { $args.Count -eq 0 }
 
     Install-WindowsUpdate
 
-    Should -Invoke 'shutdown.exe' -Times 1
+    Should -Invoke Get-UpdateSearcher  -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
+    Should -Invoke Get-UpdateSession   -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
+    Should -Invoke Get-UpdateInstaller -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
+    Should -Invoke 'shutdown.exe' -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq '/t' -and $args[1] -eq '0' -and $args[2] -eq '/r' }
   }
 }
 
 Describe "Set-WindowsOption" {
   BeforeEach {
-    Mock Set-ItemProperty { }
-    Mock Set-NetFirewallProfile { }
-    Mock Set-WindowsExplorerOptions { }
+    Mock Set-ItemProperty { } -ParameterFilter {
+      $Path -eq 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -and $Name -eq 'fDenyTSConnections'
+    }
+    Mock Set-NetFirewallProfile { } -ParameterFilter {
+      ($Profile -join ',') -eq 'Domain,Public,Private' -and $Enabled -eq 'False'
+    }
+    Mock Set-WindowsExplorerOptions { } -ParameterFilter {
+      $EnableShowHiddenFilesFoldersDrives -and $EnableShowProtectedOSFiles -and
+      $EnableShowFileExtensions -and $EnableShowFullPathInTitleBar
+    }
   }
 
   It "calls Set-ItemProperty to enable RDP" {
     Set-WindowsOption
-    Should -Invoke Set-ItemProperty -ParameterFilter { $Name -eq 'fDenyTSConnections' } -Times 1
+    Should -Invoke Set-ItemProperty -Exactly -Times 1 -ParameterFilter {
+      $Path -eq 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -and $Name -eq 'fDenyTSConnections' -and $Value -eq 0
+    }
   }
 
   It "calls Set-NetFirewallProfile to disable all profiles" {
     Set-WindowsOption
-    Should -Invoke Set-NetFirewallProfile -Times 1
+    Should -Invoke Set-NetFirewallProfile -Exactly -Times 1 -ParameterFilter {
+      ($Profile -join ',') -eq 'Domain,Public,Private' -and $Enabled -eq 'False'
+    }
   }
 
   It "calls Set-WindowsExplorerOptions with correct flags" {
     Set-WindowsOption
-    Should -Invoke Set-WindowsExplorerOptions -Times 1
+    Should -Invoke Set-WindowsExplorerOptions -Exactly -Times 1 -ParameterFilter {
+      $EnableShowHiddenFilesFoldersDrives -and $EnableShowProtectedOSFiles -and
+      $EnableShowFileExtensions -and $EnableShowFullPathInTitleBar
+    }
+  }
+}
+
+Describe "ConvertTo-NormalisedPath" {
+  It "keeps the separator of a root path" {
+    $root = [IO.Path]::GetPathRoot((Get-Location).Path)
+    ConvertTo-NormalisedPath $root | Should -Be $root
+  }
+
+  It "returns an empty path unchanged" {
+    ConvertTo-NormalisedPath '' | Should -Be ''
   }
 }
 
 Describe "Install-WSL" {
-  It "calls wsl --install when WSL2 is not configured" {
-    Mock wsl { @() } -ParameterFilter { $args -contains '--status' }
-    Mock wsl { } -ParameterFilter { $args -contains '--install' }
-    Install-WSL
-    Should -Invoke wsl -ParameterFilter { $args -contains '--install' } -Times 1
+  BeforeAll {
+    # The caller's real value, restored in AfterAll so no test leaks WSL_UTF8.
+    $script:realWslUtf8 = [Environment]::GetEnvironmentVariable('WSL_UTF8')
+    $script:plainStatus = "WSL version: 2.3.26`nDefault Version: 2`nKernel version: 5.15.0"
+  }
+  AfterAll {
+    if ($null -eq $script:realWslUtf8) {
+      Remove-Item -LiteralPath 'Env:WSL_UTF8' -ErrorAction SilentlyContinue
+    } else {
+      $env:WSL_UTF8 = $script:realWslUtf8
+    }
+  }
+  BeforeEach {
+    $script:seenWslUtf8 = 'not-called'
+    Mock wsl { } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' }
   }
 
-  It "skips wsl --install when WSL2 is already the default" {
-    Mock wsl { "WSL version: 2.3.26`nDefault Version: 2`nKernel version: 5.15.0" } -ParameterFilter { $args -contains '--status' }
-    Mock wsl { } -ParameterFilter { $args -contains '--install' }
+  It "skips wsl --install when WSL2 is already the default (plain output)" {
+    Mock wsl { $script:plainStatus } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
     Install-WSL
-    Should -Invoke wsl -ParameterFilter { $args -contains '--install' } -Times 0
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 0 -Exactly
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' } -Times 1 -Exactly
+  }
+
+  It "skips wsl --install when the output is NUL-interleaved (UTF-16LE read as text)" {
+    Mock wsl { ($script:plainStatus.ToCharArray() | ForEach-Object { "$_`0" }) -join '' } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    Install-WSL
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 0 -Exactly
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' } -Times 1 -Exactly
+  }
+
+  It "calls wsl --install once when the output lacks Default Version: 2" {
+    Mock wsl { "Default Distribution: Ubuntu`nDefault Version: 1" } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    Install-WSL
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 1 -Exactly
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' } -Times 1 -Exactly
+  }
+
+  It "sets WSL_UTF8=1 while reading wsl --status" {
+    Remove-Item -LiteralPath 'Env:WSL_UTF8' -ErrorAction SilentlyContinue
+    Mock wsl { $script:seenWslUtf8 = $env:WSL_UTF8; $script:plainStatus } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    Install-WSL
+    $script:seenWslUtf8 | Should -Be '1'
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' } -Times 1 -Exactly
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 0 -Exactly
+  }
+
+  It "restores WSL_UTF8 to its previous value" {
+    $env:WSL_UTF8 = 'x'
+    Mock wsl { $script:plainStatus } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    Install-WSL
+    $env:WSL_UTF8 | Should -Be 'x'
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' } -Times 1 -Exactly
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 0 -Exactly
+  }
+
+  It "throws and still restores WSL_UTF8 (was set) when wsl --status fails" {
+    $env:WSL_UTF8 = 'x'
+    Mock wsl { throw 'status failed' } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    { Install-WSL } | Should -Throw '*status failed*'
+    $env:WSL_UTF8 | Should -Be 'x'
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' } -Times 1 -Exactly
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 0 -Exactly
+  }
+
+  It "throws and removes WSL_UTF8 (was unset) when wsl --status fails" {
+    Remove-Item -LiteralPath 'Env:WSL_UTF8' -ErrorAction SilentlyContinue
+    Mock wsl { throw 'status failed' } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    { Install-WSL } | Should -Throw '*status failed*'
+    Test-Path -LiteralPath 'Env:WSL_UTF8' | Should -BeFalse
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' } -Times 1 -Exactly
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 0 -Exactly
+  }
+
+  It "removes WSL_UTF8 again when it was unset" {
+    Remove-Item -LiteralPath 'Env:WSL_UTF8' -ErrorAction SilentlyContinue
+    Mock wsl { $script:plainStatus } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    Install-WSL
+    Test-Path -LiteralPath 'Env:WSL_UTF8' | Should -BeFalse
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' } -Times 1 -Exactly
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 0 -Exactly
   }
 }
 
@@ -362,22 +612,23 @@ Describe "Enable-RequiredWindowsOptionalFeature" {
     Mock Get-WindowsOptionalFeature {
       [PSCustomObject]@{ FeatureName = $FeatureName; State = 'Disabled' }
     }
-    Mock Enable-WindowsOptionalFeature { }
+    Mock Enable-WindowsOptionalFeature { } -ParameterFilter { $Online -and $FeatureName -in @('Microsoft-Hyper-V', 'Containers-DisposableClientVM') }
 
     Enable-RequiredWindowsOptionalFeature
 
-    Should -Invoke Enable-WindowsOptionalFeature -Times 1
+    Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $Online -and $FeatureName -eq 'Microsoft-Hyper-V' }
+    Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $Online -and $FeatureName -eq 'Containers-DisposableClientVM' }
   }
 
   It "skips enabling features that are already enabled" {
     Mock Get-WindowsOptionalFeature {
       [PSCustomObject]@{ FeatureName = $FeatureName; State = 'Enabled' }
     }
-    Mock Enable-WindowsOptionalFeature { }
+    Mock Enable-WindowsOptionalFeature { } -ParameterFilter { $Online -and $FeatureName -in @('Microsoft-Hyper-V', 'Containers-DisposableClientVM') }
 
     Enable-RequiredWindowsOptionalFeature
 
-    Should -Invoke Enable-WindowsOptionalFeature -Times 0
+    Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
   }
 
   It "enables only the disabled feature when one is disabled and one is already enabled" {
@@ -389,79 +640,145 @@ Describe "Enable-RequiredWindowsOptionalFeature" {
         [PSCustomObject]@{ FeatureName = $FeatureName; State = 'Enabled' }
       }
     }
-    Mock Enable-WindowsOptionalFeature { }
+    Mock Enable-WindowsOptionalFeature { } -ParameterFilter { $Online -and $FeatureName -in @('Microsoft-Hyper-V', 'Containers-DisposableClientVM') }
 
     Enable-RequiredWindowsOptionalFeature
 
     Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly
+    Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $Online -and $FeatureName -eq 'Microsoft-Hyper-V' }
+  }
+}
+
+Describe "Get-DotfilesHome" {
+  It "returns the override when one is set" {
+    Get-DotfilesHome | Should -Be (Join-Path $TestDrive 'home')
+  }
+
+  It "returns the user profile folder when no override is set" {
+    $saved = $script:DotfilesHomeOverride
+    try {
+      $script:DotfilesHomeOverride = $null
+      Get-DotfilesHome | Should -Be ([Environment]::GetFolderPath('UserProfile'))
+    } finally {
+      $script:DotfilesHomeOverride = $saved
+    }
+  }
+
+  It "refuses a home that resolves outside TestDrive through .." {
+    $saved = $script:DotfilesHomeOverride
+    try {
+      $script:DotfilesHomeOverride = Join-Path $TestDrive '..'
+      { Assert-TestDriveHome } | Should -Throw '*outside TestDrive*'
+      $script:DotfilesHomeOverride = "$TestDrive-sibling"
+      { Assert-TestDriveHome } | Should -Throw '*outside TestDrive*'
+    } finally {
+      $script:DotfilesHomeOverride = $saved
+    }
+  }
+
+  It "refuses real-effect helpers once the override points outside TestDrive" {
+    $saved = $script:DotfilesHomeOverride
+    $marker = Join-Path $TestDrive 'must-survive.txt'
+    Set-Content -LiteralPath $marker -Value 'x'
+    try {
+      $script:DotfilesHomeOverride = Join-Path ([IO.Path]::GetTempPath()) 'not-test-drive'
+      { Reset-TestHome } | Should -Throw '*outside TestDrive*'
+      { New-ConfigFixture } | Should -Throw '*outside TestDrive*'
+    } finally {
+      $script:DotfilesHomeOverride = $saved
+    }
+    Test-Path -LiteralPath (Join-Path ([IO.Path]::GetTempPath()) 'not-test-drive') | Should -BeFalse
+    Test-Path -LiteralPath $marker | Should -BeTrue
   }
 }
 
 Describe "New-DirectoryStructure" {
-  BeforeEach {
-    Mock New-Item { }
-    Mock Write-Output { }
-    Mock Test-Path { $true }
+  BeforeEach { Reset-TestHome }
+
+  It "creates .config and git-repos/personal under the home" {
+    New-DirectoryStructure | Out-Null
+    Test-Path -LiteralPath (Join-Path (Get-DotfilesHome) '.config') -PathType Container | Should -BeTrue
+    Test-Path -LiteralPath (Join-Segments (Get-DotfilesHome) 'git-repos/personal') -PathType Container | Should -BeTrue
   }
 
-  It "creates ~/.config when it does not exist" {
-    Mock Test-Path { $false } -ParameterFilter { $Path -like '*/.config' }
-    New-DirectoryStructure
-    Should -Invoke New-Item -ParameterFilter { $Path -like '*/.config' } -Times 1
+  It "reports each directory it creates" {
+    $out = New-DirectoryStructure
+    @($out).Count | Should -Be 2
+    $out[0] | Should -BeLike 'The directory [[]*.config] has been created.'
   }
 
-  It "skips ~/.config when it already exists" {
-    New-DirectoryStructure
-    Should -Invoke New-Item -ParameterFilter { $Path -like '*/.config' } -Times 0
+  It "leaves existing directories and their contents alone" {
+    $keep = Join-Segments (Get-DotfilesHome) '.config/keep.txt'
+    $null = New-Item -ItemType Directory -Path (Join-Path (Get-DotfilesHome) '.config')
+    Set-Content -LiteralPath $keep -Value 'kept'
+    $out = New-DirectoryStructure
+    @($out).Count | Should -Be 1
+    Get-Content -LiteralPath $keep | Should -Be 'kept'
   }
 
-  It "creates ~/git-repos/personal when it does not exist" {
-    Mock Test-Path { $false } -ParameterFilter { $Path -like '*/git-repos/personal' }
-    New-DirectoryStructure
-    Should -Invoke New-Item -ParameterFilter { $Path -like '*/git-repos/personal' } -Times 1
+  It "is idempotent: a second run creates nothing" {
+    New-DirectoryStructure | Out-Null
+    @(New-DirectoryStructure).Count | Should -Be 0
   }
 
-  It "skips both directories when they already exist" {
-    New-DirectoryStructure
-    Should -Invoke New-Item -Times 0
-  }
-
-  It "rethrows when New-Item fails" {
-    Mock Test-Path { $false } -ParameterFilter { $Path -like '*/.config' }
-    Mock New-Item { throw "permission denied" }
-    { New-DirectoryStructure } | Should -Throw "permission denied"
+  It "rethrows when a directory cannot be created" {
+    # .NET rejects a NUL in a path on every OS, so the real New-Item fails and writes nothing.
+    $saved = $script:DotfilesHomeOverride
+    try {
+      $script:DotfilesHomeOverride = Join-Path $TestDrive "bad`0home"
+      (Get-DotfilesHome).StartsWith($TestDrive) | Should -BeTrue
+      { New-DirectoryStructure 2>$null } | Should -Throw '*Null character in path*'
+    } finally {
+      $script:DotfilesHomeOverride = $saved
+    }
   }
 }
 
 Describe "Copy-GitConfig" {
-  BeforeEach {
-    Mock Remove-Item { }
-    Mock Copy-Item { }
-    Mock Write-Output { }
+  BeforeEach { New-ConfigFixture }
+
+  It "copies the windows gitconfig to the home" {
+    Copy-GitConfig | Out-Null
+    Get-Content -LiteralPath (Join-Path (Get-DotfilesHome) '.gitconfig') | Should -Be 'windows gitconfig'
   }
 
-  It "copies gitconfig when source exists" {
-    Mock Test-Path { $true }
-    Copy-GitConfig
-    Should -Invoke Copy-Item -Times 1
+  It "replaces an existing gitconfig" {
+    $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
+    Set-Content -LiteralPath $dest -Value 'old'
+    Copy-GitConfig | Out-Null
+    Get-Content -LiteralPath $dest | Should -Be 'windows gitconfig'
   }
 
-  It "removes existing ~/.gitconfig before copying" {
-    Mock Test-Path { $true }
-    Copy-GitConfig
-    Should -Invoke Remove-Item -Times 1
+  It "does nothing when the source is missing" {
+    $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
+    Set-Content -LiteralPath $dest -Value 'old'
+    Remove-Item -LiteralPath (Join-Segments (Get-DotfilesHome) 'git-repos/personal/dotfiles/.gitconfig_windows') -Force
+    @(Copy-GitConfig).Count | Should -Be 0
+    Get-Content -LiteralPath $dest | Should -Be 'old'
   }
 
-  It "skips copy when source does not exist" {
-    Mock Test-Path { $false }
-    Copy-GitConfig
-    Should -Invoke Copy-Item -Times 0
+  It "rethrows when the copy fails" {
+    # Holding the source open with no sharing makes the real Copy-Item fail on every OS.
+    $source = Join-Segments (Get-DotfilesHome) 'git-repos/personal/dotfiles/.gitconfig_windows'
+    $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
+    $handle = [IO.File]::Open($source, 'Open', 'ReadWrite', 'None')
+    try {
+      { Copy-GitConfig } | Should -Throw
+    } finally {
+      $handle.Close()
+    }
+    Test-Path -LiteralPath $dest | Should -BeFalse
   }
 
-  It "rethrows when Copy-Item fails" {
-    Mock Test-Path { $true }
-    Mock Copy-Item { throw "disk full" }
-    { Copy-GitConfig } | Should -Throw "disk full"
+  It "never writes through a symlinked destination" {
+    $fixture = Join-Path (Get-DotfilesHome) 'repo-gitconfig'
+    Set-Content -LiteralPath $fixture -Value 'linux gitconfig'
+    $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
+    $null = New-Item -ItemType SymbolicLink -Path $dest -Target $fixture
+    Copy-GitConfig | Out-Null
+    Get-Content -LiteralPath $fixture | Should -Be 'linux gitconfig'
+    (Get-Item -LiteralPath $dest -Force).LinkType | Should -BeNullOrEmpty
+    Get-Content -LiteralPath $dest | Should -Be 'windows gitconfig'
   }
 }
 
@@ -471,12 +788,13 @@ Describe "Invoke-DotfilesSetup" {
     Mock Install-ChocolateyPackage             { }
     Mock Enable-RequiredWindowsOptionalFeature { }
     Mock Install-WSL                           { }
-    Mock Set-ExecutionPolicy                   { }
+    Mock Set-ExecutionPolicy                   { } -ParameterFilter { $ExecutionPolicy -eq 'Unrestricted' -and $Scope -eq 'CurrentUser' }
     Mock New-DirectoryStructure                { }
     Mock Copy-GitConfig                        { }
     Mock Install-AiConfig                      { }
     Mock Set-ClaudeConfig                      { }
     Mock Set-CursorConfig                      { }
+    Mock Set-PowerShellProfile                 { }
     Mock Set-NpmGlobalPackages                 { }
   }
 
@@ -522,6 +840,14 @@ Describe "Invoke-DotfilesSetup" {
     Invoke-DotfilesSetup
     Should -Invoke Set-CursorConfig -Times 1 -Exactly
   }
+  It "calls Set-PowerShellProfile" {
+    Invoke-DotfilesSetup
+    Should -Invoke Set-PowerShellProfile -Times 1 -Exactly
+  }
+  It "fails hard when the profile cannot be linked" {
+    Mock Set-PowerShellProfile { throw 'link refused' }
+    { Invoke-DotfilesSetup } | Should -Throw '*link refused*'
+  }
   It "calls Set-NpmGlobalPackages" {
     Invoke-DotfilesSetup
     Should -Invoke Set-NpmGlobalPackages -Times 1 -Exactly
@@ -530,33 +856,52 @@ Describe "Invoke-DotfilesSetup" {
 
 Describe "Invoke-DotfilesUpdate" {
   BeforeEach {
-    Mock choco                 { }
+    Mock choco                 { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' }
     Mock Install-WindowsUpdate { }
     Mock Install-AiConfig      { }
+    Mock Set-PowerShellProfile { }
+    Mock Update-PowerShellModule { }
     Mock Set-NpmGlobalPackages { }
-    Mock Test-Path             { $false }
     Mock Write-Output          { }
   }
 
   It "runs choco upgrade all -y" {
     Invoke-DotfilesUpdate
-    Should -Invoke choco -ParameterFilter { $args -contains 'upgrade' -and $args -contains 'all' } -Times 1
+    Should -Invoke choco -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' } -Times 1 -Exactly
   }
   It "calls Install-WindowsUpdate" {
     Invoke-DotfilesUpdate
     Should -Invoke Install-WindowsUpdate -Times 1 -Exactly
+    Should -Invoke choco -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' } -Times 1 -Exactly
   }
-  It "skips update_powershell_modules.ps1 when not present" {
-    Mock Test-Path { $false } -ParameterFilter { $Path -like '*update_powershell_modules.ps1' }
-    { Invoke-DotfilesUpdate } | Should -Not -Throw
+  It "updates the PowerShell modules through the wrapper, not the current directory" {
+    Invoke-DotfilesUpdate
+    Should -Invoke Update-PowerShellModule -Times 1 -Exactly
+    Should -Invoke choco -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' } -Times 1 -Exactly
+  }
+  It "calls Set-PowerShellProfile so a provisioned machine gets the profile" {
+    Invoke-DotfilesUpdate
+    Should -Invoke Set-PowerShellProfile -Times 1 -Exactly
+    Should -Invoke choco -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' } -Times 1 -Exactly
   }
   It "calls Install-AiConfig to pull latest config" {
     Invoke-DotfilesUpdate
     Should -Invoke Install-AiConfig -Times 1 -Exactly
+    Should -Invoke choco -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' } -Times 1 -Exactly
   }
   It "calls Set-NpmGlobalPackages to update npm globals" {
     Invoke-DotfilesUpdate
     Should -Invoke Set-NpmGlobalPackages -Times 1 -Exactly
+    Should -Invoke choco -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' } -Times 1 -Exactly
+  }
+  It "warns and carries on when the profile cannot be linked" {
+    Mock Set-PowerShellProfile { throw 'link refused' }
+    Mock Write-Warning { }
+    { Invoke-DotfilesUpdate } | Should -Not -Throw
+    Should -Invoke Write-Warning -ParameterFilter { $Message -like 'PowerShell profile not linked:*link refused*' } -Times 1 -Exactly
+    Should -Invoke Set-NpmGlobalPackages -Times 1 -Exactly
+    Should -Invoke Install-WindowsUpdate -Times 1 -Exactly
+    Should -Invoke choco -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' } -Times 1 -Exactly
   }
 }
 
@@ -575,9 +920,13 @@ Describe "COM update wrappers" {
       )
       [PSCustomObject]@{ ComObject = $ComObject; TypeName = $TypeName }
     }
+    # Route the mocked wrappers to their real bodies, which call the New-Object stub above.
+    Mock Get-UpdateSearcher  { & $global:RealUpdateWrapper['Get-UpdateSearcher']  } -ParameterFilter { $args.Count -eq 0 }
+    Mock Get-UpdateSession   { & $global:RealUpdateWrapper['Get-UpdateSession']   } -ParameterFilter { $args.Count -eq 0 }
+    Mock Get-UpdateInstaller { & $global:RealUpdateWrapper['Get-UpdateInstaller'] } -ParameterFilter { $args.Count -eq 0 }
   }
   AfterAll {
-    Remove-Item function:global:New-Object -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath "function:New-Object" -ErrorAction SilentlyContinue
   }
 
   It "Get-UpdateSearcher creates Microsoft.Update.Searcher COM object" {
@@ -594,266 +943,425 @@ Describe "COM update wrappers" {
   }
 }
 
+Describe "COM update wrappers stub cleanup" {
+  It "leaves the real New-Object cmdlet in place once the stub's Describe has finished" {
+    (Get-Command New-Object).CommandType | Should -Be 'Cmdlet'
+  }
+}
+
 Describe "New-SafeLink" {
-  BeforeAll {
-    # Fake existing item; Delete() records the call instead of touching disk.
-    function global:New-FakeItem {
-      param([string]$LinkType, [string]$Target)
-      $item = [PSCustomObject]@{ LinkType = $LinkType; Target = $Target; Attributes = $null }
-      $item | Add-Member -MemberType ScriptMethod -Name 'Delete' -Value { $global:SafeLinkDeleted++ }
-      return $item
-    }
-  }
-  AfterAll {
-    Remove-Item function:global:New-FakeItem -ErrorAction SilentlyContinue
-    Remove-Variable -Name SafeLinkDeleted -Scope Global -ErrorAction SilentlyContinue
-  }
   BeforeEach {
-    $global:SafeLinkDeleted = 0
-    Mock Get-Item     { $null }
-    Mock Remove-Item  { }
-    Mock Move-Item    { }
-    Mock New-Item     { }
-    Mock Write-Output { }
+    Reset-TestHome
+    $script:work = Join-Path (Get-DotfilesHome) 'work'
+    $null = New-Item -ItemType Directory -Path $script:work
+    $script:target = Join-Path $script:work 'target.json'
+    Set-Content -LiteralPath $script:target -Value 'target data'
+    $script:link = Join-Path $script:work 'link.json'
   }
 
-  It "creates a symlink when link does not exist" {
-    New-SafeLink -Target "C:/target/file.json" -Link "C:/link/file.json"
-    Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'SymbolicLink' -and $ErrorAction -eq 'Stop' } -Times 1
-    Should -Invoke Remove-Item -Times 0
+  It "creates a symlink to the target when the link is absent" {
+    $out = New-SafeLink -Target $script:target -Link $script:link
+    $item = Get-Item -LiteralPath $script:link -Force
+    $item.LinkType | Should -Be 'SymbolicLink'
+    $item.Target | Should -Be $script:target
+    Get-Content -LiteralPath $script:link | Should -Be 'target data'
+    $out | Should -BeLike 'Linked: *'
   }
 
-  It "creates a junction when -Junction flag is set" {
-    New-SafeLink -Target "C:/target/dir" -Link "C:/link/dir" -Junction
-    Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'Junction' -and $ErrorAction -eq 'Stop' } -Times 1
-    Should -Invoke Remove-Item -Times 0
+  It "creates a junction to a directory target" -Skip:(-not $IsWindows) {
+    $dir = Join-Path $script:work 'dir'
+    $null = New-Item -ItemType Directory -Path $dir
+    $jl = Join-Path $script:work 'junc'
+    New-SafeLink -Target $dir -Link $jl -Junction | Out-Null
+    $item = Get-Item -LiteralPath $jl -Force
+    $item.LinkType | Should -Be 'Junction'
+    @($item.Target)[0] | Should -Be $dir
   }
 
-  It "skips when symlink already points to correct target" {
-    Mock Get-Item { New-FakeItem -LinkType 'SymbolicLink' -Target "C:/target/file.json" }
-    New-SafeLink -Target "C:/target/file.json" -Link "C:/link/file.json"
-    Should -Invoke New-Item    -Times 0
-    Should -Invoke Move-Item   -Times 0
-    Should -Invoke Remove-Item -Times 0
-    $global:SafeLinkDeleted | Should -Be 0
-  }
-
-  It "skips when junction already points to correct target" {
-    Mock Get-Item { New-FakeItem -LinkType 'Junction' -Target "C:/target/dir" }
-    New-SafeLink -Target "C:/target/dir" -Link "C:/link/dir" -Junction
-    Should -Invoke New-Item    -Times 0
-    Should -Invoke Remove-Item -Times 0
-    $global:SafeLinkDeleted | Should -Be 0
-  }
-
-  It "removes only the link via Delete when symlink target changed" {
-    Mock Get-Item { New-FakeItem -LinkType 'SymbolicLink' -Target "C:/old/file.json" }
-    New-SafeLink -Target "C:/new/file.json" -Link "C:/link/file.json"
-    $global:SafeLinkDeleted | Should -Be 1
-    Should -Invoke Move-Item   -Times 0
-    Should -Invoke Remove-Item -Times 0
-    Should -Invoke New-Item    -ParameterFilter { $ItemType -eq 'SymbolicLink' } -Times 1
-  }
-
-  It "removes only the junction via Delete when junction target changed" {
-    Mock Get-Item { New-FakeItem -LinkType 'Junction' -Target "C:/old/dir" }
-    New-SafeLink -Target "C:/new/dir" -Link "C:/link/dir" -Junction
-    $global:SafeLinkDeleted | Should -Be 1
-    Should -Invoke Remove-Item -Times 0
-    Should -Invoke New-Item    -ParameterFilter { $ItemType -eq 'Junction' } -Times 1
-  }
-
-  It "treats a ReparsePoint attribute without LinkType as a link" {
-    Mock Get-Item {
-      $i = New-FakeItem -LinkType $null -Target "C:/old/dir"
-      $i.Attributes = [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint
-      $i
+  It "relinks a link whose stored target is relative, even when the cwd makes it resolve to the target" {
+    $home1 = Get-DotfilesHome
+    $null = New-Item -ItemType SymbolicLink -Path $script:link -Target 'work/target.json'
+    Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+    # GetFullPath resolves against the .NET process directory, which Set-Location does not move.
+    $savedDir = [Environment]::CurrentDirectory
+    [Environment]::CurrentDirectory = $home1
+    try {
+      $out = New-SafeLink -Target $script:target -Link $script:link
+    } finally {
+      [Environment]::CurrentDirectory = $savedDir
     }
-    New-SafeLink -Target "C:/new/dir" -Link "C:/link/dir" -Junction
-    $global:SafeLinkDeleted | Should -Be 1
-    Should -Invoke Move-Item   -Times 0
-    Should -Invoke Remove-Item -Times 0
+    Should -Invoke New-Item -Times 1 -Exactly
+    (Get-Item -LiteralPath $script:link -Force).Target | Should -Be $script:target
+    $out | Should -BeLike 'Linked: *'
   }
 
-  It "moves a real file to .bak before linking" {
-    Mock Get-Item { New-FakeItem -LinkType $null -Target $null } -ParameterFilter { $LiteralPath -eq 'C:/link/file.json' }
-    New-SafeLink -Target "C:/target/file.json" -Link "C:/link/file.json"
-    Should -Invoke Move-Item -ParameterFilter {
-      $LiteralPath -eq 'C:/link/file.json' -and $Destination -eq 'C:/link/file.json.bak'
-    } -Times 1 -Exactly
-    Should -Invoke New-Item    -Times 1
-    Should -Invoke Remove-Item -Times 0
-    $global:SafeLinkDeleted | Should -Be 0
+  It "leaves a correct symlink alone and creates nothing" {
+    New-SafeLink -Target $script:target -Link $script:link | Out-Null
+    Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+    $out = New-SafeLink -Target $script:target -Link $script:link
+    Should -Invoke New-Item -Times 0 -Exactly
+    $out | Should -BeLike 'Already linked: *'
+    (Get-Item -LiteralPath $script:link -Force).Target | Should -Be $script:target
   }
 
-  It "moves a real directory to .bak before linking a junction" {
-    Mock Get-Item {
-      $i = New-FakeItem -LinkType $null -Target $null
-      $i.Attributes = [IO.FileAttributes]::Directory
-      $i
-    } -ParameterFilter { $LiteralPath -eq 'C:/link/dir' }
-    New-SafeLink -Target "C:/target/dir" -Link "C:/link/dir" -Junction
-    Should -Invoke Move-Item -ParameterFilter {
-      $LiteralPath -eq 'C:/link/dir' -and $Destination -eq 'C:/link/dir.bak'
-    } -Times 1 -Exactly
-    Should -Invoke New-Item    -ParameterFilter { $ItemType -eq 'Junction' } -Times 1
-    Should -Invoke Remove-Item -Times 0
+  It "leaves a correct junction alone and creates nothing" -Skip:(-not $IsWindows) {
+    $dir = Join-Path $script:work 'dir'
+    $null = New-Item -ItemType Directory -Path $dir
+    $jl = Join-Path $script:work 'junc'
+    New-SafeLink -Target $dir -Link $jl -Junction | Out-Null
+    Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+    New-SafeLink -Target $dir -Link $jl -Junction | Out-Null
+    Should -Invoke New-Item -Times 0 -Exactly
+  }
+
+  It "treats a target with a . segment as already linked (normalised)" {
+    New-SafeLink -Target $script:target -Link $script:link | Out-Null
+    $dotted = Join-Path (Join-Path $script:work '.') 'target.json'
+    Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+    New-SafeLink -Target $dotted -Link $script:link | Out-Null
+    Should -Invoke New-Item -Times 0 -Exactly
+    (Get-Item -LiteralPath $script:link -Force).Target | Should -Be $script:target
+  }
+
+  It "treats a target with a trailing separator as already linked (normalised)" {
+    $dir = Join-Path $script:work 'dir'
+    $null = New-Item -ItemType Directory -Path $dir
+    $dl = Join-Path $script:work 'dirlink'
+    New-SafeLink -Target $dir -Link $dl | Out-Null
+    Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+    New-SafeLink -Target ($dir + [IO.Path]::DirectorySeparatorChar) -Link $dl | Out-Null
+    Should -Invoke New-Item -Times 0 -Exactly
+    (Get-Item -LiteralPath $dl -Force).Target | Should -Be $dir
+  }
+
+  It "treats a junction target with a . segment as already linked (normalised)" -Skip:(-not $IsWindows) {
+    $dir = Join-Path $script:work 'dir'
+    $null = New-Item -ItemType Directory -Path $dir
+    $jl = Join-Path $script:work 'junc'
+    New-SafeLink -Target $dir -Link $jl -Junction | Out-Null
+    Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+    New-SafeLink -Target (Join-Path (Join-Path $script:work '.') 'dir') -Link $jl -Junction | Out-Null
+    Should -Invoke New-Item -Times 0 -Exactly
+    @((Get-Item -LiteralPath $jl -Force).Target)[0] | Should -Be $dir
+  }
+
+  It "repoints a link whose target changed, without touching either target" {
+    $other = Join-Path $script:work 'other.json'
+    Set-Content -LiteralPath $other -Value 'other data'
+    New-SafeLink -Target $script:target -Link $script:link | Out-Null
+    New-SafeLink -Target $other -Link $script:link | Out-Null
+    (Get-Item -LiteralPath $script:link -Force).Target | Should -Be $other
+    Get-Content -LiteralPath $script:target | Should -Be 'target data'
+    Get-Content -LiteralPath $other | Should -Be 'other data'
+    Test-Path -LiteralPath "$($script:link).bak" | Should -BeFalse
+  }
+
+  It "keeps a real file as .bak before linking" {
+    Set-Content -LiteralPath $script:link -Value 'user data'
+    $out = New-SafeLink -Target $script:target -Link $script:link
+    Get-Content -LiteralPath "$($script:link).bak" | Should -Be 'user data'
+    (Get-Item -LiteralPath $script:link -Force).LinkType | Should -Be 'SymbolicLink'
+    $out | Should -Contain "Backed up: $($script:link) -> $($script:link).bak"
+  }
+
+  # A OneDrive Files On-Demand placeholder has the ReparsePoint attribute but is neither a
+  # symlink nor a junction (LinkType and Target are $null); it holds the user's data.
+  It "backs up an item that only carries the ReparsePoint attribute instead of deleting it" {
+    Set-Content -LiteralPath $script:link -Value 'placeholder data'
+    $script:deleteCalls = 0
+    $placeholder = [PSCustomObject]@{
+      Attributes = [IO.FileAttributes]'Archive, ReparsePoint'
+      LinkType   = $null
+      Target     = $null
+    }
+    $placeholder | Add-Member -MemberType ScriptMethod -Name Delete -Value { $script:deleteCalls++ }
+    $linkPath = $script:link
+    Mock Get-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('Get-Item') @PesterBoundParameters }
+    Mock Get-Item { $placeholder }.GetNewClosure() -ParameterFilter { $LiteralPath -eq $linkPath }
+    $out = New-SafeLink -Target $script:target -Link $script:link
+    $script:deleteCalls | Should -Be 0
+    Get-Content -LiteralPath "$($script:link).bak" | Should -Be 'placeholder data'
+    $out | Should -Contain "Backed up: $($script:link) -> $($script:link).bak"
+  }
+
+  It "keeps a real directory and its contents as .bak before linking" {
+    $null = New-Item -ItemType Directory -Path $script:link
+    Set-Content -LiteralPath (Join-Path $script:link 'inside.txt') -Value 'inside'
+    New-SafeLink -Target $script:target -Link $script:link | Out-Null
+    Get-Content -LiteralPath (Join-Path "$($script:link).bak" 'inside.txt') | Should -Be 'inside'
+    (Get-Item -LiteralPath $script:link -Force).LinkType | Should -Be 'SymbolicLink'
   }
 
   It "throws and changes nothing when .bak already exists" {
-    Mock Get-Item { New-FakeItem -LinkType $null -Target $null } -ParameterFilter { $LiteralPath -eq 'C:/link/file.json' }
-    Mock Get-Item { New-FakeItem -LinkType $null -Target $null } -ParameterFilter { $LiteralPath -eq 'C:/link/file.json.bak' }
-    { New-SafeLink -Target "C:/target/file.json" -Link "C:/link/file.json" } | Should -Throw "*already exists*"
-    Should -Invoke Move-Item   -Times 0
-    Should -Invoke New-Item    -Times 0
-    Should -Invoke Remove-Item -Times 0
-    $global:SafeLinkDeleted | Should -Be 0
+    Set-Content -LiteralPath $script:link -Value 'user data'
+    Set-Content -LiteralPath "$($script:link).bak" -Value 'earlier backup'
+    { New-SafeLink -Target $script:target -Link $script:link } | Should -Throw '*already exists*'
+    Get-Content -LiteralPath $script:link | Should -Be 'user data'
+    Get-Content -LiteralPath "$($script:link).bak" | Should -Be 'earlier backup'
+    (Get-Item -LiteralPath $script:link -Force).LinkType | Should -BeNullOrEmpty
   }
 
-  It "restores the .bak and rethrows when link creation fails" {
-    Mock Get-Item { New-FakeItem -LinkType $null -Target $null } -ParameterFilter { $LiteralPath -eq 'C:/link/file.json' }
-    Mock New-Item { throw "privilege not held" }
-    { New-SafeLink -Target "C:/target/file.json" -Link "C:/link/file.json" } | Should -Throw "privilege not held"
-    Should -Invoke Move-Item -ParameterFilter {
-      $LiteralPath -eq 'C:/link/file.json' -and $Destination -eq 'C:/link/file.json.bak'
-    } -Times 1 -Exactly
-    Should -Invoke Move-Item -ParameterFilter {
-      $LiteralPath -eq 'C:/link/file.json.bak' -and $Destination -eq 'C:/link/file.json'
-    } -Times 1 -Exactly
-    Should -Invoke Remove-Item -Times 0
+  # An empty -Target makes the real New-Item throw on every OS, with no mock.
+  It "restores the backup and rethrows when link creation fails" {
+    Set-Content -LiteralPath $script:link -Value 'user data'
+    { New-SafeLink -Target '' -Link $script:link } | Should -Throw
+    Get-Content -LiteralPath $script:link | Should -Be 'user data'
+    (Get-Item -LiteralPath $script:link -Force).LinkType | Should -BeNullOrEmpty
+    Test-Path -LiteralPath "$($script:link).bak" | Should -BeFalse
   }
 
-  It "does not restore anything when link creation fails after only a link was removed" {
-    Mock Get-Item { New-FakeItem -LinkType 'SymbolicLink' -Target "C:/old/file.json" }
-    Mock New-Item { throw "privilege not held" }
-    { New-SafeLink -Target "C:/new/file.json" -Link "C:/link/file.json" } | Should -Throw "privilege not held"
-    Should -Invoke Move-Item   -Times 0
-    Should -Invoke Remove-Item -Times 0
+  It "restores nothing when creation fails after only a link was removed" {
+    New-SafeLink -Target $script:target -Link $script:link | Out-Null
+    { New-SafeLink -Target '' -Link $script:link } | Should -Throw
+    Test-Path -LiteralPath "$($script:link).bak" | Should -BeFalse
+    Get-Item -LiteralPath $script:link -Force -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+    Get-Content -LiteralPath $script:target | Should -Be 'target data'
+  }
+
+  It "removes only the link, never the old target's contents, when relinking a directory" {
+    $old = Join-Path $script:work 'old-dir'
+    $new = Join-Path $script:work 'new-dir'
+    $null = New-Item -ItemType Directory -Path $old, $new
+    Set-Content -LiteralPath (Join-Path $old 'keep.txt') -Value 'keep'
+    $dl = Join-Path $script:work 'dirlink'
+    New-SafeLink -Target $old -Link $dl -Junction:$IsWindows | Out-Null
+    # Remove-Item -Recurse can walk into a link's target under Windows PowerShell 5.1, and on
+    # Linux it removes the link alone, so the data check cannot tell the two apart: assert the
+    # link is removed without Remove-Item at all.
+    Mock Remove-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('Remove-Item') @PesterBoundParameters }
+    New-SafeLink -Target $new -Link $dl -Junction:$IsWindows | Out-Null
+    Should -Invoke Remove-Item -Times 0 -Exactly
+    Get-Content -LiteralPath (Join-Path $old 'keep.txt') | Should -Be 'keep'
+    @((Get-Item -LiteralPath $dl -Force).Target)[0] | Should -Be $new
   }
 }
 
 Describe "Install-AiConfig" {
   BeforeEach {
     $global:LASTEXITCODE = 0
-    Mock git          { }
+    Mock git          { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'clone' -and $args[1] -eq 'git@github.com:brujack/ai-config' -and $args[2] -eq $script:aiConfigPath }
+    Mock git          { } -ParameterFilter { $args.Count -eq 5 -and $args[0] -eq '-C' -and $args[1] -eq $script:aiConfigPath -and $args[2] -eq 'pull' -and $args[3] -eq '--rebase' -and $args[4] -eq '--autostash' }
     Mock Write-Output { }
     Mock Test-Path    { $false }
   }
 
   It "calls git clone when ai-config directory is absent" {
-    Mock Test-Path { $false } -ParameterFilter { $Path -like '*/ai-config' }
+    Mock Test-Path { $false } -ParameterFilter { $Path -eq $script:aiConfigPath }
     Install-AiConfig
-    Should -Invoke git -ParameterFilter { $args -contains 'clone' } -Times 1
+    Should -Invoke git -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'clone' -and $args[1] -eq 'git@github.com:brujack/ai-config' -and $args[2] -eq $script:aiConfigPath } -Times 1 -Exactly
+    Should -Invoke git -ParameterFilter { $args -contains 'pull' } -Times 0 -Exactly
   }
 
   It "calls git pull when ai-config directory is present" {
-    Mock Test-Path { $true } -ParameterFilter { $Path -like '*/ai-config' }
+    Mock Test-Path { $true } -ParameterFilter { $Path -eq $script:aiConfigPath }
     Install-AiConfig
-    Should -Invoke git -ParameterFilter { $args -contains 'pull' } -Times 1
+    Should -Invoke git -ParameterFilter { $args.Count -eq 5 -and $args[0] -eq '-C' -and $args[1] -eq $script:aiConfigPath -and $args[2] -eq 'pull' -and $args[3] -eq '--rebase' -and $args[4] -eq '--autostash' } -Times 1 -Exactly
+    Should -Invoke git -ParameterFilter { $args -contains 'clone' } -Times 0 -Exactly
   }
 
   It "throws when git clone fails" {
-    Mock Test-Path { $false } -ParameterFilter { $Path -like '*/ai-config' }
-    Mock git { $global:LASTEXITCODE = 1 } -ParameterFilter { $args -contains 'clone' }
-    { Install-AiConfig } | Should -Throw
+    Mock Test-Path { $false } -ParameterFilter { $Path -eq $script:aiConfigPath }
+    Mock git { $global:LASTEXITCODE = 1 } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'clone' -and $args[1] -eq 'git@github.com:brujack/ai-config' -and $args[2] -eq $script:aiConfigPath }
+    { Install-AiConfig } | Should -Throw '*git clone failed*'
+    Should -Invoke git -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'clone' -and $args[1] -eq 'git@github.com:brujack/ai-config' -and $args[2] -eq $script:aiConfigPath } -Times 1 -Exactly
   }
 
   It "throws when git pull fails" {
-    Mock Test-Path { $true } -ParameterFilter { $Path -like '*/ai-config' }
-    Mock git { $global:LASTEXITCODE = 1 } -ParameterFilter { $args -contains 'pull' }
-    { Install-AiConfig } | Should -Throw
+    Mock Test-Path { $true } -ParameterFilter { $Path -eq $script:aiConfigPath }
+    Mock git { $global:LASTEXITCODE = 1 } -ParameterFilter { $args.Count -eq 5 -and $args[0] -eq '-C' -and $args[1] -eq $script:aiConfigPath -and $args[2] -eq 'pull' -and $args[3] -eq '--rebase' -and $args[4] -eq '--autostash' }
+    { Install-AiConfig } | Should -Throw '*git pull failed*'
+    Should -Invoke git -ParameterFilter { $args.Count -eq 5 -and $args[0] -eq '-C' -and $args[1] -eq $script:aiConfigPath -and $args[2] -eq 'pull' -and $args[3] -eq '--rebase' -and $args[4] -eq '--autostash' } -Times 1 -Exactly
   }
 }
 
 Describe "Set-ClaudeConfig" {
-  BeforeEach {
-    Mock New-SafeLink  { }
-    Mock New-Item      { }
-    Mock Test-Path     { $true }
-    Mock Write-Output  { }
+  BeforeEach { New-ConfigFixture }
+
+  It "creates the claude directory and links every item to the ai-config copy" {
+    Set-ClaudeConfig | Out-Null
+    $claude = Join-Path (Get-DotfilesHome) '.claude'
+    $ai = Join-Segments (Get-DotfilesHome) 'git-repos/personal/ai-config/.claude'
+    foreach ($f in @('settings.json', 'CLAUDE.md')) {
+      $item = Get-Item -LiteralPath (Join-Path $claude $f) -Force
+      $item.LinkType | Should -Be 'SymbolicLink'
+      $item.Target | Should -Be (Join-Path $ai $f)
+      Get-Content -LiteralPath $item.FullName | Should -Be "fixture .claude/$f"
+    }
   }
 
-  It "creates ~/.claude when it does not exist" {
-    Mock Test-Path { $false } -ParameterFilter { $Path -like '*/.claude' }
-    Set-ClaudeConfig
-    Should -Invoke New-Item -ParameterFilter { $Path -like '*/.claude' } -Times 1
+  It "links the directories as junctions" -Skip:(-not $IsWindows) {
+    Set-ClaudeConfig | Out-Null
+    foreach ($d in @('skills', 'commands', 'standards')) {
+      $item = Get-Item -LiteralPath (Join-Segments (Get-DotfilesHome) ".claude/$d") -Force
+      $item.LinkType | Should -Be 'Junction'
+      @($item.Target)[0] | Should -Be (Join-Segments (Get-DotfilesHome) "git-repos/personal/ai-config/.claude/$d")
+    }
   }
 
-  It "links settings.json as a symlink" {
-    Set-ClaudeConfig
-    Should -Invoke New-SafeLink -ParameterFilter {
-      $Link -like '*/settings.json' -and $Junction -eq $false
-    } -Times 1
+  It "keeps an existing settings.json as a backup" {
+    $claude = Join-Path (Get-DotfilesHome) '.claude'
+    $null = New-Item -ItemType Directory -Path $claude
+    Set-Content -LiteralPath (Join-Path $claude 'settings.json') -Value 'mine'
+    Set-ClaudeConfig | Out-Null
+    Get-Content -LiteralPath (Join-Path $claude 'settings.json.bak') | Should -Be 'mine'
   }
 
-  It "links skills directory as a junction" {
-    Set-ClaudeConfig
-    Should -Invoke New-SafeLink -ParameterFilter {
-      $Link -like '*/skills' -and $Junction -eq $true
-    } -Times 1
+  It "asks for one junction per directory, each to the matching ai-config directory" {
+    Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+    Set-ClaudeConfig | Out-Null
+    $claude = Join-Path (Get-DotfilesHome) '.claude'
+    $ai = Join-Segments (Get-DotfilesHome) 'git-repos/personal/ai-config/.claude'
+    foreach ($d in @('skills', 'commands', 'standards')) {
+      $want = Join-Path $ai $d
+      $at = Join-Path $claude $d
+      Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'Junction' -and $Target -eq $want -and $Path -eq $at } -Times 1 -Exactly
+    }
+    Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'Junction' } -Times 3 -Exactly
   }
 
-  It "links commands and standards directories as junctions" {
-    Set-ClaudeConfig
-    Should -Invoke New-SafeLink -ParameterFilter {
-      $Link -like '*/commands' -and $Junction -eq $true
-    } -Times 1
-    Should -Invoke New-SafeLink -ParameterFilter {
-      $Link -like '*/standards' -and $Junction -eq $true
-    } -Times 1
+  It "is idempotent: a second run creates no link and every link still resolves" {
+    Set-ClaudeConfig | Out-Null
+    $claude = Join-Path (Get-DotfilesHome) '.claude'
+    $links = Get-RealLinks -Path $claude
+    $links.Count | Should -BeGreaterThan 0
+    $links.Count | Should -Be $(if ($IsWindows) { 5 } else { 2 })
+    $targets = @{}
+    foreach ($l in $links) { $targets[$l.FullName] = @($l.Target)[0] }
+
+    if ($IsWindows) {
+      Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+      Set-ClaudeConfig | Out-Null
+      Should -Invoke New-Item -Times 0 -Exactly
+    } else {
+      # Junction creation still calls New-Item on Linux (and does nothing), so spy on all calls.
+      Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+      Set-ClaudeConfig | Out-Null
+      Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'SymbolicLink' } -Times 0 -Exactly
+    }
+
+    foreach ($path in $targets.Keys) {
+      $now = Get-Item -LiteralPath $path -Force
+      @($now.Target)[0] | Should -Be $targets[$path]
+      Test-Path -LiteralPath $path | Should -BeTrue
+    }
   }
 }
 
 Describe "Set-CursorConfig" {
-  BeforeEach {
-    $env:APPDATA = "C:/Users/Test/AppData/Roaming"
-    Mock New-SafeLink  { }
-    Mock New-Item      { }
-    Mock Test-Path     { $true }
-    Mock Write-Output  { }
-  }
+  BeforeEach { New-ConfigFixture }
 
-  It "creates ~/.cursor and AppData Cursor User dirs when absent" {
-    Mock Test-Path { $false }
-    Set-CursorConfig
-    Should -Invoke New-Item -ParameterFilter { $Path -like '*/.cursor' }     -Times 1
-    Should -Invoke New-Item -ParameterFilter { $Path -like '*/Cursor/User' } -Times 1
-  }
-
-  It "links plugins, rules, and skills-cursor as junctions into ~/.cursor" {
-    Set-CursorConfig
-    foreach ($dir in @('plugins', 'rules', 'skills-cursor')) {
-      Should -Invoke New-SafeLink -ParameterFilter {
-        $Link -like "*/$dir" -and $Junction -eq $true
-      } -Times 1
+  It "creates the cursor and AppData Cursor User directories and links the files" {
+    Set-CursorConfig | Out-Null
+    $ai = Join-Segments (Get-DotfilesHome) 'git-repos/personal/ai-config/.cursor'
+    $user = Join-Segments $env:APPDATA 'Cursor/User'
+    Test-Path -LiteralPath (Join-Path (Get-DotfilesHome) '.cursor') -PathType Container | Should -BeTrue
+    foreach ($f in @('settings.json', 'keybindings.json')) {
+      $item = Get-Item -LiteralPath (Join-Path $user $f) -Force
+      $item.LinkType | Should -Be 'SymbolicLink'
+      $item.Target | Should -Be (Join-Segments $ai "User/$f")
+      Get-Content -LiteralPath $item.FullName | Should -Be "fixture .cursor/User/$f"
     }
   }
 
-  It "links settings.json as a symlink into Cursor User dir" {
-    Set-CursorConfig
-    Should -Invoke New-SafeLink -ParameterFilter {
-      $Link -like '*/Cursor/User/settings.json' -and $Junction -eq $false
-    } -Times 1
+  It "links the directories as junctions" -Skip:(-not $IsWindows) {
+    Set-CursorConfig | Out-Null
+    $ai = Join-Segments (Get-DotfilesHome) 'git-repos/personal/ai-config/.cursor'
+    foreach ($d in @('plugins', 'rules', 'skills-cursor')) {
+      $item = Get-Item -LiteralPath (Join-Segments (Get-DotfilesHome) ".cursor/$d") -Force
+      $item.LinkType | Should -Be 'Junction'
+      @($item.Target)[0] | Should -Be (Join-Path $ai $d)
+    }
+    $snip = Get-Item -LiteralPath (Join-Segments $env:APPDATA 'Cursor/User/snippets') -Force
+    $snip.LinkType | Should -Be 'Junction'
+    @($snip.Target)[0] | Should -Be (Join-Segments $ai 'User/snippets')
   }
 
-  It "links keybindings.json as a symlink into Cursor User dir" {
-    Set-CursorConfig
-    Should -Invoke New-SafeLink -ParameterFilter {
-      $Link -like '*/Cursor/User/keybindings.json' -and $Junction -eq $false
-    } -Times 1
+  It "asks for one junction per directory, each to the matching ai-config directory" {
+    Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+    Set-CursorConfig | Out-Null
+    $ai = Join-Segments (Get-DotfilesHome) 'git-repos/personal/ai-config/.cursor'
+    $cursor = Join-Path (Get-DotfilesHome) '.cursor'
+    $user = Join-Segments $env:APPDATA 'Cursor/User'
+    $pairs = @(
+      @((Join-Path $ai 'plugins'), (Join-Path $cursor 'plugins')),
+      @((Join-Path $ai 'rules'), (Join-Path $cursor 'rules')),
+      @((Join-Path $ai 'skills-cursor'), (Join-Path $cursor 'skills-cursor')),
+      @((Join-Segments $ai 'User/snippets'), (Join-Segments $user 'snippets')))
+    foreach ($pair in $pairs) {
+      $want = $pair[0]; $at = $pair[1]
+      Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'Junction' -and $Target -eq $want -and $Path -eq $at } -Times 1 -Exactly
+    }
+    Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'Junction' } -Times 4 -Exactly
   }
 
-  It "links snippets as a junction into Cursor User dir" {
-    Set-CursorConfig
-    Should -Invoke New-SafeLink -ParameterFilter {
-      $Link -like '*/Cursor/User/snippets' -and $Junction -eq $true
-    } -Times 1
+  It "is idempotent: a second run creates no link and every link still resolves" {
+    Set-CursorConfig | Out-Null
+    $links = @(Get-RealLinks -Path (Join-Path (Get-DotfilesHome) '.cursor')) + @(Get-RealLinks -Path (Join-Path $env:APPDATA 'Cursor'))
+    $links.Count | Should -BeGreaterThan 0
+    $links.Count | Should -Be $(if ($IsWindows) { 6 } else { 2 })
+    $targets = @{}
+    foreach ($l in $links) { $targets[$l.FullName] = @($l.Target)[0] }
+
+    if ($IsWindows) {
+      Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+      Set-CursorConfig | Out-Null
+      Should -Invoke New-Item -Times 0 -Exactly
+    } else {
+      # Junction creation still calls New-Item on Linux (and does nothing), so spy on all calls.
+      Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+      Set-CursorConfig | Out-Null
+      Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'SymbolicLink' } -Times 0 -Exactly
+    }
+
+    foreach ($path in $targets.Keys) {
+      $now = Get-Item -LiteralPath $path -Force
+      @($now.Target)[0] | Should -Be $targets[$path]
+      Test-Path -LiteralPath $path | Should -BeTrue
+    }
+  }
+}
+
+Describe "link paths passed to New-SafeLink" {
+  BeforeEach {
+    New-ConfigFixture
+    Mock New-SafeLink { }
+  }
+
+  It "Set-ClaudeConfig passes exactly the Join-Path form of every target and link" {
+    Set-ClaudeConfig | Out-Null
+    $ai = Join-Segments (Get-DotfilesHome) 'git-repos/personal/ai-config/.claude'
+    $claude = Join-Path (Get-DotfilesHome) '.claude'
+    foreach ($n in @('settings.json', 'CLAUDE.md', 'skills', 'commands', 'standards')) {
+      $want = Join-Path $ai $n
+      $at = Join-Path $claude $n
+      Should -Invoke New-SafeLink -ParameterFilter { $Target -ceq $want -and $Link -ceq $at } -Times 1 -Exactly
+    }
+    Should -Invoke New-SafeLink -Times 5 -Exactly
+  }
+
+  It "Set-CursorConfig passes exactly the Join-Path form of every target and link" {
+    Set-CursorConfig | Out-Null
+    $ai = Join-Segments (Get-DotfilesHome) 'git-repos/personal/ai-config/.cursor'
+    $cursor = Join-Path (Get-DotfilesHome) '.cursor'
+    $user = Join-Segments $env:APPDATA 'Cursor/User'
+    $pairs = @(
+      @((Join-Path $ai 'plugins'), (Join-Path $cursor 'plugins')),
+      @((Join-Path $ai 'rules'), (Join-Path $cursor 'rules')),
+      @((Join-Path $ai 'skills-cursor'), (Join-Path $cursor 'skills-cursor')),
+      @((Join-Segments $ai 'User/settings.json'), (Join-Path $user 'settings.json')),
+      @((Join-Segments $ai 'User/keybindings.json'), (Join-Path $user 'keybindings.json')),
+      @((Join-Segments $ai 'User/snippets'), (Join-Path $user 'snippets')))
+    foreach ($pair in $pairs) {
+      $want = $pair[0]; $at = $pair[1]
+      Should -Invoke New-SafeLink -ParameterFilter { $Target -ceq $want -and $Link -ceq $at } -Times 1 -Exactly
+    }
+    Should -Invoke New-SafeLink -Times 6 -Exactly
   }
 }
 
 Describe "Set-NpmGlobalPackages" {
   BeforeEach {
-    Mock npm           { }
+    Mock npm           { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq '-g' -and $args[2] -eq "firecrawl-cli@$FirecrawlCliVersion" }
     Mock Write-Output  { }
     Mock Write-Warning { }
   }
@@ -865,15 +1373,201 @@ Describe "Set-NpmGlobalPackages" {
     $FirecrawlCliVersion | Should -Match '^\d+\.\d+\.\d+$'
     Set-NpmGlobalPackages
     Should -Invoke npm -ParameterFilter {
-      $args -contains 'install' -and $args -contains '-g' -and $args -contains "firecrawl-cli@$FirecrawlCliVersion"
-    } -Times 1
-    Should -Invoke npm -ParameterFilter { $args -contains 'firecrawl-cli' } -Times 0
+      $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq '-g' -and $args[2] -eq "firecrawl-cli@$FirecrawlCliVersion"
+    } -Times 1 -Exactly
+    Should -Invoke npm -ParameterFilter { $args -contains 'firecrawl-cli' } -Times 0 -Exactly
+  }
+
+  It "never reaches a real npm.ps1 or git executable first on PATH, whatever mock matched" {
+    $bin = Join-Path $TestDrive 'fakebin'
+    $marker = Join-Path $TestDrive 'real-command-ran.txt'
+    $null = New-Item -ItemType Directory -Path $bin
+    Set-Content -LiteralPath (Join-Path $bin 'npm.ps1') -Value "Set-Content -LiteralPath '$marker' -Value npm"
+    if ($IsWindows) {
+      Set-Content -LiteralPath (Join-Path $bin 'git.cmd') -Value "@echo git> `"$marker`""
+    } else {
+      $fakeGit = Join-Path $bin 'git'
+      Set-Content -LiteralPath $fakeGit -Value "#!/bin/sh`necho git > '$marker'"
+      [IO.File]::SetUnixFileMode($fakeGit, [IO.UnixFileMode]'UserRead, UserWrite, UserExecute')
+    }
+    # The PATH and marker half below only discriminates on Windows, where npm is an npm.ps1
+    # ExternalScript Pester cannot mock; on Linux the root Mock was created while npm resolved
+    # to an Application, so it intercepts regardless. The function:global pin is what bites
+    # everywhere. Pester cannot mock an ExternalScript, so the shadows must be real functions.
+    foreach ($cmd in 'choco', 'wsl', 'shutdown.exe', 'git', 'npm') {
+      Test-Path -LiteralPath "function:global:$cmd" | Should -BeTrue -Because "$cmd must be shadowed by a global function"
+    }
+    $savedPath = $env:PATH
+    try {
+      $env:PATH = $bin + [IO.Path]::PathSeparator + $savedPath
+      # Mock after the PATH change, so Pester resolves npm with the fake script first, as on a
+      # Windows runner where npm is npm.ps1: only the throwing global function keeps it safe.
+      Mock npm { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq '-g' }
+      Mock Get-Command { [PSCustomObject]@{ Name = 'node' } } -ParameterFilter { $Name -eq 'node' }
+      Set-NpmGlobalPackages
+      Should -Invoke npm -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' }
+      # A call no mock matches reaches the throwing default, not the fake script or executable.
+      { npm install -g firecrawl-cli --force } | Should -Throw '*unmocked call: npm*'
+      { git status } | Should -Throw '*unmocked call: git*'
+    } finally {
+      $env:PATH = $savedPath
+    }
+    Test-Path -LiteralPath $marker | Should -BeFalse
   }
 
   It "skips npm and warns when node is not in PATH" {
     Mock Get-Command { $null } -ParameterFilter { $Name -eq 'node' }
     Set-NpmGlobalPackages
-    Should -Invoke npm           -Times 0
+    Should -Invoke npm           -Times 0 -Exactly
     Should -Invoke Write-Warning -Times 1
+  }
+}
+
+Describe "Get-UpdateModulesScriptPath" {
+  # Update-PowerShellModule runs this path with &, and the real script installs modules, so
+  # the test checks the path it resolves and never runs it.
+  It "names update_powershell_modules.ps1 at the repo root, whatever the cwd" {
+    $path = Get-UpdateModulesScriptPath
+    Test-Path -LiteralPath $path -PathType Leaf | Should -BeTrue
+    Split-Path -Leaf $path | Should -Be 'update_powershell_modules.ps1'
+    [IO.Path]::GetFullPath((Split-Path -Parent $path)) | Should -Be ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..' '..')))
+  }
+}
+
+Describe "Update-PowerShellModule" {
+  # The real updater installs modules, so a fixture script stands in for it. A decoy of the
+  # same name sits in the cwd: only the path Get-UpdateModulesScriptPath names may run.
+  It "runs the script that Get-UpdateModulesScriptPath names, not one in the cwd" {
+    $fixtureDir = Join-Path $TestDrive 'updater-fixture'
+    $decoyDir = Join-Path $TestDrive 'updater-decoy'
+    $null = New-Item -ItemType Directory -Path $fixtureDir, $decoyDir
+    $marker = Join-Path $TestDrive 'updater-marker.txt'
+    $fixture = Join-Path $fixtureDir 'fixture_updater.ps1'
+    Set-Content -LiteralPath $fixture -Value "Set-Content -LiteralPath '$marker' -Value 'fixture ran'"
+    Set-Content -LiteralPath (Join-Path $decoyDir 'update_powershell_modules.ps1') -Value "Set-Content -LiteralPath '$marker' -Value 'decoy ran'"
+    Mock Get-UpdateModulesScriptPath { $fixture }.GetNewClosure()
+    # The file-level default mock replaces Update-PowerShellModule, so run the real body,
+    # taken from the script's own definition.
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..' 'setup_windows.ps1'), [ref]$null, [ref]$null)
+    $def = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Update-PowerShellModule' }, $true)
+    $real = $def.Body.GetScriptBlock()
+    Push-Location -LiteralPath $decoyDir
+    try { & $real } finally { Pop-Location }
+    Get-Content -LiteralPath $marker | Should -Be 'fixture ran'
+    Should -Invoke Get-UpdateModulesScriptPath -Times 1 -Exactly
+  }
+}
+
+Describe "Set-PowerShellProfile" {
+  BeforeEach {
+    Reset-TestHome
+    $script:psDir = Join-Path $script:DocumentsOverride 'PowerShell'
+    $script:allHosts = Join-Path $script:psDir 'profile.ps1'
+    $script:curHost = Join-Path $script:psDir 'Microsoft.PowerShell_profile.ps1'
+    $script:repoProfile = Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'dotfiles', 'profile.ps1'
+    $null = New-Item -ItemType Directory -Path (Split-Path $script:repoProfile) -Force
+    Set-Content -LiteralPath $script:repoProfile -Value 'repo profile'
+  }
+
+  It "creates the PowerShell directory when absent and links profile.ps1 to the repo profile" {
+    Test-Path -LiteralPath $script:psDir | Should -BeFalse
+    $script:warned = @()
+    Mock Write-Warning { $script:warned += [string]$Message }
+    # An absent CurrentHost file is the normal case: nothing to warn about or back up, and
+    # a non-terminating error becomes a thrown one here.
+    $savedPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Stop'
+    try { Set-PowerShellProfile | Out-Null } finally { $ErrorActionPreference = $savedPref }
+    $script:warned | Should -BeNullOrEmpty
+    Get-ChildItem -LiteralPath $script:psDir -Force -Filter '*.bak*' | Should -BeNullOrEmpty
+    $item = Get-Item -LiteralPath $script:allHosts -Force
+    $item.LinkType | Should -Be 'SymbolicLink'
+    @($item.Target)[0] | Should -Be $script:repoProfile
+    Get-Content -LiteralPath $script:allHosts | Should -Be 'repo profile'
+  }
+
+  It "removes a CurrentHost link to the repo profile and leaves the repo profile alone" {
+    $null = New-Item -ItemType Directory -Path $script:psDir -Force
+    $null = New-Item -ItemType SymbolicLink -Path $script:curHost -Target $script:repoProfile
+    Set-PowerShellProfile | Out-Null
+    Test-Path -LiteralPath $script:curHost | Should -BeFalse
+    Get-ChildItem -LiteralPath $script:psDir -Force -Filter 'Microsoft.PowerShell_profile*' | Should -BeNullOrEmpty
+    Get-Content -LiteralPath $script:repoProfile | Should -Be 'repo profile'
+  }
+
+  It "renames a foreign CurrentHost file with its content intact and a warning naming the new path" {
+    $null = New-Item -ItemType Directory -Path $script:psDir -Force
+    Set-Content -LiteralPath $script:curHost -Value 'hand copy'
+    $script:warned = @()
+    Mock Write-Warning { $script:warned += [string]$Message }
+    Set-PowerShellProfile | Out-Null
+    Test-Path -LiteralPath $script:curHost | Should -BeFalse
+    $bak = @(Get-ChildItem -LiteralPath $script:psDir -Force -Filter 'Microsoft.PowerShell_profile.ps1.bak-*')
+    $bak.Count | Should -Be 1
+    $bak[0].Name | Should -Match '^Microsoft\.PowerShell_profile\.ps1\.bak-\d{8}T\d{6}Z$'
+    Get-Content -LiteralPath $bak[0].FullName | Should -Be 'hand copy'
+    @($script:warned | Where-Object { $_ -like "*$($bak[0].FullName)*" }).Count | Should -Be 1
+  }
+
+  It "names the backup with the UTC instant, not the local one" {
+    $null = New-Item -ItemType Directory -Path $script:psDir -Force
+    Set-Content -LiteralPath $script:curHost -Value 'hand copy'
+    # A fake clock whose local rendering differs from its UTC one, so a box whose zone is UTC
+    # still tells the two apart.
+    $clock = [pscustomobject]@{}
+    $clock | Add-Member -MemberType ScriptMethod -Name ToString -Value { param($f) 'LOCAL' } -Force
+    $clock | Add-Member -MemberType ScriptMethod -Name ToUniversalTime -Value {
+      $u = [pscustomobject]@{}
+      $u | Add-Member -MemberType ScriptMethod -Name ToString -Value { param($f) ([datetime]::new(2026, 11, 29, 13, 4, 5)).ToString($f) } -Force
+      $u
+    } -Force
+    Mock Get-Date { $clock }
+    Mock Write-Warning { }
+    Set-PowerShellProfile | Out-Null
+    Test-Path -LiteralPath "$($script:curHost).bak-20261129T130405Z" | Should -BeTrue
+  }
+
+  It "renames a CurrentHost link with a relative target instead of deleting it" {
+    $null = New-Item -ItemType Directory -Path $script:psDir -Force
+    # Relative to the link's own directory it names a file that does not exist; against the
+    # repo profile's directory as cwd it would look like the repo profile.
+    $null = New-Item -ItemType SymbolicLink -Path $script:curHost -Target 'profile.ps1'
+    Mock Write-Warning { }
+    $oldCwd = [Environment]::CurrentDirectory
+    try {
+      [Environment]::CurrentDirectory = Split-Path -Parent $script:repoProfile
+      Set-PowerShellProfile | Out-Null
+    } finally { [Environment]::CurrentDirectory = $oldCwd }
+    Test-Path -LiteralPath $script:curHost | Should -BeFalse
+    @(Get-ChildItem -LiteralPath $script:psDir -Force -Filter 'Microsoft.PowerShell_profile.ps1.bak-*').Count | Should -Be 1
+  }
+
+  It "renames a CurrentHost link to some other target instead of deleting it" {
+    $other = Join-Path $script:DocumentsOverride 'other.ps1'
+    $null = New-Item -ItemType Directory -Path $script:psDir -Force
+    Set-Content -LiteralPath $other -Value 'other'
+    $null = New-Item -ItemType SymbolicLink -Path $script:curHost -Target $other
+    Mock Write-Warning { }
+    Set-PowerShellProfile | Out-Null
+    Test-Path -LiteralPath $script:curHost | Should -BeFalse
+    @(Get-ChildItem -LiteralPath $script:psDir -Force -Filter 'Microsoft.PowerShell_profile.ps1.bak-*').Count | Should -Be 1
+    Get-Content -LiteralPath $other | Should -Be 'other'
+  }
+
+  It "moves a foreign regular profile.ps1 to profile.ps1.bak with its content intact" {
+    $null = New-Item -ItemType Directory -Path $script:psDir -Force
+    Set-Content -LiteralPath $script:allHosts -Value 'old profile'
+    Set-PowerShellProfile | Out-Null
+    Get-Content -LiteralPath "$($script:allHosts).bak" | Should -Be 'old profile'
+    (Get-Item -LiteralPath $script:allHosts -Force).LinkType | Should -Be 'SymbolicLink'
+  }
+
+  It "is idempotent: a second run creates no link and changes nothing" {
+    Set-PowerShellProfile | Out-Null
+    Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+    Set-PowerShellProfile | Out-Null
+    Should -Invoke New-Item -Times 0 -Exactly
+    @(Get-ChildItem -LiteralPath $script:psDir -Force).Count | Should -Be 1
+    @((Get-Item -LiteralPath $script:allHosts -Force).Target)[0] | Should -Be $script:repoProfile
   }
 }

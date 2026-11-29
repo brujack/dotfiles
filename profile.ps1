@@ -1,3 +1,5 @@
+param([bool]$OnUnix = ($IsLinux -or $IsMacOS))
+
 # powershell_module_pins.psd1 sits next to the real profile.ps1; the profile itself is
 # usually a symlink in ~/.config/powershell, so follow it before looking for the file.
 function Get-ModulePinFile {
@@ -9,29 +11,16 @@ function Get-ModulePinFile {
 }
 
 function Import-PinnedModule {
-  param([string]$PinFile)
+  param([string]$PinFile, [bool]$OnUnix = ($IsLinux -or $IsMacOS))
   if (-not $PinFile) { $PinFile = Get-ModulePinFile -ProfilePath $PSCommandPath }
 
-  $ModulesToBeImported = @(
-    "AWSPowerShell.NetCore",
-    "Microsoft.PowerShell.UnixTabCompletion",
+  $wanted = @(
     "posh-awsp",
     "posh-git",
     "PSFzf",
     "Terminal-Icons"
   )
-
-  $ModulesToBeImportedWindows = @(
-    "AWSPowerShell.NetCore",
-    "posh-awsp",
-    "posh-git",
-    "PSFzf",
-    "Terminal-Icons"
-  )
-
-  if ($IsLinux -or $IsMacOS) { $wanted = $ModulesToBeImported }
-  elseif ($IsWindows) { $wanted = $ModulesToBeImportedWindows }
-  else { return }
+  if ($OnUnix) { $wanted = @("Microsoft.PowerShell.UnixTabCompletion") + $wanted }
 
   $data = Import-PowerShellDataFile -LiteralPath $PinFile
   $pins = @{}
@@ -39,14 +28,18 @@ function Import-PinnedModule {
     foreach ($name in $data[$group].Keys) { $pins[$name] = $data[$group][$name] }
   }
 
+  # One scan of the module path for every wanted module: each -ListAvailable call walks it.
+  $available = @(Get-Module -ListAvailable -Name $wanted)
+
   foreach ($Mod in $wanted) {
     $version = $pins[$Mod]
-    # Never import an unpinned module or fall back to whatever version is installed.
+    # Never import an unpinned module among those this profile imports, or fall back to
+    # whatever version is installed.
     if (-not $version) {
       Write-Warning "Module '$Mod' has no pin in $PinFile; not imported"
       continue
     }
-    if (Get-Module -ListAvailable -Name $Mod | Where-Object { $_.Version -eq [version]$version }) {
+    if ($available | Where-Object { $_.Name -eq $Mod -and $_.Version -eq [version]$version }) {
       Import-Module -Name $Mod -RequiredVersion $version
     }
     else {
@@ -68,22 +61,13 @@ function BackTwo {
 function ShowIcons {
   Get-ChildItem -Path . -Force
 }
-function ShowIdleDisconnect {
-  (Get-APSFleetList -Region us-east-1) + (Get-APSFleetList -Region us-west-2) | Where-Object IdleDisconnectTimeoutInSeconds -ne 0 | Select-Object name
-}
-function AWSProfilePrd {
-  Set-AWSCredential -ProfileName multiview-prd
-}
-function AWSProfileTest {
-  Set-AWSCredential -ProfileName multiview-test
-}
 
-New-Alias -Name '..' -Value 'BackOne'
-New-Alias -Name '...' -Value 'BackTwo'
-New-Alias -Name 'll' -Value 'ShowIcons'
-New-Alias -Name 'vim' -Value 'nvim'
+New-Alias -Force -Name '..' -Value 'BackOne'
+New-Alias -Force -Name '...' -Value 'BackTwo'
+New-Alias -Force -Name 'll' -Value 'ShowIcons'
+New-Alias -Force -Name 'vim' -Value 'nvim'
 
-if ($IsLinux -or $IsMacOS) {
+if ($OnUnix) {
   if (Get-Command "starship") {
     Invoke-Expression (&starship init powershell)
   }
@@ -91,9 +75,9 @@ if ($IsLinux -or $IsMacOS) {
     Write-Output "starship not installed"
   }
 }
-elseif ($IsWindows) {
+else {
   if (Get-Command "starship.exe") {
-    Invoke-Expression (& 'C:\Program Files\starship\bin\starship.exe' init powershell)
+    Invoke-Expression (&starship.exe init powershell)
   }
   else {
     Write-Output "starship.exe not installed"
@@ -101,7 +85,7 @@ elseif ($IsWindows) {
 }
 
 # for zoxide
-if ($IsLinux -or $IsMacOS) {
+if ($OnUnix) {
   if (Get-Command "zoxide") {
     Invoke-Expression (& {
       $hook = if ($PSVersionTable.PSVersion.Major -lt 6) { 'prompt' } else { 'pwd' }
@@ -112,11 +96,11 @@ if ($IsLinux -or $IsMacOS) {
     Write-Output "zoxide not installed"
   }
 }
-elseif ($IsWindows) {
+else {
   if (Get-Command "zoxide.exe") {
     Invoke-Expression (& {
       $hook = if ($PSVersionTable.PSVersion.Major -lt 6) { 'prompt' } else { 'pwd' }
-      (zoxide init --hook $hook powershell | Out-String)
+      (zoxide.exe init --hook $hook powershell | Out-String)
     })
   }
   else {
@@ -124,7 +108,7 @@ elseif ($IsWindows) {
   }
 }
 
-Import-PinnedModule
+Import-PinnedModule -OnUnix $OnUnix
 
 Set-PSReadLineKeyHandler -Key UpArrow -Function HistorySearchBackward
 # Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete
@@ -134,3 +118,5 @@ Set-PSReadLineOption -HistorySearchCursorMovesToEnd:$true
 Set-PsFzfOption -PSReadlineChordProvider 'Ctrl+t' -PSReadlineChordReverseHistory 'Ctrl+r'
 Set-PsFzfOption -TabExpansion
 Set-PSReadLineKeyHandler -Key Tab -ScriptBlock { Invoke-FzfTabCompletion }
+
+Remove-Variable -Name OnUnix -ErrorAction SilentlyContinue

@@ -1,4 +1,13 @@
 BeforeAll {
+  # Save the home-related environment first, so AfterAll can restore it even if the rest of
+  # BeforeAll fails (R12).
+  $script:savedEnv = @{
+    HOME        = $env:HOME
+    USERPROFILE = $env:USERPROFILE
+    APPDATA     = $env:APPDATA
+  }
+  $script:savedProviderHome = (Get-PSProvider FileSystem).Home
+
   # Stubs for commands absent on some hosts; nothing here touches PSGallery. Every command
   # that could install or change repository state is mocked BEFORE any dot-source, so a
   # broken guard in the script under test can never reach the real cmdlets.
@@ -6,8 +15,16 @@ BeforeAll {
     if (-Not (Get-Command $name -ErrorAction SilentlyContinue)) {
       Set-Item -Path "function:global:$name" -Value { param($Name, $RequiredVersion, $Repository, $Scope, [switch]$Force, [switch]$AcceptLicense) }
     }
-    Mock $name { }
   }
+  # Fail closed: these throw unless a test mocks them with a -ParameterFilter that matches
+  # the call. An unfiltered inner mock would replace these defaults, so inner mocks of
+  # Install-Module must always be filtered, and Update-Module and Set-PSRepository are never
+  # mocked again (a call to either is a failure).
+  Mock Install-Module   { throw "unmocked call: Install-Module $args" }
+  Mock Update-Module    { throw "unmocked call: Update-Module $args" }
+  Mock Set-PSRepository { throw "unmocked call: Set-PSRepository $args" }
+  Mock Save-Module      { throw "unmocked call: Save-Module $args" }
+  Mock Install-PSResource { throw "unmocked call: Install-PSResource $args" }
   Mock Write-Output { }
   Mock Get-Module   { $null }
   $script:installScript = Join-Path $PSScriptRoot '..' '..' 'install_powershell_modules.ps1'
@@ -15,12 +32,24 @@ BeforeAll {
   . $script:installScript
 }
 
+AfterAll {
+  if ($null -ne $script:savedEnv) {
+    foreach ($name in $script:savedEnv.Keys) {
+      if ($null -eq $script:savedEnv[$name]) {
+        Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+      } else {
+        Set-Item -LiteralPath "Env:$name" -Value $script:savedEnv[$name]
+      }
+    }
+    (Get-PSProvider FileSystem).Home = $script:savedProviderHome
+  }
+}
+
 Describe "dot-sourcing install_powershell_modules.ps1" {
   It "does not install anything or touch repository trust" {
     # Mock, dot-source and assert all in this scope so the calls the file makes are counted.
-    Mock Install-Module   { }
-    Mock Set-PSRepository { }
-    Mock Update-Module    { }
+    # Install-Module, Set-PSRepository and Update-Module keep the throwing defaults from the
+    # top-level BeforeAll: any call fails the test, and Should -Invoke counts them.
     Mock Write-Output     { }
     Mock Get-Module       { $null }
     . $script:installScript
@@ -47,8 +76,7 @@ Describe "Get-ModulePin" {
 
 Describe "Install-PinnedModule" {
   BeforeEach {
-    Mock Install-Module   { }
-    Mock Set-PSRepository { }
+    Mock Install-Module   { } -ParameterFilter { $Repository -eq 'PSGallery' -and $Scope -eq 'CurrentUser' -and $Force -and $RequiredVersion -match '^\d+(\.\d+)+$' }
     Mock Write-Output     { }
     Mock Get-Module       { $null }
     # Default: a PowerShellGet that supports -AcceptLicense.
