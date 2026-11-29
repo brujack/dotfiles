@@ -1,7 +1,8 @@
 # World-class pass over the PowerShell scripts
 
 - **Date:** 2026-11-29
-- **Status:** Draft
+- **Status:** Approved
+- **Approved:** 2026-11-29 (operator, after four Step 8 rounds and one external review round; Boxstarter dropped for direct Explorer registry writes)
 
 ## Problem
 
