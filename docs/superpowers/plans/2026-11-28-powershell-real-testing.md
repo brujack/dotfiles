@@ -1,5 +1,7 @@
 # PowerShell Real Testing Implementation Plan
 
+> **Status: DONE** (dotfiles#509, merged 2026-11-29)
+
 spec: docs/superpowers/specs/2026-11-28-powershell-real-testing-design.md
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
