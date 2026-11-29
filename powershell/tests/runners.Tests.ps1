@@ -26,7 +26,8 @@ BeforeAll {
   # so PSScriptAnalyzer and Pester cannot load. Bounded by a timeout; a child that overruns
   # it is killed by PID (only the one started here).
   function global:Invoke-RunnerWithoutModule {
-    param([string]$Runner, [string]$FixtureRoot, [int]$TimeoutSeconds = 90, [switch]$StubAnalyzer, [string]$AnalyzerVersion, [string]$PesterVersion, [string]$PinFileContent, [switch]$MissingPinFile)
+    param([string]$Runner, [string]$FixtureRoot, [int]$TimeoutSeconds = 90, [switch]$StubAnalyzer, [string]$AnalyzerVersion, [string]$PesterVersion, [string]$PinFileContent, [switch]$MissingPinFile, [string]$RunnerDir, [string]$AnalyzerBody)
+    if (-not $RunnerDir) { $RunnerDir = $script:powershellDir }
     $emptyHome = Join-Path $FixtureRoot 'home'
     $emptyModules = Join-Path $FixtureRoot 'modules'
     $null = New-Item -ItemType Directory -Path $emptyHome, $emptyModules -Force
@@ -35,7 +36,7 @@ BeforeAll {
       # A PSScriptAnalyzer that loads and finds nothing, so the runner reaches the Pester check.
       $stubDir = Join-Path $emptyModules 'PSScriptAnalyzer'
       $null = New-Item -ItemType Directory -Path $stubDir -Force
-      Set-Content -LiteralPath (Join-Path $stubDir 'PSScriptAnalyzer.psm1') -Value 'function Invoke-ScriptAnalyzer { [CmdletBinding()] param([string]$Path, [string]$Settings) }'
+      Set-Content -LiteralPath (Join-Path $stubDir 'PSScriptAnalyzer.psm1') -Value ('function Invoke-ScriptAnalyzer { [CmdletBinding()] param([string]$Path, [string]$Settings) ' + $AnalyzerBody + ' }')
       Set-Content -LiteralPath (Join-Path $stubDir 'PSScriptAnalyzer.psd1') -Value "@{ RootModule = 'PSScriptAnalyzer.psm1'; ModuleVersion = '$AnalyzerVersion'; GUID = '11111111-2222-3333-4444-555555555555'; FunctionsToExport = @('Invoke-ScriptAnalyzer') }"
     }
     if ($PesterVersion) {
@@ -53,7 +54,7 @@ BeforeAll {
     # alone cannot hide them. Reset $env:PSModulePath inside the child before running the
     # runner: in-session module discovery reads only that value.
     $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
-    $command = '$env:PSModulePath = {0}; & {1}; $code = $LASTEXITCODE; Write-Output ("PSMP=" + $env:PSModulePath); exit $code' -f (& $q $emptyModules), (& $q (Join-Path $script:powershellDir $Runner))
+    $command = '$env:PSModulePath = {0}; & {1}; $code = $LASTEXITCODE; Write-Output ("PSMP=" + $env:PSModulePath); exit $code' -f (& $q $emptyModules), (& $q (Join-Path $RunnerDir $Runner))
     foreach ($a in @('-NoProfile', '-NonInteractive', '-Command', $command)) { $psi.ArgumentList.Add($a) }
     # The working directory is a fixture too: nothing the runner resolves relatively may
     # find the repo's files by accident.
@@ -206,12 +207,47 @@ Describe "run-lint.ps1 resolves its inputs against its own directory" {
   }
 
   It "lints install-test-modules.ps1 along with the other scripts" {
-    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:powershellDir 'run-lint.ps1'), [ref]$null, [ref]$null)
-    $assign = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$targets' }, $true)
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:powershellDir 'runner-common.ps1'), [ref]$null, [ref]$null)
+    $assign = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$ProductionTargets' }, $true)
     $assign | Should -Not -BeNullOrEmpty
     $strings = @($assign.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
+    $strings | Should -HaveCount 8
     $strings | Should -Contain './install-test-modules.ps1'
     $strings | Should -Contain './setup_windows.ps1'
+    $strings | Should -Contain './runner-common.ps1'
+  }
+
+  It "<runner> exits 1 naming the path when a lint input is missing" -ForEach @(
+    @{ runner = 'run-lint.ps1' }
+    @{ runner = 'run-tests.ps1' }
+  ) {
+    # Mirror the repo layout in TestDrive (powershell/ and its parent), then delete one
+    # production target there; nothing in the real tree is touched.
+    $mirror = Join-Path $TestDrive "mirror-$runner"
+    $mirrorPs = Join-Path $mirror 'powershell'
+    $null = New-Item -ItemType Directory -Path (Join-Path $mirrorPs 'tests') -Force
+    Copy-Item -Path (Join-Path $script:powershellDir '*.ps1'), (Join-Path $script:powershellDir '*.psd1') -Destination $mirrorPs
+    Copy-Item -Path (Join-Path -Path $script:powershellDir -ChildPath 'tests' -AdditionalChildPath '*.Tests.ps1') -Destination (Join-Path $mirrorPs 'tests')
+    foreach ($f in 'install_powershell_modules.ps1', 'update_powershell_modules.ps1', 'profile.ps1') {
+      Copy-Item -LiteralPath (Join-Path -Path $script:powershellDir -ChildPath '..' -AdditionalChildPath $f) -Destination $mirror
+    }
+    Remove-Item -LiteralPath (Join-Path $mirror 'profile.ps1')
+    $content = "@{ Test = @{ 'PSScriptAnalyzer' = '$($script:pins['PSScriptAnalyzer'])' } }"
+    $r = Invoke-RunnerWithoutModule -Runner $runner -RunnerDir $mirrorPs -FixtureRoot (Join-Path $TestDrive "missing-$runner") -StubAnalyzer -PinFileContent $content
+    $r.TimedOut | Should -BeFalse
+    $r.ExitCode | Should -Be 1
+    $r.Output | Should -Match 'lint input missing: .*profile\.ps1'
+  }
+
+  It "<runner> exits 1 when the analyzer records an error" -ForEach @(
+    @{ runner = 'run-lint.ps1' }
+    @{ runner = 'run-tests.ps1' }
+  ) {
+    $content = "@{ Test = @{ 'PSScriptAnalyzer' = '$($script:pins['PSScriptAnalyzer'])' } }"
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot (Join-Path $TestDrive "boom-$runner") -StubAnalyzer -AnalyzerBody "Write-Error 'boom'" -PinFileContent $content
+    $r.TimedOut | Should -BeFalse
+    $r.ExitCode | Should -Be 1
+    $r.Output | Should -Match 'PSScriptAnalyzer failed on .*boom'
   }
 }
 
