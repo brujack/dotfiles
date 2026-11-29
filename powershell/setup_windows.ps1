@@ -82,7 +82,7 @@ function Test-IsLinkTo {
 }
 
 function New-SafeLink {
-  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Already non-destructive: a conflicting item is renamed aside with a timestamp, never deleted, so -WhatIf adds nothing')]
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run with no dry-run mode; deletes only a symlink or junction (a reparse point holding no data) and moves any other item to <link>.bak, never overwriting an earlier backup')]
   param(
     [string]$Target,
     [string]$Link,
@@ -141,7 +141,7 @@ function Install-AiConfig {
 }
 
 function Set-ClaudeConfig {
-  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it only links into the home directory through New-SafeLink')]
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it creates missing directories and links into the home directory through New-SafeLink')]
   param()
   $aiClaude  = (Join-Path (Get-AiConfigPath) '.claude')
   $claudeDir = Join-Path (Get-DotfilesHome) '.claude'
@@ -160,7 +160,7 @@ function Set-ClaudeConfig {
 }
 
 function Set-CursorConfig {
-  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it only links into the home and Cursor user directories through New-SafeLink')]
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it creates missing directories and links into the home and Cursor user directories through New-SafeLink')]
   param()
   $aiCursor      = (Join-Path (Get-AiConfigPath) '.cursor')
   $cursorDir     = Join-Path (Get-DotfilesHome) '.cursor'
@@ -189,7 +189,7 @@ function Set-CursorConfig {
 # profile would load it twice, so that link goes (a reparse point, no data); any other item
 # is renamed aside with a timestamp, never deleted.
 function Set-PowerShellProfile {
-  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; conflicting items are renamed aside, never deleted')]
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; deletes only links (no data) and moves any other conflicting item to a backup')]
   param()
   $docs = if ($script:DocumentsOverride) { $script:DocumentsOverride } else { [Environment]::GetFolderPath('MyDocuments') }
   $psDir = Join-Path $docs 'PowerShell'
@@ -218,7 +218,7 @@ function Set-PowerShellProfile {
 
 function Set-NpmGlobalPackages {
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it only installs one pinned npm global')]
-  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification='Installs multiple npm global packages by design')]
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification='Named for the npm globals it manages, a list that can grow')]
   [CmdletBinding()]
   param()
   if (-Not (Get-Command node -ErrorAction SilentlyContinue)) {
