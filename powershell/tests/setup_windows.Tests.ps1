@@ -541,6 +541,68 @@ Describe "ConvertTo-NormalisedPath" {
   }
 }
 
+Describe "Test-IsLinkTo" {
+  BeforeEach {
+    Reset-TestHome
+    $script:work = Join-Path (Get-DotfilesHome) 'work'
+    $null = New-Item -ItemType Directory -Path $script:work
+    $script:target = Join-Path $script:work 'target.json'
+    Set-Content -LiteralPath $script:target -Value 'target data'
+    $script:other = Join-Path $script:work 'other.json'
+    Set-Content -LiteralPath $script:other -Value 'other data'
+  }
+
+  It "is true for a symlink whose stored target is the target" {
+    $link = Join-Path $script:work 'link.json'
+    $null = New-Item -ItemType SymbolicLink -Path $link -Target $script:target
+    Test-IsLinkTo -Item (Get-Item -LiteralPath $link -Force) -Target $script:target | Should -BeTrue
+  }
+
+  It "compares normalised paths, so a trailing separator or dot segment still matches" {
+    $link = Join-Path $script:work 'link.json'
+    $null = New-Item -ItemType SymbolicLink -Path $link -Target $script:target
+    $spelled = Join-Path (Join-Path $script:work '.') 'target.json'
+    Test-IsLinkTo -Item (Get-Item -LiteralPath $link -Force) -Target $spelled | Should -BeTrue
+  }
+
+  It "is false for a symlink to a different target" {
+    $link = Join-Path $script:work 'link.json'
+    $null = New-Item -ItemType SymbolicLink -Path $link -Target $script:other
+    Test-IsLinkTo -Item (Get-Item -LiteralPath $link -Force) -Target $script:target | Should -BeFalse
+  }
+
+  It "is false for a relative stored target" {
+    $link = Join-Path $script:work 'rel.json'
+    $null = New-Item -ItemType SymbolicLink -Path $link -Target 'target.json'
+    Test-IsLinkTo -Item (Get-Item -LiteralPath $link -Force) -Target $script:target | Should -BeFalse
+  }
+
+  It "is false for a regular file, whose LinkType is null" {
+    $item = Get-Item -LiteralPath $script:target -Force
+    $item.LinkType | Should -BeNullOrEmpty
+    Test-IsLinkTo -Item $item -Target $script:target | Should -BeFalse
+  }
+}
+
+Describe "Get-AiConfigPath and Get-DotfilesRepoPath" {
+  It "resolve to the ai-config and dotfiles checkouts under the home" {
+    Get-AiConfigPath | Should -Be (Join-Segment (Get-DotfilesHome) 'git-repos/personal/ai-config')
+    Get-DotfilesRepoPath | Should -Be (Join-Segment (Get-DotfilesHome) 'git-repos/personal/dotfiles')
+  }
+}
+
+Describe "rethrown errors" {
+  BeforeEach { New-ConfigFixture }
+
+  It "Copy-GitConfig keeps the original exception type and message" {
+    Mock Copy-Item { throw [System.IO.IOException]::new('disk exploded') }
+    $caught = $null
+    try { Copy-GitConfig } catch { $caught = $_ }
+    $caught.Exception | Should -BeOfType ([System.IO.IOException])
+    $caught.Exception.Message | Should -Be 'disk exploded'
+  }
+}
+
 Describe "Install-WSL" {
   BeforeAll {
     # The caller's real value, restored in AfterAll so no test leaks WSL_UTF8.

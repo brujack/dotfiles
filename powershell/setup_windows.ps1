@@ -56,6 +56,31 @@ function ConvertTo-NormalisedPath {
   $full.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
 }
 
+# The ai-config and dotfiles checkouts, the one place their location under the home is spelled.
+function Get-AiConfigPath {
+  Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'ai-config'
+}
+
+function Get-DotfilesRepoPath {
+  Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'dotfiles'
+}
+
+# True only for a real symlink or junction whose first stored target is rooted and equals $Target.
+# A relative stored target resolves against the link's directory for the OS but against the
+# process cwd for GetFullPath, so it never counts as linked; callers pass absolute targets.
+# Any other reparse point (a OneDrive Files On-Demand placeholder has LinkType $null) is not a link.
+function Test-IsLinkTo {
+  param(
+    [IO.FileSystemInfo]$Item,
+    [string]$Target
+  )
+  if ($Item.LinkType -notin @('SymbolicLink', 'Junction')) { return $false }
+  $storedTarget = @($Item.Target)[0]
+  [bool]($storedTarget -and
+    [IO.Path]::IsPathRooted($storedTarget) -and
+    (ConvertTo-NormalisedPath $storedTarget) -eq (ConvertTo-NormalisedPath $Target))
+}
+
 function New-SafeLink {
   param(
     [string]$Target,
@@ -66,14 +91,10 @@ function New-SafeLink {
   $madeBackup = $false
   $existing = Get-Item -LiteralPath $Link -Force -ErrorAction SilentlyContinue
   if ($null -ne $existing) {
-    # Only a real symlink or junction is deleted. Any other reparse point (a OneDrive Files
-    # On-Demand placeholder has LinkType $null) holds the user's data and takes the backup path.
+    # Only a real symlink or junction is deleted. Any other item (a real file or directory, or a
+    # reparse point that is not a symlink or junction) holds the user's data and takes the backup path.
     if ($existing.LinkType -in @('SymbolicLink', 'Junction')) {
-      # A relative stored target resolves against the link's directory for the OS but against the
-      # process cwd for GetFullPath, so it never counts as already linked; callers pass absolute targets.
-      $storedTarget = @($existing.Target)[0]
-      if ([IO.Path]::IsPathRooted($storedTarget) -and
-          (ConvertTo-NormalisedPath $storedTarget) -eq (ConvertTo-NormalisedPath $Target)) {
+      if (Test-IsLinkTo -Item $existing -Target $Target) {
         Write-Output "Already linked: $Link"
         return
       }
@@ -106,7 +127,7 @@ function New-SafeLink {
 }
 
 function Install-AiConfig {
-  $aiConfigDir = Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'ai-config'
+  $aiConfigDir = Get-AiConfigPath
   if (-Not (Test-Path -Path $aiConfigDir -PathType Container)) {
     Write-Output "Cloning ai-config..."
     git clone git@github.com:brujack/ai-config $aiConfigDir
@@ -119,7 +140,7 @@ function Install-AiConfig {
 }
 
 function Set-ClaudeConfig {
-  $aiClaude  = Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'ai-config', '.claude'
+  $aiClaude  = (Join-Path (Get-AiConfigPath) '.claude')
   $claudeDir = Join-Path (Get-DotfilesHome) '.claude'
 
   if (-Not (Test-Path -Path $claudeDir -PathType Container)) {
@@ -136,7 +157,7 @@ function Set-ClaudeConfig {
 }
 
 function Set-CursorConfig {
-  $aiCursor      = Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'ai-config', '.cursor'
+  $aiCursor      = (Join-Path (Get-AiConfigPath) '.cursor')
   $cursorDir     = Join-Path (Get-DotfilesHome) '.cursor'
   $cursorUserDir = Join-DotfilesPath $env:APPDATA 'Cursor', 'User'
 
@@ -165,7 +186,7 @@ function Set-CursorConfig {
 function Set-PowerShellProfile {
   $docs = if ($script:DocumentsOverride) { $script:DocumentsOverride } else { [Environment]::GetFolderPath('MyDocuments') }
   $psDir = Join-Path $docs 'PowerShell'
-  $repoProfile = Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'dotfiles', 'profile.ps1'
+  $repoProfile = (Join-Path (Get-DotfilesRepoPath) 'profile.ps1')
 
   if (-Not (Test-Path -Path $psDir -PathType Container)) {
     $null = New-Item -ItemType Directory -Path $psDir -Force
@@ -176,10 +197,7 @@ function Set-PowerShellProfile {
   $currentHost = Join-Path $psDir 'Microsoft.PowerShell_profile.ps1'
   $existing = Get-Item -LiteralPath $currentHost -Force -ErrorAction SilentlyContinue
   if ($null -eq $existing) { return }
-  $storedTarget = @($existing.Target)[0]
-  if ($existing.LinkType -in @('SymbolicLink', 'Junction') -and $storedTarget -and
-      [IO.Path]::IsPathRooted($storedTarget) -and
-      (ConvertTo-NormalisedPath $storedTarget) -eq (ConvertTo-NormalisedPath $repoProfile)) {
+  if (Test-IsLinkTo -Item $existing -Target $repoProfile) {
     # Delete() removes only the link, never the repo profile it points at.
     $existing.Delete()
     Write-Output "Removed redundant profile link: $currentHost"
@@ -322,14 +340,14 @@ function New-DirectoryStructure {
         Write-Output "The directory [$dir] has been created."
       }
       catch {
-        throw $_.Exception.Message
+        throw
       }
     }
   }
 }
 
 function Copy-GitConfig {
-  $GitConfigSource = Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'dotfiles', '.gitconfig_windows'
+  $GitConfigSource = (Join-Path (Get-DotfilesRepoPath) '.gitconfig_windows')
   $GitConfigDest = Join-Path (Get-DotfilesHome) '.gitconfig'
   if (Test-Path -Path $GitConfigSource -PathType Leaf) {
     try {
@@ -338,7 +356,7 @@ function Copy-GitConfig {
       Write-Output "copied $GitConfigDest"
     }
     catch {
-      throw $_.Exception.Message
+      throw
     }
   }
 }
@@ -378,7 +396,7 @@ function Invoke-DotfilesUpdate {
     Update-PowerShellModule
   }
   catch {
-    throw $_.Exception.Message
+    throw
   }
 
   Install-AiConfig
