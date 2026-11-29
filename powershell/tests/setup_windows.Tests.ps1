@@ -202,6 +202,10 @@ Describe "Install-ChocolateyPackage" {
     $BoxstarterBootstrapperSha256 = Set-PinFor $global:bootstrapBytes
     Install-ChocolateyPackage
     Should -Invoke Invoke-Expression -ParameterFilter { [string]::Equals($Command, 'Write-Output stub', [StringComparison]::Ordinal) } -Times 1 -Exactly
+    # One list per package in the 66-entry list; nothing is installed, so one install each.
+    Should -Invoke choco -Exactly -Times 66 -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
+    Should -Invoke choco -Exactly -Times 66 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
+    Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq 'git' -and $args[2] -eq '-y' }
   }
 
   It "throws naming expected and actual hash and never executes on mismatch" {
@@ -224,6 +228,10 @@ Describe "Install-ChocolateyPackage" {
     Should -Invoke Invoke-Expression -Times 0
     Should -Invoke Get-Boxstarter    -Times 0
     Should -Invoke Set-ExecutionPolicy -Times 0 -Exactly
+    # One list per package in the 66-entry list; nothing is installed, so one install each.
+    Should -Invoke choco -Exactly -Times 66 -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
+    Should -Invoke choco -Exactly -Times 66 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
+    Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq 'git' -and $args[2] -eq '-y' }
   }
 
   It "calls choco install for packages not in the installed list" {
@@ -412,6 +420,9 @@ Describe "Install-WindowsUpdate" {
 
     $script:downloadCalled | Should -Be $false
     $script:installCalled  | Should -Be $false
+    Should -Invoke Get-UpdateSearcher  -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
+    Should -Invoke Get-UpdateSession   -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
+    Should -Invoke Get-UpdateInstaller -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
     Should -Invoke 'shutdown.exe' -Exactly -Times 0
   }
 
@@ -450,6 +461,9 @@ Describe "Install-WindowsUpdate" {
 
     Install-WindowsUpdate
 
+    Should -Invoke Get-UpdateSearcher  -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
+    Should -Invoke Get-UpdateSession   -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
+    Should -Invoke Get-UpdateInstaller -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
     Should -Invoke 'shutdown.exe' -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq '/t' -and $args[1] -eq '0' -and $args[2] -eq '/r' }
   }
 }
@@ -546,6 +560,8 @@ Describe "Install-WSL" {
     Mock wsl { $script:seenWslUtf8 = $env:WSL_UTF8; $script:plainStatus } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
     Install-WSL
     $script:seenWslUtf8 | Should -Be '1'
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' } -Times 1 -Exactly
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 0 -Exactly
   }
 
   It "restores WSL_UTF8 to its previous value" {
@@ -553,6 +569,8 @@ Describe "Install-WSL" {
     Mock wsl { $script:plainStatus } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
     Install-WSL
     $env:WSL_UTF8 | Should -Be 'x'
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' } -Times 1 -Exactly
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 0 -Exactly
   }
 
   It "throws and still restores WSL_UTF8 (was set) when wsl --status fails" {
@@ -560,6 +578,8 @@ Describe "Install-WSL" {
     Mock wsl { throw 'status failed' } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
     { Install-WSL } | Should -Throw '*status failed*'
     $env:WSL_UTF8 | Should -Be 'x'
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' } -Times 1 -Exactly
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 0 -Exactly
   }
 
   It "throws and removes WSL_UTF8 (was unset) when wsl --status fails" {
@@ -567,6 +587,8 @@ Describe "Install-WSL" {
     Mock wsl { throw 'status failed' } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
     { Install-WSL } | Should -Throw '*status failed*'
     Test-Path -LiteralPath 'Env:WSL_UTF8' | Should -BeFalse
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' } -Times 1 -Exactly
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 0 -Exactly
   }
 
   It "removes WSL_UTF8 again when it was unset" {
@@ -574,6 +596,8 @@ Describe "Install-WSL" {
     Mock wsl { $script:plainStatus } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
     Install-WSL
     Test-Path -LiteralPath 'Env:WSL_UTF8' | Should -BeFalse
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' } -Times 1 -Exactly
+    Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 0 -Exactly
   }
 }
 
@@ -846,22 +870,27 @@ Describe "Invoke-DotfilesUpdate" {
   It "calls Install-WindowsUpdate" {
     Invoke-DotfilesUpdate
     Should -Invoke Install-WindowsUpdate -Times 1 -Exactly
+    Should -Invoke choco -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' } -Times 1 -Exactly
   }
   It "updates the PowerShell modules through the wrapper, not the current directory" {
     Invoke-DotfilesUpdate
     Should -Invoke Update-PowerShellModule -Times 1 -Exactly
+    Should -Invoke choco -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' } -Times 1 -Exactly
   }
   It "calls Set-PowerShellProfile so a provisioned machine gets the profile" {
     Invoke-DotfilesUpdate
     Should -Invoke Set-PowerShellProfile -Times 1 -Exactly
+    Should -Invoke choco -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' } -Times 1 -Exactly
   }
   It "calls Install-AiConfig to pull latest config" {
     Invoke-DotfilesUpdate
     Should -Invoke Install-AiConfig -Times 1 -Exactly
+    Should -Invoke choco -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' } -Times 1 -Exactly
   }
   It "calls Set-NpmGlobalPackages to update npm globals" {
     Invoke-DotfilesUpdate
     Should -Invoke Set-NpmGlobalPackages -Times 1 -Exactly
+    Should -Invoke choco -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' } -Times 1 -Exactly
   }
   It "warns and carries on when the profile cannot be linked" {
     Mock Set-PowerShellProfile { throw 'link refused' }
@@ -870,6 +899,7 @@ Describe "Invoke-DotfilesUpdate" {
     Should -Invoke Write-Warning -ParameterFilter { $Message -like 'PowerShell profile not linked:*link refused*' } -Times 1 -Exactly
     Should -Invoke Set-NpmGlobalPackages -Times 1 -Exactly
     Should -Invoke Install-WindowsUpdate -Times 1 -Exactly
+    Should -Invoke choco -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' } -Times 1 -Exactly
   }
 }
 
