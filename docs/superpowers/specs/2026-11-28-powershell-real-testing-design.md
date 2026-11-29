@@ -112,15 +112,26 @@ prediction for the Windows job or the operator to settle (V1 to V4).
   `~/.config/powershell/profile.ps1` on Linux and macOS, and `git log -S` finds no Windows profile
   path in any `.ps1`. The profile cruncher runs was placed by hand or synced, so profile fixes in
   this repo may never reach it.
-- `setup_windows.ps1` gains `Set-PowerShellProfile`, called from `Invoke-DotfilesSetup`. It links
-  `<Documents>\PowerShell\profile.ps1` (Documents from `[Environment]::GetFolderPath('MyDocuments')`,
-  which follows OneDrive redirection) to the repo's `profile.ps1` through `New-SafeLink`, which
-  backs up any existing file. If `<Documents>\PowerShell\Microsoft.PowerShell_profile.ps1` exists
-  and is not a link to the repo's profile, it is renamed to
-  `Microsoft.PowerShell_profile.ps1.bak-<UTC timestamp>` with a warning naming the new path,
-  because pwsh loads it after `profile.ps1` and an old hand copy would otherwise still run.
-  Its tests run against TestDrive through a `$script:DocumentsOverride` seam guarded like the home
-  seam.
+- `setup_windows.ps1` gains `Set-PowerShellProfile`, called from both `Invoke-DotfilesSetup` and
+  `Invoke-DotfilesUpdate`, so an already-provisioned machine gets the profile from `-update` without
+  re-running `-setup` (which would turn the firewall off again, reinstall removed packages and
+  re-enable Hyper-V). Linking is idempotent through `New-SafeLink`'s already-linked branch.
+- It creates `<Documents>\PowerShell` if absent (Documents from
+  `[Environment]::GetFolderPath('MyDocuments')`, which follows OneDrive redirection), then links
+  `<Documents>\PowerShell\profile.ps1` (CurrentUserAllHosts, the same name Linux and macOS use) to
+  the repo's `profile.ps1` through `New-SafeLink`, which backs up any existing file.
+- pwsh also loads `<Documents>\PowerShell\Microsoft.PowerShell_profile.ps1` (CurrentUserCurrentHost,
+  the path `$PROFILE` names) after `profile.ps1`. If that file is a link resolving to the repo's
+  profile, the link is removed (a reparse point, no data), because leaving it loads the profile
+  twice (probed). Any other file there is renamed to
+  `Microsoft.PowerShell_profile.ps1.bak-<UTC timestamp>` with a warning naming the new path, so an
+  old hand copy no longer runs.
+- The profile creates its aliases with `New-Alias -Force`, so a reload (`. $PROFILE`) does not
+  error on aliases that already exist.
+- Its tests run against TestDrive through a `$script:DocumentsOverride` seam guarded like the home
+  seam, and one test starts with no `PowerShell` directory.
+- A symlink inside OneDrive-synced Documents may not survive sync (OneDrive documents no support
+  for syncing symbolic links); this cannot be tested in CI and is part of V4.
 
 ### 4. Test kinds
 
@@ -129,9 +140,14 @@ prediction for the Windows job or the operator to settle (V1 to V4).
   files, directories and link targets on disk. Junctions exist only on Windows: `New-Item -ItemType
   Junction` on Linux returns nothing, raises no error and creates nothing (measured), so every
   junction assertion runs only on Windows, and the Linux runs assert the symlink links only.
-- **Untouched on a second run.** The second-run test spies on `Remove-Item` and `New-Item` with
-  mocks that call through to the real cmdlets, and asserts neither was called for an existing
-  correct link. A call-through spy is the one permitted mock of these cmdlets.
+- **Untouched on a second run.** The test first asserts the first run created as many links as
+  the fixture defines (more than zero), then runs again with a call-through spy on `New-Item`
+  (`Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }`;
+  the module-qualified form `Microsoft.PowerShell.Management\New-Item` calls the mock again and
+  overflows the call depth, measured), asserts `New-Item` was not called, and asserts every link
+  still resolves to its target. `New-SafeLink` deletes links with `.Delete()`, not `Remove-Item`,
+  so a `Remove-Item` spy would see nothing. A call-through spy is the one permitted mock of these
+  cmdlets.
 - **Argument-checking mock**, only where a real run would change the machine: `choco`,
   `Enable-WindowsOptionalFeature`, `Set-NetFirewallProfile`, `Get-UpdateSession`,
   `Get-UpdateSearcher`, `Get-UpdateInstaller`, `shutdown.exe`, `Set-ItemProperty`,
@@ -236,7 +252,7 @@ prediction for the Windows job or the operator to settle (V1 to V4).
 - **R4.** `powershell_module_pins.psd1` has a `Test` section pinning `Pester` to `6.2.0` and `PSScriptAnalyzer` to `1.25.0`; both CI jobs read the versions from that file, not from literals in `ci.yml`, and install them with `-RequiredVersion`, the Windows job adding `-SkipPublisherCheck`; `run-tests.ps1` and `run-lint.ps1` import them with `-RequiredVersion` and exit 1 with an install command naming the pinned version when it cannot be loaded.
 - **R5.** `setup_windows.ps1` defines `Get-DotfilesHome`, returning `$script:DotfilesHomeOverride` when it is set and `[Environment]::GetFolderPath('UserProfile')` otherwise, and `Install-AiConfig`, `New-DirectoryStructure`, `Copy-GitConfig`, `Set-ClaudeConfig` and `Set-CursorConfig` contain no `~` in any path.
 - **R6.** `New-SafeLink` treats an existing link as already linked when `[IO.Path]::GetFullPath` of its target and of the wanted target are equal after trimming trailing separators, and is called only with absolute `-Target` and `-Link` paths.
-- **R7.** A test runs `Set-ClaudeConfig` twice against the same TestDrive home with call-through spies on `Remove-Item` and `New-Item`, and asserts neither is invoked for any link during the second run; on Linux it covers the symlink links, on Windows every link.
+- **R7.** A test runs `Set-ClaudeConfig` against a TestDrive home, asserts the first run created as many links as the fixture defines and more than zero, runs it again with a call-through spy `Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }`, and asserts `New-Item` was not invoked during the second run and every link still resolves to its target; on Linux it covers the symlink links, on Windows every link.
 - **R8.** `New-DirectoryStructure`, `Copy-GitConfig`, `New-SafeLink`, `Set-ClaudeConfig`, `Set-CursorConfig` and `Set-PowerShellProfile` are tested by running them against TestDrive and asserting files, directories and link targets on disk; the only mocks of `New-Item`, `Copy-Item`, `Remove-Item` or `Move-Item` in those tests call through to the real cmdlet.
 - **R9.** Every test file that runs those six for real throws in `BeforeAll` unless `(Get-DotfilesHome)`, `$env:APPDATA` and, where `Set-PowerShellProfile` runs, `$script:DocumentsOverride` all start with `$TestDrive`.
 - **R10.** Every junction assertion runs only on Windows (`-Skip:(-not $IsWindows)`); on Linux the symlink assertions run.
@@ -244,8 +260,8 @@ prediction for the Windows job or the operator to settle (V1 to V4).
 - **R12.** Every test file restores `$env:HOME`, `$env:USERPROFILE`, `$env:APPDATA` and `(Get-PSProvider FileSystem).Home` to their values before the file ran.
 - **R13.** `Install-WSL` sets `$env:WSL_UTF8 = '1'` for the `wsl --status` call and restores the previous value, strips NUL characters from the output before matching `Default Version: 2`, and runs `wsl --install` only when that text is absent.
 - **R14.** Tests of `Install-WSL` cover plain `Default Version: 2` output, the same output NUL-interleaved, and output without it, asserting `wsl --install` exactly once only for the last, and `wsl --status` exactly once in each.
-- **R15.** `setup_windows.ps1` defines `Set-PowerShellProfile`, called from `Invoke-DotfilesSetup`, which links `<Documents>\PowerShell\profile.ps1` to the repo's `profile.ps1` through `New-SafeLink`, taking Documents from `$script:DocumentsOverride` when set and `[Environment]::GetFolderPath('MyDocuments')` otherwise, and renames an existing `<Documents>\PowerShell\Microsoft.PowerShell_profile.ps1` that is not a link to the repo's profile to `Microsoft.PowerShell_profile.ps1.bak-<UTC timestamp>` with a warning naming the new path.
-- **R16.** `profile.ps1` starts with `param([bool]$OnUnix = ($IsLinux -or $IsMacOS))`, uses `$OnUnix` for every platform check in its top-level code, has no `elseif ($IsWindows)`, calls `starship.exe` and `zoxide.exe` by name, and ends with `Remove-Variable -Name OnUnix -ErrorAction SilentlyContinue`.
+- **R15.** `setup_windows.ps1` defines `Set-PowerShellProfile`, called from both `Invoke-DotfilesSetup` and `Invoke-DotfilesUpdate`, which creates `<Documents>\PowerShell` when absent and links `<Documents>\PowerShell\profile.ps1` to the repo's `profile.ps1` through `New-SafeLink`, taking Documents from `$script:DocumentsOverride` when set and `[Environment]::GetFolderPath('MyDocuments')` otherwise; an existing `<Documents>\PowerShell\Microsoft.PowerShell_profile.ps1` that is a link resolving to the repo's profile is removed, and any other file there is renamed to `Microsoft.PowerShell_profile.ps1.bak-<UTC timestamp>` with a warning naming the new path; its tests include one starting with no `PowerShell` directory and one with a `Microsoft.PowerShell_profile.ps1` link to the repo's profile.
+- **R16.** `profile.ps1` starts with `param([bool]$OnUnix = ($IsLinux -or $IsMacOS))`, uses `$OnUnix` for every platform check in its top-level code, has no `elseif ($IsWindows)`, calls `starship.exe` and `zoxide.exe` by name, creates every alias with `New-Alias -Force`, and ends with `Remove-Variable -Name OnUnix -ErrorAction SilentlyContinue`.
 - **R17.** `Import-PinnedModule` has a `[bool]$OnUnix = ($IsLinux -or $IsMacOS)` parameter used for its platform choice, the profile calls it with `-OnUnix $OnUnix`, and a test calls it after loading the profile with each value and asserts the matching module list.
 - **R18.** `Import-PinnedModule` calls `Get-Module -ListAvailable` exactly once per invocation, and a test asserts it with `Should -Invoke Get-Module -Exactly -Times 1`.
 - **R19.** No module list in `profile.ps1` names `AWSPowerShell.NetCore`.
@@ -257,7 +273,7 @@ prediction for the Windows job or the operator to settle (V1 to V4).
 - **V1.** The first `powershell-windows` run with every commit applied passes every test on `windows-2025`, and its log shows coverage of 90% or more; the Linux `powershell` job also shows 90% or more.
 - **V2.** A `powershell-windows` run on the reworked tests before the code fixes is recorded in the PR body with its failing test names, and the final run shows the `Set-ClaudeConfig`, `New-SafeLink` and `Set-PowerShellProfile` real-effect tests passing with junctions and links created and resolvable.
 - **V3.** The operator runs `wsl --status | Format-Hex` on cruncher; the PR body records whether the output is UTF-16LE and contains `Default Version: 2`.
-- **V4.** On cruncher the operator records what `$PROFILE` resolved to and whether it was a link, before and after `setup_windows.ps1 -setup`, and the profile's load time and per-module timings before and after; the PR body or a follow-up comment records them.
+- **V4.** On cruncher the operator records, before the change: `Measure-Command { pwsh -NoProfile -Command exit }` and `Measure-Command { pwsh -Command exit }`, `$PROFILE | Format-List -Force`, `$env:PSModulePath` and `[Environment]::GetFolderPath('MyDocuments')`; and after `setup_windows.ps1 -update`: the same two timings and `(Get-Item <Documents>\PowerShell\profile.ps1).LinkType` and `.Target`, again after one OneDrive sync cycle and a reboot; the PR body or a follow-up comment records them.
 
 - **N1.** No change to what `Set-WindowsOption`, `Enable-RequiredWindowsOptionalFeature`, `Install-ChocolateyPackage` or `Install-WindowsUpdate` do on a real machine.
 - **N2.** No `.wslconfig`, Hyper-V firewall or WSL sshd code.
@@ -309,3 +325,16 @@ Reviewed at commit: `242bf829`
 ### Revision after round 2
 
 Revised at the commit that adds this section: `Set-PowerShellProfile` links the profile on Windows and backs up a hand-placed `Microsoft.PowerShell_profile.ps1` (R15, N7); `Install-AiConfig` joins the home seam; `New-SafeLink` compares normalised full paths (R6); the guard covers `$env:APPDATA` and the Documents seam (R9); call-through spies prove a second run leaves links alone (R7); the default-mock list adds `git`, `npm` and the update wrappers and bans unfiltered inner mocks (R11); `Import-PinnedModule` takes its own `-OnUnix` (R17); `AWSPowerShell.NetCore` leaves the profile with the pin change stated; PSFzf and Terminal-Icons stay; the Windows job runs on every PR with the reason stated; pins read from the psd1 with `-SkipPublisherCheck` on Windows; the tests land before the fixes (V2); V4 records which profile cruncher loads and its timings.
+
+### Round 3
+
+Reviewed at commit: `fb709701`
+
+- **Goal-Fit.** Finding: `Set-PowerShellProfile` reached cruncher only through `-setup`, which re-runs the firewall, package and Hyper-V steps; the `Remove-Item` spy cannot fail because `New-SafeLink` deletes with `.Delete()` (measured); the obvious call-through form overflows the call depth (measured); a `-NoProfile` timing on cruncher decides whether profile code is the cause. Assumption: cruncher's slow start comes from profile code; settled by the two `Measure-Command` timings in V4.
+- **Ergonomics.** Finding: a hand link at `Microsoft.PowerShell_profile.ps1` to the repo loads the profile twice beside the new `profile.ps1` link, and the second load errors on `New-Alias` (probed); the second-run test passed with zero links. Assumption: a symlink in OneDrive-redirected Documents survives sync.
+- **Risk.** Finding: the same double load (probed with two links); `Set-PowerShellProfile` fails without a `Documents\PowerShell` directory and a pre-created fixture hides it; the call-through form and the inert `Remove-Item` half as above. Assumption: the OneDrive link survives, settled on cruncher.
+- **Adversarial gate.** N/A — no comparison, evaluator or ambiguous-criteria trigger.
+
+### Revision after round 3
+
+Revised at the commit that adds this section: `Set-PowerShellProfile` also runs from `-update`, creates the directory, removes a redundant `Microsoft.PowerShell_profile.ps1` link to the repo and backs up any other file (R15); aliases use `New-Alias -Force` (R16); the second-run test asserts links were created, spies only `New-Item` through the working call-through form and checks links still resolve (R7); V4 adds the `-NoProfile` comparison and the OneDrive link check.
