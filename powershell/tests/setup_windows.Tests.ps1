@@ -68,12 +68,14 @@ BeforeAll {
     $full -eq $td -or $full.StartsWith($td + [IO.Path]::DirectorySeparatorChar)
   }
   function Assert-TestDriveHome {
-    if (-not ((Test-UnderTestDrive (Get-DotfilesHome)) -and (Test-UnderTestDrive $env:APPDATA))) {
-      throw 'real-effect tests refuse a home outside TestDrive'
+    if (-not ((Test-UnderTestDrive (Get-DotfilesHome)) -and (Test-UnderTestDrive $env:APPDATA) -and
+          (Test-UnderTestDrive $script:DocumentsOverride))) {
+      throw 'real-effect tests refuse a home, AppData or Documents outside TestDrive'
     }
   }
   $script:DotfilesHomeOverride = Join-Path $TestDrive 'home'
   $env:APPDATA = Join-Path $TestDrive 'appdata'
+  $script:DocumentsOverride = Join-Path $TestDrive 'documents'
   Assert-TestDriveHome
   $script:aiConfigPath = Join-Segments (Get-DotfilesHome) 'git-repos/personal/ai-config'
 
@@ -81,7 +83,7 @@ BeforeAll {
   # anything, so a stray override fails before a single path under it is touched.
   function Reset-TestHome {
     Assert-TestDriveHome
-    foreach ($root in @((Get-DotfilesHome), $env:APPDATA)) {
+    foreach ($root in @((Get-DotfilesHome), $env:APPDATA, $script:DocumentsOverride)) {
       if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
       $null = New-Item -ItemType Directory -Path $root
     }
@@ -133,6 +135,7 @@ BeforeAll {
   Mock Install-Module                 { throw "unmocked call: Install-Module $args" }
   Mock Update-Module                  { throw "unmocked call: Update-Module $args" }
   Mock Set-PSRepository               { throw "unmocked call: Set-PSRepository $args" }
+  Mock Update-PowerShellModule        { throw "unmocked call: Update-PowerShellModule $args" }
 
 }
 
@@ -751,6 +754,7 @@ Describe "Invoke-DotfilesSetup" {
     Mock Install-AiConfig                      { }
     Mock Set-ClaudeConfig                      { }
     Mock Set-CursorConfig                      { }
+    Mock Set-PowerShellProfile                 { }
     Mock Set-NpmGlobalPackages                 { }
   }
 
@@ -796,6 +800,10 @@ Describe "Invoke-DotfilesSetup" {
     Invoke-DotfilesSetup
     Should -Invoke Set-CursorConfig -Times 1 -Exactly
   }
+  It "calls Set-PowerShellProfile" {
+    Invoke-DotfilesSetup
+    Should -Invoke Set-PowerShellProfile -Times 1 -Exactly
+  }
   It "calls Set-NpmGlobalPackages" {
     Invoke-DotfilesSetup
     Should -Invoke Set-NpmGlobalPackages -Times 1 -Exactly
@@ -807,8 +815,9 @@ Describe "Invoke-DotfilesUpdate" {
     Mock choco                 { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' }
     Mock Install-WindowsUpdate { }
     Mock Install-AiConfig      { }
+    Mock Set-PowerShellProfile { }
+    Mock Update-PowerShellModule { }
     Mock Set-NpmGlobalPackages { }
-    Mock Test-Path             { $false }
     Mock Write-Output          { }
   }
 
@@ -820,9 +829,13 @@ Describe "Invoke-DotfilesUpdate" {
     Invoke-DotfilesUpdate
     Should -Invoke Install-WindowsUpdate -Times 1 -Exactly
   }
-  It "skips update_powershell_modules.ps1 when not present" {
-    Mock Test-Path { $false } -ParameterFilter { $Path -like '*update_powershell_modules.ps1' }
-    { Invoke-DotfilesUpdate } | Should -Not -Throw
+  It "updates the PowerShell modules through the wrapper, not the current directory" {
+    Invoke-DotfilesUpdate
+    Should -Invoke Update-PowerShellModule -Times 1 -Exactly
+  }
+  It "calls Set-PowerShellProfile so a provisioned machine gets the profile" {
+    Invoke-DotfilesUpdate
+    Should -Invoke Set-PowerShellProfile -Times 1 -Exactly
   }
   It "calls Install-AiConfig to pull latest config" {
     Invoke-DotfilesUpdate
@@ -1327,5 +1340,92 @@ Describe "Set-NpmGlobalPackages" {
     Set-NpmGlobalPackages
     Should -Invoke npm           -Times 0 -Exactly
     Should -Invoke Write-Warning -Times 1
+  }
+}
+
+Describe "Update-PowerShellModule" {
+  # Never invoked: the real script installs modules. The wrapper's source is read from the
+  # parsed file, so the test shows where it points without running it.
+  It "points at update_powershell_modules.ps1 relative to the script, not the current directory" {
+    $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..' 'setup_windows.ps1'), [ref]$null, [ref]$null)
+    $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Update-PowerShellModule' }, $true)
+    $fn | Should -Not -BeNullOrEmpty
+    $fn.Body.Extent.Text | Should -Match 'PSScriptRoot'
+    $fn.Body.Extent.Text | Should -Match 'update_powershell_modules\.ps1'
+    $fn.Body.Extent.Text | Should -Not -Match '\./update_powershell_modules'
+    Test-Path -LiteralPath (Join-DotfilesPath $PSScriptRoot '..', '..', 'update_powershell_modules.ps1') | Should -BeTrue
+  }
+}
+
+Describe "Set-PowerShellProfile" {
+  BeforeEach {
+    Reset-TestHome
+    $script:psDir = Join-Path $script:DocumentsOverride 'PowerShell'
+    $script:allHosts = Join-Path $script:psDir 'profile.ps1'
+    $script:curHost = Join-Path $script:psDir 'Microsoft.PowerShell_profile.ps1'
+    $script:repoProfile = Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'dotfiles', 'profile.ps1'
+    $null = New-Item -ItemType Directory -Path (Split-Path $script:repoProfile) -Force
+    Set-Content -LiteralPath $script:repoProfile -Value 'repo profile'
+  }
+
+  It "creates the PowerShell directory when absent and links profile.ps1 to the repo profile" {
+    Test-Path -LiteralPath $script:psDir | Should -BeFalse
+    Set-PowerShellProfile | Out-Null
+    $item = Get-Item -LiteralPath $script:allHosts -Force
+    $item.LinkType | Should -Be 'SymbolicLink'
+    @($item.Target)[0] | Should -Be $script:repoProfile
+    Get-Content -LiteralPath $script:allHosts | Should -Be 'repo profile'
+  }
+
+  It "removes a CurrentHost link to the repo profile and leaves the repo profile alone" {
+    $null = New-Item -ItemType Directory -Path $script:psDir -Force
+    $null = New-Item -ItemType SymbolicLink -Path $script:curHost -Target $script:repoProfile
+    Set-PowerShellProfile | Out-Null
+    Test-Path -LiteralPath $script:curHost | Should -BeFalse
+    Get-ChildItem -LiteralPath $script:psDir -Force -Filter 'Microsoft.PowerShell_profile*' | Should -BeNullOrEmpty
+    Get-Content -LiteralPath $script:repoProfile | Should -Be 'repo profile'
+  }
+
+  It "renames a foreign CurrentHost file with its content intact and a warning naming the new path" {
+    $null = New-Item -ItemType Directory -Path $script:psDir -Force
+    Set-Content -LiteralPath $script:curHost -Value 'hand copy'
+    $script:warned = @()
+    Mock Write-Warning { $script:warned += [string]$Message }
+    Set-PowerShellProfile | Out-Null
+    Test-Path -LiteralPath $script:curHost | Should -BeFalse
+    $bak = @(Get-ChildItem -LiteralPath $script:psDir -Force -Filter 'Microsoft.PowerShell_profile.ps1.bak-*')
+    $bak.Count | Should -Be 1
+    $bak[0].Name | Should -Match '^Microsoft\.PowerShell_profile\.ps1\.bak-\d{8}T\d{6}Z$'
+    Get-Content -LiteralPath $bak[0].FullName | Should -Be 'hand copy'
+    @($script:warned | Where-Object { $_ -like "*$($bak[0].FullName)*" }).Count | Should -Be 1
+  }
+
+  It "renames a CurrentHost link to some other target instead of deleting it" {
+    $other = Join-Path $script:DocumentsOverride 'other.ps1'
+    $null = New-Item -ItemType Directory -Path $script:psDir -Force
+    Set-Content -LiteralPath $other -Value 'other'
+    $null = New-Item -ItemType SymbolicLink -Path $script:curHost -Target $other
+    Mock Write-Warning { }
+    Set-PowerShellProfile | Out-Null
+    Test-Path -LiteralPath $script:curHost | Should -BeFalse
+    @(Get-ChildItem -LiteralPath $script:psDir -Force -Filter 'Microsoft.PowerShell_profile.ps1.bak-*').Count | Should -Be 1
+    Get-Content -LiteralPath $other | Should -Be 'other'
+  }
+
+  It "moves a foreign regular profile.ps1 to profile.ps1.bak with its content intact" {
+    $null = New-Item -ItemType Directory -Path $script:psDir -Force
+    Set-Content -LiteralPath $script:allHosts -Value 'old profile'
+    Set-PowerShellProfile | Out-Null
+    Get-Content -LiteralPath "$($script:allHosts).bak" | Should -Be 'old profile'
+    (Get-Item -LiteralPath $script:allHosts -Force).LinkType | Should -Be 'SymbolicLink'
+  }
+
+  It "is idempotent: a second run creates no link and changes nothing" {
+    Set-PowerShellProfile | Out-Null
+    Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+    Set-PowerShellProfile | Out-Null
+    Should -Invoke New-Item -Times 0 -Exactly
+    @(Get-ChildItem -LiteralPath $script:psDir -Force).Count | Should -Be 1
+    @((Get-Item -LiteralPath $script:allHosts -Force).Target)[0] | Should -Be $script:repoProfile
   }
 }

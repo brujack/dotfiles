@@ -158,6 +158,39 @@ function Set-CursorConfig {
   New-SafeLink -Target (Join-DotfilesPath $aiCursor 'User', 'snippets') -Link (Join-Path $cursorUserDir 'snippets') -Junction
 }
 
+# Links the repo's profile.ps1 as CurrentUserAllHosts. pwsh also loads
+# Microsoft.PowerShell_profile.ps1 (CurrentUserCurrentHost) after it: a link to the repo
+# profile would load it twice, so that link goes (a reparse point, no data); any other item
+# is renamed aside with a timestamp, never deleted.
+function Set-PowerShellProfile {
+  $docs = if ($script:DocumentsOverride) { $script:DocumentsOverride } else { [Environment]::GetFolderPath('MyDocuments') }
+  $psDir = Join-Path $docs 'PowerShell'
+  $repoProfile = Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'dotfiles', 'profile.ps1'
+
+  if (-Not (Test-Path -Path $psDir -PathType Container)) {
+    $null = New-Item -ItemType Directory -Path $psDir -Force
+  }
+
+  New-SafeLink -Target $repoProfile -Link (Join-Path $psDir 'profile.ps1') -Junction:$false
+
+  $currentHost = Join-Path $psDir 'Microsoft.PowerShell_profile.ps1'
+  $existing = Get-Item -LiteralPath $currentHost -Force -ErrorAction SilentlyContinue
+  if ($null -eq $existing) { return }
+  $storedTarget = @($existing.Target)[0]
+  if ($existing.LinkType -in @('SymbolicLink', 'Junction') -and $storedTarget -and
+      [IO.Path]::IsPathRooted($storedTarget) -and
+      (ConvertTo-NormalisedPath $storedTarget) -eq (ConvertTo-NormalisedPath $repoProfile)) {
+    # Delete() removes only the link, never the repo profile it points at.
+    $existing.Delete()
+    Write-Output "Removed redundant profile link: $currentHost"
+    return
+  }
+  $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
+  $backup = "$currentHost.bak-$stamp"
+  Move-Item -LiteralPath $currentHost -Destination $backup
+  Write-Warning "Moved $currentHost to $backup so it no longer runs after profile.ps1"
+}
+
 function Set-NpmGlobalPackages {
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification='Installs multiple npm global packages by design')]
   [CmdletBinding()]
@@ -386,24 +419,29 @@ function Invoke-DotfilesSetup {
   Install-AiConfig
   Set-ClaudeConfig
   Set-CursorConfig
+  Set-PowerShellProfile
   Set-NpmGlobalPackages
+}
+
+# Wrapper so tests mock the call; the script sits at the repo root, one above this directory.
+function Update-PowerShellModule {
+  & (Join-DotfilesPath $PSScriptRoot '..', 'update_powershell_modules.ps1')
 }
 
 function Invoke-DotfilesUpdate {
   Write-Output "Updating chocolatey packages"
   choco upgrade all -y
 
-  if (Test-Path -Path ./update_powershell_modules.ps1 -PathType Leaf) {
-    try {
-      Write-Output "Updating powershell modules"
-      ./update_powershell_modules.ps1
-    }
-    catch {
-      throw $_.Exception.Message
-    }
+  try {
+    Write-Output "Updating powershell modules"
+    Update-PowerShellModule
+  }
+  catch {
+    throw $_.Exception.Message
   }
 
   Install-AiConfig
+  Set-PowerShellProfile
   Set-NpmGlobalPackages
 
   Write-Output "Installing Windows Updates"
