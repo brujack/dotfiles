@@ -67,46 +67,21 @@ New-Alias -Force -Name '...' -Value 'BackTwo'
 New-Alias -Force -Name 'll' -Value 'ShowIcons'
 New-Alias -Force -Name 'vim' -Value 'nvim'
 
-if ($OnUnix) {
-  if (Get-Command "starship") {
-    Invoke-Expression (&starship init powershell)
+# Both tools print their shell integration as script text; Invoke-Expression is the only way to load it.
+function Initialize-ShellTool {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingInvokeExpression', '', Justification = 'starship and zoxide emit their shell integration as script text; there is no other way to load it')]
+  param([string]$Name, [string[]]$InitArgs, [bool]$OnUnix)
+  $exe = if ($OnUnix) { $Name } else { "$Name.exe" }
+  if (Get-Command $exe) {
+    Invoke-Expression ((& $exe @InitArgs) | Out-String)
   }
   else {
-    Write-Output "starship not installed"
-  }
-}
-else {
-  if (Get-Command "starship.exe") {
-    Invoke-Expression (&starship.exe init powershell)
-  }
-  else {
-    Write-Output "starship.exe not installed"
+    Write-Output "$exe not installed"
   }
 }
 
-# for zoxide
-if ($OnUnix) {
-  if (Get-Command "zoxide") {
-    Invoke-Expression (& {
-      $hook = if ($PSVersionTable.PSVersion.Major -lt 6) { 'prompt' } else { 'pwd' }
-      (zoxide init --hook $hook powershell | Out-String)
-    })
-  }
-  else {
-    Write-Output "zoxide not installed"
-  }
-}
-else {
-  if (Get-Command "zoxide.exe") {
-    Invoke-Expression (& {
-      $hook = if ($PSVersionTable.PSVersion.Major -lt 6) { 'prompt' } else { 'pwd' }
-      (zoxide.exe init --hook $hook powershell | Out-String)
-    })
-  }
-  else {
-    Write-Output "zoxide.exe not installed"
-  }
-}
+Initialize-ShellTool -Name starship -InitArgs init, powershell -OnUnix $OnUnix
+Initialize-ShellTool -Name zoxide -InitArgs init, --hook, pwd, powershell -OnUnix $OnUnix
 
 Import-PinnedModule -OnUnix $OnUnix
 

@@ -197,15 +197,22 @@ Describe "profile.ps1 loaded whole" {
 }
 
 Describe "Initialize-ShellTool" {
-  BeforeEach { . $script:setupMocks; . $script:profilePath -OnUnix $true }
+  # Define only the function under test, so loading the profile does not add calls to the mocks.
+  # The cases use the name $Unix because the profile removes its own $OnUnix.
+  BeforeEach {
+    . $script:setupMocks
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:profilePath, [ref]$null, [ref]$null)
+    $def = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Initialize-ShellTool' }, $true)
+    . ([scriptblock]::Create($def.Extent.Text))
+  }
 
-  It "OnUnix `$<OnUnix> runs <Exe> with exactly the init arguments and evaluates its output" -ForEach @(
-    @{ OnUnix = $true;  Exe = 'zoxide' }
-    @{ OnUnix = $false; Exe = 'zoxide.exe' }
+  It "OnUnix `$<Unix> runs <Exe> with exactly the init arguments and evaluates its output" -ForEach @(
+    @{ Unix = $true;  Exe = 'zoxide' }
+    @{ Unix = $false; Exe = 'zoxide.exe' }
   ) {
     Mock $Exe { 'line one'; 'line two' }
     Mock Invoke-Expression { }
-    Initialize-ShellTool -Name zoxide -InitArgs init, --hook, pwd, powershell -OnUnix $OnUnix
+    Initialize-ShellTool -Name zoxide -InitArgs init, --hook, pwd, powershell -OnUnix $Unix
 
     Should -Invoke $Exe -Exactly -Times 1 -ParameterFilter {
       $args.Count -eq 4 -and $args[0] -eq 'init' -and $args[1] -eq '--hook' -and $args[2] -eq 'pwd' -and $args[3] -eq 'powershell'
@@ -214,12 +221,12 @@ Describe "Initialize-ShellTool" {
     Should -Invoke Invoke-Expression -Exactly -Times 1 -ParameterFilter { "$Command" -eq $expected }
   }
 
-  It "OnUnix `$<OnUnix> says <Exe> not installed and evaluates nothing" -ForEach @(
-    @{ OnUnix = $true;  Exe = 'zoxide' }
-    @{ OnUnix = $false; Exe = 'zoxide.exe' }
+  It "OnUnix `$<Unix> says <Exe> not installed and evaluates nothing" -ForEach @(
+    @{ Unix = $true;  Exe = 'zoxide' }
+    @{ Unix = $false; Exe = 'zoxide.exe' }
   ) {
     $global:PsrNotInstalled = @($Exe)
-    $out = Initialize-ShellTool -Name zoxide -InitArgs init, powershell -OnUnix $OnUnix
+    $out = Initialize-ShellTool -Name zoxide -InitArgs init, powershell -OnUnix $Unix
     $out | Should -Contain "$Exe not installed"
     Should -Invoke $Exe -Exactly -Times 0
     Should -Invoke Invoke-Expression -Exactly -Times 0
