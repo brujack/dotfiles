@@ -323,8 +323,24 @@ function Set-WindowsOption {
 }
 
 function Install-WSL {
-  $WSLStatus = wsl --status
-  if (-Not ($WSLStatus -match "Default Version: 2")) {
+  # wsl.exe writes UTF-16LE unless WSL_UTF8=1, which PowerShell reads as text
+  # with a NUL after every character, so the match below would never succeed.
+  # Stripping NULs covers an older wsl.exe that ignores WSL_UTF8.
+  $hadWslUtf8 = Test-Path -LiteralPath 'Env:WSL_UTF8'
+  $oldWslUtf8 = $env:WSL_UTF8
+  $env:WSL_UTF8 = '1'
+  try {
+    $WSLStatus = (wsl --status | Out-String) -replace "`0", ''
+  }
+  finally {
+    if ($hadWslUtf8) {
+      $env:WSL_UTF8 = $oldWslUtf8
+    }
+    else {
+      Remove-Item -LiteralPath 'Env:WSL_UTF8' -ErrorAction SilentlyContinue
+    }
+  }
+  if ($WSLStatus -notmatch 'Default Version: 2') {
     wsl --install
   }
 }
