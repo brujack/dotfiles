@@ -27,7 +27,7 @@ BeforeAll {
   Mock Install-PSResource { throw "unmocked call: Install-PSResource $args" }
   Mock Write-Output { }
   Mock Get-Module   { $null }
-  $script:installScript = Join-Path $PSScriptRoot '..' '..' 'install_powershell_modules.ps1'
+  $script:installScript = Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath '..', 'install_powershell_modules.ps1'
   # Dot-sourcing must only define functions; the guard keeps Install-PinnedModule from running.
   . $script:installScript
 }

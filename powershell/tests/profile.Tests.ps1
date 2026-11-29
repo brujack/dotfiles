@@ -38,8 +38,8 @@ BeforeAll {
     }
   }
 
-  $script:profilePath = (Resolve-Path (Join-Path $PSScriptRoot '..' '..' 'profile.ps1')).Path
-  $script:realPinFile = (Resolve-Path (Join-Path $PSScriptRoot '..' '..' 'powershell_module_pins.psd1')).Path
+  $script:profilePath = (Resolve-Path (Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath '..', 'profile.ps1')).Path
+  $script:realPinFile = (Resolve-Path (Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath '..', 'powershell_module_pins.psd1')).Path
   $global:ProfileTestPins = @{}
   $data = Import-PowerShellDataFile -LiteralPath $script:realPinFile
   foreach ($g in 'Common', 'Unix') { foreach ($k in $data[$g].Keys) { $global:ProfileTestPins[$k] = $data[$g][$k] } }

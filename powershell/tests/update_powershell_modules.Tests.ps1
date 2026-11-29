@@ -27,8 +27,8 @@ BeforeAll {
   Mock Write-Output { }
   Mock Get-Module   { $null }
   # Only to get Get-ModulePin; the guard stops it installing anything.
-  . (Join-Path $PSScriptRoot '..' '..' 'install_powershell_modules.ps1')
-  $script:updateScript = Join-Path $PSScriptRoot '..' '..' 'update_powershell_modules.ps1'
+  . (Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath '..', 'install_powershell_modules.ps1')
+  $script:updateScript = Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath '..', 'update_powershell_modules.ps1'
 }
 
 AfterAll {

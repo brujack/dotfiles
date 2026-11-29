@@ -20,12 +20,12 @@ BeforeAll {
 
   $script:powershellDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
   $script:pwshExe = Join-Path $PSHOME 'pwsh'
-  $script:pins = (Import-PowerShellDataFile -LiteralPath (Join-Path $script:powershellDir '..' 'powershell_module_pins.psd1')).Test
+  $script:pins = (Import-PowerShellDataFile -LiteralPath (Join-Path -Path $script:powershellDir -ChildPath '..' -AdditionalChildPath 'powershell_module_pins.psd1')).Test
 
   # Run a runner script in a child pwsh whose HOME and PSModulePath point at empty fixtures,
   # so PSScriptAnalyzer and Pester cannot load. Bounded by a timeout; a child that overruns
   # it is killed by PID (only the one started here).
-  function global:Invoke-RunnerWithoutModules {
+  function global:Invoke-RunnerWithoutModule {
     param([string]$Runner, [string]$FixtureRoot, [int]$TimeoutSeconds = 90, [switch]$StubAnalyzer, [string]$AnalyzerVersion, [string]$PesterVersion, [string]$PinFileContent, [switch]$MissingPinFile)
     $emptyHome = Join-Path $FixtureRoot 'home'
     $emptyModules = Join-Path $FixtureRoot 'modules'
@@ -99,7 +99,7 @@ AfterAll {
     }
     (Get-PSProvider FileSystem).Home = $script:savedProviderHome
   }
-  Remove-Item -LiteralPath "function:Invoke-RunnerWithoutModules" -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath "function:Invoke-RunnerWithoutModule" -ErrorAction SilentlyContinue
 }
 
 Describe "runner scripts fail closed when a tool module cannot load" {
@@ -107,7 +107,7 @@ Describe "runner scripts fail closed when a tool module cannot load" {
     @{ runner = 'run-lint.ps1' }
     @{ runner = 'run-tests.ps1' }
   ) {
-    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot (Join-Path $TestDrive $runner)
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot (Join-Path $TestDrive $runner)
     $r.TimedOut | Should -BeFalse
     $r.ExitCode | Should -Not -Be 0
     $r.Output | Should -Match 'cannot be loaded\. Install it: pwsh -NoProfile -File \./install-test-modules\.ps1'
@@ -116,7 +116,7 @@ Describe "runner scripts fail closed when a tool module cannot load" {
   }
 
   It "run-tests.ps1 reaches and fails closed on the Pester check when only the analyzer loads" {
-    $r = Invoke-RunnerWithoutModules -Runner 'run-tests.ps1' -FixtureRoot (Join-Path $TestDrive 'pester-branch') -StubAnalyzer
+    $r = Invoke-RunnerWithoutModule -Runner 'run-tests.ps1' -FixtureRoot (Join-Path $TestDrive 'pester-branch') -StubAnalyzer
     $r.TimedOut | Should -BeFalse
     $r.ExitCode | Should -Not -Be 0
     $r.Output | Should -Match 'Pester 6\.2\.0 cannot be loaded\. Install it: pwsh -NoProfile -File \./install-test-modules\.ps1'
@@ -132,7 +132,7 @@ Describe "runner scripts fail closed on a missing or wrong pin" {
     @{ runner = 'run-tests.ps1'; case = 'lacks the module key'; content = "@{ Test = @{ 'PSScriptAnalyzer' = '1.25.0' } }" }
   ) {
     # Stubs that would load (any version) prove a missing pin does not fall through to "any version".
-    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot (Join-Path $TestDrive "pin-$runner-$case") -StubAnalyzer -PesterVersion '9.9.9' -PinFileContent $content
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot (Join-Path $TestDrive "pin-$runner-$case") -StubAnalyzer -PesterVersion '9.9.9' -PinFileContent $content
     $r.TimedOut | Should -BeFalse
     $r.ExitCode | Should -Be 1
     $r.Output | Should -Match 'has no pin in powershell_module_pins\.psd1 \(Test section\)'
@@ -143,7 +143,7 @@ Describe "runner scripts fail closed on a missing or wrong pin" {
     @{ runner = 'run-tests.ps1' }
   ) {
     $root = Join-Path $TestDrive "nopin-$runner"
-    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot $root -StubAnalyzer -PesterVersion '9.9.9' -MissingPinFile
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot $root -StubAnalyzer -PesterVersion '9.9.9' -MissingPinFile
     $r.ExitCode | Should -Be 1
     $r.Output | Should -Match 'cannot read pin file .*absent-pins\.psd1: '
     $r.Output | Should -Not -Match 'has no pin'
@@ -153,7 +153,7 @@ Describe "runner scripts fail closed on a missing or wrong pin" {
     @{ runner = 'run-lint.ps1' }
     @{ runner = 'run-tests.ps1' }
   ) {
-    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot (Join-Path $TestDrive "badpin-$runner") -StubAnalyzer -PesterVersion '9.9.9' -PinFileContent "@{ Test = @{ 'Pester' = "
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot (Join-Path $TestDrive "badpin-$runner") -StubAnalyzer -PesterVersion '9.9.9' -PinFileContent "@{ Test = @{ 'Pester' = "
     $r.TimedOut | Should -BeFalse
     $r.ExitCode | Should -Be 1
     $r.Output | Should -Match 'cannot read pin file .*pins\.psd1: .+'
@@ -164,7 +164,7 @@ Describe "runner scripts fail closed on a missing or wrong pin" {
     @{ runner = 'run-lint.ps1' }
     @{ runner = 'run-tests.ps1' }
   ) {
-    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot (Join-Path $TestDrive "announce-$runner") -StubAnalyzer -PesterVersion '9.9.9' -PinFileContent "@{ Common = @{} }"
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot (Join-Path $TestDrive "announce-$runner") -StubAnalyzer -PesterVersion '9.9.9' -PinFileContent "@{ Common = @{} }"
     $r.Output | Should -Match 'using pin file override: .*pins\.psd1'
   }
 
@@ -172,7 +172,7 @@ Describe "runner scripts fail closed on a missing or wrong pin" {
     @{ runner = 'run-lint.ps1' }
     @{ runner = 'run-tests.ps1' }
   ) {
-    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot (Join-Path $TestDrive "noannounce-$runner")
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot (Join-Path $TestDrive "noannounce-$runner")
     $r.Output | Should -Not -Match 'pin file override'
   }
 
@@ -180,14 +180,14 @@ Describe "runner scripts fail closed on a missing or wrong pin" {
     @{ runner = 'run-lint.ps1' }
     @{ runner = 'run-tests.ps1' }
   ) {
-    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot (Join-Path $TestDrive "wrongpsa-$runner") -StubAnalyzer -AnalyzerVersion '1.24.0'
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot (Join-Path $TestDrive "wrongpsa-$runner") -StubAnalyzer -AnalyzerVersion '1.24.0'
     $r.TimedOut | Should -BeFalse
     $r.ExitCode | Should -Be 1
     $r.Output | Should -Match 'PSScriptAnalyzer 1\.25\.0 cannot be loaded'
   }
 
   It "run-tests.ps1 rejects a Pester whose version is not the pin" {
-    $r = Invoke-RunnerWithoutModules -Runner 'run-tests.ps1' -FixtureRoot (Join-Path $TestDrive 'wrongpester') -StubAnalyzer -PesterVersion '6.1.0'
+    $r = Invoke-RunnerWithoutModule -Runner 'run-tests.ps1' -FixtureRoot (Join-Path $TestDrive 'wrongpester') -StubAnalyzer -PesterVersion '6.1.0'
     $r.TimedOut | Should -BeFalse
     $r.ExitCode | Should -Be 1
     $r.Output | Should -Match 'Pester 6\.2\.0 cannot be loaded'
@@ -199,7 +199,7 @@ Describe "run-lint.ps1 resolves its inputs against its own directory" {
     # The helper's cwd is an empty fixture dir: without run-lint.ps1's own Set-Location the
     # relative settings and target paths would not exist there.
     $content = "@{ Test = @{ 'PSScriptAnalyzer' = '$($script:pins['PSScriptAnalyzer'])' } }"
-    $r = Invoke-RunnerWithoutModules -Runner 'run-lint.ps1' -FixtureRoot (Join-Path $TestDrive 'lint-cwd') -StubAnalyzer -PinFileContent $content
+    $r = Invoke-RunnerWithoutModule -Runner 'run-lint.ps1' -FixtureRoot (Join-Path $TestDrive 'lint-cwd') -StubAnalyzer -PinFileContent $content
     $r.TimedOut | Should -BeFalse
     $r.Output | Should -Not -BeLike '*lint input missing*'
     $r.ExitCode | Should -Be 0
@@ -223,11 +223,11 @@ Describe "runner module isolation" {
     # A CurrentUser Pester under the real Documents would load in the child and re-run
     # the whole suite, so any path outside the fixture is a leak.
     $root = Join-Path $TestDrive "iso-$runner"
-    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot $root
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot $root
     $r.TimedOut | Should -BeFalse
     $line = @($r.Output -split "`r?`n" | Where-Object { $_ -like 'PSMP=*' })
     $line.Count | Should -Be 1
-    $allUsers = if ($IsWindows) { Join-Path $env:ProgramFiles 'PowerShell' 'Modules' } else { '/usr/local/share/powershell/Modules' }
+    $allUsers = if ($IsWindows) { Join-Path -Path $env:ProgramFiles -ChildPath 'PowerShell' -AdditionalChildPath 'Modules' } else { '/usr/local/share/powershell/Modules' }
     $allowed = @($TestDrive, $PSHOME, $allUsers) | ForEach-Object { [IO.Path]::GetFullPath($_) }
     $paths = @($line[0].Substring(5) -split [IO.Path]::PathSeparator | Where-Object { $_ })
     $paths.Count | Should -BeGreaterThan 0
