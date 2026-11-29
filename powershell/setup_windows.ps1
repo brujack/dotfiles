@@ -203,6 +203,10 @@ function Set-NpmGlobalPackages {
   npm install -g "firecrawl-cli@$FirecrawlCliVersion"
 }
 
+function Get-ChocoPackageList {
+  (Import-PowerShellDataFile -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'choco_packages.psd1')).Packages
+}
+
 function Install-ChocolateyPackage {
   if (-Not (Get-Command "choco.exe" -ErrorAction SilentlyContinue)) {
     Set-ExecutionPolicy Bypass -Scope Process -Force
@@ -224,76 +228,7 @@ function Install-ChocolateyPackage {
     Get-Boxstarter -Force
   }
 
-  $ChocoPackagesToBeInstalled = @(
-    "1password",
-    "adobereader",
-    "ag",
-    "atom",
-    "awscli",
-    "azure-cli",
-    "bat",
-    "bambustudio",
-    "beyondcompare",
-    "boxstarter",
-    "claude",
-    "claude-code",
-    "crystaldiskmark",
-    "cursoride",
-    "dbeaver",
-    "discord",
-    "docker-desktop",
-    "docker-compose",
-    "dotnet",
-    "evernote",
-    "firefox",
-    "fzf",
-    "gcloudsdk",
-    "geekbench",
-    "gh",
-    "git",
-    "git-lfs",
-    "golang",
-    "googlechrome",
-    "go-task",
-    "iperf3",
-    "k9s",
-    "kubernetes-cli",
-    "kubernetes-helm",
-    "launchy",
-    "lazydocker",
-    "make",
-    "microsoft-teams",
-    "microsoft-windows-terminal",
-    "mongosh",
-    "mongodb-atlas",
-    "neovim",
-    "nodejs",
-    "postman",
-    "powertoys",
-    "putty.install",
-    "python3",
-    "reflect-free",
-    "ripgrep",
-    "rust",
-    "simplenote",
-    "slack",
-    "sourcetree",
-    "spotify",
-    "starship",
-    "steam-client",
-    "teamviewer",
-    "terraform",
-    "typora",
-    "vlc",
-    "vscode",
-    "winscp",
-    "zed",
-    "zoom",
-    "zoxide",
-    "7zip"
-  )
-
-  foreach ($package in $ChocoPackagesToBeInstalled) {
+  foreach ($package in Get-ChocoPackageList) {
     $result = choco list --local-only | Where-Object { ($_ -split ' ')[0].ToLower() -eq $package.ToLower() }
     if ($null -eq $result) {
       choco install $package -y

@@ -51,6 +51,7 @@ BeforeAll {
   function global:git          { throw "unmocked call: git $args" }
   function global:npm          { throw "unmocked call: npm $args" }
   . "$PSScriptRoot/../setup_windows.ps1"
+  $script:packageCount = @(Get-ChocoPackageList).Count
 
   # Home guard (R9): every function below resolves its paths through Get-DotfilesHome and
   # $env:APPDATA, so both are moved into TestDrive before any test runs and the file refuses to
@@ -166,6 +167,16 @@ AfterAll {
   }
 }
 
+Describe "Get-ChocoPackageList" {
+  It "returns the data file's entries in order, without duplicates" {
+    $expected = @((Import-PowerShellDataFile -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath 'choco_packages.psd1')).Packages)
+    $actual = @(Get-ChocoPackageList)
+    $actual.Count | Should -BeGreaterThan 0
+    $actual | Should -Be $expected
+    @($actual | Select-Object -Unique).Count | Should -Be $actual.Count
+  }
+}
+
 Describe "Install-ChocolateyPackage" {
   BeforeAll {
     # Lower-case hex SHA256 of the given bytes, in the pin's format.
@@ -202,8 +213,8 @@ Describe "Install-ChocolateyPackage" {
     Should -Invoke Invoke-Expression -ParameterFilter { [string]::Equals($Command, 'Write-Output stub', [StringComparison]::Ordinal) } -Times 1 -Exactly
     Should -Invoke Get-Boxstarter -Times 1 -Exactly
     Should -Invoke Set-ExecutionPolicy -Times 1 -Exactly -ParameterFilter { $ExecutionPolicy -eq 'Bypass' -and $Scope -eq 'Process' }
-    Should -Invoke choco -Exactly -Times 66 -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
-    Should -Invoke choco -Exactly -Times 66 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
+    Should -Invoke choco -Exactly -Times $script:packageCount -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
+    Should -Invoke choco -Exactly -Times $script:packageCount -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
     Should -Invoke choco -Times 0 -Exactly -ParameterFilter { $args[0] -eq 'upgrade' }
   }
 
@@ -216,9 +227,9 @@ Describe "Install-ChocolateyPackage" {
     Set-Variable -Name BoxstarterBootstrapperSha256 -Value (Set-PinFor $global:bootstrapBytes)
     Install-ChocolateyPackage
     Should -Invoke Invoke-Expression -ParameterFilter { [string]::Equals($Command, 'Write-Output stub', [StringComparison]::Ordinal) } -Times 1 -Exactly
-    # One list per package in the 66-entry list; nothing is installed, so one install each.
-    Should -Invoke choco -Exactly -Times 66 -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
-    Should -Invoke choco -Exactly -Times 66 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
+    # One list per package in the package list; nothing is installed, so one install each.
+    Should -Invoke choco -Exactly -Times $script:packageCount -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
+    Should -Invoke choco -Exactly -Times $script:packageCount -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
     Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq 'git' -and $args[2] -eq '-y' }
   }
 
@@ -242,9 +253,9 @@ Describe "Install-ChocolateyPackage" {
     Should -Invoke Invoke-Expression -Times 0
     Should -Invoke Get-Boxstarter    -Times 0
     Should -Invoke Set-ExecutionPolicy -Times 0 -Exactly
-    # One list per package in the 66-entry list; nothing is installed, so one install each.
-    Should -Invoke choco -Exactly -Times 66 -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
-    Should -Invoke choco -Exactly -Times 66 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
+    # One list per package in the package list; nothing is installed, so one install each.
+    Should -Invoke choco -Exactly -Times $script:packageCount -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
+    Should -Invoke choco -Exactly -Times $script:packageCount -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
     Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq 'git' -and $args[2] -eq '-y' }
   }
 
