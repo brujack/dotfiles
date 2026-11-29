@@ -907,6 +907,23 @@ Describe "New-SafeLink" {
     @($item.Target)[0] | Should -Be $dir
   }
 
+  It "relinks a link whose stored target is relative, even when the cwd makes it resolve to the target" {
+    $home1 = Get-DotfilesHome
+    $null = New-Item -ItemType SymbolicLink -Path $script:link -Target 'work/target.json'
+    Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }
+    # GetFullPath resolves against the .NET process directory, which Set-Location does not move.
+    $savedDir = [Environment]::CurrentDirectory
+    [Environment]::CurrentDirectory = $home1
+    try {
+      $out = New-SafeLink -Target $script:target -Link $script:link
+    } finally {
+      [Environment]::CurrentDirectory = $savedDir
+    }
+    Should -Invoke New-Item -Times 1 -Exactly
+    (Get-Item -LiteralPath $script:link -Force).Target | Should -Be $script:target
+    $out | Should -BeLike 'Linked: *'
+  }
+
   It "leaves a correct symlink alone and creates nothing" {
     New-SafeLink -Target $script:target -Link $script:link | Out-Null
     Mock New-Item { & $ExecutionContext.InvokeCommand.GetCmdlet('New-Item') @PesterBoundParameters }

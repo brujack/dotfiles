@@ -69,7 +69,11 @@ function New-SafeLink {
     $isReparse = $existing.Attributes -and ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)
     $isLink = ($existing.LinkType -in @('SymbolicLink', 'Junction')) -or $isReparse
     if ($isLink) {
-      if ((ConvertTo-NormalisedPath $existing.Target) -eq (ConvertTo-NormalisedPath $Target)) {
+      # A relative stored target resolves against the link's directory for the OS but against the
+# process cwd for GetFullPath, so it never counts as already linked; callers pass absolute targets.
+      $storedTarget = @($existing.Target)[0]
+      if ([IO.Path]::IsPathRooted($storedTarget) -and
+          (ConvertTo-NormalisedPath $storedTarget) -eq (ConvertTo-NormalisedPath $Target)) {
         Write-Output "Already linked: $Link"
         return
       }
