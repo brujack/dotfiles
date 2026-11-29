@@ -410,7 +410,17 @@ function Invoke-DotfilesUpdate {
   Install-WindowsUpdate
 }
 
-if ($IsWindows) {
-  if ($setup.IsPresent)  { Invoke-DotfilesSetup }
-  if ($update.IsPresent) { Invoke-DotfilesUpdate }
+function Invoke-Main {
+  param(
+    [switch]$Setup,
+    [switch]$Update,
+    [bool]$OnWindows = [bool]$IsWindows
+  )
+  if ($OnWindows) {
+    if ($Setup)  { Invoke-DotfilesSetup }
+    if ($Update) { Invoke-DotfilesUpdate }
+  }
 }
+
+# Dot-sourcing (the tests do) defines the functions and runs nothing.
+if ($MyInvocation.InvocationName -ne '.') { Invoke-Main -Setup:$setup -Update:$update }

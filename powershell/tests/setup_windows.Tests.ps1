@@ -126,6 +126,9 @@ BeforeAll {
     'Get-UpdateInstaller' = ${function:Get-UpdateInstaller}
   }
 
+  # Update-PowerShellModule is mocked below, so keep its real body for its own test.
+  $global:RealUpdatePowerShellModule = ${function:Update-PowerShellModule}
+
   # Fail closed: every command that changes the machine throws unless a test mocks it with a
   # -ParameterFilter that matches the call. An unfiltered inner mock would replace these
   # defaults, so inner mocks of these commands must always be filtered. The Get-Update*
@@ -1527,6 +1530,56 @@ Describe "Set-NpmGlobalPackages" {
   }
 }
 
+Describe "Invoke-Main" {
+  BeforeEach {
+    $script:calls = @()
+    Mock Invoke-DotfilesSetup  { $script:calls += 'setup' }
+    Mock Invoke-DotfilesUpdate { $script:calls += 'update' }
+  }
+
+  It "runs setup then update when both switches are given on Windows" {
+    Invoke-Main -Setup -Update -OnWindows $true
+    $script:calls | Should -Be @('setup', 'update')
+  }
+
+  It "runs only setup for -Setup" {
+    Invoke-Main -Setup -OnWindows $true
+    $script:calls | Should -Be @('setup')
+  }
+
+  It "runs only update for -Update" {
+    Invoke-Main -Update -OnWindows $true
+    $script:calls | Should -Be @('update')
+  }
+
+  It "runs nothing without a switch" {
+    Invoke-Main -OnWindows $true
+    $script:calls | Should -BeNullOrEmpty
+  }
+
+  It "runs nothing off Windows even with both switches" {
+    Invoke-Main -Setup -Update -OnWindows $false
+    $script:calls | Should -BeNullOrEmpty
+  }
+
+  It "runs when the script is executed, not when it is dot-sourced" {
+    # A child process with a TestDrive home: with no switch, Invoke-Main runs and does nothing.
+    $home2 = Join-Path $TestDrive 'guard-home'
+    $null = New-Item -ItemType Directory -Path $home2
+    $script2 = Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath 'setup_windows.ps1'
+    $saved = @{ HOME = $env:HOME; USERPROFILE = $env:USERPROFILE; APPDATA = $env:APPDATA }
+    try {
+      $env:HOME = $home2; $env:USERPROFILE = $home2; $env:APPDATA = $home2
+      $out = & pwsh -NoProfile -File $script2 2>&1
+      $code = $LASTEXITCODE
+    } finally {
+      foreach ($k in $saved.Keys) { Set-Item -LiteralPath "Env:$k" -Value $saved[$k] }
+    }
+    $code | Should -Be 0
+    @($out).Count | Should -Be 0
+  }
+}
+
 Describe "Get-UpdateModulesScriptPath" {
   # Update-PowerShellModule runs this path with &, and the real script installs modules, so
   # the test checks the path it resolves and never runs it.
@@ -1550,11 +1603,9 @@ Describe "Update-PowerShellModule" {
     Set-Content -LiteralPath $fixture -Value "Set-Content -LiteralPath '$marker' -Value 'fixture ran'"
     Set-Content -LiteralPath (Join-Path $decoyDir 'update_powershell_modules.ps1') -Value "Set-Content -LiteralPath '$marker' -Value 'decoy ran'"
     Mock Get-UpdateModulesScriptPath { $fixture }.GetNewClosure()
-    # The file-level default mock replaces Update-PowerShellModule, so run the real body,
-    # taken from the script's own definition.
-    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath 'setup_windows.ps1'), [ref]$null, [ref]$null)
-    $def = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Update-PowerShellModule' }, $true)
-    $real = $def.Body.GetScriptBlock()
+    # The file-level default mock replaces Update-PowerShellModule, so run the real body
+    # captured before the mocks.
+    $real = $global:RealUpdatePowerShellModule
     Push-Location -LiteralPath $decoyDir
     try { & $real } finally { Pop-Location }
     Get-Content -LiteralPath $marker | Should -Be 'fixture ran'
