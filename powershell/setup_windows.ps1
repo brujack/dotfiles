@@ -302,13 +302,11 @@ function Install-ChocolateyPackage {
     $global:LASTEXITCODE = 0
     choco install $package -y
     $code = $LASTEXITCODE
-    if ($code -eq 0 -or $code -eq 3010) {
-      if ($code -eq 3010) { $script:RebootRequired = $true }
+    $outcome = Get-ChocoExitOutcome -Code $code
+    if ($outcome -eq 'ok' -or $outcome -eq 'reboot') {
       Write-Information "Installed $package" -InformationAction Continue
     }
-    elseif ($code -eq 1641) {
-      $script:RebootRequired = $true
-      $script:RestartInProgress = $true
+    elseif ($outcome -eq 'restart') {
       Write-Information "Installed $package; restart in progress" -InformationAction Continue
       break
     }
@@ -320,20 +318,28 @@ function Install-ChocolateyPackage {
   if ($failed.Count -gt 0) { throw "$($failed.Count) package(s) failed to install: $($failed -join ', ')" }
 }
 
+# One place for Chocolatey's exit-code triage: 0 is ok, 3010 needs a reboot, 1641 started a restart,
+# anything else failed. bootstrap.ps1 keeps its own copy because it must run standalone on 5.1,
+# so change both together.
+function Get-ChocoExitOutcome {
+  param([Parameter(Mandatory)][int]$Code)
+  if ($Code -eq 0) { return 'ok' }
+  if ($Code -eq 3010) { $script:RebootRequired = $true; return 'reboot' }
+  if ($Code -eq 1641) {
+    $script:RebootRequired = $true
+    $script:RestartInProgress = $true
+    return 'restart'
+  }
+  'failed'
+}
+
 # -update: same pin and exit codes as the install step; 1641 ends the run, any other code fails the step.
 function Invoke-ChocolateyUpgrade {
   Add-PowerShellCorePin -InstalledName (Get-ChocoInstalledName)
   $global:LASTEXITCODE = 0
   choco upgrade all -y
   $code = $LASTEXITCODE
-  if ($code -eq 0 -or $code -eq 3010) {
-    if ($code -eq 3010) { $script:RebootRequired = $true }
-  }
-  elseif ($code -eq 1641) {
-    $script:RebootRequired = $true
-    $script:RestartInProgress = $true
-  }
-  else {
+  if ((Get-ChocoExitOutcome -Code $code) -eq 'failed') {
     throw "choco upgrade all failed: exit $code"
   }
 }
@@ -369,26 +375,33 @@ function Install-WindowsUpdate {
   }
 }
 
-# The marker records that the machine settings were applied once; the seam keeps tests off %ProgramData%.
-function Get-MarkerPath {
-  if ($script:MarkerPathOverride) { return $script:MarkerPathOverride }
-  Join-DotfilesPath $env:ProgramData 'dotfiles', 'setup-applied'
+# The marker records that the machine settings were applied once. It is the SetupApplied value under
+# HKLM:\SOFTWARE\dotfiles, not a file under ProgramData: ProgramData lets a standard user create
+# folders, so they could pre-create a junction there and redirect the elevated write (CWE-59), while
+# only administrators can write HKLM\SOFTWARE. The seam keeps tests off the real registry.
+function Get-MarkerKey {
+  if ($script:MarkerKeyOverride) { return $script:MarkerKeyOverride }
+  'HKLM:\SOFTWARE\dotfiles'
+}
+
+function Test-SetupMarker {
+  $null -ne (Get-ItemProperty -Path (Get-MarkerKey) -Name 'SetupApplied' -ErrorAction SilentlyContinue).SetupApplied
 }
 
 function Write-SetupMarker {
-  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it writes one small marker file')]
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it writes one registry value')]
   param()
-  $marker = Get-MarkerPath
-  $null = New-Item -ItemType Directory -Path (Split-Path -Parent $marker) -Force -ErrorAction Stop
-  Set-Content -LiteralPath $marker -Value ([DateTime]::UtcNow.ToString('yyyy-MM-dd')) -ErrorAction Stop
+  $key = Get-MarkerKey
+  if (-Not (Test-Path -LiteralPath $key)) { $null = New-Item -Path $key -Force -ErrorAction Stop }
+  Set-ItemProperty -Path $key -Name 'SetupApplied' -Value ([DateTime]::UtcNow.ToString('yyyy-MM-dd')) -ErrorAction Stop
 }
 
 # Firewall profiles off, RDP on, Hyper-V and Sandbox features on. Reads every setting first (a read
-# failure fails the step); with the marker present and no -Enforce it only reports drift.
+# failure fails the step); without -Apply it only reports drift. The caller decides apply or drift.
 function Set-MachineSetting {
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning script with no dry-run mode; it applies a fixed set of Windows settings')]
   [CmdletBinding()]
-  param([switch]$Enforce)
+  param([switch]$Apply)
   $rdpPath = 'HKLM:\System\CurrentControlSet\Control\Terminal Server'
   $featureNames = @('Microsoft-Hyper-V', 'Containers-DisposableClientVM')
 
@@ -408,7 +421,7 @@ function Set-MachineSetting {
     }
   }
 
-  if ((Test-Path -LiteralPath (Get-MarkerPath)) -and -Not $Enforce) {
+  if (-Not $Apply) {
     foreach ($profileName in $firewallOn) { Write-Information "drift: firewall $profileName enabled" -InformationAction Continue }
     if ($rdpDisabled) { Write-Information 'drift: rdp disabled' -InformationAction Continue }
     foreach ($name in $notEnabled) { Write-Information "drift: feature $name not enabled" -InformationAction Continue }
@@ -422,7 +435,7 @@ function Set-MachineSetting {
   if ($rdpDisabled) { Set-ItemProperty -Path $rdpPath -Name 'fDenyTSConnections' -Value 0 -ErrorAction Stop }
   foreach ($name in $notEnabled) {
     # The returned object is discarded so feature output never prints after a later failed: line.
-    $result = Enable-WindowsOptionalFeature -Online -FeatureName $name -NoRestart -ErrorAction Stop
+    $result = Enable-WindowsOptionalFeature -Online -FeatureName $name -All -NoRestart -ErrorAction Stop
     if ($result.RestartNeeded) { $script:RebootRequired = $true }
     Write-Information "Enabled feature $name" -InformationAction Continue
   }
@@ -535,7 +548,8 @@ function Set-GitConfigLink {
   New-SafeLink -Target $source -Link (Join-Path (Get-DotfilesHome) '.gitconfig')
 }
 
-# Steps that failed and whether any step needs a restart; Invoke-Main resets both per run.
+# Per-run state: failed steps, whether a reboot is needed, whether a restart is in progress and the
+# steps skipped because of it; Invoke-Main resets all four at the start of each run.
 $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
 $script:RebootRequired = $false
 $script:RestartInProgress = $false
@@ -562,11 +576,11 @@ function Invoke-Step {
 
 function Invoke-DotfilesSetup {
   param([switch]$Enforce)
-  # Drift mode (marker present, no -Enforce) changes nothing, so the marker is only rewritten
-  # when the settings were applied; and never when the settings step failed.
-  $applying = $Enforce -or -Not (Test-Path -LiteralPath (Get-MarkerPath))
+  # Decided once here and passed down: drift mode (marker present, no -Enforce) changes nothing, so
+  # the marker is only rewritten when the settings were applied; and never when the step failed.
+  $applying = $Enforce -or -Not (Test-SetupMarker)
   $failedBefore = $script:FailedSteps.Count
-  Invoke-Step -Name 'Set-MachineSetting' -Action { Set-MachineSetting -Enforce:$Enforce }
+  Invoke-Step -Name 'Set-MachineSetting' -Action { Set-MachineSetting -Apply:$applying }
   if ($applying -and $script:FailedSteps.Count -eq $failedBefore) {
     Invoke-Step -Name 'Write-SetupMarker' -Action { Write-SetupMarker }
   }

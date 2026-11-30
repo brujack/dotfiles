@@ -17,7 +17,7 @@ BeforeAll {
     function global:Get-WindowsOptionalFeature { [CmdletBinding()] param([switch]$Online, [string]$FeatureName) }
   }
   if (-Not (Get-Command Enable-WindowsOptionalFeature -ErrorAction SilentlyContinue)) {
-    function global:Enable-WindowsOptionalFeature { [CmdletBinding()] param([switch]$Online, [string]$FeatureName, [switch]$NoRestart) }
+    function global:Enable-WindowsOptionalFeature { [CmdletBinding()] param([switch]$Online, [string]$FeatureName, [switch]$NoRestart, [switch]$All) }
   }
   if (-Not (Get-Command Set-NetFirewallProfile -ErrorAction SilentlyContinue)) {
     function global:Set-NetFirewallProfile {
@@ -79,10 +79,7 @@ BeforeAll {
   $script:DotfilesHomeOverride = Join-Path $TestDrive 'home'
   $env:APPDATA = Join-Path $TestDrive 'appdata'
   $script:DocumentsOverride = Join-Path $TestDrive 'documents'
-  # The setup marker never resolves to the real %ProgramData%: Get-MarkerPath reads this seam.
-  $script:MarkerPathOverride = Join-DotfilesPath $TestDrive 'programdata', 'dotfiles', 'setup-applied'
   Assert-TestDriveHome
-  if (-not (Test-UnderTestDrive (Get-MarkerPath))) { throw 'marker path outside TestDrive' }
   $script:aiConfigPath = Join-Segment (Get-DotfilesHome) 'git-repos/personal/ai-config'
 
   # Real-effect helpers. Every one re-checks the TestDrive guard before it deletes or writes
@@ -201,6 +198,33 @@ Describe "Get-ChocoPackageList" {
     Set-Content -LiteralPath $bad -Value '@{ Packages = ('
     Mock Get-ChocoPackagesPath { $bad }
     { Get-ChocoPackageList } | Should -Throw "choco_packages.psd1 not found at $bad"
+  }
+}
+
+Describe "Get-ChocoExitOutcome" {
+  BeforeEach {
+    $script:RebootRequired = $false
+    $script:RestartInProgress = $false
+  }
+  It "returns ok for 0 and sets no flag" {
+    Get-ChocoExitOutcome -Code 0 | Should -Be 'ok'
+    $script:RebootRequired | Should -BeFalse
+    $script:RestartInProgress | Should -BeFalse
+  }
+  It "returns reboot for 3010 and sets only RebootRequired" {
+    Get-ChocoExitOutcome -Code 3010 | Should -Be 'reboot'
+    $script:RebootRequired | Should -BeTrue
+    $script:RestartInProgress | Should -BeFalse
+  }
+  It "returns restart for 1641 and sets both flags" {
+    Get-ChocoExitOutcome -Code 1641 | Should -Be 'restart'
+    $script:RebootRequired | Should -BeTrue
+    $script:RestartInProgress | Should -BeTrue
+  }
+  It "returns failed for <code> and sets no flag" -ForEach @(@{ code = 1 }, @{ code = 2 }, @{ code = -1 }) {
+    Get-ChocoExitOutcome -Code $code | Should -Be 'failed'
+    $script:RebootRequired | Should -BeFalse
+    $script:RestartInProgress | Should -BeFalse
   }
 }
 
@@ -574,31 +598,11 @@ Describe "Install-WindowsUpdate" {
   }
 }
 
-Describe "Get-MarkerPath" {
-  It "uses the seam when set" {
-    Get-MarkerPath | Should -Be $script:MarkerPathOverride
-  }
-
-  It "defaults to dotfiles\setup-applied under ProgramData" {
-    $savedSeam = $script:MarkerPathOverride
-    $savedPD = $env:ProgramData
-    try {
-      Remove-Variable -Name MarkerPathOverride -Scope Script
-      $env:ProgramData = Join-Path $TestDrive 'pd'
-      Get-MarkerPath | Should -Be (Join-DotfilesPath (Join-Path $TestDrive 'pd') 'dotfiles', 'setup-applied')
-    } finally {
-      $script:MarkerPathOverride = $savedSeam
-      if ($null -eq $savedPD) { Remove-Item -LiteralPath 'Env:ProgramData' -ErrorAction SilentlyContinue } else { $env:ProgramData = $savedPD }
-    }
-  }
-}
-
 Describe "Set-MachineSetting" {
   BeforeEach {
     $script:RebootRequired = $false
     $script:out = [System.Collections.Generic.List[string]]::new()
     Mock Write-Information { $script:out.Add("$MessageData") }
-    if (Test-Path -LiteralPath (Get-MarkerPath)) { Remove-Item -LiteralPath (Get-MarkerPath) -Force }
     $script:fw = @{ Domain = $false; Public = $false; Private = $false }
     $script:rdp = 0
     $script:features = @{ 'Microsoft-Hyper-V' = 'Enabled'; 'Containers-DisposableClientVM' = 'Enabled' }
@@ -627,20 +631,17 @@ Describe "Set-MachineSetting" {
       [PSCustomObject]@{ RestartNeeded = $script:restartNeeded }
     } -ParameterFilter { $Online -and $FeatureName -in @('Microsoft-Hyper-V', 'Containers-DisposableClientVM') }
   }
-  AfterEach {
-    if (Test-Path -LiteralPath (Get-MarkerPath)) { Remove-Item -LiteralPath (Get-MarkerPath) -Force }
-  }
 
-  Context "no marker applies" {
-    It "sets every differing setting with -ErrorAction Stop and -NoRestart" {
+  Context "-Apply applies" {
+    It "sets every differing setting with -ErrorAction Stop, -All and -NoRestart" {
       $script:fw = @{ Domain = $true; Public = $true; Private = $true }
       $script:rdp = 1
       $script:features = @{ 'Microsoft-Hyper-V' = 'Disabled'; 'Containers-DisposableClientVM' = 'DisabledWithPayloadRemoved' }
-      Set-MachineSetting
+      Set-MachineSetting -Apply
       Should -Invoke Set-NetFirewallProfile -Times 1 -Exactly -ParameterFilter { ($Profile -join ',') -eq 'Domain,Public,Private' -and $Enabled -eq 'False' }
       Should -Invoke Set-ItemProperty -Times 1 -Exactly -ParameterFilter { $Value -eq 0 }
-      Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $FeatureName -eq 'Microsoft-Hyper-V' -and $NoRestart }
-      Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $FeatureName -eq 'Containers-DisposableClientVM' -and $NoRestart }
+      Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $FeatureName -eq 'Microsoft-Hyper-V' -and $NoRestart -and $All }
+      Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $FeatureName -eq 'Containers-DisposableClientVM' -and $NoRestart -and $All }
       foreach ($cmd in 'Get-NetFirewallProfile', 'Get-ItemProperty', 'Get-WindowsOptionalFeature', 'Set-NetFirewallProfile', 'Set-ItemProperty', 'Enable-WindowsOptionalFeature') {
         $script:eaps | Should -Contain "$cmd=Stop"
       }
@@ -649,7 +650,7 @@ Describe "Set-MachineSetting" {
     }
 
     It "changes nothing and prints nothing when every setting already matches" {
-      Set-MachineSetting
+      Set-MachineSetting -Apply
       Should -Invoke Set-NetFirewallProfile -Times 0 -Exactly
       Should -Invoke Set-ItemProperty -Times 0 -Exactly
       Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
@@ -658,28 +659,26 @@ Describe "Set-MachineSetting" {
 
     It "emits nothing on the output stream (feature objects are discarded)" {
       $script:features = @{ 'Microsoft-Hyper-V' = 'Disabled'; 'Containers-DisposableClientVM' = 'Enabled' }
-      $result = @(Set-MachineSetting)
+      $result = @(Set-MachineSetting -Apply)
       $result.Count | Should -Be 0
     }
 
     It "sets the reboot flag when a feature needs a restart" {
       $script:features = @{ 'Microsoft-Hyper-V' = 'Disabled'; 'Containers-DisposableClientVM' = 'Enabled' }
       $script:restartNeeded = $true
-      Set-MachineSetting
+      Set-MachineSetting -Apply
       $script:RebootRequired | Should -BeTrue
     }
 
     It "leaves the reboot flag alone when no feature needs a restart" {
       $script:features = @{ 'Microsoft-Hyper-V' = 'Disabled'; 'Containers-DisposableClientVM' = 'Enabled' }
-      Set-MachineSetting
+      Set-MachineSetting -Apply
       $script:RebootRequired | Should -BeFalse
     }
   }
 
   Context "feature states" {
     It "treats <state> as enabled" -ForEach @(@{ state = 'Enabled' }, @{ state = 'EnablePending' }) {
-      New-Item -ItemType Directory -Path (Split-Path (Get-MarkerPath)) -Force | Out-Null
-      Set-Content -LiteralPath (Get-MarkerPath) -Value '2026-01-01'
       $script:features = @{ 'Microsoft-Hyper-V' = $state; 'Containers-DisposableClientVM' = $state }
       Set-MachineSetting
       $script:out | Should -BeNullOrEmpty
@@ -688,7 +687,7 @@ Describe "Set-MachineSetting" {
     It "treats <state> as not enabled" -ForEach @(
       @{ state = 'Disabled' }, @{ state = 'DisablePending' }, @{ state = 'DisabledWithPayloadRemoved' }) {
       $script:features = @{ 'Microsoft-Hyper-V' = $state; 'Containers-DisposableClientVM' = 'Enabled' }
-      Set-MachineSetting
+      Set-MachineSetting -Apply
       Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $FeatureName -eq 'Microsoft-Hyper-V' }
     }
 
@@ -702,26 +701,19 @@ Describe "Set-MachineSetting" {
     It "does not fail the step for a feature the edition lacks" {
       $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
       $script:features = @{ 'Containers-DisposableClientVM' = 'Enabled' }
-      Invoke-Step -Name 'Set-MachineSetting' -Action { Set-MachineSetting }
+      Invoke-Step -Name 'Set-MachineSetting' -Action { Set-MachineSetting -Apply }
       $script:FailedSteps.Count | Should -Be 0
       Should -Invoke Get-WindowsOptionalFeature -Times 1 -Exactly
     }
 
     It "reports no drift for a feature the edition lacks" {
-      New-Item -ItemType Directory -Path (Split-Path (Get-MarkerPath)) -Force | Out-Null
-      Set-Content -LiteralPath (Get-MarkerPath) -Value '2026-01-01'
       $script:features = @{ 'Containers-DisposableClientVM' = 'Enabled' }
       Set-MachineSetting
       $script:out | Should -Be @('note: Microsoft-Hyper-V not available on this edition')
     }
   }
 
-  Context "marker present and no -Enforce reports drift" {
-    BeforeEach {
-      New-Item -ItemType Directory -Path (Split-Path (Get-MarkerPath)) -Force | Out-Null
-      Set-Content -LiteralPath (Get-MarkerPath) -Value '2026-01-01'
-    }
-
+  Context "without -Apply reports drift" {
     It "prints all four drift lines and changes nothing" {
       $script:fw = @{ Domain = $false; Public = $true; Private = $false }
       $script:rdp = 1
@@ -751,9 +743,9 @@ Describe "Set-MachineSetting" {
       $script:out | Should -BeNullOrEmpty
     }
 
-    It "applies with -Enforce" {
+    It "applies with -Apply" {
       $script:rdp = 1
-      Set-MachineSetting -Enforce
+      Set-MachineSetting -Apply
       Should -Invoke Set-ItemProperty -Times 1 -Exactly
       $script:out | Should -Not -Contain 'run setup_windows.ps1 -setup -Enforce to apply'
     }
@@ -762,27 +754,82 @@ Describe "Set-MachineSetting" {
   Context "a setting that cannot be read" {
     It "fails on a firewall read error and changes nothing" {
       Mock Get-NetFirewallProfile { throw 'firewall read boom' }
-      { Set-MachineSetting } | Should -Throw '*firewall read boom*'
+      { Set-MachineSetting -Apply } | Should -Throw '*firewall read boom*'
       Should -Invoke Set-ItemProperty -Times 0 -Exactly
       Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
     }
     It "fails on an RDP read error" {
       Mock Get-ItemProperty { throw 'rdp read boom' } -ParameterFilter { $Name -eq 'fDenyTSConnections' }
-      { Set-MachineSetting } | Should -Throw '*rdp read boom*'
+      { Set-MachineSetting -Apply } | Should -Throw '*rdp read boom*'
     }
     It "fails on a feature read error" {
       Mock Get-WindowsOptionalFeature { throw 'feature read boom' }
-      { Set-MachineSetting } | Should -Throw '*feature read boom*'
+      { Set-MachineSetting -Apply } | Should -Throw '*feature read boom*'
     }
   }
 }
 
-Describe "Write-SetupMarker" {
-  It "writes the UTC date under the marker path" {
-    if (Test-Path -LiteralPath (Get-MarkerPath)) { Remove-Item -LiteralPath (Get-MarkerPath) -Force }
-    Write-SetupMarker
-    (Get-Content -LiteralPath (Get-MarkerPath)) | Should -Be ([DateTime]::UtcNow.ToString('yyyy-MM-dd'))
-    Remove-Item -LiteralPath (Get-MarkerPath) -Force
+Describe "setup marker in the registry" {
+  BeforeEach {
+    $script:MarkerKeyOverride = 'HKLM:\Test\dotfiles'
+    Mock Test-Path { $true }
+    Mock New-Item { }
+    Mock Set-ItemProperty { }
+    Mock Get-ItemProperty { [PSCustomObject]@{ SetupApplied = '2026-01-01' } } -ParameterFilter { $Path -eq 'HKLM:\Test\dotfiles' -and $Name -eq 'SetupApplied' }
+  }
+  AfterEach { $script:MarkerKeyOverride = $null }
+
+  Context "Test-SetupMarker" {
+    It "is true when the SetupApplied value exists" {
+      Test-SetupMarker | Should -BeTrue
+    }
+    It "reads with -ErrorAction SilentlyContinue" {
+      Test-SetupMarker | Out-Null
+      Should -Invoke Get-ItemProperty -Times 1 -Exactly -ParameterFilter { $ErrorAction -eq 'SilentlyContinue' }
+    }
+    It "is false when the key or value is absent" {
+      Mock Get-ItemProperty { $null } -ParameterFilter { $Name -eq 'SetupApplied' }
+      Test-SetupMarker | Should -BeFalse
+    }
+    It "is false when the property object lacks the value" {
+      Mock Get-ItemProperty { [PSCustomObject]@{ Other = 1 } } -ParameterFilter { $Name -eq 'SetupApplied' }
+      Test-SetupMarker | Should -BeFalse
+    }
+    It "defaults to HKLM:\SOFTWARE\dotfiles" {
+      $script:MarkerKeyOverride = $null
+      Mock Get-ItemProperty { [PSCustomObject]@{ SetupApplied = 'x' } } -ParameterFilter { $Path -eq 'HKLM:\SOFTWARE\dotfiles' }
+      Test-SetupMarker | Should -BeTrue
+    }
+  }
+
+  Context "Write-SetupMarker" {
+    It "writes the UTC date as SetupApplied with -ErrorAction Stop" {
+      $today = [DateTime]::UtcNow.ToString('yyyy-MM-dd')
+      Write-SetupMarker
+      Should -Invoke Set-ItemProperty -Times 1 -Exactly -ParameterFilter {
+        $Path -eq 'HKLM:\Test\dotfiles' -and $Name -eq 'SetupApplied' -and $Value -eq $today -and $ErrorAction -eq 'Stop'
+      }
+    }
+    It "creates nothing when the key exists" {
+      Write-SetupMarker
+      Should -Invoke New-Item -Times 0 -Exactly
+    }
+    It "creates an absent key with -Force and -ErrorAction Stop first" {
+      Mock Test-Path { $false }
+      Write-SetupMarker
+      Should -Invoke New-Item -Times 1 -Exactly -ParameterFilter { $Path -eq 'HKLM:\Test\dotfiles' -and $Force -and $ErrorAction -eq 'Stop' }
+      Should -Invoke Set-ItemProperty -Times 1 -Exactly
+    }
+    It "fails when the key cannot be created, and writes no value" {
+      Mock Test-Path { $false }
+      Mock New-Item { throw 'denied' }
+      { Write-SetupMarker } | Should -Throw '*denied*'
+      Should -Invoke Set-ItemProperty -Times 0 -Exactly
+    }
+    It "fails when the value cannot be written" {
+      Mock Set-ItemProperty { throw 'denied' }
+      { Write-SetupMarker } | Should -Throw '*denied*'
+    }
   }
 }
 
@@ -1117,7 +1164,9 @@ Describe "Set-GitConfigLink" {
 
 Describe "Invoke-DotfilesSetup" {
   BeforeEach {
-    if (Test-Path -LiteralPath (Get-MarkerPath)) { Remove-Item -LiteralPath (Get-MarkerPath) -Force }
+    $script:markerPresent = $false
+    Mock Test-SetupMarker                      { $script:markerPresent }
+    Mock Write-SetupMarker                     { }
     $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
     Mock Set-MachineSetting                   { }
     Mock Install-ChocolateyPackage             { }
@@ -1138,13 +1187,23 @@ Describe "Invoke-DotfilesSetup" {
     Invoke-DotfilesSetup
     Should -Invoke Set-MachineSetting -Times 1 -Exactly
   }
-  It "passes -Enforce to Set-MachineSetting" {
-    Invoke-DotfilesSetup -Enforce
-    Should -Invoke Set-MachineSetting -Times 1 -Exactly -ParameterFilter { $Enforce }
-  }
-  It "does not pass -Enforce by default" {
+  It "passes -Apply when there is no marker" {
     Invoke-DotfilesSetup
-    Should -Invoke Set-MachineSetting -Times 1 -Exactly -ParameterFilter { -not $Enforce }
+    Should -Invoke Set-MachineSetting -Times 1 -Exactly -ParameterFilter { $Apply }
+  }
+  It "does not pass -Apply when the marker is present and -Enforce is absent" {
+    $script:markerPresent = $true
+    Invoke-DotfilesSetup
+    Should -Invoke Set-MachineSetting -Times 1 -Exactly -ParameterFilter { -not $Apply }
+  }
+  It "passes -Apply with -Enforce even when the marker is present" {
+    $script:markerPresent = $true
+    Invoke-DotfilesSetup -Enforce
+    Should -Invoke Set-MachineSetting -Times 1 -Exactly -ParameterFilter { $Apply }
+  }
+  It "reads the marker once" {
+    Invoke-DotfilesSetup
+    Should -Invoke Test-SetupMarker -Times 1 -Exactly
   }
   It "calls Install-ChocolateyPackage" {
     Invoke-DotfilesSetup
@@ -1205,42 +1264,40 @@ Describe "Invoke-DotfilesSetup" {
 
     It "writes the marker when the settings step recorded no failure" {
       Invoke-DotfilesSetup
-      Test-Path -LiteralPath (Get-MarkerPath) | Should -BeTrue
-      (Get-Content -LiteralPath (Get-MarkerPath)) | Should -Match '^\d{4}-\d{2}-\d{2}$'
+      Should -Invoke Write-SetupMarker -Times 1 -Exactly
     }
 
     It "does not write the marker when the settings step failed" {
       Mock Set-MachineSetting { throw 'settings boom' }
       Invoke-DotfilesSetup
-      Test-Path -LiteralPath (Get-MarkerPath) | Should -BeFalse
+      Should -Invoke Write-SetupMarker -Times 0 -Exactly
       $script:FailedSteps | Should -Contain 'Set-MachineSetting'
     }
 
     It "still writes the marker when a later step failed but settings did not" {
       Mock Install-WSL { throw 'wsl boom' }
       Invoke-DotfilesSetup
-      Test-Path -LiteralPath (Get-MarkerPath) | Should -BeTrue
+      Should -Invoke Write-SetupMarker -Times 1 -Exactly
     }
 
-    It "leaves an existing marker untouched when settings only reported drift" {
-      New-Item -ItemType Directory -Path (Split-Path (Get-MarkerPath)) -Force | Out-Null
-      Set-Content -LiteralPath (Get-MarkerPath) -Value '2020-02-02'
+    It "does not write the marker when settings only reported drift" {
+      $script:markerPresent = $true
       Invoke-DotfilesSetup
-      (Get-Content -LiteralPath (Get-MarkerPath)) | Should -Be '2020-02-02'
+      Should -Invoke Write-SetupMarker -Times 0 -Exactly
     }
 
     It "rewrites an existing marker with -Enforce" {
-      New-Item -ItemType Directory -Path (Split-Path (Get-MarkerPath)) -Force | Out-Null
-      Set-Content -LiteralPath (Get-MarkerPath) -Value '2020-02-02'
+      $script:markerPresent = $true
       Invoke-DotfilesSetup -Enforce
-      (Get-Content -LiteralPath (Get-MarkerPath)) | Should -Not -Be '2020-02-02'
+      Should -Invoke Write-SetupMarker -Times 1 -Exactly
     }
 
     It "runs the marker write before the package step" {
-      $script:seenMarker = $null
-      Mock Install-ChocolateyPackage { $script:seenMarker = Test-Path -LiteralPath (Get-MarkerPath) }
+      $script:seq = [System.Collections.Generic.List[string]]::new()
+      Mock Write-SetupMarker { $script:seq.Add('marker') }
+      Mock Install-ChocolateyPackage { $script:seq.Add('choco') }
       Invoke-DotfilesSetup
-      $script:seenMarker | Should -BeTrue
+      $script:seq -join ',' | Should -Be 'marker,choco'
     }
   }
 }
@@ -2014,6 +2071,19 @@ Describe "Invoke-Main" {
       { Invoke-Main -Update -Edition 'Core' -IsElevated $true -OnWindows $true } | Should -Throw '*escaped*'
       $script:out | Should -Contain 'reboot required'
     }
+    It "resets all four run-state variables at the start of each run" {
+      $script:FailedSteps.Add('stale')
+      $script:SkippedSteps.Add('stale')
+      $script:RebootRequired = $true
+      $script:RestartInProgress = $true
+      Mock Invoke-DotfilesUpdate { }
+      Invoke-Main -Update -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 0
+      $script:FailedSteps.Count | Should -Be 0
+      $script:SkippedSteps.Count | Should -Be 0
+      $script:RebootRequired | Should -BeFalse
+      $script:RestartInProgress | Should -BeFalse
+      $script:out | Should -Not -Contain 'reboot required'
+    }
     It "prints reboot required: restart in progress, and not the short line, after a 1641" {
       Mock Invoke-DotfilesSetup { $script:RebootRequired = $true; $script:RestartInProgress = $true }
       Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 1
@@ -2022,6 +2092,7 @@ Describe "Invoke-Main" {
     }
     It "returns 1 and names every later step as not run when the package step hits 1641 in -setup" {
       Mock Invoke-DotfilesSetup { & $global:RealInvokeDotfilesSetup @PesterBoundParameters }
+      Mock Test-SetupMarker { $false }
       Mock Set-MachineSetting { }
       Mock Write-SetupMarker { }
       Mock Install-ChocolateyPackage { $script:RebootRequired = $true; $script:RestartInProgress = $true }
@@ -2488,6 +2559,8 @@ Describe "setup and update order and failure paths" {
         $sb = [scriptblock]::Create("`$script:order.Add('$name')")
         Mock $name $sb
       }
+      Mock Test-SetupMarker { $false }
+      Mock Write-SetupMarker { }
 
       Invoke-DotfilesSetup
 
