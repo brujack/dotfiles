@@ -10,10 +10,10 @@ Whether to do an initial setup
 Whether to update installed chocolatey, windows packages and powershell modules
 
 .PARAMETER -Enforce
-With -setup only: reserved for enforcing machine settings.
+With -setup only: apply the machine settings even when the marker shows they were applied before.
 
 .PARAMETER -Reboot
-With -update only: reserved for restarting when a step needs it.
+With -update only: restart immediately when Windows Update needs it; otherwise the restart is reported at the end.
 
 #>
 
@@ -282,6 +282,7 @@ function Get-UpdateSession   { New-Object -ComObject Microsoft.Update.Session   
 function Get-UpdateInstaller { New-Object -ComObject Microsoft.Update.Installer  }
 
 function Install-WindowsUpdate {
+  param([switch]$Reboot)
   $Criteria = "IsInstalled=0"
 
   $Searcher = Get-UpdateSearcher
@@ -301,31 +302,66 @@ function Install-WindowsUpdate {
     $Result = $Installer.Install()
   }
 
-  If ($Result.rebootRequired) { shutdown.exe /t 0 /r }
-}
-
-function Enable-RequiredWindowsOptionalFeature {
-  # enable hyper-v and sandbox containers
-  $RequiredWindowsOptionalFeatures = @(
-    "Microsoft-Hyper-V"
-    "Containers-DisposableClientVM"
-  )
-  $RequiredWindowsOptionalFeaturesResults = foreach ($feature in $RequiredWindowsOptionalFeatures) {Get-WindowsOptionalFeature -Online -FeatureName $feature | Where-Object {$_.State -eq "Disabled"}}
-
-  if ($RequiredWindowsOptionalFeaturesResults) {
-    foreach ($feature in $RequiredWindowsOptionalFeaturesResults) {
-      Enable-WindowsOptionalFeature -Online -FeatureName $feature.FeatureName
-      Write-Output "Enabled feature $($feature.FeatureName)"
-    }
+  # A restart is only ever forced with -Reboot; otherwise it is collected for the final report.
+  if ($Result.rebootRequired) {
+    if ($Reboot) { shutdown.exe /t 0 /r } else { $script:RebootRequired = $true }
   }
 }
 
-function Set-WindowsOption {
-  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning script with no dry-run mode; it applies a fixed set of Windows settings')]
+# The marker records that the machine settings were applied once; the seam keeps tests off %ProgramData%.
+function Get-MarkerPath {
+  if ($script:MarkerPathOverride) { return $script:MarkerPathOverride }
+  Join-DotfilesPath $env:ProgramData 'dotfiles', 'setup-applied'
+}
+
+function Write-SetupMarker {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it writes one small marker file')]
   param()
-  Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -value 0
-  Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
-  Set-WindowsExplorerOptions -EnableShowHiddenFilesFoldersDrives -EnableShowProtectedOSFiles -EnableShowFileExtensions -EnableShowFullPathInTitleBar
+  $marker = Get-MarkerPath
+  $null = New-Item -ItemType Directory -Path (Split-Path -Parent $marker) -Force -ErrorAction Stop
+  Set-Content -LiteralPath $marker -Value ([DateTime]::UtcNow.ToString('yyyy-MM-dd')) -ErrorAction Stop
+}
+
+# Firewall profiles off, RDP on, Hyper-V and Sandbox features on. Reads every setting first (a read
+# failure fails the step); with the marker present and no -Enforce it only reports drift.
+function Set-MachineSetting {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning script with no dry-run mode; it applies a fixed set of Windows settings')]
+  [CmdletBinding()]
+  param([switch]$Enforce)
+  $rdpPath = 'HKLM:\System\CurrentControlSet\Control\Terminal Server'
+  $featureNames = @('Microsoft-Hyper-V', 'Containers-DisposableClientVM')
+
+  $firewallOn = @(Get-NetFirewallProfile -Profile Domain, Public, Private -ErrorAction Stop |
+      Where-Object { "$($_.Enabled)" -eq 'True' } | ForEach-Object { "$($_.Name)" })
+  $rdpDisabled = (Get-ItemProperty -Path $rdpPath -Name 'fDenyTSConnections' -ErrorAction Stop).fDenyTSConnections -ne 0
+  $notEnabled = [System.Collections.Generic.List[string]]::new()
+  foreach ($name in $featureNames) {
+    $feature = Get-WindowsOptionalFeature -Online -FeatureName $name -ErrorAction Stop
+    if ($null -eq $feature) {
+      Write-Information "note: $name not available on this edition" -InformationAction Continue
+    } elseif ("$($feature.State)" -notin @('Enabled', 'EnablePending')) {
+      $notEnabled.Add($name)
+    }
+  }
+
+  if ((Test-Path -LiteralPath (Get-MarkerPath)) -and -Not $Enforce) {
+    foreach ($profileName in $firewallOn) { Write-Information "drift: firewall $profileName enabled" -InformationAction Continue }
+    if ($rdpDisabled) { Write-Information 'drift: rdp disabled' -InformationAction Continue }
+    foreach ($name in $notEnabled) { Write-Information "drift: feature $name not enabled" -InformationAction Continue }
+    if ($firewallOn.Count -gt 0 -or $rdpDisabled -or $notEnabled.Count -gt 0) {
+      Write-Information 'run setup_windows.ps1 -setup -Enforce to apply' -InformationAction Continue
+    }
+    return
+  }
+
+  if ($firewallOn.Count -gt 0) { Set-NetFirewallProfile -Profile $firewallOn -Enabled False -ErrorAction Stop }
+  if ($rdpDisabled) { Set-ItemProperty -Path $rdpPath -Name 'fDenyTSConnections' -Value 0 -ErrorAction Stop }
+  foreach ($name in $notEnabled) {
+    # The returned object is discarded so feature output never prints after a later failed: line.
+    $result = Enable-WindowsOptionalFeature -Online -FeatureName $name -NoRestart -ErrorAction Stop
+    if ($result.RestartNeeded) { $script:RebootRequired = $true }
+    Write-Information "Enabled feature $name" -InformationAction Continue
+  }
 }
 
 function Install-WSL {
@@ -337,6 +373,11 @@ function Install-WSL {
   $env:WSL_UTF8 = '1'
   try {
     $WSLStatus = (wsl --status | Out-String) -replace "`0", ''
+    if ($WSLStatus -notmatch 'Default Version: 2') {
+      # Inside the WSL_UTF8 window; the NUL strip covers an older wsl.exe that ignores it.
+      wsl --install | ForEach-Object { $_ -replace "`0", '' }
+      $script:RebootRequired = $true
+    }
   }
   finally {
     if ($hadWslUtf8) {
@@ -345,9 +386,6 @@ function Install-WSL {
     else {
       Remove-Item -LiteralPath 'Env:WSL_UTF8' -ErrorAction SilentlyContinue
     }
-  }
-  if ($WSLStatus -notmatch 'Default Version: 2') {
-    wsl --install
   }
 }
 
@@ -405,9 +443,19 @@ function Invoke-Step {
 }
 
 function Invoke-DotfilesSetup {
-  Invoke-Step -Name 'Set-WindowsOption' -Action { Set-WindowsOption }
+  param([switch]$Enforce)
+  # Drift mode (marker present, no -Enforce) changes nothing, so the marker is only rewritten
+  # when the settings were applied; and never when the settings step failed.
+  $applying = $Enforce -or -Not (Test-Path -LiteralPath (Get-MarkerPath))
+  $failedBefore = $script:FailedSteps.Count
+  Invoke-Step -Name 'Set-MachineSetting' -Action { Set-MachineSetting -Enforce:$Enforce }
+  if ($applying -and $script:FailedSteps.Count -eq $failedBefore) {
+    Invoke-Step -Name 'Write-SetupMarker' -Action { Write-SetupMarker }
+  }
   Invoke-Step -Name 'Install-ChocolateyPackage' -Action { Install-ChocolateyPackage }
-  Invoke-Step -Name 'Enable-RequiredWindowsOptionalFeature' -Action { Enable-RequiredWindowsOptionalFeature }
+  Invoke-Step -Name 'Set-WindowsExplorerOptions' -Action {
+    Set-WindowsExplorerOptions -EnableShowHiddenFilesFoldersDrives -EnableShowProtectedOSFiles -EnableShowFileExtensions -EnableShowFullPathInTitleBar
+  }
   Invoke-Step -Name 'Install-WSL' -Action { Install-WSL }
   Invoke-Step -Name 'Set-ExecutionPolicy' -Action { Set-ExecutionPolicy Unrestricted -Scope CurrentUser }
   Invoke-Step -Name 'New-DirectoryStructure' -Action { New-DirectoryStructure }
@@ -433,6 +481,9 @@ function Update-PowerShellModule {
 }
 
 function Invoke-DotfilesUpdate {
+  param([switch]$Reboot)
+  # Read here, not inside the step block, where the analyzer cannot see the use.
+  $restartNow = [bool]$Reboot
   Invoke-Step -Name 'choco upgrade' -Action {
     Write-Output "Updating chocolatey packages"
     choco upgrade all -y
@@ -451,7 +502,7 @@ function Invoke-DotfilesUpdate {
   Invoke-Step -Name 'Set-NpmGlobalPackages' -Action { Set-NpmGlobalPackages }
   Invoke-Step -Name 'Install-WindowsUpdate' -Action {
     Write-Output "Installing Windows Updates"
-    Install-WindowsUpdate
+    Install-WindowsUpdate -Reboot:$restartNow
   }
 }
 
@@ -490,8 +541,8 @@ function Invoke-Main {
   $script:RebootRequired = $false
   try {
     # Out-Host: step output is shown, not returned as part of the exit code.
-    if ($Setup)  { Invoke-DotfilesSetup | Out-Host }
-    if ($Update) { Invoke-DotfilesUpdate | Out-Host }
+    if ($Setup)  { Invoke-DotfilesSetup -Enforce:$Enforce | Out-Host }
+    if ($Update) { Invoke-DotfilesUpdate -Reboot:$Reboot | Out-Host }
   }
   finally {
     if ($script:RebootRequired) { Write-Information 'reboot required' -InformationAction Continue }

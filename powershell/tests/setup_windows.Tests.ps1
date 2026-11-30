@@ -730,7 +730,7 @@ Describe "Set-MachineSetting" {
       Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
     }
     It "fails on an RDP read error" {
-      Mock Get-ItemProperty { throw 'rdp read boom' }
+      Mock Get-ItemProperty { throw 'rdp read boom' } -ParameterFilter { $Name -eq 'fDenyTSConnections' }
       { Set-MachineSetting } | Should -Throw '*rdp read boom*'
     }
     It "fails on a feature read error" {
