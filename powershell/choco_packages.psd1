@@ -10,7 +10,6 @@
     'bat'
     'bambustudio'
     'beyondcompare'
-    'boxstarter'
     'claude'
     'claude-code'
     'crystaldiskmark'

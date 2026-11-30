@@ -28,13 +28,6 @@ param(
 # tests/scripts/windows_npm_pins.bats fails if the two differ.
 $FirecrawlCliVersion = '1.26.3'
 
-# SHA256 of https://boxstarter.org/bootstrapper.ps1, verified by the operator
-# 2026-11-26 (20190 bytes, Last-Modified 2026-11-20). The URL is unversioned, so
-# any upstream change fails closed until this pin is refreshed by hand after
-# reading the new file. The bootstrapper itself still pipes chocolatey.org/install.ps1
-# to Invoke-Expression unverified; that is out of scope here.
-$BoxstarterBootstrapperSha256 = '24bb07429d03f98657b33fa2bc53b146283b759ffb92f81d9ce65c3c90d6ac76'
-
 # Single source of the home directory; tests set $script:DotfilesHomeOverride so no
 # test resolves to the real profile.
 function Get-DotfilesHome {
@@ -237,44 +230,92 @@ function Set-NpmGlobalPackages {
   npm install -g "firecrawl-cli@$FirecrawlCliVersion"
 }
 
+function Get-ChocoPackagesPath {
+  Join-Path -Path $PSScriptRoot -ChildPath 'choco_packages.psd1'
+}
+
 function Get-ChocoPackageList {
-  (Import-PowerShellDataFile -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'choco_packages.psd1')).Packages
+  $path = Get-ChocoPackagesPath
+  try {
+    (Import-PowerShellDataFile -LiteralPath $path -ErrorAction Stop).Packages
+  }
+  catch {
+    throw "choco_packages.psd1 not found at $path"
+  }
+}
+
+# Names (lower case) of the installed Chocolatey packages, from one `choco list --limit-output`
+# whose lines are `name|version`.
+function Get-ChocoInstalledName {
+  $global:LASTEXITCODE = 0
+  $lines = choco list --limit-output
+  if ($LASTEXITCODE -ne 0) { throw "choco list failed: exit $LASTEXITCODE" }
+  @($lines | ForEach-Object { ([string]$_ -split '\|')[0].Trim().ToLower() } | Where-Object { $_ })
+}
+
+# Chocolatey owns powershell-core when it is installed; pinning stops `choco upgrade all` from
+# replacing the pwsh that is running this script.
+function Add-PowerShellCorePin {
+  param([string[]]$InstalledName)
+  if ($InstalledName -notcontains 'powershell-core') { return }
+  $global:LASTEXITCODE = 0
+  choco pin add -n powershell-core
+  if ($LASTEXITCODE -ne 0) { throw "choco pin add -n powershell-core failed: exit $LASTEXITCODE" }
 }
 
 function Install-ChocolateyPackage {
-  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingInvokeExpression', '', Justification = 'The Chocolatey bootstrapper is a script; its hash-verified text is executed in memory by design')]
-  param()
   if (-Not (Get-Command "choco.exe" -ErrorAction SilentlyContinue)) {
-    Set-ExecutionPolicy Bypass -Scope Process -Force
-    [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
-    $bootstrapperUrl = 'https://boxstarter.org/bootstrapper.ps1'
-    # Hash and execute the same in-memory bytes: no file between check and use.
-    $bootstrapperBytes = (New-Object System.Net.WebClient).DownloadData($bootstrapperUrl)
-    $hasher = [Security.Cryptography.SHA256]::Create()
-    try {
-      $actualHash = [BitConverter]::ToString($hasher.ComputeHash($bootstrapperBytes)).Replace('-', '')
-    } finally {
-      $hasher.Dispose()
-    }
-    if ($actualHash -ne $BoxstarterBootstrapperSha256) {
-      throw "Boxstarter bootstrapper SHA256 mismatch: expected $BoxstarterBootstrapperSha256, got $actualHash. Read the new bootstrapper, then refresh `$BoxstarterBootstrapperSha256 in setup_windows.ps1. Not executed."
-    }
-    $bootstrapperText = [Text.Encoding]::UTF8.GetString($bootstrapperBytes).TrimStart([char]0xFEFF)
-    Invoke-Expression $bootstrapperText
-    Get-Boxstarter -Force
+    throw 'Chocolatey not found; run bootstrap.ps1'
+  }
+  $global:LASTEXITCODE = 0
+  $version = [string](choco --version | Select-Object -First 1)
+  $major = 0
+  if (-Not [int]::TryParse(($version.Trim() -split '\.')[0], [ref]$major) -or $major -lt 2) {
+    throw "Chocolatey 2 or later is required (found $version)"
   }
 
+  $installed = Get-ChocoInstalledName
+  Add-PowerShellCorePin -InstalledName $installed
+  $failed = [System.Collections.Generic.List[string]]::new()
   foreach ($package in Get-ChocoPackageList) {
-    $result = choco list --local-only | Where-Object { ($_ -split ' ')[0].ToLower() -eq $package.ToLower() }
-    if ($null -eq $result) {
-      choco install $package -y
-      Write-Output "Installed $package"
+    if ($installed -contains $package.ToLower()) { continue }
+    $global:LASTEXITCODE = 0
+    choco install $package -y
+    $code = $LASTEXITCODE
+    if ($code -eq 0 -or $code -eq 3010) {
+      if ($code -eq 3010) { $script:RebootRequired = $true }
+      Write-Information "Installed $package" -InformationAction Continue
+    }
+    elseif ($code -eq 1641) {
+      $script:RebootRequired = $true
+      $script:RestartInProgress = $true
+      Write-Information "Installed $package; restart in progress" -InformationAction Continue
+      break
     }
     else {
-      Write-Output "$package already installed"
+      Write-Information "Failed to install ${package}: exit $code" -InformationAction Continue
+      $failed.Add($package)
     }
   }
+  if ($failed.Count -gt 0) { throw "$($failed.Count) package(s) failed to install: $($failed -join ', ')" }
+}
 
+# -update: same pin and exit codes as the install step; 1641 ends the run, any other code fails the step.
+function Invoke-ChocolateyUpgrade {
+  Add-PowerShellCorePin -InstalledName (Get-ChocoInstalledName)
+  $global:LASTEXITCODE = 0
+  choco upgrade all -y
+  $code = $LASTEXITCODE
+  if ($code -eq 0 -or $code -eq 3010) {
+    if ($code -eq 3010) { $script:RebootRequired = $true }
+  }
+  elseif ($code -eq 1641) {
+    $script:RebootRequired = $true
+    $script:RestartInProgress = $true
+  }
+  else {
+    throw "choco upgrade all failed: exit $code"
+  }
 }
 
 function Get-UpdateSearcher  { New-Object -ComObject Microsoft.Update.Searcher  }
@@ -427,6 +468,7 @@ function Copy-GitConfig {
 # Steps that failed and whether any step needs a restart; Invoke-Main resets both per run.
 $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
 $script:RebootRequired = $false
+$script:RestartInProgress = $false
 
 # Runs one step. The Stop preference is local to this function: it reaches script functions
 # the step calls but not CDXML or script module functions, which need -ErrorAction Stop.
@@ -435,6 +477,8 @@ function Invoke-Step {
     [Parameter(Mandatory)][string]$Name,
     [Parameter(Mandatory)][scriptblock]$Action
   )
+  # Chocolatey exit 1641 started a restart: no later step runs.
+  if ($script:RestartInProgress) { return }
   $ErrorActionPreference = 'Stop'
   try {
     & $Action
@@ -489,7 +533,7 @@ function Invoke-DotfilesUpdate {
   $restartNow = [bool]$Reboot
   Invoke-Step -Name 'choco upgrade' -Action {
     Write-Output "Updating chocolatey packages"
-    choco upgrade all -y
+    Invoke-ChocolateyUpgrade
   }
   Invoke-Step -Name 'Update-PowerShellModule' -Action {
     Write-Output "Updating powershell modules"
@@ -542,13 +586,15 @@ function Invoke-Main {
 
   $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
   $script:RebootRequired = $false
+  $script:RestartInProgress = $false
   try {
     # Out-Host: step output is shown, not returned as part of the exit code.
     if ($Setup)  { Invoke-DotfilesSetup -Enforce:$Enforce | Out-Host }
     if ($Update) { Invoke-DotfilesUpdate -Reboot:$Reboot | Out-Host }
   }
   finally {
-    if ($script:RebootRequired) { Write-Information 'reboot required' -InformationAction Continue }
+    if ($script:RestartInProgress) { Write-Information 'reboot required: restart in progress' -InformationAction Continue }
+    elseif ($script:RebootRequired) { Write-Information 'reboot required' -InformationAction Continue }
     if ($script:FailedSteps.Count -gt 0) {
       Write-Information "$($script:FailedSteps.Count) step(s) failed: $($script:FailedSteps -join ', ')" -InformationAction Continue
     }

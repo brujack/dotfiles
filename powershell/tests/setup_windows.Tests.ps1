@@ -235,7 +235,7 @@ Describe "Install-ChocolateyPackage" {
       $script:chocoInstalled | ForEach-Object { "$_|1.0.0" }
     } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--limit-output' }
     Mock choco {
-      $script:calls.Add("pin $($args -join ' ')")
+      $script:calls.Add($args -join ' ')
       $global:LASTEXITCODE = $script:pinExit
     } -ParameterFilter { $args.Count -eq 4 -and $args[0] -eq 'pin' -and $args[1] -eq 'add' -and $args[2] -eq '-n' -and $args[3] -eq 'powershell-core' }
     Mock choco {
