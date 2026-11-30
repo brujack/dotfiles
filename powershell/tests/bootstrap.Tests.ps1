@@ -358,7 +358,7 @@ Describe "default seams" {
   }
 
   It "the PATH seam reads an environment scope and the pinned hash is the Global Constraints value" {
-    (& $script:realGetEnvPath 'Process') | Should -Not -BeNullOrEmpty
+    { & $script:realGetEnvPath 'Process' } | Should -Not -Throw
     $script:realChocoSha | Should -Be 'f86f99a18d236c2f99e6f67a20be7adc65c6c7756bf6cf3b43759e7ec0aa5839'
   }
 

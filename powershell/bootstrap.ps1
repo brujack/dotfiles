@@ -1,8 +1,13 @@
-# Fresh-box bootstrap for Windows PowerShell 5.1: checks the checkout and GitHub SSH access.
+# Fresh-box bootstrap for Windows PowerShell 5.1: checks the checkout and GitHub SSH access, installs Chocolatey and pwsh, hands off to setup.
 # Written for 5.1 syntax (no ??, ternary, && chains, -AsUTC or multi-segment Join-Path).
 
 # Pinned GitHub ed25519 host key (from https://api.github.com/meta, 2026-11-30).
 $script:GitHubHostKeyLine = 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
+
+# Chocolatey is installed only from this pinned nupkg (never install.ps1 or the Boxstarter bootstrapper).
+$script:ChocolateyVersion = '2.7.5'
+$script:ChocolateyNupkgUrl = 'https://community.chocolatey.org/api/v2/package/chocolatey/2.7.5'
+$script:ChocolateyNupkgSha256 = 'f86f99a18d236c2f99e6f67a20be7adc65c6c7756bf6cf3b43759e7ec0aa5839'
 
 # Seams: tests point these at TestDrive and stubs so no real home, git or ssh is touched.
 $script:BootstrapUserProfile = $env:USERPROFILE
@@ -25,10 +30,122 @@ $script:BootstrapRunGit = {
     [pscustomobject]@{ Stderr = $stderr; ExitCode = $code }
 }
 
+$script:BootstrapChocolateyInstall = if ($env:ChocolateyInstall) { $env:ChocolateyInstall } else { Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'chocolatey' }
+$script:BootstrapChocolateySha256 = $script:ChocolateyNupkgSha256
+$script:BootstrapTempRoot = [IO.Path]::GetTempPath()
+$script:BootstrapDownload = {
+    param($Uri, $OutFile)
+    Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $OutFile
+}
+$script:BootstrapExpand = {
+    param($Path, $Destination)
+    Expand-Archive -LiteralPath $Path -DestinationPath $Destination -Force
+}
+$script:BootstrapRunInstallScript = {
+    param($ScriptPath)
+    & $ScriptPath
+}
+# Runs choco and returns its exit code; stderr is not redirected, the caller sets Continue.
+$script:BootstrapRunChoco = {
+    param($ChocoExe, $ChocoArgs)
+    & $ChocoExe @ChocoArgs | Out-Host
+    [pscustomobject]@{ ExitCode = $LASTEXITCODE }
+}
+# Runs pwsh and returns its exit code as the only output.
+$script:BootstrapRunPwsh = {
+    param($PwshExe, $PwshArgs)
+    & $PwshExe @PwshArgs | Out-Host
+    $LASTEXITCODE
+}
+$script:BootstrapGetEnvPath = {
+    param($Scope)
+    [Environment]::GetEnvironmentVariable('Path', $Scope)
+}
+
 # Information stream, not the output stream: Invoke-Bootstrap's output is its exit code.
 function Write-BootstrapMessage {
     param([string]$Message)
     Write-Information -MessageData $Message -InformationAction Continue
+}
+
+# Same rule as setup_windows.ps1's Update-SessionPath: empty entries could make Windows search the
+# current directory, so they are dropped along with duplicates.
+function Sync-BootstrapPath {
+    $entries = @((& $script:BootstrapGetEnvPath 'Machine') -split ';') + @((& $script:BootstrapGetEnvPath 'User') -split ';')
+    $env:Path = @($entries | Where-Object { $_ -and $_.Trim() } | Select-Object -Unique) -join ';'
+}
+
+# Returns $null on success, or the exit code Invoke-Bootstrap must return.
+function Install-BootstrapChocolatey {
+    $chocoRoot = $script:BootstrapChocolateyInstall
+    $chocoExe = Join-Path (Join-Path $chocoRoot 'bin') 'choco.exe'
+    if (Test-Path -LiteralPath $chocoExe -PathType Leaf) { return $null }
+
+    $work = Join-Path $script:BootstrapTempRoot ('chocolatey-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $work | Out-Null
+    try {
+        $zip = Join-Path $work 'chocolatey.zip'
+        $savedProgress = $ProgressPreference
+        $ProgressPreference = 'SilentlyContinue'
+        try { & $script:BootstrapDownload $script:ChocolateyNupkgUrl $zip }
+        finally { $ProgressPreference = $savedProgress }
+        $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+        if ($actual -ine $script:BootstrapChocolateySha256) {
+            Write-BootstrapMessage "Chocolatey nupkg SHA256 mismatch: expected $($script:BootstrapChocolateySha256), got $actual"
+            return 1
+        }
+        $expanded = Join-Path $work 'expanded'
+        & $script:BootstrapExpand $zip $expanded
+        $env:ChocolateyInstall = $chocoRoot
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { & $script:BootstrapRunInstallScript (Join-Path (Join-Path $expanded 'tools') 'chocolateyInstall.ps1') }
+        finally { $ErrorActionPreference = $previous }
+        $lib = Join-Path (Join-Path $chocoRoot 'lib') 'chocolatey'
+        New-Item -ItemType Directory -Force -Path $lib | Out-Null
+        Copy-Item -LiteralPath $zip -Destination (Join-Path $lib 'chocolatey.nupkg') -Force
+    }
+    finally {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Sync-BootstrapPath
+    if (-not (Test-Path -LiteralPath $chocoExe -PathType Leaf)) {
+        Write-BootstrapMessage 'Chocolatey install failed'
+        return 1
+    }
+    return $null
+}
+
+# Runs choco under a local Continue and returns its exit code.
+function Invoke-BootstrapChoco {
+    param([string]$ChocoExe, [string[]]$ChocoArgs)
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { return (& $script:BootstrapRunChoco $ChocoExe $ChocoArgs).ExitCode }
+    finally { $ErrorActionPreference = $previous }
+}
+
+# Returns $null on success, or the exit code Invoke-Bootstrap must return.
+function Install-BootstrapPowerShell {
+    $chocoExe = Join-Path (Join-Path $script:BootstrapChocolateyInstall 'bin') 'choco.exe'
+    $code = Invoke-BootstrapChoco $chocoExe @('install', 'powershell-core', '-y', '--params', '/USE_MU /ENABLE_MU')
+    if ($code -eq 3010) {
+        Write-BootstrapMessage 'reboot required'
+    }
+    elseif ($code -eq 1641) {
+        Write-BootstrapMessage 'reboot required: restart in progress; re-run bootstrap.ps1 after it'
+        return 1
+    }
+    elseif ($code -ne 0) {
+        Write-BootstrapMessage "Failed to install powershell-core: exit $code"
+        return 1
+    }
+    $code = Invoke-BootstrapChoco $chocoExe @('pin', 'add', '-n', 'powershell-core')
+    if ($code -ne 0) {
+        Write-BootstrapMessage "choco pin add -n powershell-core failed: exit $code"
+        return 1
+    }
+    return $null
 }
 
 function Invoke-Bootstrap {
@@ -85,8 +202,23 @@ function Invoke-Bootstrap {
         return 1
     }
 
-    # Task 9 continues here: Chocolatey, powershell-core and the setup_windows.ps1 hand-off.
-    return 0
+    $rc = Install-BootstrapChocolatey
+    if ($null -ne $rc) { return $rc }
+    $rc = Install-BootstrapPowerShell
+    if ($null -ne $rc) { return $rc }
+    Sync-BootstrapPath
+
+    $pwshExe = Join-Path (Join-Path (Join-Path $script:BootstrapProgramFiles 'PowerShell') '7') 'pwsh.exe'
+    if (-not (Test-Path -LiteralPath $pwshExe -PathType Leaf)) {
+        Write-BootstrapMessage "pwsh.exe not found at $pwshExe after installing powershell-core"
+        return 1
+    }
+    $handoff = @('-NoProfile', '-File', (Join-Path $script:BootstrapRoot 'setup_windows.ps1'), '-setup')
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $code = & $script:BootstrapRunPwsh $pwshExe $handoff }
+    finally { $ErrorActionPreference = $previous }
+    return [int]$code
 }
 
 if ($MyInvocation.InvocationName -ne '.') { exit (Invoke-Bootstrap) }
