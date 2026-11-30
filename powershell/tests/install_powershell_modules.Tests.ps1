@@ -30,9 +30,49 @@ BeforeAll {
   $script:installScript = Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath '..', 'install_powershell_modules.ps1'
   # Dot-sourcing must only define functions; the guard keeps Install-PinnedModule from running.
   . $script:installScript
+  # Run a module script in a child pwsh whose HOME, USERPROFILE, PSModulePath and Documents sit
+  # on a fixture. Install-Module and Get-Module are replaced by functions defined in the child
+  # BEFORE the script runs, so the child can never reach PSGallery or the real module store.
+  # -FailNames lists the modules whose fake install throws. Bounded by a timeout; an overrun
+  # child is killed by PID (only the one started here).
+  function global:Invoke-ModuleScriptChild {
+    param([string]$Script, [string]$FixtureRoot, [string[]]$FailNames = @(), [int]$TimeoutSeconds = 90)
+    $fxHome = Join-Path $FixtureRoot 'home'
+    $fxModules = Join-Path $FixtureRoot 'modules'
+    $fxDocs = Join-Path $FixtureRoot 'documents'
+    $null = New-Item -ItemType Directory -Path $fxHome, $fxModules, $fxDocs -Force
+    $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
+    $failList = ($FailNames | ForEach-Object { & $q $_ }) -join ','
+    $fake = 'function Install-Module { [CmdletBinding()] param($Name, $RequiredVersion, $Repository, $Scope, [switch]$Force, [switch]$AcceptLicense) if (@(' + $failList + ') -contains $Name) { throw "fake failure for $Name" } }; ' +
+      'function Get-Module { [CmdletBinding()] param($Name, [switch]$ListAvailable) }; ' +
+      'function Update-Module { throw "unmocked call: Update-Module" }; function Set-PSRepository { throw "unmocked call: Set-PSRepository" }; ' +
+      'function Save-Module { throw "unmocked call: Save-Module" }; function Install-PSResource { throw "unmocked call: Install-PSResource" }; '
+    $command = $fake + '$env:PSModulePath = ' + (& $q $fxModules) + '; & ' + (& $q $Script) + '; exit $LASTEXITCODE'
+    $psi = [System.Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh'))
+    foreach ($a in @('-NoProfile', '-NonInteractive', '-Command', $command)) { $psi.ArgumentList.Add($a) }
+    $psi.WorkingDirectory = $fxHome
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.RedirectStandardInput = $true
+    $psi.Environment['HOME'] = $fxHome
+    $psi.Environment['USERPROFILE'] = $fxHome
+    $psi.Environment['DOTFILES_PS_DOCUMENTS'] = $fxDocs
+    $psi.Environment['PSModulePath'] = $fxModules
+    foreach ($xdg in @('XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME')) {
+      $psi.Environment[$xdg] = Join-Path $fxHome $xdg
+    }
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $proc.StandardInput.Close()
+    $stdout = $proc.StandardOutput.ReadToEndAsync()
+    $stderr = $proc.StandardError.ReadToEndAsync()
+    $timedOut = -not $proc.WaitForExit($TimeoutSeconds * 1000)
+    if ($timedOut) { $proc.Kill($true); $proc.WaitForExit() }
+    [PSCustomObject]@{ ExitCode = $proc.ExitCode; TimedOut = $timedOut; Output = ($stdout.Result + $stderr.Result) }
+  }
 }
 
 AfterAll {
+  Remove-Item -LiteralPath 'function:Invoke-ModuleScriptChild' -ErrorAction SilentlyContinue
   if ($null -ne $script:savedEnv) {
     foreach ($name in $script:savedEnv.Keys) {
       if ($null -eq $script:savedEnv[$name]) {
@@ -133,5 +173,52 @@ Describe "Install-PinnedModule" {
     Install-PinnedModule
     $pins = Get-ModulePin -Unix:($IsLinux -or $IsMacOS)
     Should -Invoke Install-Module -Times $pins.Count -Exactly -ParameterFilter { -not $AcceptLicense }
+  }
+}
+
+Describe "Install-PinnedModule failures (R22)" {
+  BeforeEach {
+    Mock Install-Module   { } -ParameterFilter { $Repository -eq 'PSGallery' -and $Scope -eq 'CurrentUser' -and $Force -and $RequiredVersion -match '^\d+(\.\d+)+$' }
+    Mock Write-Output     { }
+    Mock Get-Module       { $null }
+    Mock Get-Command { [PSCustomObject]@{ Parameters = @{ AcceptLicense = $true } } } -ParameterFilter { $Name -eq 'Install-Module' }
+  }
+
+  It "continues after a failed module, installs the rest and names the failure" {
+    Mock Install-Module { throw 'gallery down' } -ParameterFilter { $Name -eq 'posh-git' -and $RequiredVersion -match '^\d+(\.\d+)+$' }
+    $pins = Get-ModulePin -Unix:($IsLinux -or $IsMacOS)
+    { Install-PinnedModule } | Should -Throw -ExpectedMessage 'failed to install module(s): posh-git'
+    Should -Invoke Install-Module -Times $pins.Count -Exactly
+  }
+
+  It "names every failed module, in pin order" {
+    Mock Install-Module { throw 'gallery down' } -ParameterFilter { $Name -in @('posh-git', 'Az') -and $RequiredVersion -match '^\d+(\.\d+)+$' }
+    $thrown = $null
+    try { Install-PinnedModule } catch { $thrown = $_.Exception.Message }
+    $names = @('Az', 'posh-git') | Where-Object { (Get-ModulePin -Unix:($IsLinux -or $IsMacOS)).Contains($_) }
+    $thrown | Should -Be ('failed to install module(s): ' + ($names -join ', '))
+  }
+
+  It "passes -ErrorAction Stop to Install-Module" {
+    Mock Install-Module { if ($ErrorActionPreference -ne 'Stop') { throw 'not Stop' } } -ParameterFilter { $RequiredVersion -match '^\d+(\.\d+)+$' }
+    { Install-PinnedModule } | Should -Not -Throw
+  }
+
+  It "does not throw when every module installs" {
+    { Install-PinnedModule } | Should -Not -Throw
+  }
+}
+
+Describe "install_powershell_modules.ps1 exit codes (R22)" {
+  It "exits 0 when every module installs" {
+    $r = Invoke-ModuleScriptChild -Script $script:installScript -FixtureRoot (Join-Path $TestDrive 'child-ok')
+    $r.TimedOut | Should -BeFalse
+    $r.ExitCode | Should -Be 0
+  }
+  It "exits 1 and names the failed module when one install fails" {
+    $r = Invoke-ModuleScriptChild -Script $script:installScript -FixtureRoot (Join-Path $TestDrive 'child-fail') -FailNames 'posh-git'
+    $r.TimedOut | Should -BeFalse
+    $r.ExitCode | Should -Be 1
+    $r.Output | Should -Match 'failed to install module\(s\): posh-git'
   }
 }

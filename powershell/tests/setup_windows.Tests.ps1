@@ -2213,6 +2213,31 @@ Describe "Update-PowerShellModule" {
     Get-Content -LiteralPath $marker | Should -Be 'fixture ran'
     Should -Invoke Get-UpdateModulesScriptPath -Times 1 -Exactly
   }
+
+  It "ignores a stale `$LASTEXITCODE from an earlier native command (R22)" {
+    $fixture = Join-Path $TestDrive 'updater-quiet.ps1'
+    Set-Content -LiteralPath $fixture -Value '$null = 1'
+    Mock Get-UpdateModulesScriptPath { $fixture }.GetNewClosure()
+    $real = $global:RealUpdatePowerShellModule
+    $global:LASTEXITCODE = 3010
+    try { { & $real } | Should -Not -Throw } finally { $global:LASTEXITCODE = 0 }
+  }
+
+  It "throws when the updater script exits non-zero (R22)" {
+    $fixture = Join-Path $TestDrive 'updater-fails.ps1'
+    Set-Content -LiteralPath $fixture -Value 'exit 2'
+    Mock Get-UpdateModulesScriptPath { $fixture }.GetNewClosure()
+    $real = $global:RealUpdatePowerShellModule
+    { & $real } | Should -Throw -ExpectedMessage '*2*'
+  }
+
+  It "passes when the updater script exits 0 (R22)" {
+    $fixture = Join-Path $TestDrive 'updater-ok.ps1'
+    Set-Content -LiteralPath $fixture -Value 'exit 0'
+    Mock Get-UpdateModulesScriptPath { $fixture }.GetNewClosure()
+    $real = $global:RealUpdatePowerShellModule
+    { & $real } | Should -Not -Throw
+  }
 }
 
 Describe "Set-PowerShellProfile" {
