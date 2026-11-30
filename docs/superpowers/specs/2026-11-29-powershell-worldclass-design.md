@@ -118,11 +118,11 @@ Each defect gets a failing test first, then the fix.
 
 - **Fresh-box order (documented in `powershell/README.md` and printed by the bootstrap's
   refusals).** In an elevated Windows PowerShell 5.1 prompt: (1) `winget install --id Git.Git -e --scope machine
-  --accept-source-agreements --accept-package-agreements` (with no winget, the Git for Windows
+--accept-source-agreements --accept-package-agreements` (with no winget, the Git for Windows
   installer from git-scm.com, machine-wide); (2) `& "$env:ProgramFiles\Git\cmd\git.exe" clone
-  https://github.com/brujack/dotfiles.git "$env:USERPROFILE\git-repos\personal\dotfiles"`;
+https://github.com/brujack/dotfiles.git "$env:USERPROFILE\git-repos\personal\dotfiles"`;
   (3) copy the GitHub key, without a passphrase, to `%USERPROFILE%\.ssh\github`; (4) `powershell -ExecutionPolicy Bypass -File
-  "$env:USERPROFILE\git-repos\personal\dotfiles\powershell\bootstrap.ps1"`. No ZIP route: a
+"$env:USERPROFILE\git-repos\personal\dotfiles\powershell\bootstrap.ps1"`. No ZIP route: a
   downloaded ZIP carries Mark-of-the-Web, which pwsh's shipped RemoteSigned policy refuses, and
   it can never be pulled.
 - **Bootstrap.** `powershell/bootstrap.ps1`, written for Windows PowerShell 5.1, sets
@@ -155,17 +155,17 @@ Each defect gets a failing test first, then the fix.
      path, with no stderr redirection, under a local `Continue`, checked by exit code;
   7. installs `powershell-core` with Chocolatey, where 0 and 3010 succeed (3010 is reported as
      `reboot required`) and 1641 stops the bootstrap with `reboot required: restart in progress;
-     re-run bootstrap.ps1 after it`;
+re-run bootstrap.ps1 after it`;
   8. runs `choco pin add -n powershell-core`, refusing on a non-zero exit;
   9. reloads the process PATH again, then resolves `$env:ProgramFiles\PowerShell\7\pwsh.exe`, refusing if absent, and runs it with
      `-NoProfile -File (Join-Path $PSScriptRoot 'setup_windows.ps1') -setup`, then exits with its
      exit code.
-  The whole body is `Invoke-Bootstrap`, called only when `$MyInvocation.InvocationName -ne '.'`,
-  with seams for elevation, the checkout and `.ssh` paths, git, the download and `choco`, so its
-  tests dot-source it without side effects. The pin is refreshed by downloading the new
-  `chocolatey.<version>.nupkg` and taking `Get-FileHash -Algorithm SHA256`, written in
-  `powershell/README.md`. The child pwsh inherits the Bypass policy through `$env:PSExecutionPolicyPreference`; that is
-  expected and is why the execution-policy step reports an override as a note.
+     The whole body is `Invoke-Bootstrap`, called only when `$MyInvocation.InvocationName -ne '.'`,
+     with seams for elevation, the checkout and `.ssh` paths, git, the download and `choco`, so its
+     tests dot-source it without side effects. The pin is refreshed by downloading the new
+     `chocolatey.<version>.nupkg` and taking `Get-FileHash -Algorithm SHA256`, written in
+     `powershell/README.md`. The child pwsh inherits the Bypass policy through `$env:PSExecutionPolicyPreference`; that is
+     expected and is why the execution-policy step reports an override as a note.
 - **pwsh updates.** With `powershell-core` pinned in Chocolatey, pwsh is updated through Microsoft
   Update, which its MSI enables by default; V6, before the plan is written, reads the
   `powershell-core` package's install script to confirm it does not turn Microsoft Update off, and
@@ -385,17 +385,17 @@ Report: [round1.md](2026-11-29-powershell-worldclass-design.external-review/roun
 
 #### Author response
 
-| finding | disposition | evidence | reviewer verdict | operator (Step 9) |
-| ------- | ----------- | -------- | ---------------- | ----------------- |
-| F1.1 | Fixed | Boxstarter dropped: `Set-WindowsExplorerOptions` is its only call site (`setup_windows.ps1:355`); Design "Explorer options without Boxstarter", R16 now four `Set-ItemProperty -ErrorAction Stop` writes under a registry seam, R18 removes `boxstarter` from the list, N5 loses the `powershell.exe -Command` entry, V4 requires first-run success | unjudged | |
-| F1.2 | Fixed | R18: `-setup`'s package step and `-update` run `choco pin add -n powershell-core` whenever `choco list` shows it installed; V5 records how cruncher's pwsh was installed | unjudged | |
-| F1.3 | Fixed | Design "Exit codes and tests"; R12 and R14: `Invoke-Bootstrap`/`Invoke-Main` return the code, guard lines `exit (Invoke-…)` | unjudged | |
-| F1.4 | Fixed | R25: the step ends with an explicit `exit 0` after its assertions | unjudged | |
-| F1.5 | Fixed | R24 names the third pass: `PSScriptAnalyzerSettings.Compat51.psd1` over `bootstrap.ps1` and the canary, `PSScriptAnalyzerSettings.Syntax51.psd1` over `setup_windows.ps1` | unjudged | |
-| F1.6 | Fixed | R25 states the compat rules do not flag `$IsWindows` and the real 5.1 run is the only guard for that class | unjudged | |
-| F1.7 | Fixed | R12: `Invoke-WebRequest -UseBasicParsing` under `$ProgressPreference = 'SilentlyContinue'` | unjudged | |
-| F1.8 | Fixed | R28 records keeping `git` in the list as intended (Chocolatey owns Git updates after the first `-setup`) | unjudged | |
-| F1.9 | Fixed | V2: the elapsed time is an input to the deferred module-speed spec | unjudged | |
+| finding | disposition | evidence                                                                                                                                                                                                                                                                                                                                            | reviewer verdict | operator (Step 9) |
+| ------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | ----------------- |
+| F1.1    | Fixed       | Boxstarter dropped: `Set-WindowsExplorerOptions` is its only call site (`setup_windows.ps1:355`); Design "Explorer options without Boxstarter", R16 now four `Set-ItemProperty -ErrorAction Stop` writes under a registry seam, R18 removes `boxstarter` from the list, N5 loses the `powershell.exe -Command` entry, V4 requires first-run success | unjudged         |                   |
+| F1.2    | Fixed       | R18: `-setup`'s package step and `-update` run `choco pin add -n powershell-core` whenever `choco list` shows it installed; V5 records how cruncher's pwsh was installed                                                                                                                                                                            | unjudged         |                   |
+| F1.3    | Fixed       | Design "Exit codes and tests"; R12 and R14: `Invoke-Bootstrap`/`Invoke-Main` return the code, guard lines `exit (Invoke-…)`                                                                                                                                                                                                                         | unjudged         |                   |
+| F1.4    | Fixed       | R25: the step ends with an explicit `exit 0` after its assertions                                                                                                                                                                                                                                                                                   | unjudged         |                   |
+| F1.5    | Fixed       | R24 names the third pass: `PSScriptAnalyzerSettings.Compat51.psd1` over `bootstrap.ps1` and the canary, `PSScriptAnalyzerSettings.Syntax51.psd1` over `setup_windows.ps1`                                                                                                                                                                           | unjudged         |                   |
+| F1.6    | Fixed       | R25 states the compat rules do not flag `$IsWindows` and the real 5.1 run is the only guard for that class                                                                                                                                                                                                                                          | unjudged         |                   |
+| F1.7    | Fixed       | R12: `Invoke-WebRequest -UseBasicParsing` under `$ProgressPreference = 'SilentlyContinue'`                                                                                                                                                                                                                                                          | unjudged         |                   |
+| F1.8    | Fixed       | R28 records keeping `git` in the list as intended (Chocolatey owns Git updates after the first `-setup`)                                                                                                                                                                                                                                            | unjudged         |                   |
+| F1.9    | Fixed       | V2: the elapsed time is an input to the deferred module-speed spec                                                                                                                                                                                                                                                                                  | unjudged         |                   |
 
 Stopped: reviewer recommended stopping in round 1
 
@@ -406,6 +406,9 @@ Stopped: reviewer recommended stopping in round 1
 - adds R30 [P2]: The guard line is `if ($MyInvocation.InvocationName -ne '.') { exit (Invoke-Main @PSBoundParameters) }`; a child `pwsh -NoProfile -File setup_windows.ps1 -Enforce` prints the usage line and exits 1, and dot-sourcing the script with `-Enforce` prints nothing and exits 0. — dotfiles#510 test-quality: the dispatch line's switch mapping and the dot-source guard had no discriminating test; splatting removes the mapping and the usage refusal makes the guard observable without running any step.
 - R12 -> `bootstrap.ps1` downloads with `Invoke-WebRequest -UseBasicParsing` under `$ProgressPreference = 'SilentlyContinue'`; it installs `powershell-core` with Chocolatey passing `--params "/USE_MU /ENABLE_MU"` (0 and 3010 succeed, 3010 printing `reboot required`; 1641 stops with `reboot required: restart in progress; re-run bootstrap.ps1 after it`; anything else stops), runs `choco pin add -n powershell-core` and stops on a non-zero exit, reloads the process PATH, refuses when `$env:ProgramFiles\PowerShell\7\pwsh.exe` is absent, runs it with `-NoProfile -File (Join-Path $PSScriptRoot 'setup_windows.ps1') -setup`, and `Invoke-Bootstrap` returns that exit code to the guard line `exit (Invoke-Bootstrap)`. — the earlier R12 amendment repeated the label as literal text; same requirement, label kept.
 - R14 -> `Invoke-Main` runs every step through `Invoke-Step`, which sets `$ErrorActionPreference = 'Stop'` in its own scope, catches a terminating error, prints `failed: <name>: <message>` and continues; no script-wide `$ErrorActionPreference = 'Stop'` exists; `Invoke-Main` prints `<n> step(s) failed: <names>` and returns 1 when any step failed or a Chocolatey 1641 restart ended the run early (printing `<n> step(s) not run: <names>` after `reboot required: restart in progress` when any step was skipped), 0 otherwise, never calls `exit`, and the script's guard line is `exit (Invoke-Main @PSBoundParameters)`; and prints the summary and `reboot required` from a `finally` block; every call into a script or CDXML module function (`Get-NetFirewallProfile`, `Set-NetFirewallProfile`, PowerShellGet) passes `-ErrorAction Stop`; a test shows a step whose script-module function writes a non-terminating error is reported as failed. — a run cut short by a restart returned 0 and read as complete (automated security review of 252b4bf4); it now returns 1 and names the skipped steps.
+- R11 -> The Chocolatey root is the fixed `%ProgramData%\chocolatey`, never `$env:ChocolateyInstall`. When that folder exists, `bootstrap.ps1` refuses with `Chocolatey folder <root> is owned by <owner>, not Administrators or SYSTEM: remove it, then re-run` unless its owner SID is `S-1-5-32-544` or `S-1-5-18`. When `bin\choco.exe` exists it is trusted only when `Get-AuthenticodeSignature` reports `Valid` and the signer certificate's simple name is `Chocolatey Software, Inc`; otherwise it refuses with `choco.exe at <path> is not signed by Chocolatey Software: remove <root>, then re-run`. When `choco.exe` is absent, `bootstrap.ps1` downloads a pinned `chocolatey.<version>.nupkg`, compares its SHA256 with a constant in the script, stops printing both hashes and running nothing on a mismatch, and otherwise saves it as `chocolatey.zip`, extracts it, and runs its `tools\chocolateyInstall.ps1` under a local `$ErrorActionPreference = 'Continue'` with that script's output sent to the host, never into a return value. It then copies the nupkg to `<root>\lib\chocolatey\chocolatey.nupkg`, reloads the process PATH from the machine and user environment, and stops with `Chocolatey install failed` when `<root>\bin\choco.exe` is absent or fails the same signature check. Later `choco` calls use that full path under a local `Continue` with no stderr redirection, checked by exit code. No code downloads and executes `install.ps1` or the Boxstarter bootstrapper. — dotfiles PR 2 security review: another local account can create `%ProgramData%\chocolatey` (ProgramData lets Users create folders) and plant a `choco.exe` the elevated run would execute; the operator chose to fix it (2026-11-30). PR 2 bug-scan F1: the real install script writes to the output stream, so its strings became the function's return value and a fresh box exited 0 before installing pwsh.
+- R19 -> The machine settings are all three firewall profiles disabled, `fDenyTSConnections` 0, and `Microsoft-Hyper-V` and `Containers-DisposableClientVM` in `Enabled` or `EnablePending`. `Disabled`, `DisablePending` and `DisabledWithPayloadRemoved` count as not enabled. A feature missing on the edition prints `note: <feature> not available on this edition` and is skipped. The marker is the `SetupApplied` value, holding the UTC date, under `HKLM:\SOFTWARE\dotfiles`, a key only administrators can write. With the marker present and no `-Enforce`, `-setup` prints `drift: firewall <profile> enabled`, `drift: rdp disabled` or `drift: feature <name> not enabled` for each differing setting, then `run setup_windows.ps1 -setup -Enforce to apply`. It changes none of them and does not fail the run for drift. A setting that cannot be read fails the step. With no marker, or with `-Enforce`, it applies them. — dotfiles PR 2 security review: a standard user can pre-create `%ProgramData%\dotfiles` as a junction, redirecting the elevated marker write; the operator chose to fix it (2026-11-30).
+- R20 -> `Enable-WindowsOptionalFeature` is called with `-All -NoRestart`. A reboot needed by a feature, a Chocolatey exit 3010, or `wsl --install` is collected for the final `reboot required`. `Install-WindowsUpdate` collects its restart instead of calling `shutdown.exe` unless `-Reboot` was passed, and `-Reboot` affects nothing else. — PR 2 bug-scan F2: `Microsoft-Hyper-V` sits under `Microsoft-Hyper-V-All`, and without `-All` DISM can refuse while the parent is disabled. Now that the step fails on that error, the marker would never be written and every run would fail.
 
 ## Spec alignment (2026-11-30, P1)
 
@@ -416,8 +419,8 @@ Stopped: reviewer recommended stopping in round 1
 
 ### Findings
 
-| ID | Reviewer | Verdict | Reason | Amendment |
-| --- | --- | --- | --- | --- |
+| ID  | Reviewer | Verdict | Reason | Amendment |
+| --- | -------- | ------- | ------ | --------- |
 
 ### Reviewed
 
