@@ -72,7 +72,7 @@ function Initialize-ShellTool {
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingInvokeExpression', '', Justification = 'starship and zoxide emit their shell integration as script text; there is no other way to load it')]
   param([string]$Name, [string[]]$InitArgs, [bool]$OnUnix)
   $exe = if ($OnUnix) { $Name } else { "$Name.exe" }
-  if (Get-Command $exe) {
+  if (Get-Command $exe -ErrorAction SilentlyContinue) {
     Invoke-Expression ((& $exe @InitArgs) | Out-String)
   }
   else {
@@ -89,9 +89,13 @@ Set-PSReadLineKeyHandler -Key UpArrow -Function HistorySearchBackward
 # Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete
 Set-PSReadLineOption -HistorySearchCursorMovesToEnd:$true
 
-# replace 'Ctrl+t' and 'Ctrl+r' with your preferred bindings:
-Set-PsFzfOption -PSReadlineChordProvider 'Ctrl+t' -PSReadlineChordReverseHistory 'Ctrl+r'
-Set-PsFzfOption -TabExpansion
-Set-PSReadLineKeyHandler -Key Tab -ScriptBlock { Invoke-FzfTabCompletion }
+# The PSFzf options and the Tab handler only make sense when PSFzf is loaded; without it
+# Set-PsFzfOption and Invoke-FzfTabCompletion do not exist.
+if (Get-Module -Name PSFzf) {
+  # replace 'Ctrl+t' and 'Ctrl+r' with your preferred bindings:
+  Set-PsFzfOption -PSReadlineChordProvider 'Ctrl+t' -PSReadlineChordReverseHistory 'Ctrl+r'
+  Set-PsFzfOption -TabExpansion
+  Set-PSReadLineKeyHandler -Key Tab -ScriptBlock { Invoke-FzfTabCompletion }
+}
 
 Remove-Variable -Name OnUnix -ErrorAction SilentlyContinue

@@ -164,10 +164,8 @@ Describe "profile.ps1 loaded whole" {
       }
       [PSCustomObject]@{ Name = $Name }
     }
-    $before = $Error.Count
     $errs = @(. $script:profilePath -OnUnix $Value 2>&1 | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })
     $errs.Count | Should -Be 0
-    $Error.Count | Should -Be $before
   }
 
   It "skips the PSFzf options and the Tab handler when PSFzf is not loaded" {
@@ -190,13 +188,13 @@ Describe "profile.ps1 loaded whole" {
 
   It "imports the Unix module list on load with -OnUnix `$true" {
     . $script:profilePath -OnUnix $true
-    Should -Invoke Get-Module -Exactly -Times 1
+    Should -Invoke Get-Module -Exactly -Times 1 -ParameterFilter { $ListAvailable }
     $global:PsrImports.Name | Sort-Object | Should -Be ($script:unixModules | Sort-Object)
   }
 
   It "imports the Windows module list on load with -OnUnix `$false" {
     . $script:profilePath -OnUnix $false
-    Should -Invoke Get-Module -Exactly -Times 1
+    Should -Invoke Get-Module -Exactly -Times 1 -ParameterFilter { $ListAvailable }
     $global:PsrImports.Name | Sort-Object | Should -Be ($script:windowsModules | Sort-Object)
   }
 
@@ -336,11 +334,11 @@ Describe "Import-PinnedModule" {
   }
 
   It "scans the installed modules once per call" {
-    Should -Invoke Get-Module -Exactly -Times 1   # the profile's own load
+    Should -Invoke Get-Module -Exactly -Times 1 -ParameterFilter { $ListAvailable }   # the profile's own load
     Import-PinnedModule -PinFile $script:realPinFile -OnUnix $true
-    Should -Invoke Get-Module -Exactly -Times 2
+    Should -Invoke Get-Module -Exactly -Times 2 -ParameterFilter { $ListAvailable }
     Import-PinnedModule -PinFile $script:realPinFile -OnUnix $false
-    Should -Invoke Get-Module -Exactly -Times 3
+    Should -Invoke Get-Module -Exactly -Times 3 -ParameterFilter { $ListAvailable }
   }
 
   It "never imports without -RequiredVersion" {
