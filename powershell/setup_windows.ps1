@@ -250,12 +250,12 @@ function Set-NpmGlobalPackages {
   if ($LASTEXITCODE -ne 0) { throw "npm install failed with exit code $LASTEXITCODE" }
 }
 
-function Get-ChocoPackagesPath {
+function Get-ChocoPackageListPath {
   Join-Path -Path $PSScriptRoot -ChildPath 'choco_packages.psd1'
 }
 
 function Get-ChocoPackageList {
-  $path = Get-ChocoPackagesPath
+  $path = Get-ChocoPackageListPath
   try {
     (Import-PowerShellDataFile -LiteralPath $path -ErrorAction Stop).Packages
   }

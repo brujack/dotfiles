@@ -189,14 +189,14 @@ Describe "Get-ChocoPackageList" {
 
   It "fails naming the path when the data file is missing" {
     $missing = Join-Path -Path $TestDrive -ChildPath 'no-such' -AdditionalChildPath 'choco_packages.psd1'
-    Mock Get-ChocoPackagesPath { $missing }
+    Mock Get-ChocoPackageListPath { $missing }
     { Get-ChocoPackageList } | Should -Throw "choco_packages.psd1 not found at $missing"
   }
 
   It "fails naming the path when the data file is unreadable" {
     $bad = Join-Path -Path $TestDrive -ChildPath 'bad.psd1'
     Set-Content -LiteralPath $bad -Value '@{ Packages = ('
-    Mock Get-ChocoPackagesPath { $bad }
+    Mock Get-ChocoPackageListPath { $bad }
     { Get-ChocoPackageList } | Should -Throw "choco_packages.psd1 not found at $bad"
   }
 }

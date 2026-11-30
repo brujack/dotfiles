@@ -1,4 +1,4 @@
-# Windows PowerShell 5.1 compatibility rules, run as a third lint pass over the files that must
+# Windows PowerShell 5.1 compatibility rules, run as a separate lint pass over the files that must
 # run under 5.1 (bootstrap.ps1 and the canary). Profile: Windows Server 2019 / 5.1.17763.316,
 # shipped with PSScriptAnalyzer 1.25.0.
 @{
