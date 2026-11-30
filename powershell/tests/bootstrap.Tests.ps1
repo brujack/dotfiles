@@ -8,6 +8,7 @@ BeforeAll {
     $all = @(Invoke-Bootstrap 6>&1)
     [pscustomobject]@{
       Rc   = @($all | Where-Object { $_ -is [int] })[0]
+      RcCount = @($all | Where-Object { $_ -is [int] }).Count
       Text = (@($all | Where-Object { $_ -isnot [int] } | ForEach-Object { "$_" }) -join "`n")
     }
   }
@@ -252,6 +253,43 @@ Describe "Invoke-Bootstrap" {
       $r.Rc | Should -Be 1
       $r.Text | Should -BeLike '*Chocolatey install failed*'
       $script:chocoCalls | Should -HaveCount 0
+    }
+
+    It "ignores strings the install script writes to the output stream and goes on to install powershell-core" {
+      $script:pwshCode = 9
+      $script:BootstrapRunInstallScript = {
+        param($ScriptPath)
+        Write-Output 'We are setting up the Chocolatey package repository.'
+        New-Item -ItemType Directory -Force -Path (Join-Path $script:chocoRoot 'bin') | Out-Null
+        Set-Content -LiteralPath (Join-Path (Join-Path $script:chocoRoot 'bin') 'choco.exe') -Value 'x'
+      }
+      $all = @(Invoke-Bootstrap 6>&1)
+      @($all | Where-Object { $_ -is [int] }) | Should -HaveCount 1
+      @($all | Where-Object { $_ -isnot [int] -and $_ -isnot [System.Management.Automation.InformationRecord] }) | Should -HaveCount 0
+      @($all | Where-Object { $_ -is [int] })[0] | Should -Be 9
+      $script:chocoCalls | Should -HaveCount 2
+      $script:chocoCalls[0].Args[1] | Should -Be 'powershell-core'
+      $script:pwshCalls | Should -HaveCount 1
+    }
+
+    It "survives the real install-script seam running a script that writes to the output stream" {
+      $script:pwshCode = 9
+      $script:BootstrapRunInstallScript = $script:realRunInstallScript
+      $script:BootstrapExpand = {
+        param($Path, $Destination)
+        $tools = Join-Path $Destination 'tools'
+        New-Item -ItemType Directory -Force -Path $tools | Out-Null
+        $bin = Join-Path $script:chocoRoot 'bin'
+        Set-Content -LiteralPath (Join-Path $tools 'chocolateyInstall.ps1') -Value @(
+          "Write-Output 'We are setting up the Chocolatey package repository.'",
+          "New-Item -ItemType Directory -Force -Path '$bin' | Out-Null",
+          "Set-Content -LiteralPath '$(Join-Path $bin 'choco.exe')' -Value x")
+      }
+      $r = Invoke-Captured
+      $r.RcCount | Should -Be 1
+      $r.Rc | Should -Be 9
+      $script:chocoCalls | Should -HaveCount 2
+      $script:pwshCalls | Should -HaveCount 1
     }
 
     It "reloads PATH after the install, dropping empty entries and duplicates" {

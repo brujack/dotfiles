@@ -100,7 +100,8 @@ function Install-BootstrapChocolatey {
         $env:ChocolateyInstall = $chocoRoot
         $previous = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
-        try { & $script:BootstrapRunInstallScript (Join-Path (Join-Path $expanded 'tools') 'chocolateyInstall.ps1') }
+        # Out-Host: the real script writes to the output stream, which would otherwise become this function's return value.
+        try { & $script:BootstrapRunInstallScript (Join-Path (Join-Path $expanded 'tools') 'chocolateyInstall.ps1') | Out-Host }
         finally { $ErrorActionPreference = $previous }
         $lib = Join-Path (Join-Path $chocoRoot 'lib') 'chocolatey'
         New-Item -ItemType Directory -Force -Path $lib | Out-Null
