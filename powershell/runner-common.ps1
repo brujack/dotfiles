@@ -62,10 +62,17 @@ $ProductionTargets = @('./run-lint.ps1', './run-tests.ps1', './runner-common.ps1
 # front, analyse each file in its own call (-Path takes one string) and treat any error
 # the analyzer records as a failure.
 function Invoke-Lint {
-    $TestTargets = @(Get-ChildItem -Path './tests/*.Tests.ps1' | ForEach-Object { './tests/' + $_.Name })
+    $TestTargets = @(Get-ChildItem -Path './tests/*.Tests.ps1' -ErrorAction SilentlyContinue | ForEach-Object { './tests/' + $_.Name })
+    # An empty glob would lint no test file and pass; fail closed instead.
+    if ($TestTargets.Count -eq 0) { Invoke-RunnerFailure 'lint input missing: ./tests/*.Tests.ps1' }
     $jobs = @(
         @{ Settings = './PSScriptAnalyzerSettings.psd1'; Targets = $ProductionTargets }
         @{ Settings = './PSScriptAnalyzerSettings.Tests.psd1'; Targets = $TestTargets }
+        # Windows PowerShell 5.1 pass: bootstrap.ps1 must be clean; setup_windows.ps1 only has to parse.
+        @{ Settings = './PSScriptAnalyzerSettings.Compat51.psd1'; Targets = @('./bootstrap.ps1') }
+        @{ Settings = './PSScriptAnalyzerSettings.Syntax51.psd1'; Targets = @('./setup_windows.ps1') }
+        # The canary holds one 7-only construct and must yield exactly one finding: proof the rules are live.
+        @{ Settings = './PSScriptAnalyzerSettings.Compat51.psd1'; Targets = @('./tests/compat-canary.ps1'); Expected = 1 }
     )
     foreach ($job in $jobs) {
         foreach ($path in @($job.Settings) + $job.Targets) {
@@ -76,8 +83,13 @@ function Invoke-Lint {
     foreach ($job in $jobs) {
         foreach ($file in $job.Targets) {
             $analyzerErrors = $null
-            $findings += @(Invoke-ScriptAnalyzer -Path $file -Settings $job.Settings -ErrorVariable analyzerErrors -ErrorAction SilentlyContinue)
+            $result = @(Invoke-ScriptAnalyzer -Path $file -Settings $job.Settings -ErrorVariable analyzerErrors -ErrorAction SilentlyContinue)
             if ($analyzerErrors) { Invoke-RunnerFailure "PSScriptAnalyzer failed on ${file}: $($analyzerErrors -join '; ')" }
+            if ($job.ContainsKey('Expected')) {
+                if ($result.Count -ne $job.Expected) { Invoke-RunnerFailure "compatibility canary yielded $($result.Count) findings, expected $($job.Expected)" }
+            } else {
+                $findings += $result
+            }
         }
     }
     if ($findings.Count -gt 0) { $findings | Format-Table -AutoSize; exit 1 }
