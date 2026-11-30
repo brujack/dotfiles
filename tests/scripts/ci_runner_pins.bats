@@ -102,3 +102,16 @@ _job_count() {
   [ "$(_job_count test-macos-shard 'secret-scan')" -eq 0 ]
   [ "$(_job_count no-such-job 'runs-on')" -eq 0 ]
 }
+
+@test "powershell-windows runs bootstrap tests and the setup refusal under Windows PowerShell 5.1" {
+  # R25: only a real 5.1 run guards 5.1-only parse and runtime breaks that the analyzer misses.
+  [ "$(_job_count powershell-windows '^        shell: powershell$')" -eq 2 ]
+  [ "$(_job_count powershell-windows 'Import-Module Pester -RequiredVersion')" -eq 1 ]
+  [ "$(_job_count powershell-windows 'Import-PowerShellDataFile \.\.\\powershell_module_pins\.psd1')" -eq 1 ]
+  [ "$(_job_count powershell-windows 'tests/bootstrap\.Tests\.ps1')" -eq 1 ]
+  [ "$(_job_count powershell-windows 'FailedCount -gt 0')" -eq 1 ]
+  [ "$(_job_count powershell-windows 'PassedCount -eq 0')" -eq 1 ]
+  [ "$(_job_count powershell-windows 'powershell -NoProfile -File \.\\setup_windows\.ps1 -setup')" -eq 1 ]
+  [ "$(_job_count powershell-windows 'setup_windows\.ps1 needs PowerShell 7; on a new machine run bootstrap\.ps1')" -eq 1 ]
+  [ "$(_job_count powershell-windows '^          exit 0$')" -eq 2 ]
+}
