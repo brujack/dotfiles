@@ -863,10 +863,10 @@ Describe "Get-AiConfigPath and Get-DotfilesRepoPath" {
 Describe "rethrown errors" {
   BeforeEach { New-ConfigFixture }
 
-  It "Copy-GitConfig keeps the original exception type and message" {
-    Mock Copy-Item { throw [System.IO.IOException]::new('disk exploded') }
+  It "Set-GitConfigLink keeps the original exception type and message from New-SafeLink" {
+    Mock New-SafeLink { throw [System.IO.IOException]::new('disk exploded') }
     $caught = $null
-    try { Copy-GitConfig } catch { $caught = $_ }
+    try { Set-GitConfigLink } catch { $caught = $_ }
     $caught.Exception | Should -BeOfType ([System.IO.IOException])
     $caught.Exception.Message | Should -Be 'disk exploded'
   }
@@ -1075,51 +1075,43 @@ Describe "New-DirectoryStructure" {
   }
 }
 
-Describe "Copy-GitConfig" {
+Describe "Set-GitConfigLink" {
   BeforeEach { New-ConfigFixture }
 
-  It "copies the windows gitconfig to the home" {
-    Copy-GitConfig | Out-Null
-    Get-Content -LiteralPath (Join-Path (Get-DotfilesHome) '.gitconfig') | Should -Be 'windows gitconfig'
-  }
-
-  It "replaces an existing gitconfig" {
+  It "links the home gitconfig to the repo's windows gitconfig" {
+    Set-GitConfigLink | Out-Null
     $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
-    Set-Content -LiteralPath $dest -Value 'old'
-    Copy-GitConfig | Out-Null
+    $item = Get-Item -LiteralPath $dest -Force
+    $item.LinkType | Should -Be 'SymbolicLink'
+    $item.Target | Should -Be (Join-Segment (Get-DotfilesHome) 'git-repos/personal/dotfiles/.gitconfig_windows')
     Get-Content -LiteralPath $dest | Should -Be 'windows gitconfig'
   }
 
-  It "does nothing when the source is missing" {
+  It "backs up a regular gitconfig once and links in its place" {
     $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
-    Set-Content -LiteralPath $dest -Value 'old'
-    Remove-Item -LiteralPath (Join-Segment (Get-DotfilesHome) 'git-repos/personal/dotfiles/.gitconfig_windows') -Force
-    @(Copy-GitConfig).Count | Should -Be 0
-    Get-Content -LiteralPath $dest | Should -Be 'old'
+    Set-Content -LiteralPath $dest -Value 'mine'
+    Set-GitConfigLink | Out-Null
+    Get-Content -LiteralPath "$dest.bak" | Should -Be 'mine'
+    (Get-Item -LiteralPath $dest -Force).LinkType | Should -Be 'SymbolicLink'
+    Set-GitConfigLink | Out-Null
+    Get-Content -LiteralPath "$dest.bak" | Should -Be 'mine'
   }
 
-  It "rethrows when the copy fails" {
-    # Holding the source open with no sharing makes the real Copy-Item fail on every OS.
+  It "fails naming the missing source and leaves the home gitconfig alone" {
+    $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
+    Set-Content -LiteralPath $dest -Value 'old'
     $source = Join-Segment (Get-DotfilesHome) 'git-repos/personal/dotfiles/.gitconfig_windows'
-    $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
-    $handle = [IO.File]::Open($source, 'Open', 'ReadWrite', 'None')
-    try {
-      { Copy-GitConfig } | Should -Throw
-    } finally {
-      $handle.Close()
-    }
-    Test-Path -LiteralPath $dest | Should -BeFalse
+    Remove-Item -LiteralPath $source -Force
+    { Set-GitConfigLink } | Should -Throw ".gitconfig_windows not found at $source"
+    Get-Content -LiteralPath $dest | Should -Be 'old'
+    Test-Path -LiteralPath "$dest.bak" | Should -BeFalse
   }
 
-  It "never writes through a symlinked destination" {
-    $fixture = Join-Path (Get-DotfilesHome) 'repo-gitconfig'
-    Set-Content -LiteralPath $fixture -Value 'linux gitconfig'
-    $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
-    $null = New-Item -ItemType SymbolicLink -Path $dest -Target $fixture
-    Copy-GitConfig | Out-Null
-    Get-Content -LiteralPath $fixture | Should -Be 'linux gitconfig'
-    (Get-Item -LiteralPath $dest -Force).LinkType | Should -BeNullOrEmpty
-    Get-Content -LiteralPath $dest | Should -Be 'windows gitconfig'
+  It "deletes nothing at the destination" {
+    Mock Remove-Item { throw 'Remove-Item must not run' }
+    Mock New-SafeLink { }
+    { Set-GitConfigLink } | Should -Not -Throw
+    Should -Invoke Remove-Item -Times 0 -Exactly
   }
 }
 
@@ -1134,7 +1126,7 @@ Describe "Invoke-DotfilesSetup" {
     Mock Install-WSL                           { }
     Mock Set-UserExecutionPolicy               { }
     Mock New-DirectoryStructure                { }
-    Mock Copy-GitConfig                        { }
+    Mock Set-GitConfigLink                        { }
     Mock Install-AiConfig                      { }
     Mock Set-ClaudeConfig                      { }
     Mock Set-CursorConfig                      { }
@@ -1175,9 +1167,9 @@ Describe "Invoke-DotfilesSetup" {
     Invoke-DotfilesSetup
     Should -Invoke New-DirectoryStructure -Times 1 -Exactly
   }
-  It "calls Copy-GitConfig" {
+  It "calls Set-GitConfigLink" {
     Invoke-DotfilesSetup
-    Should -Invoke Copy-GitConfig -Times 1 -Exactly
+    Should -Invoke Set-GitConfigLink -Times 1 -Exactly
   }
   It "calls Install-AiConfig" {
     Invoke-DotfilesSetup
@@ -1772,6 +1764,27 @@ Describe "Set-CursorConfig" {
   }
 }
 
+Describe "ai-config dependency of the link steps" {
+  BeforeEach {
+    New-ConfigFixture
+    Remove-Item -LiteralPath $script:aiConfigPath -Recurse -Force
+    Mock New-SafeLink { }
+    Mock New-Item { throw 'New-Item must not run' }
+  }
+
+  It "Set-ClaudeConfig refuses and creates nothing when ai-config is missing" {
+    { Set-ClaudeConfig } | Should -Throw "ai-config missing at $script:aiConfigPath"
+    Should -Invoke New-Item -Times 0 -Exactly
+    Should -Invoke New-SafeLink -Times 0 -Exactly
+  }
+
+  It "Set-CursorConfig refuses and creates nothing when ai-config is missing" {
+    { Set-CursorConfig } | Should -Throw "ai-config missing at $script:aiConfigPath"
+    Should -Invoke New-Item -Times 0 -Exactly
+    Should -Invoke New-SafeLink -Times 0 -Exactly
+  }
+}
+
 Describe "link paths passed to New-SafeLink" {
   BeforeEach {
     New-ConfigFixture
@@ -1812,21 +1825,45 @@ Describe "link paths passed to New-SafeLink" {
 
 Describe "Set-NpmGlobalPackages" {
   BeforeEach {
-    Mock npm           { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq '-g' -and $args[2] -eq "firecrawl-cli@$FirecrawlCliVersion" }
+    $script:npmInstalled = '{}'
+    $script:npmInstallExit = 0
+    # npm ls prints the installed tree (or {} with exit 1 when absent); install sets the exit code.
+    Mock npm { $global:LASTEXITCODE = 0; $script:npmInstalled } -ParameterFilter { $args[0] -eq 'ls' }
+    Mock npm { $global:LASTEXITCODE = $script:npmInstallExit } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq '-g' -and $args[2] -eq "firecrawl-cli@$FirecrawlCliVersion" }
     Mock Write-Output  { }
     Mock Write-Warning { }
+    Mock Get-Command { [PSCustomObject]@{ Name = 'node' } } -ParameterFilter { $Name -eq 'node' }
   }
 
   It "installs firecrawl-cli pinned to `$FirecrawlCliVersion when node is available" {
-    Mock Get-Command {
-      [PSCustomObject]@{ Name = 'node' }
-    } -ParameterFilter { $Name -eq 'node' }
     $FirecrawlCliVersion | Should -Match '^\d+\.\d+\.\d+$'
     Set-NpmGlobalPackages
     Should -Invoke npm -ParameterFilter {
       $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq '-g' -and $args[2] -eq "firecrawl-cli@$FirecrawlCliVersion"
     } -Times 1 -Exactly
     Should -Invoke npm -ParameterFilter { $args -contains 'firecrawl-cli' } -Times 0 -Exactly
+  }
+
+  It "skips the install when the pinned version is already installed" {
+    $script:npmInstalled = '{"dependencies":{"firecrawl-cli":{"version":"' + $FirecrawlCliVersion + '"}}}'
+    Set-NpmGlobalPackages
+    Should -Invoke npm -ParameterFilter { $args[0] -eq 'install' } -Times 0 -Exactly
+  }
+
+  It "installs when a different version is installed" {
+    $script:npmInstalled = '{"dependencies":{"firecrawl-cli":{"version":"0.0.1"}}}'
+    Set-NpmGlobalPackages
+    Should -Invoke npm -ParameterFilter { $args[0] -eq 'install' } -Times 1 -Exactly
+  }
+
+  It "fails the step when npm install exits non-zero" {
+    $script:npmInstallExit = 1
+    { Set-NpmGlobalPackages } | Should -Throw '*npm install failed*1*'
+  }
+
+  It "does not fail on a stale non-zero exit code when the install succeeds" {
+    $global:LASTEXITCODE = 5
+    { Set-NpmGlobalPackages } | Should -Not -Throw
   }
 
   It "never reaches a real npm.ps1 or git executable first on PATH, whatever mock matched" {
@@ -1987,7 +2024,7 @@ Describe "Invoke-Main" {
       Mock Set-UserExecutionPolicy { }
       Mock Install-WSL { }
       Mock New-DirectoryStructure { }
-      Mock Copy-GitConfig { }
+      Mock Set-GitConfigLink { }
       Mock Install-AiConfig { }
       Mock Set-ClaudeConfig { }
       Mock Set-CursorConfig { }
@@ -1998,7 +2035,7 @@ Describe "Invoke-Main" {
       $i = $script:out.IndexOf('reboot required: restart in progress')
       $i | Should -BeGreaterOrEqual 0
       $script:out[$i + 1] | Should -Be ('11 step(s) not run: Update-SessionPath, Set-ExplorerOption, Set-UserExecutionPolicy, Install-WSL, ' +
-        'New-DirectoryStructure, Copy-GitConfig, Install-AiConfig, Set-ClaudeConfig, Set-CursorConfig, Set-PowerShellProfile, Set-NpmGlobalPackages')
+        'New-DirectoryStructure, Set-GitConfigLink, Install-AiConfig, Set-ClaudeConfig, Set-CursorConfig, Set-PowerShellProfile, Set-NpmGlobalPackages')
     }
     It "returns 1 and names every later step as not run when choco upgrade hits 1641 in -update" {
       Mock Invoke-DotfilesUpdate { & $global:RealInvokeDotfilesUpdate @PesterBoundParameters }
@@ -2415,7 +2452,7 @@ Describe "setup and update order and failure paths" {
     It "calls its 13 steps in source order" {
       $script:order = [System.Collections.Generic.List[string]]::new()
       foreach ($name in @('Set-MachineSetting', 'Install-ChocolateyPackage', 'Update-SessionPath',
-          'Set-ExplorerOption', 'Set-UserExecutionPolicy', 'Install-WSL', 'New-DirectoryStructure', 'Copy-GitConfig', 'Install-AiConfig', 'Set-ClaudeConfig',
+          'Set-ExplorerOption', 'Set-UserExecutionPolicy', 'Install-WSL', 'New-DirectoryStructure', 'Set-GitConfigLink', 'Install-AiConfig', 'Set-ClaudeConfig',
           'Set-CursorConfig', 'Set-PowerShellProfile', 'Set-NpmGlobalPackages')) {
         $sb = [scriptblock]::Create("`$script:order.Add('$name')")
         Mock $name $sb
@@ -2424,7 +2461,7 @@ Describe "setup and update order and failure paths" {
       Invoke-DotfilesSetup
 
       $script:order -join ',' | Should -Be ('Set-MachineSetting,Install-ChocolateyPackage,Update-SessionPath,' +
-        'Set-ExplorerOption,Set-UserExecutionPolicy,Install-WSL,New-DirectoryStructure,Copy-GitConfig,Install-AiConfig,Set-ClaudeConfig,' +
+        'Set-ExplorerOption,Set-UserExecutionPolicy,Install-WSL,New-DirectoryStructure,Set-GitConfigLink,Install-AiConfig,Set-ClaudeConfig,' +
         'Set-CursorConfig,Set-PowerShellProfile,Set-NpmGlobalPackages')
     }
   }
@@ -2435,7 +2472,7 @@ Describe "setup and update order and failure paths" {
       $script:RestartInProgress = $false
       $script:order = [System.Collections.Generic.List[string]]::new()
       foreach ($name in @('Set-MachineSetting', 'Write-SetupMarker', 'Update-SessionPath', 'Set-ExplorerOption',
-          'Set-UserExecutionPolicy', 'Install-WSL', 'New-DirectoryStructure', 'Copy-GitConfig', 'Install-AiConfig', 'Set-ClaudeConfig', 'Set-CursorConfig',
+          'Set-UserExecutionPolicy', 'Install-WSL', 'New-DirectoryStructure', 'Set-GitConfigLink', 'Install-AiConfig', 'Set-ClaudeConfig', 'Set-CursorConfig',
           'Set-PowerShellProfile', 'Set-NpmGlobalPackages')) {
         $sb = [scriptblock]::Create("`$script:order.Add('$name')")
         Mock $name $sb
