@@ -1841,7 +1841,7 @@ Describe "Set-NpmGlobalPackages" {
     Should -Invoke npm -ParameterFilter {
       $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq '-g' -and $args[2] -eq "firecrawl-cli@$FirecrawlCliVersion"
     } -Times 1 -Exactly
-    Should -Invoke npm -ParameterFilter { $args -contains 'firecrawl-cli' } -Times 0 -Exactly
+    Should -Invoke npm -ParameterFilter { $args[0] -eq 'install' -and $args -contains 'firecrawl-cli' } -Times 0 -Exactly
   }
 
   It "skips the install when the pinned version is already installed" {
@@ -1852,6 +1852,12 @@ Describe "Set-NpmGlobalPackages" {
 
   It "installs when a different version is installed" {
     $script:npmInstalled = '{"dependencies":{"firecrawl-cli":{"version":"0.0.1"}}}'
+    Set-NpmGlobalPackages
+    Should -Invoke npm -ParameterFilter { $args[0] -eq 'install' } -Times 1 -Exactly
+  }
+
+  It "installs when the listing is not JSON" {
+    $script:npmInstalled = 'npm ERR! something'
     Set-NpmGlobalPackages
     Should -Invoke npm -ParameterFilter { $args[0] -eq 'install' } -Times 1 -Exactly
   }

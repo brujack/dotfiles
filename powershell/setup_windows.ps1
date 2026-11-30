@@ -141,9 +141,17 @@ function Install-AiConfig {
   }
 }
 
+function Assert-AiConfigPresent {
+  $aiConfigDir = Get-AiConfigPath
+  if (-Not (Test-Path -LiteralPath $aiConfigDir -PathType Container)) {
+    throw "ai-config missing at $aiConfigDir"
+  }
+}
+
 function Set-ClaudeConfig {
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it creates missing directories and links into the home directory through New-SafeLink')]
   param()
+  Assert-AiConfigPresent
   $aiClaude  = (Join-Path (Get-AiConfigPath) '.claude')
   $claudeDir = Join-Path (Get-DotfilesHome) '.claude'
 
@@ -163,6 +171,7 @@ function Set-ClaudeConfig {
 function Set-CursorConfig {
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it creates missing directories and links into the home and Cursor user directories through New-SafeLink')]
   param()
+  Assert-AiConfigPresent
   $aiCursor      = (Join-Path (Get-AiConfigPath) '.cursor')
   $cursorDir     = Join-Path (Get-DotfilesHome) '.cursor'
   $cursorUserDir = Join-DotfilesPath $env:APPDATA 'Cursor', 'User'
@@ -226,8 +235,19 @@ function Set-NpmGlobalPackages {
     Write-Warning "node not found in PATH - skipping npm global package install"
     return
   }
+  # npm ls exits 1 when the package is absent, so only the parsed version decides.
+  $global:LASTEXITCODE = 0
+  $listing = npm ls -g --depth=0 --json firecrawl-cli
+  $installed = $null
+  try { $installed = ($listing | Out-String | ConvertFrom-Json -ErrorAction Stop).dependencies.'firecrawl-cli'.version } catch { $installed = $null }
+  if ($installed -eq $FirecrawlCliVersion) {
+    Write-Output "firecrawl-cli $FirecrawlCliVersion already installed"
+    return
+  }
   Write-Output "Installing npm global packages"
+  $global:LASTEXITCODE = 0
   npm install -g "firecrawl-cli@$FirecrawlCliVersion"
+  if ($LASTEXITCODE -ne 0) { throw "npm install failed with exit code $LASTEXITCODE" }
 }
 
 function Get-ChocoPackagesPath {
@@ -505,19 +525,14 @@ function New-DirectoryStructure {
   }
 }
 
-function Copy-GitConfig {
-  $GitConfigSource = (Join-Path (Get-DotfilesRepoPath) '.gitconfig_windows')
-  $GitConfigDest = Join-Path (Get-DotfilesHome) '.gitconfig'
-  if (Test-Path -Path $GitConfigSource -PathType Leaf) {
-    try {
-      $null = Remove-Item -LiteralPath $GitConfigDest -Force -ErrorAction SilentlyContinue
-      $null = Copy-Item -Path $GitConfigSource -Destination $GitConfigDest -ErrorAction Stop
-      Write-Output "copied $GitConfigDest"
-    }
-    catch {
-      throw
-    }
+function Set-GitConfigLink {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it links through New-SafeLink, which backs up a regular file')]
+  param()
+  $source = Join-Path (Get-DotfilesRepoPath) '.gitconfig_windows'
+  if (-Not (Test-Path -LiteralPath $source -PathType Leaf)) {
+    throw ".gitconfig_windows not found at $source"
   }
+  New-SafeLink -Target $source -Link (Join-Path (Get-DotfilesHome) '.gitconfig')
 }
 
 # Steps that failed and whether any step needs a restart; Invoke-Main resets both per run.
@@ -561,7 +576,7 @@ function Invoke-DotfilesSetup {
   Invoke-Step -Name 'Set-UserExecutionPolicy' -Action { Set-UserExecutionPolicy }
   Invoke-Step -Name 'Install-WSL' -Action { Install-WSL }
   Invoke-Step -Name 'New-DirectoryStructure' -Action { New-DirectoryStructure }
-  Invoke-Step -Name 'Copy-GitConfig' -Action { Copy-GitConfig }
+  Invoke-Step -Name 'Set-GitConfigLink' -Action { Set-GitConfigLink }
   Invoke-Step -Name 'Install-AiConfig' -Action { Install-AiConfig }
   Invoke-Step -Name 'Set-ClaudeConfig' -Action { Set-ClaudeConfig }
   Invoke-Step -Name 'Set-CursorConfig' -Action { Set-CursorConfig }
