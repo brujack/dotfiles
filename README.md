@@ -343,7 +343,9 @@ dotfiles/
 │   └── ...                   # utility scripts
 ├── powershell/
 │   ├── setup_windows.ps1     # Windows/PowerShell bootstrap
-│   └── tests/                # Pester v5 tests
+│   ├── choco_packages.psd1   # Chocolatey package list read by setup_windows.ps1
+│   ├── runner-common.ps1     # Setup and lint shared by run-lint.ps1 and run-tests.ps1
+│   └── tests/                # Pester tests (version pinned in powershell_module_pins.psd1)
 ├── powershell_module_pins.psd1 # PowerShell module versions, read by install/update_powershell_modules.ps1 and profile.ps1
 ├── .zshrc                    # Main zsh config (sources .zshrc.d modules)
 ├── .zprofile                 # Zsh login shell config
@@ -514,7 +516,7 @@ This is the last line of defence before code reaches the remote. The CI `secret-
 ```bash
 cd powershell
 make test        # lint then run Pester tests
-make lint        # PSScriptAnalyzer only
+make lint        # PSScriptAnalyzer over every script and tests/*.Tests.ps1
 ```
 
 Prerequisites (one-time install):
