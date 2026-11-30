@@ -3,6 +3,8 @@
 spec: docs/superpowers/specs/2026-11-29-powershell-worldclass-design.md
 scope: P1
 
+> **Status: DONE** — merged as dotfiles#510 (6d626be1), 2026-11-30. Baselines note: the setup_windows.ps1 lint baseline was wrong (9 findings, not 0; the probe auto-loaded ./PSScriptAnalyzerSettings.psd1), so Task 7 was widened to add per-site suppressions there.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Tests for uncovered paths that survive PR 2, lint over every PowerShell file (tests included), and a restructure of the scripts, with no behaviour change on a real machine.
