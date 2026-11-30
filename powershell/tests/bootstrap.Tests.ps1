@@ -36,6 +36,10 @@ Describe "Invoke-Bootstrap" {
     New-Item -ItemType Directory -Force -Path $gitDir | Out-Null
     $script:gitExe = Join-Path $gitDir 'git.exe'
     Set-Content -LiteralPath $script:gitExe -Value 'x'
+    $sshBin = Join-Path (Join-Path (Join-Path $script:pf 'Git') 'usr') 'bin'
+    New-Item -ItemType Directory -Force -Path $sshBin | Out-Null
+    $script:sshExe = Join-Path $sshBin 'ssh.exe'
+    Set-Content -LiteralPath $script:sshExe -Value 'x'
     $script:sshDir = Join-Path $script:fakeHome '.ssh'
 
     $script:BootstrapUserProfile = $script:fakeHome
@@ -180,7 +184,17 @@ Describe "Invoke-Bootstrap" {
     $script:gitCalls | Should -HaveCount 1
     $script:gitCalls[0].Exe | Should -Be $script:gitExe
     $script:gitCalls[0].Args | Should -Be @('ls-remote', 'git@github.com:brujack/ai-config', 'HEAD')
-    $script:gitCalls[0].Env | Should -Be 'ssh -o BatchMode=yes'
+    $script:gitCalls[0].Env | Should -Be ('"' + ($script:sshExe -replace '\\', '/') + '" -o BatchMode=yes')
+    $script:gitCalls[0].Env | Should -Not -BeLike 'ssh *'
+    $env:GIT_SSH_COMMAND | Should -Be 'preexisting'
+  }
+
+  It "refuses when git's bundled ssh.exe is missing and runs no git" {
+    Remove-Item -LiteralPath $script:sshExe
+    $r = Invoke-Captured
+    $r.Rc | Should -Be 1
+    $r.Text | Should -BeLike "*Git's ssh not found at $($script:sshExe)*"
+    $script:gitCalls | Should -HaveCount 0
     $env:GIT_SSH_COMMAND | Should -Be 'preexisting'
   }
 

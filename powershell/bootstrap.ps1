@@ -186,8 +186,15 @@ function Invoke-Bootstrap {
         [IO.File]::AppendAllText($knownHosts, "`n" + $script:GitHubHostKeyLine + "`n", [Text.Encoding]::ASCII)
     }
 
+    # Git's bundled ssh by absolute path: a bare `ssh` is a PATH search in an elevated session (CWE-426).
+    # git runs GIT_SSH_COMMAND through its sh, hence forward slashes and double quotes.
+    $sshExe = Join-Path (Join-Path (Join-Path (Join-Path $script:BootstrapProgramFiles 'Git') 'usr') 'bin') 'ssh.exe'
+    if (-not (Test-Path -LiteralPath $sshExe -PathType Leaf)) {
+        Write-BootstrapMessage "Git's ssh not found at $sshExe"
+        return 1
+    }
     $savedSsh = $env:GIT_SSH_COMMAND
-    $env:GIT_SSH_COMMAND = 'ssh -o BatchMode=yes'
+    $env:GIT_SSH_COMMAND = '"' + ($sshExe -replace '\\', '/') + '" -o BatchMode=yes'
     try {
         $ErrorActionPreference = 'Continue'
         $result = & $script:BootstrapRunGit $gitExe @('ls-remote', 'git@github.com:brujack/ai-config', 'HEAD')
