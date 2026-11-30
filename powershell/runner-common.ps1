@@ -71,8 +71,10 @@ function Invoke-Lint {
         # Windows PowerShell 5.1 pass: bootstrap.ps1 must be clean; setup_windows.ps1 only has to parse.
         @{ Settings = './PSScriptAnalyzerSettings.Compat51.psd1'; Targets = @('./bootstrap.ps1') }
         @{ Settings = './PSScriptAnalyzerSettings.Syntax51.psd1'; Targets = @('./setup_windows.ps1') }
-        # The canary holds one 7-only construct and must yield exactly one finding: proof the rules are live.
-        @{ Settings = './PSScriptAnalyzerSettings.Compat51.psd1'; Targets = @('./tests/compat-canary.ps1'); Expected = 1 }
+        # The canary holds one 7-only construct and must yield exactly one PSUseCompatibleSyntax
+        # finding under each 5.1 settings file: proof both files are live and that no other rule fires.
+        @{ Settings = './PSScriptAnalyzerSettings.Compat51.psd1'; Targets = @('./tests/compat-canary.ps1'); ExpectedRule = 'PSUseCompatibleSyntax' }
+        @{ Settings = './PSScriptAnalyzerSettings.Syntax51.psd1'; Targets = @('./tests/compat-canary.ps1'); ExpectedRule = 'PSUseCompatibleSyntax' }
     )
     foreach ($job in $jobs) {
         foreach ($path in @($job.Settings) + $job.Targets) {
@@ -85,8 +87,12 @@ function Invoke-Lint {
             $analyzerErrors = $null
             $result = @(Invoke-ScriptAnalyzer -Path $file -Settings $job.Settings -ErrorVariable analyzerErrors -ErrorAction SilentlyContinue)
             if ($analyzerErrors) { Invoke-RunnerFailure "PSScriptAnalyzer failed on ${file}: $($analyzerErrors -join '; ')" }
-            if ($job.ContainsKey('Expected')) {
-                if ($result.Count -ne $job.Expected) { Invoke-RunnerFailure "compatibility canary yielded $($result.Count) findings, expected $($job.Expected)" }
+            if ($job.ContainsKey('ExpectedRule')) {
+                if ($result.Count -ne 1 -or $result[0].RuleName -ne $job.ExpectedRule) {
+                    $got = if ($result.Count) { ($result | ForEach-Object { $_.RuleName }) -join ', ' } else { 'none' }
+                    $result | Format-Table -AutoSize | Out-String | ForEach-Object { $Host.UI.WriteErrorLine($_) }
+                    Invoke-RunnerFailure "compatibility canary expected one $($job.ExpectedRule) finding, got: $got"
+                }
             } else {
                 $findings += $result
             }

@@ -34,7 +34,7 @@ BeforeAll {
     if (-not $AnalyzerVersion) { $AnalyzerVersion = $script:pins['PSScriptAnalyzer'] }
     if ($StubAnalyzer) {
       # The default stub reports the one finding the compatibility canary must yield.
-      if (-not $PSBoundParameters.ContainsKey('AnalyzerBody')) { $AnalyzerBody = 'if ($Path -like ''*compat-canary.ps1'') { [PSCustomObject]@{ RuleName = ''stub'' } }' }
+      if (-not $PSBoundParameters.ContainsKey('AnalyzerBody')) { $AnalyzerBody = 'if ($Path -like ''*compat-canary.ps1'') { [PSCustomObject]@{ RuleName = ''PSUseCompatibleSyntax'' } }' }
       # A PSScriptAnalyzer that loads and finds nothing, so the runner reaches the Pester check.
       $stubDir = Join-Path $emptyModules 'PSScriptAnalyzer'
       $null = New-Item -ItemType Directory -Path $stubDir -Force
@@ -242,16 +242,17 @@ Describe "run-lint.ps1 resolves its inputs against its own directory" {
     $r.Output | Should -Match 'lint input missing: .*profile\.ps1'
   }
 
-  It "<runner> exits 1 when the compatibility canary yields <count> findings, not 1" -ForEach @(
-    @{ runner = 'run-lint.ps1'; count = 0; body = '' }
-    @{ runner = 'run-lint.ps1'; count = 2; body = 'if ($Path -like ''*compat-canary.ps1'') { 1..2 | ForEach-Object { [PSCustomObject]@{ RuleName = ''stub'' } } }' }
-    @{ runner = 'run-tests.ps1'; count = 0; body = '' }
+  It "<runner> exits 1 unless the canary yields one PSUseCompatibleSyntax finding (<count> findings: <got>)" -ForEach @(
+    @{ runner = 'run-lint.ps1'; count = 0; got = 'none'; body = '' }
+    @{ runner = 'run-lint.ps1'; count = 2; got = 'PSUseCompatibleSyntax, PSUseCompatibleSyntax'; body = 'if ($Path -like ''*compat-canary.ps1'') { 1..2 | ForEach-Object { [PSCustomObject]@{ RuleName = ''PSUseCompatibleSyntax'' } } }' }
+    @{ runner = 'run-lint.ps1'; count = 1; got = 'PSAvoidUsingWriteHost'; body = 'if ($Path -like ''*compat-canary.ps1'') { [PSCustomObject]@{ RuleName = ''PSAvoidUsingWriteHost'' } }' }
+    @{ runner = 'run-tests.ps1'; count = 0; got = 'none'; body = '' }
   ) {
     $content = "@{ Test = @{ 'PSScriptAnalyzer' = '$($script:pins['PSScriptAnalyzer'])' } }"
-    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot (Join-Path $TestDrive "canary-$runner-$count") -StubAnalyzer -AnalyzerBody $body -PinFileContent $content
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot (Join-Path $TestDrive "canary-$runner-$count-$($got.Length)") -StubAnalyzer -AnalyzerBody $body -PinFileContent $content
     $r.TimedOut | Should -BeFalse
     $r.ExitCode | Should -Be 1
-    $r.Output | Should -Match "compatibility canary yielded $count findings, expected 1"
+    $r.Output | Should -Match ([regex]::Escape("compatibility canary expected one PSUseCompatibleSyntax finding, got: $got"))
   }
 
   It "<runner> exits 1 naming the glob when no test file matches tests/*.Tests.ps1" -ForEach @(
