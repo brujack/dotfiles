@@ -388,6 +388,39 @@ Describe "Invoke-Bootstrap" {
       $script:listedDirs | Should -Not -Contain $script:logsDir
     }
 
+    It "refuses with the path and error when reading a child's attributes, rules or listing throws" -ForEach @(
+      @{ seam = 'BootstrapGetAcl' }
+      @{ seam = 'BootstrapListChildren' }
+    ) {
+      $bad = $script:helperFile
+      if ($seam -eq 'BootstrapListChildren') { $bad = Split-Path $script:helperFile -Parent }
+      $script:failPath = $bad
+      $script:BootstrapGetAcl = { param($Path) if ($Path -eq $script:failPath) { throw 'path too long' }; $script:acl }
+      if ($seam -eq 'BootstrapListChildren') {
+        $script:BootstrapListChildren = {
+          param($Dir)
+          if ($Dir -eq $script:failPath) { throw 'path too long' }
+          @(& $script:realListChildren $Dir)
+        }
+        $script:BootstrapGetAcl = { param($Path) $script:acl }
+      }
+      $r = Invoke-Captured
+      $r.RcCount | Should -Be 1
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike "*Chocolatey folder $($script:chocoRoot) could not be checked at $($script:failPath): path too long; remove $($script:chocoRoot), then re-run*"
+      $script:downloads | Should -HaveCount 0
+      $script:chocoCalls | Should -HaveCount 0
+    }
+
+    It "refuses when the root itself cannot be read" {
+      $script:BootstrapGetRootAttributes = { param($Path) throw 'access denied' }
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike "*Chocolatey folder $($script:chocoRoot) could not be checked at $($script:chocoRoot): access denied; remove $($script:chocoRoot), then re-run*"
+      $script:createdRoots | Should -HaveCount 0
+      $script:downloads | Should -HaveCount 0
+    }
+
     It "refuses a link as the Chocolatey root, running nothing and downloading nothing" {
       $script:attributesByPath[$script:chocoRoot] = [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint
       $r = Invoke-Captured
@@ -443,7 +476,19 @@ Describe "Invoke-Bootstrap" {
       $script:chocoCalls | Should -HaveCount 2
     }
 
+    It "accepts the signer spelling <name>" -ForEach @(
+      @{ name = 'Chocolatey Software, Inc' }
+      @{ name = 'Chocolatey Software, Inc.' }
+    ) {
+      $script:signer = [pscustomobject]@{ Status = 'Valid'; Name = $name }
+      (Invoke-Bootstrap 6>$null) | Should -Be 0
+      $script:chocoCalls | Should -HaveCount 2
+    }
+
     It "refuses choco.exe whose status is <status> and signer is <name>" -ForEach @(
+      @{ status = 'Valid'; name = 'Chocolatey Software Inc' }
+      @{ status = 'Valid'; name = 'chocolatey software, inc.' }
+      @{ status = 'Valid'; name = 'RealDimensions Software, LLC' }
       @{ status = 'Valid'; name = 'Someone Else, Inc' }
       @{ status = 'Valid'; name = $null }
       @{ status = 'NotSigned'; name = $null }
@@ -604,17 +649,21 @@ Describe "Invoke-Bootstrap" {
 
     # Evidence-gathering: the trust check must accept what Chocolatey's own installer leaves behind, or every fresh box refuses.
     # Read-only: the real seams run against the runner's existing install; nothing is installed or written.
-    It "a real Chocolatey install on this machine passes the trust check" -Skip:(-not $IsWindows) {
+    It "a real Chocolatey install on this machine passes the trust check" -Skip:([Environment]::OSVersion.Platform -ne 'Win32NT') {
       $root = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'chocolatey'
       if (-not (Test-Path -LiteralPath $root)) {
-        Write-Information "No Chocolatey install at $root; nothing to check." -InformationAction Continue
+        Set-ItResult -Skipped -Because 'no Chocolatey on this machine'
         return
       }
       $script:BootstrapGetRootAttributes = $script:realGetRootAttributes
       $script:BootstrapListChildren = $script:realListChildren
       $script:BootstrapGetAcl = $script:realGetAcl
       $script:BootstrapGetSigner = $script:realGetSigner
+      $timer = [Diagnostics.Stopwatch]::StartNew()
       $problem = Get-BootstrapChocoTreeProblem $root
+      $timer.Stop()
+      $itemCount = @(Get-ChildItem -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue).Count + 1
+      Write-Information "Tree check of ${root}: about $itemCount items in $([int]$timer.Elapsed.TotalMilliseconds) ms" -InformationAction Continue
       if (-not $problem) {
         $bad = Get-BootstrapChocoUnsignedPath $root
         if ($bad) { $problem = "choco.exe at $bad is not signed by Chocolatey Software: remove $root, then re-run" }
@@ -773,7 +822,7 @@ Describe "default seams" {
     [bool]($sub.Attributes -band [int][IO.FileAttributes]::Directory) | Should -BeTrue
   }
 
-  It "the locked-root security object has the owner, protection and rules Chocolatey's own list has" -Skip:(-not $IsWindows) {
+  It "the locked-root security object has the owner, protection and rules Chocolatey's own list has" -Skip:([Environment]::OSVersion.Platform -ne 'Win32NT') {
     # DirectorySecurity cannot be constructed off Windows, so this runs only on the Windows runner.
     $sec = New-BootstrapLockedDirectorySecurity
     $sec.GetOwner([Security.Principal.SecurityIdentifier]).Value | Should -Be 'S-1-5-32-544'
@@ -787,6 +836,29 @@ Describe "default seams" {
       [string]$rule.InheritanceFlags | Should -Be 'ContainerInherit, ObjectInherit'
       [string]$rule.PropagationFlags | Should -Be 'None'
     }
+  }
+
+  # pwsh 7 has no CreateDirectory(string, DirectorySecurity) overload, so the real call only works in Windows PowerShell 5.1.
+  It "the real create-root seam makes a locked directory that the tree check accepts" -Skip:($PSVersionTable.PSEdition -ne 'Desktop') {
+    $root = Join-Path $TestDrive 'lockedroot'
+    & $script:realCreateLockedRoot $root
+    Test-Path -LiteralPath $root -PathType Container | Should -BeTrue
+    $acl = Get-Acl -LiteralPath $root
+    $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value | Should -Be 'S-1-5-32-544'
+    $acl.AreAccessRulesProtected | Should -BeTrue
+    $rules = @($acl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]))
+    $rules | Should -HaveCount 3
+    $want = @{ 'S-1-5-32-544' = 2032127; 'S-1-5-18' = 2032127; 'S-1-5-32-545' = 1179817 }
+    foreach ($rule in $rules) {
+      $rule.AccessControlType | Should -Be 'Allow'
+      [int]$rule.FileSystemRights | Should -Be $want[$rule.IdentityReference.Value]
+      [string]$rule.InheritanceFlags | Should -Be 'ContainerInherit, ObjectInherit'
+    }
+    @($rules | ForEach-Object { $_.IdentityReference.Value } | Sort-Object) | Should -Be @($want.Keys | Sort-Object)
+    $script:BootstrapGetRootAttributes = $script:realGetRootAttributes
+    $script:BootstrapListChildren = $script:realListChildren
+    $script:BootstrapGetAcl = $script:realGetAcl
+    Get-BootstrapChocoTreeProblem $root | Should -BeNullOrEmpty
   }
 
   It "the create-root seam builds the locked security object and creates the directory with it" {

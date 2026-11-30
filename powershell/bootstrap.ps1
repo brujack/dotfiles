@@ -36,8 +36,9 @@ $script:BootstrapRunGit = {
 # links, owners and write access, then checks the Authenticode signature of both choco.exe files.
 $script:BootstrapChocolateyInstall = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'chocolatey'
 $script:BootstrapChocolateySha256 = $script:ChocolateyNupkgSha256
-# Simple name (CN) of the certificate that signs choco.exe, measured on the pinned 2.7.5 release.
-$script:ChocolateySignerName = 'Chocolatey Software, Inc'
+# Simple names (CN) of the certificate that signs choco.exe: the pinned 2.7.5 release carries the first, and genuine
+# releases have also carried the second (Chocolatey's own Remove-ShimWithAuthenticodeSignature accepts both).
+$script:ChocolateySignerNames = @('Chocolatey Software, Inc', 'Chocolatey Software, Inc.')
 # Owner SIDs allowed to own the Chocolatey root: Administrators and SYSTEM.
 $script:ChocolateyTrustedOwnerSids = @('S-1-5-32-544', 'S-1-5-18')
 # Raw FileSystemRights bits that allow changing a path: WriteData 0x2, AppendData 0x4, WriteExtendedAttributes 0x10,
@@ -130,11 +131,11 @@ function Sync-BootstrapPath {
     $env:Path = @($entries | Where-Object { $_ -and $_.Trim() } | Select-Object -Unique) -join ';'
 }
 
-# True when the file's Authenticode status is Valid and its signer is Chocolatey Software, Inc.
+# True when the file's Authenticode status is Valid and its signer is Chocolatey Software, Inc (either spelling).
 function Test-BootstrapChocoSigned {
     param([string]$ChocoExe)
     $signer = & $script:BootstrapGetSigner $ChocoExe
-    ($signer.Status -eq 'Valid') -and ($signer.Name -ceq $script:ChocolateySignerName)
+    ($signer.Status -eq 'Valid') -and ($script:ChocolateySignerNames -ccontains $signer.Name)
 }
 
 # The access list Chocolatey's own Ensure-Permissions gives its root: owner Administrators, no inheritance from ProgramData,
@@ -185,19 +186,26 @@ function Get-BootstrapChocoItemProblem {
 # The contents of logs are log data, never executed, so they are skipped; the logs folder itself is checked.
 function Get-BootstrapChocoTreeProblem {
     param([string]$ChocoRoot)
-    $rootAttributes = & $script:BootstrapGetRootAttributes $ChocoRoot
-    if ($rootAttributes -eq -1) { return $null }
-    $logs = Join-Path $ChocoRoot 'logs'
-    $pending = New-Object System.Collections.ArrayList
-    [void]$pending.Add([pscustomobject]@{ Path = $ChocoRoot; Attributes = $rootAttributes })
-    while ($pending.Count -gt 0) {
-        $item = $pending[0]
-        $pending.RemoveAt(0)
-        $problem = Get-BootstrapChocoItemProblem -ChocoRoot $ChocoRoot -Path $item.Path -Attributes $item.Attributes
-        if ($problem) { return $problem }
-        $isDirectory = ($item.Attributes -band [int][IO.FileAttributes]::Directory) -ne 0
-        if ((-not $isDirectory) -or ($item.Path -ieq $logs)) { continue }
-        foreach ($child in @(& $script:BootstrapListChildren $item.Path)) { [void]$pending.Add($child) }
+    $path = $ChocoRoot
+    # A read that throws (a path over 260 characters on 5.1, a denied folder) is a refusal, never an unhandled error.
+    try {
+        $rootAttributes = & $script:BootstrapGetRootAttributes $ChocoRoot
+        if ($rootAttributes -eq -1) { return $null }
+        $logs = Join-Path $ChocoRoot 'logs'
+        $pending = New-Object 'System.Collections.Generic.Queue[object]'
+        $pending.Enqueue([pscustomobject]@{ Path = $ChocoRoot; Attributes = $rootAttributes })
+        while ($pending.Count -gt 0) {
+            $item = $pending.Dequeue()
+            $path = $item.Path
+            $problem = Get-BootstrapChocoItemProblem -ChocoRoot $ChocoRoot -Path $item.Path -Attributes $item.Attributes
+            if ($problem) { return $problem }
+            $isDirectory = ($item.Attributes -band [int][IO.FileAttributes]::Directory) -ne 0
+            if ((-not $isDirectory) -or ($item.Path -ieq $logs)) { continue }
+            foreach ($child in @(& $script:BootstrapListChildren $item.Path)) { $pending.Enqueue($child) }
+        }
+    }
+    catch {
+        return "Chocolatey folder $ChocoRoot could not be checked at ${path}: $($_.Exception.Message); remove $ChocoRoot, then re-run"
     }
     return $null
 }
@@ -218,7 +226,12 @@ function Install-BootstrapChocolatey {
     $chocoExe = Join-Path (Join-Path $chocoRoot 'bin') 'choco.exe'
     # Chocolatey's installer creates the root with ProgramData's inherited rights (Users may create folders) and locks it
     # afterwards, so create it locked first; this leaves a non-admin no window to plant files in it.
-    if ((& $script:BootstrapGetRootAttributes $chocoRoot) -eq -1) { & $script:BootstrapCreateLockedRoot $chocoRoot }
+    try { $rootAbsent = (& $script:BootstrapGetRootAttributes $chocoRoot) -eq -1 }
+    catch {
+        Write-BootstrapMessage "Chocolatey folder $chocoRoot could not be checked at ${chocoRoot}: $($_.Exception.Message); remove $chocoRoot, then re-run"
+        return 1
+    }
+    if ($rootAbsent) { & $script:BootstrapCreateLockedRoot $chocoRoot }
     $problem = Get-BootstrapChocoTreeProblem $chocoRoot
     if ($problem) {
         Write-BootstrapMessage $problem
