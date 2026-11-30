@@ -66,9 +66,10 @@ $script:BootstrapGetRootAttributes = {
 }
 # The direct children of a directory as {Path, Attributes} (attributes as an int), hidden ones included. It never lists
 # below a child, so the caller decides whether to descend: Get-ChildItem -Recurse on 5.1 follows junctions.
+# -ErrorAction Stop here and in the ACL seam: the tree check refuses only on a thrown error, whatever the caller's preference.
 $script:BootstrapListChildren = {
     param($Dir)
-    Get-ChildItem -LiteralPath $Dir -Force | ForEach-Object { [pscustomobject]@{ Path = $_.FullName; Attributes = [int]$_.Attributes } }
+    Get-ChildItem -LiteralPath $Dir -Force -ErrorAction Stop | ForEach-Object { [pscustomobject]@{ Path = $_.FullName; Attributes = [int]$_.Attributes } }
 }
 # Creates the Chocolatey root with the locked access list already on it. If another account made the folder first,
 # CreateDirectory succeeds on the existing one and the owner check afterwards refuses it.
@@ -80,7 +81,7 @@ $script:BootstrapCreateLockedRoot = {
 # Owner SID and access rules (inherited ones included) of a path, as plain objects.
 $script:BootstrapGetAcl = {
     param($Path)
-    $acl = Get-Acl -LiteralPath $Path
+    $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
     [pscustomobject]@{
         Owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
         Rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object {

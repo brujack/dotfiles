@@ -822,6 +822,17 @@ Describe "default seams" {
     [bool]($sub.Attributes -band [int][IO.FileAttributes]::Directory) | Should -BeTrue
   }
 
+  It "the list seam throws on an unreadable directory even when the caller's error preference is Continue" {
+    # The tree check refuses only on a thrown error; a non-terminating one would silently skip a subtree.
+    $ErrorActionPreference = 'Continue'
+    { & $script:realListChildren (Join-Path $TestDrive 'no-such-dir') } | Should -Throw
+  }
+
+  It "the ACL seam throws on an unreadable path even when the caller's error preference is Continue" -Skip:([Environment]::OSVersion.Platform -ne 'Win32NT') {
+    $ErrorActionPreference = 'Continue'
+    { & $script:realGetAcl (Join-Path $TestDrive 'no-such-item') } | Should -Throw
+  }
+
   It "the locked-root security object has the owner, protection and rules Chocolatey's own list has" -Skip:([Environment]::OSVersion.Platform -ne 'Win32NT') {
     # DirectorySecurity cannot be constructed off Windows, so this runs only on the Windows runner.
     $sec = New-BootstrapLockedDirectorySecurity
