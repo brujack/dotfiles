@@ -32,7 +32,8 @@ $script:BootstrapRunGit = {
 
 # Fixed root, never $env:ChocolateyInstall: a user-set variable could point the elevated run at a user-writable choco.exe.
 # The fixed root alone does not make choco.exe trustworthy, because ProgramData lets any user create folders; the root is
-# trusted only after the link, owner, write-access and Authenticode checks in Install-BootstrapChocolatey.
+# trusted only after Install-BootstrapChocolatey pre-creates it locked (when absent) and checks every item under it for
+# links, owners and write access, then checks the Authenticode signature of both choco.exe files.
 $script:BootstrapChocolateyInstall = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'chocolatey'
 $script:BootstrapChocolateySha256 = $script:ChocolateyNupkgSha256
 # Simple name (CN) of the certificate that signs choco.exe, measured on the pinned 2.7.5 release.
@@ -56,10 +57,24 @@ $script:BootstrapRunInstallScript = {
     param($ScriptPath)
     & $ScriptPath
 }
-# File attributes of a path; a reparse point (junction or symlink) would make the owner check read its target.
-$script:BootstrapGetAttributes = {
+# Attributes of the root as an int, or -1 when nothing exists there. A DirectoryInfo reads the entry itself without following
+# it, so a dangling junction or symlink counts as present (Test-Path would say false and let the install create over it).
+$script:BootstrapGetRootAttributes = {
     param($Path)
-    (Get-Item -LiteralPath $Path -Force).Attributes
+    [int]([IO.DirectoryInfo]$Path).Attributes
+}
+# The direct children of a directory as {Path, Attributes} (attributes as an int), hidden ones included. It never lists
+# below a child, so the caller decides whether to descend: Get-ChildItem -Recurse on 5.1 follows junctions.
+$script:BootstrapListChildren = {
+    param($Dir)
+    Get-ChildItem -LiteralPath $Dir -Force | ForEach-Object { [pscustomobject]@{ Path = $_.FullName; Attributes = [int]$_.Attributes } }
+}
+# Creates the Chocolatey root with the locked access list already on it. If another account made the folder first,
+# CreateDirectory succeeds on the existing one and the owner check afterwards refuses it.
+$script:BootstrapCreateLockedRoot = {
+    param($Path)
+    $security = New-BootstrapLockedDirectorySecurity
+    [IO.Directory]::CreateDirectory($Path, $security) | Out-Null
 }
 # Owner SID and access rules (inherited ones included) of a path, as plain objects.
 $script:BootstrapGetAcl = {
@@ -122,25 +137,77 @@ function Test-BootstrapChocoSigned {
     ($signer.Status -eq 'Valid') -and ($signer.Name -ceq $script:ChocolateySignerName)
 }
 
-# Returns the first problem found with the Chocolatey root, its bin folder or choco.exe (each only when present), or $null.
-# Owner alone proves nothing: an admin-owned root can still inherit ProgramData's rule letting Users create files.
+# The access list Chocolatey's own Ensure-Permissions gives its root: owner Administrators, no inheritance from ProgramData,
+# Administrators and SYSTEM full control, Users read and execute.
+function New-BootstrapLockedDirectorySecurity {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an in-memory DirectorySecurity object and changes no system state; the New- verb is the .NET constructor convention.')]
+    param()
+    $admins = New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')
+    $system = New-Object Security.Principal.SecurityIdentifier('S-1-5-18')
+    $users = New-Object Security.Principal.SecurityIdentifier('S-1-5-32-545')
+    $inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+    $none = [Security.AccessControl.PropagationFlags]::None
+    $allow = [Security.AccessControl.AccessControlType]::Allow
+    $security = New-Object Security.AccessControl.DirectorySecurity
+    $security.SetOwner($admins)
+    $security.SetAccessRuleProtection($true, $false)
+    foreach ($entry in @(
+            @($admins, [Security.AccessControl.FileSystemRights]::FullControl),
+            @($system, [Security.AccessControl.FileSystemRights]::FullControl),
+            @($users, [Security.AccessControl.FileSystemRights]::ReadAndExecute))) {
+        $security.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($entry[0], $entry[1], $inherit, $none, $allow)))
+    }
+    return $security
+}
+
+# Returns the first problem with one item (the root or anything under it), or $null: a link, a non-admin write right, a non-admin owner.
+function Get-BootstrapChocoItemProblem {
+    param([string]$ChocoRoot, [string]$Path, [int]$Attributes)
+    if (($Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
+        return "Chocolatey folder $ChocoRoot holds a link at ${Path}: remove $ChocoRoot, then re-run"
+    }
+    $acl = & $script:BootstrapGetAcl $Path
+    foreach ($rule in @($acl.Rules)) {
+        if (($rule.Type -ne 'Allow') -or $rule.InheritOnly) { continue }
+        if (($script:ChocolateyTrustedOwnerSids -contains $rule.Sid) -or (($rule.Rights -band $script:ChocolateyWriteRightsMask) -eq 0)) { continue }
+        return "Chocolatey folder $ChocoRoot is writable by $($rule.Sid) at ${Path}: remove $ChocoRoot, then re-run"
+    }
+    if ($script:ChocolateyTrustedOwnerSids -notcontains $acl.Owner) {
+        return "Chocolatey folder $ChocoRoot holds $Path owned by $($acl.Owner), not Administrators or SYSTEM: remove $ChocoRoot, then re-run"
+    }
+    return $null
+}
+
+# Returns the first problem found in the Chocolatey root or any item under it, or $null (also $null when nothing is there).
+# The elevated installer and elevated choco runs load files from all over the tree (helpers, extensions, lib, the real
+# choco.exe), so a non-admin who owns or can write any one of them could run code as Administrator. The walk lists one
+# directory at a time and refuses a reparse point before descending, because a junction would lead it outside the tree.
+# The contents of logs are log data, never executed, so they are skipped; the logs folder itself is checked.
 function Get-BootstrapChocoTreeProblem {
     param([string]$ChocoRoot)
-    $chocoBin = Join-Path $ChocoRoot 'bin'
-    foreach ($path in @($ChocoRoot, $chocoBin, (Join-Path $chocoBin 'choco.exe'))) {
-        if (-not (Test-Path -LiteralPath $path)) { continue }
-        if ((& $script:BootstrapGetAttributes $path) -band [IO.FileAttributes]::ReparsePoint) {
-            return "Chocolatey folder $ChocoRoot holds a link at ${path}: remove $ChocoRoot, then re-run"
-        }
-        $acl = & $script:BootstrapGetAcl $path
-        foreach ($rule in @($acl.Rules)) {
-            if (($rule.Type -ne 'Allow') -or $rule.InheritOnly) { continue }
-            if (($script:ChocolateyTrustedOwnerSids -contains $rule.Sid) -or (($rule.Rights -band $script:ChocolateyWriteRightsMask) -eq 0)) { continue }
-            return "Chocolatey folder $ChocoRoot is writable by $($rule.Sid) at ${path}: remove $ChocoRoot, then re-run"
-        }
-        if (($path -eq $ChocoRoot) -and ($script:ChocolateyTrustedOwnerSids -notcontains $acl.Owner)) {
-            return "Chocolatey folder $ChocoRoot is owned by $($acl.Owner), not Administrators or SYSTEM: remove it, then re-run"
-        }
+    $rootAttributes = & $script:BootstrapGetRootAttributes $ChocoRoot
+    if ($rootAttributes -eq -1) { return $null }
+    $logs = Join-Path $ChocoRoot 'logs'
+    $pending = New-Object System.Collections.ArrayList
+    [void]$pending.Add([pscustomobject]@{ Path = $ChocoRoot; Attributes = $rootAttributes })
+    while ($pending.Count -gt 0) {
+        $item = $pending[0]
+        $pending.RemoveAt(0)
+        $problem = Get-BootstrapChocoItemProblem -ChocoRoot $ChocoRoot -Path $item.Path -Attributes $item.Attributes
+        if ($problem) { return $problem }
+        $isDirectory = ($item.Attributes -band [int][IO.FileAttributes]::Directory) -ne 0
+        if ((-not $isDirectory) -or ($item.Path -ieq $logs)) { continue }
+        foreach ($child in @(& $script:BootstrapListChildren $item.Path)) { [void]$pending.Add($child) }
+    }
+    return $null
+}
+
+# Returns the first of bin\choco.exe and the real <root>\choco.exe (bin\choco.exe is a shim that launches it) that is missing
+# or not signed by Chocolatey Software, or $null when both are.
+function Get-BootstrapChocoUnsignedPath {
+    param([string]$ChocoRoot)
+    foreach ($path in @((Join-Path (Join-Path $ChocoRoot 'bin') 'choco.exe'), (Join-Path $ChocoRoot 'choco.exe'))) {
+        if (-not ((Test-Path -LiteralPath $path -PathType Leaf) -and (Test-BootstrapChocoSigned $path))) { return $path }
     }
     return $null
 }
@@ -149,14 +216,18 @@ function Get-BootstrapChocoTreeProblem {
 function Install-BootstrapChocolatey {
     $chocoRoot = $script:BootstrapChocolateyInstall
     $chocoExe = Join-Path (Join-Path $chocoRoot 'bin') 'choco.exe'
+    # Chocolatey's installer creates the root with ProgramData's inherited rights (Users may create folders) and locks it
+    # afterwards, so create it locked first; this leaves a non-admin no window to plant files in it.
+    if ((& $script:BootstrapGetRootAttributes $chocoRoot) -eq -1) { & $script:BootstrapCreateLockedRoot $chocoRoot }
     $problem = Get-BootstrapChocoTreeProblem $chocoRoot
     if ($problem) {
         Write-BootstrapMessage $problem
         return 1
     }
     if (Test-Path -LiteralPath $chocoExe -PathType Leaf) {
-        if (Test-BootstrapChocoSigned $chocoExe) { return $null }
-        Write-BootstrapMessage "choco.exe at $chocoExe is not signed by Chocolatey Software: remove $chocoRoot, then re-run"
+        $unsigned = Get-BootstrapChocoUnsignedPath $chocoRoot
+        if (-not $unsigned) { return $null }
+        Write-BootstrapMessage "choco.exe at $unsigned is not signed by Chocolatey Software: remove $chocoRoot, then re-run"
         return 1
     }
 
@@ -191,7 +262,7 @@ function Install-BootstrapChocolatey {
     Sync-BootstrapPath
     $problem = Get-BootstrapChocoTreeProblem $chocoRoot
     if ($problem) { Write-BootstrapMessage $problem }
-    if ($problem -or -not ((Test-Path -LiteralPath $chocoExe -PathType Leaf) -and (Test-BootstrapChocoSigned $chocoExe))) {
+    if ($problem -or (Get-BootstrapChocoUnsignedPath $chocoRoot)) {
         Write-BootstrapMessage 'Chocolatey install failed'
         return 1
     }

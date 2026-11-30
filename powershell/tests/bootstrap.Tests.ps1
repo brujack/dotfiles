@@ -29,7 +29,9 @@ BeforeAll {
   $script:realRunChoco = $script:BootstrapRunChoco
   $script:realRunPwsh = $script:BootstrapRunPwsh
   $script:realGetEnvPath = $script:BootstrapGetEnvPath
-  $script:realGetAttributes = $script:BootstrapGetAttributes
+  $script:realGetRootAttributes = $script:BootstrapGetRootAttributes
+  $script:realListChildren = $script:BootstrapListChildren
+  $script:realCreateLockedRoot = $script:BootstrapCreateLockedRoot
   $script:realGetAcl = $script:BootstrapGetAcl
   $script:realGetSigner = $script:BootstrapGetSigner
   $script:realChocoSha = $script:BootstrapChocolateySha256
@@ -70,10 +72,16 @@ Describe "Invoke-Bootstrap" {
 
     # Chocolatey and pwsh are present by default; each test removes what it wants absent. Every
     # effect is a stub that records its call, so nothing downloads, installs or runs.
+    # A genuine Chocolatey 2.7.5 tree: root, bin, bin\choco.exe, <root>\choco.exe (the real binary the bin shim launches),
+    # helpers, lib and logs with one log file.
     $script:chocoRoot = Join-Path $script:fakeHome 'choco'
-    New-Item -ItemType Directory -Force -Path (Join-Path $script:chocoRoot 'bin') | Out-Null
+    foreach ($d in @('bin', 'helpers', 'lib', 'logs')) { New-Item -ItemType Directory -Force -Path (Join-Path $script:chocoRoot $d) | Out-Null }
     $script:chocoExe = Join-Path (Join-Path $script:chocoRoot 'bin') 'choco.exe'
-    Set-Content -LiteralPath $script:chocoExe -Value 'x'
+    $script:chocoRealExe = Join-Path $script:chocoRoot 'choco.exe'
+    $script:helperFile = Join-Path (Join-Path $script:chocoRoot 'helpers') 'chocolateyInstaller.psm1'
+    $script:logsDir = Join-Path $script:chocoRoot 'logs'
+    $script:logFile = Join-Path $script:logsDir 'chocolatey.log'
+    foreach ($f in @($script:chocoExe, $script:chocoRealExe, $script:helperFile, $script:logFile)) { Set-Content -LiteralPath $f -Value 'x' }
     $script:pwshDir = Join-Path (Join-Path $script:pf 'PowerShell') '7'
     New-Item -ItemType Directory -Force -Path $script:pwshDir | Out-Null
     $script:pwshExe = Join-Path $script:pwshDir 'pwsh.exe'
@@ -84,8 +92,10 @@ Describe "Invoke-Bootstrap" {
     $script:nupkgBytes = [Text.Encoding]::ASCII.GetBytes('fake nupkg')
     $script:BootstrapChocolateySha256 = (Get-FileHash -InputStream ([IO.MemoryStream]::new($script:nupkgBytes)) -Algorithm SHA256).Hash
     $script:downloads = @()
+    $script:events = @()
     $script:BootstrapDownload = {
       param($Uri, $OutFile)
+      $script:events += 'download'
       $script:downloads += , @{ Uri = $Uri; OutFile = $OutFile; Progress = $ProgressPreference }
       [IO.File]::WriteAllBytes($OutFile, $script:nupkgBytes)
     }
@@ -99,8 +109,10 @@ Describe "Invoke-Bootstrap" {
     $script:BootstrapRunInstallScript = {
       param($ScriptPath)
       $script:installScripts += $ScriptPath
+      $script:events += 'install'
       New-Item -ItemType Directory -Force -Path (Join-Path $script:chocoRoot 'bin') | Out-Null
       Set-Content -LiteralPath (Join-Path (Join-Path $script:chocoRoot 'bin') 'choco.exe') -Value 'x'
+      Set-Content -LiteralPath (Join-Path $script:chocoRoot 'choco.exe') -Value 'x'
     }
     $script:chocoCalls = @()
     $script:chocoCodes = @{ install = 0; pin = 0 }
@@ -122,14 +134,36 @@ Describe "Invoke-Bootstrap" {
     $script:genuineRules = @(
       (New-Rule 'S-1-5-32-544' 2032127), (New-Rule 'S-1-5-18' 2032127), (New-Rule 'S-1-5-32-545' 1179817))
     $script:acl = New-Acl -Rules $script:genuineRules
-    $script:aclByPath = @{}
-    $script:attributes = [IO.FileAttributes]::Directory
+    # logs is log data: its own Users entry is inherit-only, and the log file inherits a Users write right that must be skipped.
+    $script:aclByPath = @{
+      $script:logsDir = (New-Acl -Rules ($script:genuineRules + (New-Rule 'S-1-5-32-545' 1245631 'Allow' $true)))
+      $script:logFile = (New-Acl -Rules ($script:genuineRules + (New-Rule 'S-1-5-32-545' 1245631)))
+    }
     $script:attributesByPath = @{}
+    $script:createdRoots = @()
+    $script:listedDirs = @()
     $script:signer = [pscustomobject]@{ Status = 'Valid'; Name = 'Chocolatey Software, Inc' }
     $script:signerCalls = @()
-    $script:BootstrapGetAttributes = {
+    # The real probe and listing run on the TestDrive tree; the override map injects reparse attributes at chosen paths.
+    $script:BootstrapGetRootAttributes = {
       param($Path)
-      if ($script:attributesByPath.ContainsKey($Path)) { $script:attributesByPath[$Path] } else { $script:attributes }
+      if ($script:attributesByPath.ContainsKey($Path)) { return [int]$script:attributesByPath[$Path] }
+      & $script:realGetRootAttributes $Path
+    }
+    $script:BootstrapListChildren = {
+      param($Dir)
+      $script:events += 'list'
+      $script:listedDirs += $Dir
+      foreach ($child in @(& $script:realListChildren $Dir)) {
+        if ($script:attributesByPath.ContainsKey($child.Path)) { $child.Attributes = [int]$script:attributesByPath[$child.Path] }
+        $child
+      }
+    }
+    $script:BootstrapCreateLockedRoot = {
+      param($Path)
+      $script:events += "create:$Path"
+      $script:createdRoots += $Path
+      New-Item -ItemType Directory -Force -Path $Path | Out-Null
     }
     $script:BootstrapGetAcl = {
       param($Path)
@@ -335,6 +369,25 @@ Describe "Invoke-Bootstrap" {
   }
 
   Context "Chocolatey trust checks" {
+    It "passes the genuine Chocolatey tree and skips the install" {
+      $r = Invoke-Captured
+      $r.RcCount | Should -Be 1
+      $r.Rc | Should -Be 0
+      $script:downloads | Should -HaveCount 0
+      $script:createdRoots | Should -HaveCount 0
+      $script:chocoCalls | Should -HaveCount 2
+    }
+
+    It "checks every item of the tree once and skips the contents of logs" {
+      $script:aclReads = @()
+      $script:BootstrapGetAcl = { param($Path) $script:aclReads += $Path; $script:acl }
+      (Invoke-Bootstrap 6>$null) | Should -Be 0
+      $expected = @($script:chocoRoot, (Split-Path $script:chocoExe -Parent), $script:chocoExe, $script:chocoRealExe,
+        (Split-Path $script:helperFile -Parent), $script:helperFile, (Join-Path $script:chocoRoot 'lib'), $script:logsDir)
+      @($script:aclReads | Sort-Object) | Should -Be @($expected | Sort-Object)
+      $script:listedDirs | Should -Not -Contain $script:logsDir
+    }
+
     It "refuses a link as the Chocolatey root, running nothing and downloading nothing" {
       $script:attributesByPath[$script:chocoRoot] = [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint
       $r = Invoke-Captured
@@ -342,6 +395,19 @@ Describe "Invoke-Bootstrap" {
       $r.Text | Should -BeLike "*Chocolatey folder $($script:chocoRoot) holds a link at $($script:chocoRoot): remove $($script:chocoRoot), then re-run*"
       $script:downloads | Should -HaveCount 0
       $script:chocoCalls | Should -HaveCount 0
+      $script:listedDirs | Should -HaveCount 0
+    }
+
+    It "refuses a dangling link as the root, creating nothing and downloading nothing" {
+      Remove-Item -LiteralPath $script:chocoRoot -Recurse -Force
+      Test-Path -LiteralPath $script:chocoRoot | Should -BeFalse
+      $script:attributesByPath[$script:chocoRoot] = [IO.FileAttributes]::ReparsePoint
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike "*Chocolatey folder $($script:chocoRoot) holds a link at $($script:chocoRoot): remove $($script:chocoRoot), then re-run*"
+      $script:createdRoots | Should -HaveCount 0
+      $script:downloads | Should -HaveCount 0
+      $script:installScripts | Should -HaveCount 0
     }
 
     It "refuses a root owned by a user SID, running nothing and downloading nothing" {
@@ -349,19 +415,30 @@ Describe "Invoke-Bootstrap" {
       Remove-Item -LiteralPath $script:chocoExe
       $r = Invoke-Captured
       $r.Rc | Should -Be 1
-      $r.Text | Should -BeLike "*Chocolatey folder $($script:chocoRoot) is owned by S-1-5-21-1-2-3-1001, not Administrators or SYSTEM: remove it, then re-run*"
+      $r.Text | Should -BeLike "*Chocolatey folder $($script:chocoRoot) holds $($script:chocoRoot) owned by S-1-5-21-1-2-3-1001, not Administrators or SYSTEM: remove $($script:chocoRoot), then re-run*"
       $script:downloads | Should -HaveCount 0
       $script:installScripts | Should -HaveCount 0
       $script:chocoCalls | Should -HaveCount 0
       $script:signerCalls | Should -HaveCount 0
     }
 
-    It "trusts a root owned by <sid> holding a validly signed choco.exe and skips the install" -ForEach @(@{ sid = 'S-1-5-32-544' }, @{ sid = 'S-1-5-18' }) {
+    It "refuses a helpers folder owned by a user SID" {
+      $helpers = Split-Path $script:helperFile -Parent
+      $script:aclByPath[$helpers] = New-Acl -Owner 'S-1-5-21-1-2-3-1001' -Rules $script:genuineRules
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike "*Chocolatey folder $($script:chocoRoot) holds $helpers owned by S-1-5-21-1-2-3-1001, not Administrators or SYSTEM: remove $($script:chocoRoot), then re-run*"
+      $script:downloads | Should -HaveCount 0
+      $script:chocoCalls | Should -HaveCount 0
+    }
+
+    It "trusts a tree owned by <sid> holding validly signed choco.exe files and skips the install" -ForEach @(@{ sid = 'S-1-5-32-544' }, @{ sid = 'S-1-5-18' }) {
       $script:acl = New-Acl -Owner $sid -Rules $script:genuineRules
+      $script:aclByPath = @{}
       $r = Invoke-Captured
       $r.RcCount | Should -Be 1
       $r.Rc | Should -Be 0
-      $script:signerCalls | Should -Be @($script:chocoExe)
+      $script:signerCalls | Should -Be @($script:chocoExe, $script:chocoRealExe)
       $script:downloads | Should -HaveCount 0
       $script:chocoCalls | Should -HaveCount 2
     }
@@ -380,12 +457,17 @@ Describe "Invoke-Bootstrap" {
       $script:chocoCalls | Should -HaveCount 0
     }
 
-    It "passes the genuine Chocolatey permissions on the root, bin and choco.exe" {
-      $script:aclReads = @()
-      $script:BootstrapGetAcl = { param($Path) $script:aclReads += $Path; $script:acl }
-      (Invoke-Bootstrap 6>$null) | Should -Be 0
-      $script:aclReads | Should -Be @($script:chocoRoot, (Split-Path $script:chocoExe -Parent), $script:chocoExe)
+    It "refuses an unsigned choco.exe at the root while bin\choco.exe is signed" {
+      $script:BootstrapGetSigner = {
+        param($Path)
+        $script:signerCalls += $Path
+        if ($Path -eq $script:chocoRealExe) { [pscustomobject]@{ Status = 'NotSigned'; Name = $null } } else { $script:signer }
+      }
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike "*choco.exe at $($script:chocoRealExe) is not signed by Chocolatey Software: remove $($script:chocoRoot), then re-run*"
       $script:downloads | Should -HaveCount 0
+      $script:chocoCalls | Should -HaveCount 0
     }
 
     It "refuses <who> holding <what> on <where>" -ForEach @(
@@ -394,11 +476,15 @@ Describe "Invoke-Bootstrap" {
       @{ who = 'a user SID'; what = 'FullControl'; where = 'exe'; sid = 'S-1-5-21-1-2-3-1001'; rights = 2032127 }
       @{ who = 'Everyone'; what = 'raw GenericWrite'; where = 'root'; sid = 'S-1-1-0'; rights = 1073741824 }
       @{ who = 'Everyone'; what = 'raw GenericAll'; where = 'exe'; sid = 'S-1-1-0'; rights = 268435456 }
+      @{ who = 'Users'; what = 'Modify'; where = 'helper'; sid = 'S-1-5-32-545'; rights = 1245631 }
+      @{ who = 'Users'; what = 'Modify'; where = 'realexe'; sid = 'S-1-5-32-545'; rights = 1245631 }
     ) {
       $path = switch ($where) {
         'root' { $script:chocoRoot }
         'bin' { Split-Path $script:chocoExe -Parent }
         'exe' { $script:chocoExe }
+        'helper' { $script:helperFile }
+        'realexe' { $script:chocoRealExe }
       }
       $script:aclByPath[$path] = New-Acl -Rules ($script:genuineRules + (New-Rule $sid $rights))
       $r = Invoke-Captured
@@ -410,16 +496,39 @@ Describe "Invoke-Bootstrap" {
 
     It "ignores a Deny entry and an inherit-only Users write entry" {
       $script:acl = New-Acl -Rules ($script:genuineRules + (New-Rule 'S-1-5-32-545' 2032127 'Deny') + (New-Rule 'S-1-5-32-545' 1245631 'Allow' $true))
+      $script:aclByPath = @{}
       (Invoke-Bootstrap 6>$null) | Should -Be 0
     }
 
-    It "refuses a link at <where>" -ForEach @(@{ where = 'bin' }, @{ where = 'exe' }) {
-      $path = if ($where -eq 'bin') { Split-Path $script:chocoExe -Parent } else { $script:chocoExe }
-      $script:attributesByPath[$path] = [IO.FileAttributes]::ReparsePoint
+    It "refuses a link at <where>, without descending into it" -ForEach @(@{ where = 'bin' }, @{ where = 'exe' }, @{ where = 'deep' }) {
+      $path = switch ($where) {
+        'bin' { Split-Path $script:chocoExe -Parent }
+        'exe' { $script:chocoExe }
+        'deep' {
+          $x = Join-Path (Join-Path $script:chocoRoot 'lib') 'x'
+          New-Item -ItemType Directory -Force -Path $x | Out-Null
+          Set-Content -LiteralPath (Join-Path $x 'payload.ps1') -Value 'x'
+          $x
+        }
+      }
+      $script:attributesByPath[$path] = [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint
       $r = Invoke-Captured
       $r.Rc | Should -Be 1
       $r.Text | Should -BeLike "*Chocolatey folder $($script:chocoRoot) holds a link at ${path}: remove $($script:chocoRoot), then re-run*"
+      $script:listedDirs | Should -Not -Contain $path
       $script:chocoCalls | Should -HaveCount 0
+    }
+
+    It "passes a logs file carrying an inherited Users write right" {
+      $script:aclByPath[$script:logFile].Rules | Where-Object { $_.Sid -eq 'S-1-5-32-545' -and $_.Rights -eq 1245631 } | Should -Not -BeNullOrEmpty
+      (Invoke-Bootstrap 6>$null) | Should -Be 0
+    }
+
+    It "still checks the logs folder itself" {
+      $script:aclByPath[$script:logsDir] = New-Acl -Owner 'S-1-5-21-1-2-3-1001' -Rules $script:genuineRules
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike "*holds $($script:logsDir) owned by S-1-5-21-1-2-3-1001*"
     }
 
     It "stops with 'Chocolatey install failed' when the freshly installed choco.exe is writable by Users" {
@@ -432,14 +541,24 @@ Describe "Invoke-Bootstrap" {
       $script:chocoCalls | Should -HaveCount 0
     }
 
-    It "installs when the root is absent, without an owner or link check" {
-      Remove-Item -LiteralPath $script:chocoRoot -Recurse -Force
-      # Reads are allowed only after the install script has run: an absent root has nothing to check before it.
-      $script:BootstrapGetAcl = { param($Path) if ($script:installScripts.Count -eq 0) { throw 'ACL must not be read for an absent root' }; $script:acl }
-      $script:BootstrapGetAttributes = { param($Path) if ($script:installScripts.Count -eq 0) { throw 'attributes must not be read for an absent root' }; $script:attributes }
-      (Invoke-Bootstrap 6>$null) | Should -Be 0
-      $script:downloads | Should -HaveCount 1
+    It "stops with 'Chocolatey install failed' when the install leaves an item owned by a user SID" {
+      Remove-Item -LiteralPath $script:chocoExe
+      $script:aclByPath[$script:helperFile] = New-Acl -Owner 'S-1-5-21-1-2-3-1001' -Rules $script:genuineRules
+      # The install leaves a helper file owned by another account (a racer's file); the pre-install tree has none.
+      Remove-Item -LiteralPath $script:helperFile
+      $script:BootstrapRunInstallScript = {
+        param($ScriptPath)
+        $script:events += 'install'
+        $script:installScripts += $ScriptPath
+        Set-Content -LiteralPath (Join-Path (Join-Path $script:chocoRoot 'bin') 'choco.exe') -Value 'x'
+        Set-Content -LiteralPath $script:helperFile -Value 'x'
+      }
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike "*holds $($script:helperFile) owned by S-1-5-21-1-2-3-1001*"
+      $r.Text | Should -BeLike '*Chocolatey install failed*'
       $script:installScripts | Should -HaveCount 1
+      $script:chocoCalls | Should -HaveCount 0
     }
 
     It "stops with 'Chocolatey install failed' when the freshly installed choco.exe is not Chocolatey-signed" {
@@ -449,6 +568,59 @@ Describe "Invoke-Bootstrap" {
       $r.Rc | Should -Be 1
       $r.Text | Should -BeLike '*Chocolatey install failed*'
       $script:chocoCalls | Should -HaveCount 0
+    }
+
+    It "creates an absent root locked, before the download, and checks the tree before the install script" {
+      Remove-Item -LiteralPath $script:chocoRoot -Recurse -Force
+      (Invoke-Bootstrap 6>$null) | Should -Be 0
+      $script:createdRoots | Should -Be @($script:chocoRoot)
+      $script:events[0] | Should -Be "create:$($script:chocoRoot)"
+      $script:events | Should -Contain 'list'
+      [array]::IndexOf($script:events, 'list') | Should -BeLessThan ([array]::IndexOf($script:events, 'download'))
+      [array]::IndexOf($script:events, 'download') | Should -BeLessThan ([array]::IndexOf($script:events, 'install'))
+      $script:downloads | Should -HaveCount 1
+      $script:installScripts | Should -HaveCount 1
+    }
+
+    It "refuses and installs nothing when another account created the root first and owns it" {
+      Remove-Item -LiteralPath $script:chocoRoot -Recurse -Force
+      $script:BootstrapCreateLockedRoot = {
+        param($Path)
+        $script:createdRoots += $Path
+        New-Item -ItemType Directory -Force -Path $Path | Out-Null
+        $script:aclByPath[$Path] = New-Acl -Owner 'S-1-5-21-1-2-3-1001' -Rules $script:genuineRules
+      }
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike "*Chocolatey folder $($script:chocoRoot) holds $($script:chocoRoot) owned by S-1-5-21-1-2-3-1001, not Administrators or SYSTEM: remove $($script:chocoRoot), then re-run*"
+      $script:downloads | Should -HaveCount 0
+      $script:installScripts | Should -HaveCount 0
+    }
+
+    It "does not create a root that exists" {
+      (Invoke-Bootstrap 6>$null) | Should -Be 0
+      $script:createdRoots | Should -HaveCount 0
+    }
+
+    # Evidence-gathering: the trust check must accept what Chocolatey's own installer leaves behind, or every fresh box refuses.
+    # Read-only: the real seams run against the runner's existing install; nothing is installed or written.
+    It "a real Chocolatey install on this machine passes the trust check" -Skip:(-not $IsWindows) {
+      $root = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'chocolatey'
+      if (-not (Test-Path -LiteralPath $root)) {
+        Write-Information "No Chocolatey install at $root; nothing to check." -InformationAction Continue
+        return
+      }
+      $script:BootstrapGetRootAttributes = $script:realGetRootAttributes
+      $script:BootstrapListChildren = $script:realListChildren
+      $script:BootstrapGetAcl = $script:realGetAcl
+      $script:BootstrapGetSigner = $script:realGetSigner
+      $problem = Get-BootstrapChocoTreeProblem $root
+      if (-not $problem) {
+        $bad = Get-BootstrapChocoUnsignedPath $root
+        if ($bad) { $problem = "choco.exe at $bad is not signed by Chocolatey Software: remove $root, then re-run" }
+      }
+      if ($problem) { Write-Information "Real Chocolatey install refused: $problem" -InformationAction Continue }
+      $problem | Should -BeNullOrEmpty
     }
   }
 
@@ -579,8 +751,48 @@ Describe "default seams" {
     $r | Should -Be $expected
   }
 
-  It "the attributes seam reads a real directory's attributes" {
-    [bool]((& $script:realGetAttributes $TestDrive) -band [IO.FileAttributes]::Directory) | Should -BeTrue
+  It "the root attributes seam reads a real directory's attributes, a link without following it, and -1 for nothing" {
+    [bool]((& $script:realGetRootAttributes $TestDrive) -band [int][IO.FileAttributes]::Directory) | Should -BeTrue
+    (& $script:realGetRootAttributes (Join-Path $TestDrive 'no-such-root')) | Should -Be -1
+    if ($IsLinux -or $IsMacOS) {
+      $dangling = Join-Path $TestDrive 'dangling'
+      New-Item -ItemType SymbolicLink -Path $dangling -Target (Join-Path $TestDrive 'gone') | Out-Null
+      [bool]((& $script:realGetRootAttributes $dangling) -band [int][IO.FileAttributes]::ReparsePoint) | Should -BeTrue
+    }
+  }
+
+  It "the list seam returns each child's full path and attributes, including hidden ones" {
+    $dir = Join-Path $TestDrive 'listed'
+    New-Item -ItemType Directory -Force -Path (Join-Path $dir 'sub') | Out-Null
+    Set-Content -LiteralPath (Join-Path $dir 'f.txt') -Value 'x'
+    Set-Content -LiteralPath (Join-Path $dir '.hidden') -Value 'x'
+    $items = @(& $script:realListChildren $dir)
+    @($items | ForEach-Object { Split-Path $_.Path -Leaf } | Sort-Object) | Should -Be @('.hidden', 'f.txt', 'sub')
+    $sub = $items | Where-Object { (Split-Path $_.Path -Leaf) -eq 'sub' }
+    $sub.Path | Should -Be (Join-Path $dir 'sub')
+    [bool]($sub.Attributes -band [int][IO.FileAttributes]::Directory) | Should -BeTrue
+  }
+
+  It "the locked-root security object has the owner, protection and rules Chocolatey's own list has" -Skip:(-not $IsWindows) {
+    # DirectorySecurity cannot be constructed off Windows, so this runs only on the Windows runner.
+    $sec = New-BootstrapLockedDirectorySecurity
+    $sec.GetOwner([Security.Principal.SecurityIdentifier]).Value | Should -Be 'S-1-5-32-544'
+    $sec.AreAccessRulesProtected | Should -BeTrue
+    $rules = @($sec.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+    $rules | Should -HaveCount 3
+    $want = @{ 'S-1-5-32-544' = 2032127; 'S-1-5-18' = 2032127; 'S-1-5-32-545' = 1179817 }
+    foreach ($rule in $rules) {
+      $rule.AccessControlType | Should -Be 'Allow'
+      [int]$rule.FileSystemRights | Should -Be $want[$rule.IdentityReference.Value]
+      [string]$rule.InheritanceFlags | Should -Be 'ContainerInherit, ObjectInherit'
+      [string]$rule.PropagationFlags | Should -Be 'None'
+    }
+  }
+
+  It "the create-root seam builds the locked security object and creates the directory with it" {
+    $text = "$($script:realCreateLockedRoot)"
+    $text | Should -BeLike '*New-BootstrapLockedDirectorySecurity*'
+    $text | Should -BeLike '*[[]IO.Directory[]]::CreateDirectory($Path, $security)*'
   }
 
   It "the ACL seam returns the owner SID and plain access rules" {
