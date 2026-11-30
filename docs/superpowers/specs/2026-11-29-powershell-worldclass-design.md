@@ -427,3 +427,5 @@ Stopped: reviewer recommended stopping in round 1
 - V4: no evidence recorded
 - V5: no evidence recorded
 - V6: no evidence recorded
+- adds R29 [P2]: `Get-ChocoPackageList` reads `choco_packages.psd1` with `-ErrorAction Stop`, and a missing or unreadable file fails the package step with `choco_packages.psd1 not found at <path>`. — dotfiles#510 bug-scan: a missing data file printed one error, installed nothing and setup continued.
+- adds R30 [P2]: The guard line is `if ($MyInvocation.InvocationName -ne '.') { exit (Invoke-Main @PSBoundParameters) }`; a child `pwsh -NoProfile -File setup_windows.ps1 -Enforce` prints the usage line and exits 1, and dot-sourcing the script with `-Enforce` prints nothing and exits 0. — dotfiles#510 test-quality: the dispatch line's switch mapping and the dot-source guard had no discriminating test; splatting removes the mapping and the usage refusal makes the guard observable without running any step.
