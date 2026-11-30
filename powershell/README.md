@@ -35,6 +35,7 @@ Bootstrap refuses, prints why and exits 1 when:
 - Git's bundled ssh is missing: `Git's ssh not found at <path>`
 - the SSH check fails: `GitHub SSH check failed: put the GitHub key, without a passphrase, at %USERPROFILE%\.ssh\github, then re-run`
 - the Chocolatey nupkg SHA256 does not match the pin, or a Chocolatey or `powershell-core` step fails
+- an existing `%ProgramData%\chocolatey` is not trustworthy. That is, the folder, `bin` or `choco.exe` is a link, or is writable by anyone but Administrators or SYSTEM; the folder is not owned by one of them; or `choco.exe` is not validly signed by `Chocolatey Software, Inc`. Remove the folder and re-run.
 
 `reboot required` from bootstrap: restart, then re-run `bootstrap.ps1`.
 
@@ -44,7 +45,7 @@ Run `setup_windows.ps1` from an elevated pwsh 7 (Windows PowerShell 5.1 is refus
 
 | Command | Effect |
 | --- | --- |
-| `-setup` | First run applies machine settings and writes the marker `%ProgramData%\dotfiles\setup-applied`. With the marker present it only reports drift. |
+| `-setup` | First run applies machine settings and writes the marker, the `SetupApplied` value under `HKLM:\SOFTWARE\dotfiles`. With the marker present it only reports drift. |
 | `-setup -Enforce` | Re-applies machine settings over the marker. |
 | `-update` | Updates packages, modules and Windows. |
 | `-update -Reboot` | As `-update`, and restarts at the end if one is needed. |
