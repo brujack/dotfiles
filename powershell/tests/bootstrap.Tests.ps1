@@ -14,6 +14,13 @@ BeforeAll {
   # The defaults, kept before BeforeEach replaces them with stubs.
   $script:realRunGit = $script:BootstrapRunGit
   $script:realIsElevated = $script:BootstrapIsElevated
+  $script:realDownload = $script:BootstrapDownload
+  $script:realExpand = $script:BootstrapExpand
+  $script:realRunInstallScript = $script:BootstrapRunInstallScript
+  $script:realRunChoco = $script:BootstrapRunChoco
+  $script:realRunPwsh = $script:BootstrapRunPwsh
+  $script:realGetEnvPath = $script:BootstrapGetEnvPath
+  $script:realChocoSha = $script:BootstrapChocolateySha256
   $script:hostLine = 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
 }
 
@@ -44,8 +51,67 @@ Describe "Invoke-Bootstrap" {
     }
     $script:savedSsh = $env:GIT_SSH_COMMAND
     $env:GIT_SSH_COMMAND = 'preexisting'
+
+    # Chocolatey and pwsh are present by default; each test removes what it wants absent. Every
+    # effect is a stub that records its call, so nothing downloads, installs or runs.
+    $script:chocoRoot = Join-Path $script:fakeHome 'choco'
+    New-Item -ItemType Directory -Force -Path (Join-Path $script:chocoRoot 'bin') | Out-Null
+    $script:chocoExe = Join-Path (Join-Path $script:chocoRoot 'bin') 'choco.exe'
+    Set-Content -LiteralPath $script:chocoExe -Value 'x'
+    $script:pwshDir = Join-Path (Join-Path $script:pf 'PowerShell') '7'
+    New-Item -ItemType Directory -Force -Path $script:pwshDir | Out-Null
+    $script:pwshExe = Join-Path $script:pwshDir 'pwsh.exe'
+    Set-Content -LiteralPath $script:pwshExe -Value 'x'
+    $script:BootstrapChocolateyInstall = $script:chocoRoot
+    $script:BootstrapTempRoot = Join-Path $script:fakeHome 'tmp'
+    New-Item -ItemType Directory -Force -Path $script:BootstrapTempRoot | Out-Null
+    $script:nupkgBytes = [Text.Encoding]::ASCII.GetBytes('fake nupkg')
+    $script:BootstrapChocolateySha256 = (Get-FileHash -InputStream ([IO.MemoryStream]::new($script:nupkgBytes)) -Algorithm SHA256).Hash
+    $script:downloads = @()
+    $script:BootstrapDownload = {
+      param($Uri, $OutFile)
+      $script:downloads += , @{ Uri = $Uri; OutFile = $OutFile; Progress = $ProgressPreference }
+      [IO.File]::WriteAllBytes($OutFile, $script:nupkgBytes)
+    }
+    $script:expands = @()
+    $script:BootstrapExpand = {
+      param($Path, $Destination)
+      $script:expands += , @{ Path = $Path; Destination = $Destination }
+      New-Item -ItemType Directory -Force -Path (Join-Path $Destination 'tools') | Out-Null
+    }
+    $script:installScripts = @()
+    $script:BootstrapRunInstallScript = {
+      param($ScriptPath)
+      $script:installScripts += $ScriptPath
+      New-Item -ItemType Directory -Force -Path (Join-Path $script:chocoRoot 'bin') | Out-Null
+      Set-Content -LiteralPath (Join-Path (Join-Path $script:chocoRoot 'bin') 'choco.exe') -Value 'x'
+    }
+    $script:chocoCalls = @()
+    $script:chocoCodes = @{ install = 0; pin = 0 }
+    $script:BootstrapRunChoco = {
+      param($ChocoExe, $ChocoArgs)
+      $script:chocoCalls += , @{ Exe = $ChocoExe; Args = @($ChocoArgs) }
+      [pscustomobject]@{ ExitCode = $script:chocoCodes[$ChocoArgs[0]] }
+    }
+    $script:pwshCalls = @()
+    $script:pwshCode = 0
+    $script:BootstrapRunPwsh = {
+      param($PwshExe, $PwshArgs)
+      $script:pwshCalls += , @{ Exe = $PwshExe; Args = @($PwshArgs) }
+      $script:pwshCode
+    }
+    $script:BootstrapGetEnvPath = {
+      param($Scope)
+      if ($Scope -eq 'Machine') { 'C:\m;;C:\shared' } else { 'C:\u;C:\shared;' }
+    }
+    $script:savedPath = $env:Path
+    $script:savedChoco = $env:ChocolateyInstall
   }
-  AfterEach { $env:GIT_SSH_COMMAND = $script:savedSsh }
+  AfterEach {
+    $env:GIT_SSH_COMMAND = $script:savedSsh
+    $env:Path = $script:savedPath
+    $env:ChocolateyInstall = $script:savedChoco
+  }
 
   It "refuses without elevation and touches nothing" {
     $script:BootstrapIsElevated = { $false }
@@ -126,6 +192,130 @@ Describe "Invoke-Bootstrap" {
     $r.Text | Should -BeLike '*GitHub SSH check failed: put the GitHub key, without a passphrase, at*\.ssh\github, then re-run*'
     $env:GIT_SSH_COMMAND | Should -Be 'preexisting'
   }
+
+  It "skips the Chocolatey download when choco.exe exists" {
+    (Invoke-Bootstrap 6>$null) | Should -Be 0
+    $script:downloads | Should -HaveCount 0
+    $script:installScripts | Should -HaveCount 0
+  }
+
+  Context "choco.exe absent" {
+    BeforeEach { Remove-Item -LiteralPath $script:chocoExe }
+
+    It "downloads the pinned nupkg as chocolatey.zip quietly, extracts it and runs its install script" {
+      (Invoke-Bootstrap 6>$null) | Should -Be 0
+      $script:downloads | Should -HaveCount 1
+      $script:downloads[0].Uri | Should -Be 'https://community.chocolatey.org/api/v2/package/chocolatey/2.7.5'
+      (Split-Path -Leaf $script:downloads[0].OutFile) | Should -Be 'chocolatey.zip'
+      $script:downloads[0].Progress | Should -Be 'SilentlyContinue'
+      $script:expands | Should -HaveCount 1
+      $script:expands[0].Path | Should -Be $script:downloads[0].OutFile
+      $script:installScripts | Should -HaveCount 1
+      $script:installScripts[0] | Should -Be (Join-Path (Join-Path $script:expands[0].Destination 'tools') 'chocolateyInstall.ps1')
+      $env:ChocolateyInstall | Should -Be $script:chocoRoot
+    }
+
+    It "copies the nupkg to lib\chocolatey\chocolatey.nupkg" {
+      Invoke-Bootstrap 6>$null | Out-Null
+      $lib = Join-Path (Join-Path (Join-Path $script:chocoRoot 'lib') 'chocolatey') 'chocolatey.nupkg'
+      [IO.File]::ReadAllBytes($lib) | Should -Be $script:nupkgBytes
+    }
+
+    It "stops on a hash mismatch, printing both hashes and running nothing" {
+      $script:BootstrapChocolateySha256 = 'ABCD'
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike '*ABCD*'
+      $r.Text | Should -BeLike ('*' + (Get-FileHash -InputStream ([IO.MemoryStream]::new($script:nupkgBytes)) -Algorithm SHA256).Hash + '*')
+      $script:expands | Should -HaveCount 0
+      $script:installScripts | Should -HaveCount 0
+      $script:chocoCalls | Should -HaveCount 0
+    }
+
+    It "stops with 'Chocolatey install failed' when choco.exe is still absent" {
+      $script:BootstrapRunInstallScript = { param($ScriptPath) }
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike '*Chocolatey install failed*'
+      $script:chocoCalls | Should -HaveCount 0
+    }
+
+    It "reloads PATH after the install, dropping empty entries and duplicates" {
+      $env:Path = 'C:\old'
+      Invoke-Bootstrap 6>$null | Out-Null
+      $env:Path | Should -Be 'C:\m;C:\shared;C:\u'
+    }
+  }
+
+  It "installs powershell-core by full path with the Microsoft Update params, then pins it" {
+    (Invoke-Bootstrap 6>$null) | Should -Be 0
+    $script:chocoCalls | Should -HaveCount 2
+    $script:chocoCalls[0].Exe | Should -Be $script:chocoExe
+    $script:chocoCalls[0].Args | Should -Be @('install', 'powershell-core', '-y', '--params', '/USE_MU /ENABLE_MU')
+    $script:chocoCalls[1].Exe | Should -Be $script:chocoExe
+    $script:chocoCalls[1].Args | Should -Be @('pin', 'add', '-n', 'powershell-core')
+  }
+
+  It "treats powershell-core exit <code> as success" -ForEach @(@{ code = 0 }, @{ code = 3010 }) {
+    $script:chocoCodes.install = $code
+    (Invoke-Bootstrap 6>$null) | Should -Be 0
+    $script:pwshCalls | Should -HaveCount 1
+  }
+
+  It "prints reboot required for powershell-core exit 3010 and still continues" {
+    $script:chocoCodes.install = 3010
+    $r = Invoke-Captured
+    $r.Text | Should -BeLike '*reboot required*'
+    $r.Rc | Should -Be 0
+  }
+
+  It "stops on powershell-core exit 1641 with the restart message" {
+    $script:chocoCodes.install = 1641
+    $r = Invoke-Captured
+    $r.Rc | Should -Be 1
+    $r.Text | Should -BeLike '*reboot required: restart in progress; re-run bootstrap.ps1 after it*'
+    $script:chocoCalls | Should -HaveCount 1
+    $script:pwshCalls | Should -HaveCount 0
+  }
+
+  It "stops on any other powershell-core exit code" {
+    $script:chocoCodes.install = 1603
+    $r = Invoke-Captured
+    $r.Rc | Should -Be 1
+    $r.Text | Should -BeLike '*powershell-core*1603*'
+    $script:chocoCalls | Should -HaveCount 1
+    $script:pwshCalls | Should -HaveCount 0
+  }
+
+  It "stops when the pin fails" {
+    $script:chocoCodes.pin = 5
+    $r = Invoke-Captured
+    $r.Rc | Should -Be 1
+    $r.Text | Should -BeLike '*pin*5*'
+    $script:pwshCalls | Should -HaveCount 0
+  }
+
+  It "reloads PATH after the powershell-core install" {
+    $env:Path = 'C:\old'
+    Invoke-Bootstrap 6>$null | Out-Null
+    $env:Path | Should -Be 'C:\m;C:\shared;C:\u'
+  }
+
+  It "refuses when pwsh.exe is absent after the install" {
+    Remove-Item -LiteralPath $script:pwshExe
+    $r = Invoke-Captured
+    $r.Rc | Should -Be 1
+    $r.Text | Should -BeLike '*pwsh.exe*'
+    $script:pwshCalls | Should -HaveCount 0
+  }
+
+  It "hands off to setup_windows.ps1 by full path and returns pwsh's exit code" {
+    $script:pwshCode = 7
+    (Invoke-Bootstrap 6>$null) | Should -Be 7
+    $script:pwshCalls | Should -HaveCount 1
+    $script:pwshCalls[0].Exe | Should -Be $script:pwshExe
+    $script:pwshCalls[0].Args | Should -Be @('-NoProfile', '-File', (Join-Path $script:psRoot 'setup_windows.ps1'), '-setup')
+  }
 }
 
 Describe "default seams" {
@@ -140,6 +330,36 @@ Describe "default seams" {
     $elevated = & $script:realIsElevated
     $elevated | Should -BeOfType [bool]
     if ([Environment]::OSVersion.Platform -ne 'Win32NT') { $elevated | Should -BeTrue }
+  }
+
+  It "the choco and pwsh runners return the exit code" {
+    $pwshExe = (Get-Process -Id $PID).Path
+    (& $script:realRunChoco $pwshExe @('-NoProfile', '-Command', 'exit 4')).ExitCode | Should -Be 4
+    (& $script:realRunPwsh $pwshExe @('-NoProfile', '-Command', 'exit 6')) | Should -Be 6
+  }
+
+  It "the install-script seam runs the script it is given" {
+    $marker = Join-Path $TestDrive 'ran.txt'
+    $fake = Join-Path $TestDrive 'chocolateyInstall.ps1'
+    Set-Content -LiteralPath $fake -Value "Set-Content -LiteralPath '$marker' -Value ran"
+    & $script:realRunInstallScript $fake
+    Test-Path -LiteralPath $marker | Should -BeTrue
+  }
+
+  It "the expand seam extracts a zip" {
+    $src = Join-Path $TestDrive 'src'
+    New-Item -ItemType Directory -Path $src | Out-Null
+    Set-Content -LiteralPath (Join-Path $src 'a.txt') -Value 'a'
+    $zip = Join-Path $TestDrive 'a.zip'
+    Compress-Archive -Path (Join-Path $src 'a.txt') -DestinationPath $zip
+    $dest = Join-Path $TestDrive 'out'
+    & $script:realExpand $zip $dest
+    Test-Path -LiteralPath (Join-Path $dest 'a.txt') | Should -BeTrue
+  }
+
+  It "the PATH seam reads an environment scope and the pinned hash is the Global Constraints value" {
+    (& $script:realGetEnvPath 'Process') | Should -Not -BeNullOrEmpty
+    $script:realChocoSha | Should -Be 'f86f99a18d236c2f99e6f67a20be7adc65c6c7756bf6cf3b43759e7ec0aa5839'
   }
 
   It "dot-sourcing runs nothing" {
