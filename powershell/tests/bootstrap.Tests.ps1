@@ -388,7 +388,7 @@ Describe "Invoke-Bootstrap" {
       $script:listedDirs | Should -Not -Contain $script:logsDir
     }
 
-    It "refuses with the path and error when reading a child's attributes, rules or listing throws" -ForEach @(
+    It "refuses with the path and error when reading a child's rules or listing throws" -ForEach @(
       @{ seam = 'BootstrapGetAcl' }
       @{ seam = 'BootstrapListChildren' }
     ) {
@@ -825,12 +825,32 @@ Describe "default seams" {
   It "the list seam throws on an unreadable directory even when the caller's error preference is Continue" {
     # The tree check refuses only on a thrown error; a non-terminating one would silently skip a subtree.
     $ErrorActionPreference = 'Continue'
-    { & $script:realListChildren (Join-Path $TestDrive 'no-such-dir') } | Should -Throw
+    # The message names the path: a thrown error from Get-ChildItem itself, not a later failure on an empty result.
+    { & $script:realListChildren (Join-Path $TestDrive 'no-such-dir') } | Should -Throw -ExpectedMessage '*no-such-dir*'
   }
 
   It "the ACL seam throws on an unreadable path even when the caller's error preference is Continue" -Skip:([Environment]::OSVersion.Platform -ne 'Win32NT') {
     $ErrorActionPreference = 'Continue'
-    { & $script:realGetAcl (Join-Path $TestDrive 'no-such-item') } | Should -Throw
+    # The message names the path. Without -ErrorAction Stop, Get-Acl would only write an error and the seam would
+    # then throw 'You cannot call a method on a null-valued expression', which does not name it.
+    { & $script:realGetAcl (Join-Path $TestDrive 'no-such-item') } | Should -Throw -ExpectedMessage '*no-such-item*'
+  }
+
+  It "the root-attributes seam reads a dangling junction as a link, not as absent" -Skip:([Environment]::OSVersion.Platform -ne 'Win32NT') {
+    # Windows counterpart of the Linux dangling-symlink case: a junction whose target was removed still exists as a link.
+    $target = Join-Path $TestDrive 'junction-target'
+    $link = Join-Path $TestDrive 'junction-link'
+    New-Item -ItemType Directory -Path $target | Out-Null
+    New-Item -ItemType Junction -Path $link -Target $target | Out-Null
+    [IO.Directory]::Delete($target)
+    try {
+      $attributes = & $script:realGetRootAttributes $link
+      $attributes | Should -Not -Be -1
+      [bool]($attributes -band [int][IO.FileAttributes]::ReparsePoint) | Should -BeTrue
+    }
+    finally {
+      [IO.Directory]::Delete($link)
+    }
   }
 
   It "the locked-root security object has the owner, protection and rules Chocolatey's own list has" -Skip:([Environment]::OSVersion.Platform -ne 'Win32NT') {
