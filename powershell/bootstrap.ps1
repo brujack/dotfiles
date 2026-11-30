@@ -20,7 +20,7 @@ $script:BootstrapIsElevated = {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     (New-Object Security.Principal.WindowsPrincipal($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
-# Runs git and returns its stderr text and exit code; the caller sets the error preference.
+# Runs git and returns its stderr text and exit code; it sets its own Continue preference so git's stderr is captured, not thrown.
 $script:BootstrapRunGit = {
     param($GitExe, $GitArgs)
     $ErrorActionPreference = 'Continue'
@@ -176,6 +176,8 @@ function Invoke-BootstrapChoco {
 # Returns $null on success, or the exit code Invoke-Bootstrap must return.
 function Install-BootstrapPowerShell {
     $chocoExe = Join-Path (Join-Path $script:BootstrapChocolateyInstall 'bin') 'choco.exe'
+    # The 0/3010/1641 triage below is the same as setup_windows.ps1's choco handling: change both together
+    # (bootstrap.ps1 must stay standalone and 5.1-compatible, so it cannot share the code).
     $code = Invoke-BootstrapChoco $chocoExe @('install', 'powershell-core', '-y', '--params', '/USE_MU /ENABLE_MU')
     if ($code -eq 3010) {
         Write-BootstrapMessage 'reboot required'
@@ -243,11 +245,7 @@ function Invoke-Bootstrap {
     }
     $savedSsh = $env:GIT_SSH_COMMAND
     $env:GIT_SSH_COMMAND = '"' + ($sshExe -replace '\\', '/') + '" -o BatchMode=yes'
-    try {
-        $ErrorActionPreference = 'Continue'
-        $result = & $script:BootstrapRunGit $gitExe @('ls-remote', 'git@github.com:brujack/ai-config', 'HEAD')
-        $ErrorActionPreference = 'Stop'
-    }
+    try { $result = & $script:BootstrapRunGit $gitExe @('ls-remote', 'git@github.com:brujack/ai-config', 'HEAD') }
     finally {
         $env:GIT_SSH_COMMAND = $savedSsh
     }
