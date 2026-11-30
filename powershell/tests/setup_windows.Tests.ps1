@@ -1610,6 +1610,18 @@ Describe "Invoke-Main" {
     }
   }
 
+  Context "elevation" {
+    It "Test-IsElevated is true off Windows" -Skip:$IsWindows {
+      Test-IsElevated | Should -BeTrue
+    }
+    It "Invoke-Main uses Test-IsElevated by default and refuses when it is false" {
+      Mock Test-IsElevated { $false }
+      Invoke-Main -Setup -Edition 'Core' -OnWindows $true | Should -Be 1
+      $script:out | Should -Be @('setup_windows.ps1 must run as Administrator')
+      $script:calls | Should -BeNullOrEmpty
+    }
+  }
+
   Context "failure summary and exit code" {
     It "returns 1 and prints the summary when a step failed" {
       Mock Invoke-DotfilesSetup { Invoke-Step -Name 'one' -Action { throw 'boom' }; Invoke-Step -Name 'two' -Action { throw 'bang' } }
@@ -1658,16 +1670,33 @@ Describe "Invoke-Main" {
     It "-Enforce alone prints the usage line and exits 1 before any step (the guard maps switches by name)" {
       $r = Invoke-ChildPwsh -PwshArgs @('-File', $script:scriptPath, '-Enforce')
       $r.Code | Should -Be 1
-      ($r.Out -join "`n") | Should -Match 'usage: setup_windows.ps1 -setup \[-Enforce\] \| -update \[-Reboot\]'
+      $r.Out | Should -Be @('usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]')
     }
     It "with no switch prints the usage line and exits 1" {
       $r = Invoke-ChildPwsh -PwshArgs @('-File', $script:scriptPath)
       $r.Code | Should -Be 1
-      ($r.Out -join "`n") | Should -Match 'usage: setup_windows.ps1'
+      $r.Out | Should -Be @('usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]')
     }
     # Windows CI would run the real setup here (N5); off Windows the same call stops at the platform check.
     It "-Setup reaches Invoke-Main through the guard: exits 0 and prints nothing off Windows" -Skip:$IsWindows {
       $r = Invoke-ChildPwsh -PwshArgs @('-File', $script:scriptPath, '-Setup')
+      $r.Code | Should -Be 0
+      $r.Out.Count | Should -Be 0
+    }
+    # The next three are -Skip:$IsWindows: on Windows a guard mapping regression would run a real
+    # -setup or -update (N5); off Windows the same call stops at the platform check.
+    It "-Update -Enforce prints the usage line and exits 1 (guard passes both switches)" -Skip:$IsWindows {
+      $r = Invoke-ChildPwsh -PwshArgs @('-File', $script:scriptPath, '-Update', '-Enforce')
+      $r.Code | Should -Be 1
+      $r.Out | Should -Be @('usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]')
+    }
+    It "-Setup -Reboot prints the usage line and exits 1 (guard passes both switches)" -Skip:$IsWindows {
+      $r = Invoke-ChildPwsh -PwshArgs @('-File', $script:scriptPath, '-Setup', '-Reboot')
+      $r.Code | Should -Be 1
+      $r.Out | Should -Be @('usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]')
+    }
+    It "-Update reaches Invoke-Main through the guard: exits 0 and prints nothing off Windows" -Skip:$IsWindows {
+      $r = Invoke-ChildPwsh -PwshArgs @('-File', $script:scriptPath, '-Update')
       $r.Code | Should -Be 0
       $r.Out.Count | Should -Be 0
     }
