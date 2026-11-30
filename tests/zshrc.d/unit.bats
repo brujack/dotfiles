@@ -1589,3 +1589,55 @@ _run_7_final() {
   [ "$status" -eq 0 ]
   [[ "$output" != *"/.pyenv/shims"* ]]
 }
+
+# ── oh-my-zsh git plugin in agent shells ─────────────────────────────────────
+# The git plugin defines about 200 aliases (gp is git push; gwip commits with
+# hooks skipped). ai-config's branch guard reads command words, so an alias
+# would carry a push or a hook bypass past it. Claude Code sets CLAUDECODE=1 in
+# agent shells; the operator's own terminal keeps the plugin.
+
+_omz_plugins() {
+  # $1: platform var (MACOS or UBUNTU); $2: CLAUDECODE value, or "unset"
+  printf 'print -r -- "PLUGINS:${plugins[*]}"\n' > "${HOME}/.oh-my-zsh/oh-my-zsh.sh"
+  local _cc=(-u CLAUDECODE)
+  [[ "$2" == unset ]] || _cc=("CLAUDECODE=$2")
+  run env -u MACOS -u UBUNTU "${_cc[@]}" "$1=1" HOME="${HOME}" \
+    zsh -f -c "source '${ZSHRC_D}/3_oh_my_zsh.zsh' 2>/dev/null; true"
+  line="$(printf '%s\n' "${output}" | grep '^PLUGINS:')"
+  [ -n "${line}" ]
+}
+
+_has_word() { [[ " ${1#PLUGINS:} " == *" $2 "* ]]; }
+_lacks_word() { ! _has_word "$@"; }
+
+@test "3_oh_my_zsh: agent shell on Ubuntu loads no git plugin, keeps git-prompt" {
+  _omz_plugins UBUNTU 1
+  _lacks_word "${line}" git
+  _has_word "${line}" git-prompt
+  _has_word "${line}" ubuntu
+}
+
+@test "3_oh_my_zsh: agent shell on macOS loads no git plugin, keeps git-prompt" {
+  _omz_plugins MACOS 1
+  _lacks_word "${line}" git
+  _has_word "${line}" git-prompt
+  _has_word "${line}" macos
+}
+
+@test "3_oh_my_zsh: operator shell keeps the git plugin on both platforms" {
+  _omz_plugins UBUNTU unset
+  _has_word "${line}" git
+  _omz_plugins MACOS unset
+  _has_word "${line}" git
+}
+
+@test "3_oh_my_zsh: any non-empty CLAUDECODE drops the git plugin (fails closed)" {
+  _omz_plugins UBUNTU 0
+  _lacks_word "${line}" git
+  _has_word "${line}" git-prompt
+}
+
+@test "3_oh_my_zsh: empty CLAUDECODE keeps the git plugin" {
+  _omz_plugins UBUNTU ""
+  _has_word "${line}" git
+}

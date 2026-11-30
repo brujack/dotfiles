@@ -55,6 +55,13 @@ fi
 if [[ ${UBUNTU} ]]; then
   plugins=(ansible aws brew docker fzf git git-prompt helm history-substring-search kubectl python terraform ubuntu vscode pyenv zsh-autosuggestions)
 fi
+# Agent shells (Claude Code sets CLAUDECODE=1; any non-empty value counts, so
+# a changed value fails closed) get no git plugin: its ~200
+# aliases (gp, gpf, gwip, ...) push or skip hooks under names ai-config's branch
+# guard does not recognise. git-prompt only draws the prompt and stays.
+if [[ -n ${CLAUDECODE:-} ]]; then
+  plugins=(${plugins:#git})
+fi
 
 source $ZSH/oh-my-zsh.sh
 
