@@ -828,6 +828,14 @@ Describe "New-DirectoryStructure" {
     @(New-DirectoryStructure).Count | Should -Be 0
   }
 
+  It "keeps the original exception type and message when New-Item fails" {
+    Mock New-Item { throw [System.IO.IOException]::new('mkdir exploded') }
+    $caught = $null
+    try { New-DirectoryStructure } catch { $caught = $_ }
+    $caught.Exception | Should -BeOfType ([System.IO.IOException])
+    $caught.Exception.Message | Should -Be 'mkdir exploded'
+  }
+
   It "rethrows when a directory cannot be created" {
     # .NET rejects a NUL in a path on every OS, so the real New-Item fails and writes nothing.
     $saved = $script:DotfilesHomeOverride
@@ -1557,6 +1565,15 @@ Describe "Invoke-Main" {
     $script:calls | Should -BeNullOrEmpty
   }
 
+  It "defaults -OnWindows to the host platform" {
+    Invoke-Main -Setup -Update
+    if ($IsWindows) {
+      $script:calls | Should -Be @('setup', 'update')
+    } else {
+      $script:calls | Should -BeNullOrEmpty
+    }
+  }
+
   It "runs nothing off Windows even with both switches" {
     Invoke-Main -Setup -Update -OnWindows $false
     $script:calls | Should -BeNullOrEmpty
@@ -1764,6 +1781,14 @@ Describe "setup and update order and failure paths" {
     It "runs choco, modules, ai-config, profile, npm, Windows Update in that order" {
       Invoke-DotfilesUpdate
       $script:order -join ',' | Should -Be 'choco,modules,ai-config,profile,npm,windows-update'
+    }
+
+    It "keeps the original exception type and message from the module update" {
+      Mock Update-PowerShellModule { throw [System.IO.IOException]::new('module io boom') }
+      $caught = $null
+      try { Invoke-DotfilesUpdate } catch { $caught = $_ }
+      $caught.Exception | Should -BeOfType ([System.IO.IOException])
+      $caught.Exception.Message | Should -Be 'module io boom'
     }
 
     It "rethrows the module update error with its message and runs no later step" {
