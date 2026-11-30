@@ -953,9 +953,13 @@ Describe "Invoke-DotfilesSetup" {
     Invoke-DotfilesSetup
     Should -Invoke Set-PowerShellProfile -Times 1 -Exactly
   }
-  It "fails hard when the profile cannot be linked" {
+  It "records a failed step when the profile cannot be linked and still runs npm" {
+    $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
+    Mock Write-Host { }
     Mock Set-PowerShellProfile { throw 'link refused' }
-    { Invoke-DotfilesSetup } | Should -Throw '*link refused*'
+    { Invoke-DotfilesSetup } | Should -Not -Throw
+    $script:FailedSteps | Should -Be @('Set-PowerShellProfile')
+    Should -Invoke Set-NpmGlobalPackages -Times 1 -Exactly
   }
   It "calls Set-NpmGlobalPackages" {
     Invoke-DotfilesSetup
@@ -1535,61 +1539,177 @@ Describe "Set-NpmGlobalPackages" {
 Describe "Invoke-Main" {
   BeforeEach {
     $script:calls = @()
+    $script:out = [System.Collections.Generic.List[string]]::new()
     Mock Invoke-DotfilesSetup  { $script:calls += 'setup' }
     Mock Invoke-DotfilesUpdate { $script:calls += 'update' }
+    Mock Write-Host { $script:out.Add("$Object") }
   }
 
-  It "runs setup then update when both switches are given on Windows" {
-    Invoke-Main -Setup -Update -OnWindows $true
-    $script:calls | Should -Be @('setup', 'update')
-  }
-
-  It "runs only setup for -Setup" {
-    Invoke-Main -Setup -OnWindows $true
-    $script:calls | Should -Be @('setup')
-  }
-
-  It "runs only update for -Update" {
-    Invoke-Main -Update -OnWindows $true
-    $script:calls | Should -Be @('update')
-  }
-
-  It "runs nothing without a switch" {
-    Invoke-Main -OnWindows $true
-    $script:calls | Should -BeNullOrEmpty
-  }
-
-  It "defaults -OnWindows to the host platform" {
-    Invoke-Main -Setup -Update
-    if ($IsWindows) {
-      $script:calls | Should -Be @('setup', 'update')
-    } else {
+  Context "checks" {
+    It "refuses Windows PowerShell with the bootstrap message" {
+      Invoke-Main -Setup -Edition 'Desktop' -IsElevated $true -OnWindows $true | Should -Be 1
+      $script:out | Should -Be @('setup_windows.ps1 needs PowerShell 7; on a new machine run bootstrap.ps1')
       $script:calls | Should -BeNullOrEmpty
     }
-  }
-
-  It "runs nothing off Windows even with both switches" {
-    Invoke-Main -Setup -Update -OnWindows $false
-    $script:calls | Should -BeNullOrEmpty
-  }
-
-  # This does not prove the dot-source guard: with no switch Invoke-Main runs nothing whether
-  # or not the guard is there. The guard becomes testable once Invoke-Main returns an exit code.
-  It "exits 0 with no output when run with no switch" {
-    # A child process with a TestDrive home: with no switch, Invoke-Main runs and does nothing.
-    $home2 = Join-Path $TestDrive 'guard-home'
-    $null = New-Item -ItemType Directory -Path $home2
-    $script2 = Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath 'setup_windows.ps1'
-    $saved = @{ HOME = $env:HOME; USERPROFILE = $env:USERPROFILE; APPDATA = $env:APPDATA }
-    try {
-      $env:HOME = $home2; $env:USERPROFILE = $home2; $env:APPDATA = $home2
-      $out = & pwsh -NoProfile -File $script2 2>&1
-      $code = $LASTEXITCODE
-    } finally {
-      foreach ($k in $saved.Keys) { Set-Item -LiteralPath "Env:$k" -Value $saved[$k] }
+    It "refuses a non-elevated Windows session" {
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $false -OnWindows $true | Should -Be 1
+      $script:out | Should -Be @('setup_windows.ps1 must run as Administrator')
+      $script:calls | Should -BeNullOrEmpty
     }
-    $code | Should -Be 0
-    @($out).Count | Should -Be 0
+    It "does not check elevation off Windows" {
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $false -OnWindows $false | Should -Be 0
+      $script:out | Should -BeNullOrEmpty
+    }
+    It "checks the edition before elevation" {
+      Invoke-Main -Setup -Edition 'Desktop' -IsElevated $false -OnWindows $true | Should -Be 1
+      $script:out | Should -Be @('setup_windows.ps1 needs PowerShell 7; on a new machine run bootstrap.ps1')
+    }
+    It "checks elevation before the switches" {
+      Invoke-Main -Edition 'Core' -IsElevated $false -OnWindows $true | Should -Be 1
+      $script:out | Should -Be @('setup_windows.ps1 must run as Administrator')
+    }
+  }
+
+  Context "switch rules" {
+    $usage = 'usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]'
+    It "refuses <name> with the usage line" -ForEach @(
+      @{ name = 'no switch';           a = @{} }
+      @{ name = '-Setup -Update';      a = @{ Setup = $true; Update = $true } }
+      @{ name = '-Enforce alone';      a = @{ Enforce = $true } }
+      @{ name = '-Reboot alone';       a = @{ Reboot = $true } }
+      @{ name = '-Update -Enforce';    a = @{ Update = $true; Enforce = $true } }
+      @{ name = '-Setup -Reboot';      a = @{ Setup = $true; Reboot = $true } }
+      @{ name = '-Setup -Update -Enforce -Reboot'; a = @{ Setup = $true; Update = $true; Enforce = $true; Reboot = $true } }
+    ) {
+      $args2 = $a
+      Invoke-Main @args2 -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 1
+      $script:out | Should -Be @('usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]')
+      $script:calls | Should -BeNullOrEmpty
+    }
+    It "accepts <name>" -ForEach @(
+      @{ name = '-Setup';          a = @{ Setup = $true };                    want = @('setup') }
+      @{ name = '-Setup -Enforce'; a = @{ Setup = $true; Enforce = $true };   want = @('setup') }
+      @{ name = '-Update';         a = @{ Update = $true };                   want = @('update') }
+      @{ name = '-Update -Reboot'; a = @{ Update = $true; Reboot = $true };   want = @('update') }
+    ) {
+      $args2 = $a
+      Invoke-Main @args2 -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 0
+      $script:calls | Should -Be $want
+      $script:out | Should -BeNullOrEmpty
+    }
+    It "validates the switches off Windows too" {
+      Invoke-Main -Setup -Update -Edition 'Core' -IsElevated $true -OnWindows $false | Should -Be 1
+      $script:out | Should -Be @('usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]')
+    }
+    It "runs nothing off Windows with valid switches" {
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $false | Should -Be 0
+      $script:calls | Should -BeNullOrEmpty
+    }
+    It "defaults -OnWindows to the host platform" {
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true | Should -Be 0
+      if ($IsWindows) { $script:calls | Should -Be @('setup') } else { $script:calls | Should -BeNullOrEmpty }
+    }
+  }
+
+  Context "failure summary and exit code" {
+    It "returns 1 and prints the summary when a step failed" {
+      Mock Invoke-DotfilesSetup { Invoke-Step -Name 'one' -Action { throw 'boom' }; Invoke-Step -Name 'two' -Action { throw 'bang' } }
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 1
+      $script:out | Should -Be @('failed: one: boom', 'failed: two: bang', '2 step(s) failed: one, two')
+    }
+    It "prints reboot required from finally even when the run throws" {
+      Mock Invoke-DotfilesUpdate { $script:RebootRequired = $true; throw 'escaped' }
+      { Invoke-Main -Update -Edition 'Core' -IsElevated $true -OnWindows $true } | Should -Throw '*escaped*'
+      $script:out | Should -Contain 'reboot required'
+    }
+    It "does not carry failures from one run into the next" {
+      Mock Invoke-DotfilesSetup { Invoke-Step -Name 'one' -Action { throw 'boom' } }
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 1
+      Mock Invoke-DotfilesSetup { }
+      $script:out.Clear()
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 0
+      $script:out | Should -BeNullOrEmpty
+    }
+    It "returns a bare integer even when a step writes output" {
+      Mock Invoke-DotfilesSetup { Write-Output 'chatty' }
+      Mock Out-Host { }
+      $r = @(Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true)
+      $r.Count | Should -Be 1
+      $r[0] | Should -Be 0
+    }
+  }
+
+  Context "the script as a process" {
+    BeforeAll {
+      $script:scriptPath = Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath 'setup_windows.ps1'
+      function script:Invoke-ChildPwsh {
+        param([string[]]$PwshArgs)
+        $home2 = Join-Path $TestDrive 'guard-home'
+        $null = New-Item -ItemType Directory -Path $home2 -Force
+        $saved = @{ HOME = $env:HOME; USERPROFILE = $env:USERPROFILE; APPDATA = $env:APPDATA }
+        try {
+          $env:HOME = $home2; $env:USERPROFILE = $home2; $env:APPDATA = $home2
+          $out = & pwsh -NoProfile @PwshArgs 2>&1
+          [pscustomobject]@{ Code = $LASTEXITCODE; Out = @($out) }
+        } finally {
+          foreach ($k in $saved.Keys) { Set-Item -LiteralPath "Env:$k" -Value $saved[$k] }
+        }
+      }
+    }
+    It "-Enforce alone prints the usage line and exits 1 before any step (the guard maps switches by name)" {
+      $r = Invoke-ChildPwsh -PwshArgs @('-File', $script:scriptPath, '-Enforce')
+      $r.Code | Should -Be 1
+      ($r.Out -join "`n") | Should -Match 'usage: setup_windows.ps1 -setup \[-Enforce\] \| -update \[-Reboot\]'
+    }
+    It "with no switch prints the usage line and exits 1" {
+      $r = Invoke-ChildPwsh -PwshArgs @('-File', $script:scriptPath)
+      $r.Code | Should -Be 1
+      ($r.Out -join "`n") | Should -Match 'usage: setup_windows.ps1'
+    }
+    It "dot-sourcing runs nothing, even with a switch that would be refused" {
+      $r = Invoke-ChildPwsh -PwshArgs @('-Command', ". '$($script:scriptPath)' -Enforce; exit 0")
+      $r.Code | Should -Be 0
+      $r.Out.Count | Should -Be 0
+    }
+  }
+}
+
+Describe "Invoke-Step" {
+  BeforeEach {
+    $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
+    $script:out = [System.Collections.Generic.List[string]]::new()
+    Mock Write-Host { $script:out.Add("$Object") }
+  }
+
+  It "runs the action and records nothing on success" {
+    $script:ran = $false
+    Invoke-Step -Name 'ok' -Action { $script:ran = $true }
+    $script:ran | Should -BeTrue
+    $script:FailedSteps.Count | Should -Be 0
+  }
+  It "prints failed: name: message, records the step and does not throw" {
+    { Invoke-Step -Name 'bad' -Action { throw 'it broke' } } | Should -Not -Throw
+    $script:out | Should -Be @('failed: bad: it broke')
+    $script:FailedSteps | Should -Be @('bad')
+  }
+  It "turns a non-terminating error from a script function into a failed step" {
+    function Write-NonTerminating { Write-Error 'soft failure' }
+    Invoke-Step -Name 'soft' -Action { Write-NonTerminating; $script:after = 'ran' }
+    $script:FailedSteps | Should -Be @('soft')
+    $script:out | Should -Be @('failed: soft: soft failure')
+  }
+  It "reports a script-module function's non-terminating error when called with -ErrorAction Stop" {
+    $null = New-Module -Name WcModuleFake -ScriptBlock { function Get-WcFake { [CmdletBinding()] param() Write-Error 'module failure' } }
+    try {
+      Invoke-Step -Name 'mod' -Action { Get-WcFake -ErrorAction Stop }
+    } finally { Remove-Item -Path function:Get-WcFake }
+    $script:FailedSteps | Should -Be @('mod')
+    $script:out | Should -Be @('failed: mod: module failure')
+  }
+  It "keeps its Stop preference local" {
+    $before = $ErrorActionPreference
+    Invoke-Step -Name 'x' -Action { }
+    $ErrorActionPreference | Should -Be $before
   }
 }
 
@@ -1777,22 +1897,15 @@ Describe "setup and update order and failure paths" {
       $script:order -join ',' | Should -Be 'choco,modules,ai-config,profile,npm,windows-update'
     }
 
-    It "keeps the original exception type and message from the module update" {
-      Mock Update-PowerShellModule { throw [System.IO.IOException]::new('module io boom') }
-      $caught = $null
-      try { Invoke-DotfilesUpdate } catch { $caught = $_ }
-      $caught.Exception | Should -BeOfType ([System.IO.IOException])
-      $caught.Exception.Message | Should -Be 'module io boom'
-    }
-
-    It "rethrows the module update error with its message and runs no later step" {
-      Mock Update-PowerShellModule { $script:order.Add('modules'); throw 'module update boom' }
-      { Invoke-DotfilesUpdate } | Should -Throw -ExpectedMessage 'module update boom'
-      $script:order -join ',' | Should -Be 'choco,modules'
-      Should -Invoke Install-AiConfig -Times 0 -Exactly
-      Should -Invoke Set-PowerShellProfile -Times 0 -Exactly
-      Should -Invoke Set-NpmGlobalPackages -Times 0 -Exactly
-      Should -Invoke Install-WindowsUpdate -Times 0 -Exactly
+    It "records the module update failure with its message and still runs the later steps" {
+      $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
+      $script:out = [System.Collections.Generic.List[string]]::new()
+      Mock Write-Host { $script:out.Add("$Object") }
+      Mock Update-PowerShellModule { $script:order.Add('modules'); throw [System.IO.IOException]::new('module update boom') }
+      { Invoke-DotfilesUpdate } | Should -Not -Throw
+      $script:order -join ',' | Should -Be 'choco,modules,ai-config,profile,npm,windows-update'
+      $script:FailedSteps | Should -Be @('Update-PowerShellModule')
+      $script:out | Should -Contain 'failed: Update-PowerShellModule: module update boom'
     }
   }
 
