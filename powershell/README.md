@@ -35,7 +35,7 @@ Bootstrap refuses, prints why and exits 1 when:
 - Git's bundled ssh is missing: `Git's ssh not found at <path>`
 - the SSH check fails: `GitHub SSH check failed: put the GitHub key, without a passphrase, at %USERPROFILE%\.ssh\github, then re-run`
 - the Chocolatey nupkg SHA256 does not match the pin, or a Chocolatey or `powershell-core` step fails
-- an existing `%ProgramData%\chocolatey` is not trustworthy. That is, the folder, `bin` or `choco.exe` is a link, or is writable by anyone but Administrators or SYSTEM; the folder is not owned by one of them; or `choco.exe` is not validly signed by `Chocolatey Software, Inc`. Remove the folder and re-run.
+- `%ProgramData%\chocolatey` is not trustworthy. Bootstrap creates it itself, locked to Administrators and SYSTEM, when it is absent. Whether new or existing, it refuses when any item in it (apart from the contents of `logs`) is a link, is writable by anyone but Administrators or SYSTEM, or is owned by anyone else; when an item cannot be read; or when `bin\choco.exe` or `choco.exe` is not validly signed by `Chocolatey Software, Inc` or `Chocolatey Software, Inc.`. Remove the folder and re-run.
 
 `reboot required` from bootstrap: restart, then re-run `bootstrap.ps1`.
 

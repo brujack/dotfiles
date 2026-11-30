@@ -185,6 +185,8 @@ function Get-BootstrapChocoItemProblem {
 # choco.exe), so a non-admin who owns or can write any one of them could run code as Administrator. The walk lists one
 # directory at a time and refuses a reparse point before descending, because a junction would lead it outside the tree.
 # The contents of logs are log data, never executed, so they are skipped; the logs folder itself is checked.
+# A read that throws (a path over 260 characters on 5.1, a denied folder) is itself a problem: it returns a
+# could-not-be-checked refusal, never $null.
 function Get-BootstrapChocoTreeProblem {
     param([string]$ChocoRoot)
     $path = $ChocoRoot
