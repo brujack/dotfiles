@@ -11,7 +11,7 @@ BeforeAll {
   # Stub commands that don't exist on macOS so dot-sourcing and mocking work. The ones this
   # file defines are recorded and removed again in AfterAll.
   $script:stubbedNames = @('Get-WindowsOptionalFeature', 'Enable-WindowsOptionalFeature',
-    'Set-NetFirewallProfile', 'Get-NetFirewallProfile', 'Set-WindowsExplorerOptions', 'Install-Module', 'Update-Module',
+    'Set-NetFirewallProfile', 'Get-NetFirewallProfile', 'Install-Module', 'Update-Module',
     'Set-PSRepository') | Where-Object { -Not (Get-Command $_ -ErrorAction SilentlyContinue) }
   if (-Not (Get-Command Get-WindowsOptionalFeature -ErrorAction SilentlyContinue)) {
     function global:Get-WindowsOptionalFeature { [CmdletBinding()] param([switch]$Online, [string]$FeatureName) }
@@ -32,14 +32,6 @@ BeforeAll {
       [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidAssignmentToAutomaticVariable', '', Justification='Stub mirrors the real cmdlet parameter name Profile')]
       [CmdletBinding()]
       param([string[]]$Profile)
-    }
-  }
-  if (-Not (Get-Command Set-WindowsExplorerOptions -ErrorAction SilentlyContinue)) {
-    function global:Set-WindowsExplorerOptions {
-      # Stub of the real Boxstarter cmdlet, whose name is plural.
-      [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification='Stub mirrors the real Boxstarter cmdlet name')]
-      param([switch]$EnableShowHiddenFilesFoldersDrives, [switch]$EnableShowProtectedOSFiles,
-        [switch]$EnableShowFileExtensions, [switch]$EnableShowFullPathInTitleBar)
     }
   }
   foreach ($name in @('Install-Module', 'Update-Module', 'Set-PSRepository')) {
@@ -148,7 +140,7 @@ BeforeAll {
   Mock Get-NetFirewallProfile         { throw "unmocked call: Get-NetFirewallProfile $args" }
   Mock Get-WindowsOptionalFeature     { throw "unmocked call: Get-WindowsOptionalFeature $args" }
   Mock Get-ItemProperty               { throw "unmocked call: Get-ItemProperty $args" }
-  Mock Set-WindowsExplorerOptions     { throw "unmocked call: Set-WindowsExplorerOptions $args" }
+  Mock Get-ExecutionPolicy            { throw "unmocked call: Get-ExecutionPolicy $args" }
   Mock Get-UpdateSession              { throw "unmocked call: Get-UpdateSession $args" }
   Mock Get-UpdateSearcher             { throw "unmocked call: Get-UpdateSearcher $args" }
   Mock Get-UpdateInstaller            { throw "unmocked call: Get-UpdateInstaller $args" }
@@ -1137,9 +1129,10 @@ Describe "Invoke-DotfilesSetup" {
     $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
     Mock Set-MachineSetting                   { }
     Mock Install-ChocolateyPackage             { }
-    Mock Set-WindowsExplorerOptions            { }
+    Mock Update-SessionPath                    { }
+    Mock Set-ExplorerOption                    { }
     Mock Install-WSL                           { }
-    Mock Set-ExecutionPolicy                   { } -ParameterFilter { $ExecutionPolicy -eq 'Unrestricted' -and $Scope -eq 'CurrentUser' }
+    Mock Set-UserExecutionPolicy               { }
     Mock New-DirectoryStructure                { }
     Mock Copy-GitConfig                        { }
     Mock Install-AiConfig                      { }
@@ -1165,22 +1158,18 @@ Describe "Invoke-DotfilesSetup" {
     Invoke-DotfilesSetup
     Should -Invoke Install-ChocolateyPackage -Times 1 -Exactly
   }
-  It "calls Set-WindowsExplorerOptions with correct flags" {
+  It "calls Update-SessionPath and Set-ExplorerOption" {
     Invoke-DotfilesSetup
-    Should -Invoke Set-WindowsExplorerOptions -Times 1 -Exactly -ParameterFilter {
-      $EnableShowHiddenFilesFoldersDrives -and $EnableShowProtectedOSFiles -and
-      $EnableShowFileExtensions -and $EnableShowFullPathInTitleBar
-    }
+    Should -Invoke Update-SessionPath -Times 1 -Exactly
+    Should -Invoke Set-ExplorerOption -Times 1 -Exactly
   }
   It "calls Install-WSL" {
     Invoke-DotfilesSetup
     Should -Invoke Install-WSL -Times 1 -Exactly
   }
-  It "calls Set-ExecutionPolicy with Unrestricted CurrentUser" {
+  It "calls Set-UserExecutionPolicy" {
     Invoke-DotfilesSetup
-    Should -Invoke Set-ExecutionPolicy -ParameterFilter {
-      $ExecutionPolicy -eq 'Unrestricted' -and $Scope -eq 'CurrentUser'
-    } -Times 1 -Exactly
+    Should -Invoke Set-UserExecutionPolicy -Times 1 -Exactly
   }
   It "calls New-DirectoryStructure" {
     Invoke-DotfilesSetup
@@ -1993,9 +1982,10 @@ Describe "Invoke-Main" {
       Mock Set-MachineSetting { }
       Mock Write-SetupMarker { }
       Mock Install-ChocolateyPackage { $script:RebootRequired = $true; $script:RestartInProgress = $true }
-      Mock Set-WindowsExplorerOptions { }
+      Mock Update-SessionPath { }
+      Mock Set-ExplorerOption { }
+      Mock Set-UserExecutionPolicy { }
       Mock Install-WSL { }
-      Mock Set-ExecutionPolicy { }
       Mock New-DirectoryStructure { }
       Mock Copy-GitConfig { }
       Mock Install-AiConfig { }
@@ -2007,7 +1997,7 @@ Describe "Invoke-Main" {
       Invoke-Main -Setup -Enforce -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 1
       $i = $script:out.IndexOf('reboot required: restart in progress')
       $i | Should -BeGreaterOrEqual 0
-      $script:out[$i + 1] | Should -Be ('10 step(s) not run: Set-WindowsExplorerOptions, Install-WSL, Set-ExecutionPolicy, ' +
+      $script:out[$i + 1] | Should -Be ('11 step(s) not run: Update-SessionPath, Set-ExplorerOption, Set-UserExecutionPolicy, Install-WSL, ' +
         'New-DirectoryStructure, Copy-GitConfig, Install-AiConfig, Set-ClaudeConfig, Set-CursorConfig, Set-PowerShellProfile, Set-NpmGlobalPackages')
     }
     It "returns 1 and names every later step as not run when choco upgrade hits 1641 in -update" {
@@ -2296,22 +2286,133 @@ Describe "Set-PowerShellProfile" {
   }
 }
 
+Describe "Set-ExplorerOption" {
+  BeforeEach {
+    $script:RegistryRootOverride = 'HKCU:\Test\CurrentVersion'
+    $script:out = [System.Collections.Generic.List[string]]::new()
+    Mock Write-Information { $script:out.Add("$MessageData") }
+    Mock Test-Path { $true }
+    Mock New-Item { throw "unmocked call: New-Item $args" }
+    Mock Set-ItemProperty { }
+  }
+  AfterEach { $script:RegistryRootOverride = $null }
+
+  It "writes <name>=<value> under <key>" -ForEach @(
+    @{ key = 'Explorer\Advanced';     name = 'Hidden';          value = 1 }
+    @{ key = 'Explorer\Advanced';     name = 'HideFileExt';     value = 0 }
+    @{ key = 'Explorer\Advanced';     name = 'ShowSuperHidden'; value = 1 }
+    @{ key = 'Explorer\CabinetState'; name = 'FullPath';        value = 1 }
+  ) {
+    Set-ExplorerOption
+    $expectedPath = "HKCU:\Test\CurrentVersion\$key"
+    Should -Invoke Set-ItemProperty -Times 1 -Exactly -ParameterFilter {
+      $Path -eq $expectedPath -and $Name -eq $name -and $Value -eq $value
+    }
+  }
+  It "passes -ErrorAction Stop on every write" {
+    Set-ExplorerOption
+    Should -Invoke Set-ItemProperty -Times 4 -Exactly -ParameterFilter { $ErrorAction -eq 'Stop' }
+  }
+  It "creates an absent key before writing" {
+    Mock Test-Path { $false }
+    Mock New-Item { }
+    Set-ExplorerOption
+    Should -Invoke New-Item -Times 2 -Exactly -ParameterFilter { $Force -and $ErrorAction -eq 'Stop' }
+  }
+  It "creates nothing when the keys exist" {
+    Set-ExplorerOption
+    Should -Invoke New-Item -Times 0 -Exactly
+  }
+  It "prints the restart note" {
+    Set-ExplorerOption
+    $script:out | Should -Contain 'note: Explorer settings apply after Explorer restarts or you sign in again'
+  }
+  It "fails when a write fails" {
+    Mock Set-ItemProperty { throw 'denied' }
+    { Set-ExplorerOption } | Should -Throw '*denied*'
+  }
+}
+
+Describe "Set-UserExecutionPolicy" {
+  BeforeEach {
+    $script:out = [System.Collections.Generic.List[string]]::new()
+    Mock Write-Information { $script:out.Add("$MessageData") }
+    Mock Get-ExecutionPolicy { 'Restricted' }
+    Mock Set-ExecutionPolicy { }
+  }
+  It "skips when the policy is already Unrestricted" {
+    Mock Get-ExecutionPolicy { 'Unrestricted' }
+    Set-UserExecutionPolicy
+    Should -Invoke Set-ExecutionPolicy -Times 0 -Exactly
+  }
+  It "reads the CurrentUser scope" {
+    Set-UserExecutionPolicy
+    Should -Invoke Get-ExecutionPolicy -Times 1 -Exactly -ParameterFilter { $Scope -eq 'CurrentUser' }
+  }
+  It "sets Unrestricted for CurrentUser with -Force" {
+    Set-UserExecutionPolicy
+    Should -Invoke Set-ExecutionPolicy -Times 1 -Exactly -ParameterFilter {
+      $ExecutionPolicy -eq 'Unrestricted' -and $Scope -eq 'CurrentUser' -and $Force
+    }
+  }
+  It "prints a note and does not fail on an ExecutionPolicyOverride error" {
+    Mock Set-ExecutionPolicy {
+      $ex = [System.Security.SecurityException]::new('overridden')
+      throw [System.Management.Automation.ErrorRecord]::new($ex, 'ExecutionPolicyOverride,Microsoft.PowerShell.Commands.SetExecutionPolicyCommand',
+        [System.Management.Automation.ErrorCategory]::PermissionDenied, 'Unrestricted')
+    }
+    { Set-UserExecutionPolicy } | Should -Not -Throw
+    $script:out | Should -Contain 'note: execution policy overridden by a higher scope'
+  }
+  It "still fails on any other error" {
+    Mock Set-ExecutionPolicy {
+      $ex = [System.UnauthorizedAccessException]::new('access denied')
+      throw [System.Management.Automation.ErrorRecord]::new($ex, 'SomethingElse',
+        [System.Management.Automation.ErrorCategory]::PermissionDenied, 'Unrestricted')
+    }
+    { Set-UserExecutionPolicy } | Should -Throw '*access denied*'
+    $script:out | Should -Not -Contain 'note: execution policy overridden by a higher scope'
+  }
+}
+
+Describe "Update-SessionPath" {
+  BeforeEach {
+    $script:savedPath = $env:Path
+    $script:savedModulePath = $env:PSModulePath
+    $env:Path = 'old'
+    $env:PSModulePath = 'modules-before'
+    Mock Get-EnvironmentPath { if ($Scope -eq 'Machine') { 'C:\machine' } else { 'C:\user' } }
+  }
+  AfterEach {
+    $env:Path = $script:savedPath
+    $env:PSModulePath = $script:savedModulePath
+  }
+  It "sets Path to machine plus user" {
+    Update-SessionPath
+    $env:Path | Should -Be 'C:\machine;C:\user'
+  }
+  It "leaves PSModulePath untouched" {
+    Update-SessionPath
+    $env:PSModulePath | Should -Be 'modules-before'
+    Should -Invoke Get-EnvironmentPath -Times 0 -Exactly -ParameterFilter { $Name -eq 'PSModulePath' }
+  }
+}
+
 Describe "setup and update order and failure paths" {
   Context "Invoke-DotfilesSetup call order" {
-    It "calls its 12 steps in source order" {
+    It "calls its 13 steps in source order" {
       $script:order = [System.Collections.Generic.List[string]]::new()
-      foreach ($name in @('Set-MachineSetting', 'Install-ChocolateyPackage', 'Set-WindowsExplorerOptions',
-          'Install-WSL', 'New-DirectoryStructure', 'Copy-GitConfig', 'Install-AiConfig', 'Set-ClaudeConfig',
+      foreach ($name in @('Set-MachineSetting', 'Install-ChocolateyPackage', 'Update-SessionPath',
+          'Set-ExplorerOption', 'Set-UserExecutionPolicy', 'Install-WSL', 'New-DirectoryStructure', 'Copy-GitConfig', 'Install-AiConfig', 'Set-ClaudeConfig',
           'Set-CursorConfig', 'Set-PowerShellProfile', 'Set-NpmGlobalPackages')) {
         $sb = [scriptblock]::Create("`$script:order.Add('$name')")
         Mock $name $sb
       }
-      Mock Set-ExecutionPolicy { $script:order.Add('Set-ExecutionPolicy') }
 
       Invoke-DotfilesSetup
 
-      $script:order -join ',' | Should -Be ('Set-MachineSetting,Install-ChocolateyPackage,Set-WindowsExplorerOptions,' +
-        'Install-WSL,Set-ExecutionPolicy,New-DirectoryStructure,Copy-GitConfig,Install-AiConfig,Set-ClaudeConfig,' +
+      $script:order -join ',' | Should -Be ('Set-MachineSetting,Install-ChocolateyPackage,Update-SessionPath,' +
+        'Set-ExplorerOption,Set-UserExecutionPolicy,Install-WSL,New-DirectoryStructure,Copy-GitConfig,Install-AiConfig,Set-ClaudeConfig,' +
         'Set-CursorConfig,Set-PowerShellProfile,Set-NpmGlobalPackages')
     }
   }
@@ -2321,13 +2422,12 @@ Describe "setup and update order and failure paths" {
       $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
       $script:RestartInProgress = $false
       $script:order = [System.Collections.Generic.List[string]]::new()
-      foreach ($name in @('Set-MachineSetting', 'Write-SetupMarker', 'Set-WindowsExplorerOptions', 'Install-WSL',
-          'New-DirectoryStructure', 'Copy-GitConfig', 'Install-AiConfig', 'Set-ClaudeConfig', 'Set-CursorConfig',
+      foreach ($name in @('Set-MachineSetting', 'Write-SetupMarker', 'Update-SessionPath', 'Set-ExplorerOption',
+          'Set-UserExecutionPolicy', 'Install-WSL', 'New-DirectoryStructure', 'Copy-GitConfig', 'Install-AiConfig', 'Set-ClaudeConfig', 'Set-CursorConfig',
           'Set-PowerShellProfile', 'Set-NpmGlobalPackages')) {
         $sb = [scriptblock]::Create("`$script:order.Add('$name')")
         Mock $name $sb
       }
-      Mock Set-ExecutionPolicy { $script:order.Add('Set-ExecutionPolicy') }
       Mock Install-ChocolateyPackage { $script:order.Add('choco'); $script:RestartInProgress = $true }
       Invoke-DotfilesSetup -Enforce
       $script:order -join ',' | Should -Be 'Set-MachineSetting,Write-SetupMarker,choco'
