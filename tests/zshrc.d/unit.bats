@@ -1631,7 +1631,13 @@ _lacks_word() { ! _has_word "$@"; }
   _has_word "${line}" git
 }
 
-@test "3_oh_my_zsh: CLAUDECODE other than 1 keeps the git plugin" {
+@test "3_oh_my_zsh: any non-empty CLAUDECODE drops the git plugin (fails closed)" {
   _omz_plugins UBUNTU 0
+  _lacks_word "${line}" git
+  _has_word "${line}" git-prompt
+}
+
+@test "3_oh_my_zsh: empty CLAUDECODE keeps the git plugin" {
+  _omz_plugins UBUNTU ""
   _has_word "${line}" git
 }
