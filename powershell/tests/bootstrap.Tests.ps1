@@ -12,6 +12,14 @@ BeforeAll {
       Text = (@($all | Where-Object { $_ -isnot [int] } | ForEach-Object { "$_" }) -join "`n")
     }
   }
+  function script:New-Rule {
+    param([string]$Sid, [int64]$Rights, [string]$Type = 'Allow', [bool]$InheritOnly = $false)
+    [pscustomobject]@{ Sid = $Sid; Type = $Type; Rights = $Rights; InheritOnly = $InheritOnly }
+  }
+  function script:New-Acl {
+    param([string]$Owner = 'S-1-5-32-544', $Rules)
+    [pscustomobject]@{ Owner = $Owner; Rules = @($Rules) }
+  }
   # The defaults, kept before BeforeEach replaces them with stubs.
   $script:realRunGit = $script:BootstrapRunGit
   $script:realIsElevated = $script:BootstrapIsElevated
@@ -22,7 +30,7 @@ BeforeAll {
   $script:realRunPwsh = $script:BootstrapRunPwsh
   $script:realGetEnvPath = $script:BootstrapGetEnvPath
   $script:realGetAttributes = $script:BootstrapGetAttributes
-  $script:realGetOwnerSid = $script:BootstrapGetOwnerSid
+  $script:realGetAcl = $script:BootstrapGetAcl
   $script:realGetSigner = $script:BootstrapGetSigner
   $script:realChocoSha = $script:BootstrapChocolateySha256
   $script:hostLine = 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
@@ -109,12 +117,24 @@ Describe "Invoke-Bootstrap" {
       $script:pwshCode
     }
     # Trust seams default to a good admin-owned, Chocolatey-signed root; no test reads a real ACL or signature.
-    $script:owner = 'S-1-5-32-544'
+    # The genuine Chocolatey 2.7.5 Ensure-Permissions result: owner Administrators; Allow FullControl (2032127) for
+    # Administrators and SYSTEM; Allow ReadAndExecute (1179817) for Users; no inheritance.
+    $script:genuineRules = @(
+      (New-Rule 'S-1-5-32-544' 2032127), (New-Rule 'S-1-5-18' 2032127), (New-Rule 'S-1-5-32-545' 1179817))
+    $script:acl = New-Acl -Rules $script:genuineRules
+    $script:aclByPath = @{}
     $script:attributes = [IO.FileAttributes]::Directory
+    $script:attributesByPath = @{}
     $script:signer = [pscustomobject]@{ Status = 'Valid'; Name = 'Chocolatey Software, Inc' }
     $script:signerCalls = @()
-    $script:BootstrapGetAttributes = { param($Path) $script:attributes }
-    $script:BootstrapGetOwnerSid = { param($Path) $script:owner }
+    $script:BootstrapGetAttributes = {
+      param($Path)
+      if ($script:attributesByPath.ContainsKey($Path)) { $script:attributesByPath[$Path] } else { $script:attributes }
+    }
+    $script:BootstrapGetAcl = {
+      param($Path)
+      if ($script:aclByPath.ContainsKey($Path)) { $script:aclByPath[$Path] } else { $script:acl }
+    }
     $script:BootstrapGetSigner = {
       param($Path)
       $script:signerCalls += $Path
@@ -316,16 +336,16 @@ Describe "Invoke-Bootstrap" {
 
   Context "Chocolatey trust checks" {
     It "refuses a link as the Chocolatey root, running nothing and downloading nothing" {
-      $script:attributes = [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint
+      $script:attributesByPath[$script:chocoRoot] = [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint
       $r = Invoke-Captured
       $r.Rc | Should -Be 1
-      $r.Text | Should -BeLike "*Chocolatey folder $($script:chocoRoot) is a link: remove it, then re-run*"
+      $r.Text | Should -BeLike "*Chocolatey folder $($script:chocoRoot) holds a link at $($script:chocoRoot): remove $($script:chocoRoot), then re-run*"
       $script:downloads | Should -HaveCount 0
       $script:chocoCalls | Should -HaveCount 0
     }
 
     It "refuses a root owned by a user SID, running nothing and downloading nothing" {
-      $script:owner = 'S-1-5-21-1-2-3-1001'
+      $script:acl = New-Acl -Owner 'S-1-5-21-1-2-3-1001' -Rules $script:genuineRules
       Remove-Item -LiteralPath $script:chocoExe
       $r = Invoke-Captured
       $r.Rc | Should -Be 1
@@ -337,7 +357,7 @@ Describe "Invoke-Bootstrap" {
     }
 
     It "trusts a root owned by <sid> holding a validly signed choco.exe and skips the install" -ForEach @(@{ sid = 'S-1-5-32-544' }, @{ sid = 'S-1-5-18' }) {
-      $script:owner = $sid
+      $script:acl = New-Acl -Owner $sid -Rules $script:genuineRules
       $r = Invoke-Captured
       $r.RcCount | Should -Be 1
       $r.Rc | Should -Be 0
@@ -360,10 +380,63 @@ Describe "Invoke-Bootstrap" {
       $script:chocoCalls | Should -HaveCount 0
     }
 
+    It "passes the genuine Chocolatey permissions on the root, bin and choco.exe" {
+      $script:aclReads = @()
+      $script:BootstrapGetAcl = { param($Path) $script:aclReads += $Path; $script:acl }
+      (Invoke-Bootstrap 6>$null) | Should -Be 0
+      $script:aclReads | Should -Be @($script:chocoRoot, (Split-Path $script:chocoExe -Parent), $script:chocoExe)
+      $script:downloads | Should -HaveCount 0
+    }
+
+    It "refuses <who> holding <what> on <where>" -ForEach @(
+      @{ who = 'Users'; what = 'Modify'; where = 'root'; sid = 'S-1-5-32-545'; rights = 1245631 }
+      @{ who = 'Authenticated Users'; what = 'Write'; where = 'bin'; sid = 'S-1-5-11'; rights = 278 }
+      @{ who = 'a user SID'; what = 'FullControl'; where = 'exe'; sid = 'S-1-5-21-1-2-3-1001'; rights = 2032127 }
+      @{ who = 'Everyone'; what = 'raw GenericWrite'; where = 'root'; sid = 'S-1-1-0'; rights = 1073741824 }
+      @{ who = 'Everyone'; what = 'raw GenericAll'; where = 'exe'; sid = 'S-1-1-0'; rights = 268435456 }
+    ) {
+      $path = switch ($where) {
+        'root' { $script:chocoRoot }
+        'bin' { Split-Path $script:chocoExe -Parent }
+        'exe' { $script:chocoExe }
+      }
+      $script:aclByPath[$path] = New-Acl -Rules ($script:genuineRules + (New-Rule $sid $rights))
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike "*Chocolatey folder $($script:chocoRoot) is writable by $sid at ${path}: remove $($script:chocoRoot), then re-run*"
+      $script:downloads | Should -HaveCount 0
+      $script:chocoCalls | Should -HaveCount 0
+    }
+
+    It "ignores a Deny entry and an inherit-only Users write entry" {
+      $script:acl = New-Acl -Rules ($script:genuineRules + (New-Rule 'S-1-5-32-545' 2032127 'Deny') + (New-Rule 'S-1-5-32-545' 1245631 'Allow' $true))
+      (Invoke-Bootstrap 6>$null) | Should -Be 0
+    }
+
+    It "refuses a link at <where>" -ForEach @(@{ where = 'bin' }, @{ where = 'exe' }) {
+      $path = if ($where -eq 'bin') { Split-Path $script:chocoExe -Parent } else { $script:chocoExe }
+      $script:attributesByPath[$path] = [IO.FileAttributes]::ReparsePoint
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike "*Chocolatey folder $($script:chocoRoot) holds a link at ${path}: remove $($script:chocoRoot), then re-run*"
+      $script:chocoCalls | Should -HaveCount 0
+    }
+
+    It "stops with 'Chocolatey install failed' when the freshly installed choco.exe is writable by Users" {
+      Remove-Item -LiteralPath $script:chocoExe
+      $script:aclByPath[$script:chocoExe] = New-Acl -Rules ($script:genuineRules + (New-Rule 'S-1-5-32-545' 1245631))
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike '*writable by S-1-5-32-545*'
+      $r.Text | Should -BeLike '*Chocolatey install failed*'
+      $script:chocoCalls | Should -HaveCount 0
+    }
+
     It "installs when the root is absent, without an owner or link check" {
       Remove-Item -LiteralPath $script:chocoRoot -Recurse -Force
-      $script:BootstrapGetOwnerSid = { throw 'owner must not be read for an absent root' }
-      $script:BootstrapGetAttributes = { throw 'attributes must not be read for an absent root' }
+      # Reads are allowed only after the install script has run: an absent root has nothing to check before it.
+      $script:BootstrapGetAcl = { param($Path) if ($script:installScripts.Count -eq 0) { throw 'ACL must not be read for an absent root' }; $script:acl }
+      $script:BootstrapGetAttributes = { param($Path) if ($script:installScripts.Count -eq 0) { throw 'attributes must not be read for an absent root' }; $script:attributes }
       (Invoke-Bootstrap 6>$null) | Should -Be 0
       $script:downloads | Should -HaveCount 1
       $script:installScripts | Should -HaveCount 1
@@ -510,15 +583,29 @@ Describe "default seams" {
     [bool]((& $script:realGetAttributes $TestDrive) -band [IO.FileAttributes]::Directory) | Should -BeTrue
   }
 
-  It "the owner seam returns the SID value of the ACL owner" {
+  It "the ACL seam returns the owner SID and plain access rules" {
     function Get-Acl {
       [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Shadows the Windows-only cmdlet inside this test so the seam never reads a real ACL or signature; absent on Linux, unwanted on Windows.')]
       param($LiteralPath)
-      $acl = [pscustomobject]@{}
+      $sid = { param($v) [pscustomobject]@{ Value = $v } }
+      $rule = [pscustomobject]@{
+        IdentityReference = (& $sid 'S-1-5-32-545')
+        AccessControlType = 'Allow'
+        FileSystemRights  = [Security.AccessControl.FileSystemRights]::ReadAndExecute
+        PropagationFlags  = [Security.AccessControl.PropagationFlags]::InheritOnly
+      }
+      $acl = [pscustomobject]@{ Rule = $rule }
       $acl | Add-Member -MemberType ScriptMethod -Name GetOwner -Value { param($type) [pscustomobject]@{ Value = 'S-1-5-18' } }
+      $acl | Add-Member -MemberType ScriptMethod -Name GetAccessRules -Value { param($inherited, $explicit, $type) $this.Rule }
       $acl
     }
-    & $script:realGetOwnerSid $TestDrive | Should -Be 'S-1-5-18'
+    $a = & $script:realGetAcl $TestDrive
+    $a.Owner | Should -Be 'S-1-5-18'
+    @($a.Rules) | Should -HaveCount 1
+    $a.Rules[0].Sid | Should -Be 'S-1-5-32-545'
+    $a.Rules[0].Type | Should -Be 'Allow'
+    $a.Rules[0].Rights | Should -Be ([int64][Security.AccessControl.FileSystemRights]::ReadAndExecute)
+    $a.Rules[0].InheritOnly | Should -BeTrue
   }
 
   It "the signer seam returns the status and the certificate simple name" {

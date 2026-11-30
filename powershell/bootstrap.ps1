@@ -32,13 +32,17 @@ $script:BootstrapRunGit = {
 
 # Fixed root, never $env:ChocolateyInstall: a user-set variable could point the elevated run at a user-writable choco.exe.
 # The fixed root alone does not make choco.exe trustworthy, because ProgramData lets any user create folders; the root is
-# trusted only after the link, owner and Authenticode checks in Install-BootstrapChocolatey.
+# trusted only after the link, owner, write-access and Authenticode checks in Install-BootstrapChocolatey.
 $script:BootstrapChocolateyInstall = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'chocolatey'
 $script:BootstrapChocolateySha256 = $script:ChocolateyNupkgSha256
 # Simple name (CN) of the certificate that signs choco.exe, measured on the pinned 2.7.5 release.
 $script:ChocolateySignerName = 'Chocolatey Software, Inc'
 # Owner SIDs allowed to own the Chocolatey root: Administrators and SYSTEM.
 $script:ChocolateyTrustedOwnerSids = @('S-1-5-32-544', 'S-1-5-18')
+# Raw FileSystemRights bits that allow changing a path: WriteData 0x2, AppendData 0x4, WriteExtendedAttributes 0x10,
+# DeleteSubdirectoriesAndFiles 0x40, WriteAttributes 0x100, Delete 0x10000, ChangePermissions 0x40000,
+# TakeOwnership 0x80000, GenericWrite 0x40000000 and GenericAll 0x10000000. Tested as a bitmask, not by enum name.
+$script:ChocolateyWriteRightsMask = [int64]0x500D0156
 $script:BootstrapTempRoot = [IO.Path]::GetTempPath()
 $script:BootstrapDownload = {
     param($Uri, $OutFile)
@@ -57,10 +61,21 @@ $script:BootstrapGetAttributes = {
     param($Path)
     (Get-Item -LiteralPath $Path -Force).Attributes
 }
-# Owner SID of a path, e.g. S-1-5-32-544.
-$script:BootstrapGetOwnerSid = {
+# Owner SID and access rules (inherited ones included) of a path, as plain objects.
+$script:BootstrapGetAcl = {
     param($Path)
-    (Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value
+    $acl = Get-Acl -LiteralPath $Path
+    [pscustomobject]@{
+        Owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+        Rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object {
+                [pscustomobject]@{
+                    Sid         = $_.IdentityReference.Value
+                    Type        = "$($_.AccessControlType)"
+                    Rights      = [int64]$_.FileSystemRights
+                    InheritOnly = [bool]($_.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)
+                }
+            })
+    }
 }
 # Authenticode status and the signer certificate's simple name (CN), or $null.
 $script:BootstrapGetSigner = {
@@ -107,20 +122,37 @@ function Test-BootstrapChocoSigned {
     ($signer.Status -eq 'Valid') -and ($signer.Name -ceq $script:ChocolateySignerName)
 }
 
+# Returns the first problem found with the Chocolatey root, its bin folder or choco.exe (each only when present), or $null.
+# Owner alone proves nothing: an admin-owned root can still inherit ProgramData's rule letting Users create files.
+function Get-BootstrapChocoTreeProblem {
+    param([string]$ChocoRoot)
+    $chocoBin = Join-Path $ChocoRoot 'bin'
+    foreach ($path in @($ChocoRoot, $chocoBin, (Join-Path $chocoBin 'choco.exe'))) {
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        if ((& $script:BootstrapGetAttributes $path) -band [IO.FileAttributes]::ReparsePoint) {
+            return "Chocolatey folder $ChocoRoot holds a link at ${path}: remove $ChocoRoot, then re-run"
+        }
+        $acl = & $script:BootstrapGetAcl $path
+        foreach ($rule in @($acl.Rules)) {
+            if (($rule.Type -ne 'Allow') -or $rule.InheritOnly) { continue }
+            if (($script:ChocolateyTrustedOwnerSids -contains $rule.Sid) -or (($rule.Rights -band $script:ChocolateyWriteRightsMask) -eq 0)) { continue }
+            return "Chocolatey folder $ChocoRoot is writable by $($rule.Sid) at ${path}: remove $ChocoRoot, then re-run"
+        }
+        if (($path -eq $ChocoRoot) -and ($script:ChocolateyTrustedOwnerSids -notcontains $acl.Owner)) {
+            return "Chocolatey folder $ChocoRoot is owned by $($acl.Owner), not Administrators or SYSTEM: remove it, then re-run"
+        }
+    }
+    return $null
+}
+
 # Returns $null on success, or the exit code Invoke-Bootstrap must return.
 function Install-BootstrapChocolatey {
     $chocoRoot = $script:BootstrapChocolateyInstall
     $chocoExe = Join-Path (Join-Path $chocoRoot 'bin') 'choco.exe'
-    if (Test-Path -LiteralPath $chocoRoot) {
-        if ((& $script:BootstrapGetAttributes $chocoRoot) -band [IO.FileAttributes]::ReparsePoint) {
-            Write-BootstrapMessage "Chocolatey folder $chocoRoot is a link: remove it, then re-run"
-            return 1
-        }
-        $owner = & $script:BootstrapGetOwnerSid $chocoRoot
-        if ($script:ChocolateyTrustedOwnerSids -notcontains $owner) {
-            Write-BootstrapMessage "Chocolatey folder $chocoRoot is owned by $owner, not Administrators or SYSTEM: remove it, then re-run"
-            return 1
-        }
+    $problem = Get-BootstrapChocoTreeProblem $chocoRoot
+    if ($problem) {
+        Write-BootstrapMessage $problem
+        return 1
     }
     if (Test-Path -LiteralPath $chocoExe -PathType Leaf) {
         if (Test-BootstrapChocoSigned $chocoExe) { return $null }
@@ -157,7 +189,9 @@ function Install-BootstrapChocolatey {
         Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
     }
     Sync-BootstrapPath
-    if (-not ((Test-Path -LiteralPath $chocoExe -PathType Leaf) -and (Test-BootstrapChocoSigned $chocoExe))) {
+    $problem = Get-BootstrapChocoTreeProblem $chocoRoot
+    if ($problem) { Write-BootstrapMessage $problem }
+    if ($problem -or -not ((Test-Path -LiteralPath $chocoExe -PathType Leaf) -and (Test-BootstrapChocoSigned $chocoExe))) {
         Write-BootstrapMessage 'Chocolatey install failed'
         return 1
     }
