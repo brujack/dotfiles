@@ -13,6 +13,8 @@ function Get-ModulePin {
 
 function Install-PinnedModule {
   $pins = Get-ModulePin -Unix ([bool]($IsLinux -or $IsMacOS))
+  # One failed module must not strand the rest: collect the names and throw once at the end.
+  $failed = [System.Collections.Generic.List[string]]::new()
 
   foreach ($name in $pins.Keys) {
     $version = $pins[$name]
@@ -42,11 +44,26 @@ function Install-PinnedModule {
     if ((Get-Command Install-Module).Parameters.ContainsKey('AcceptLicense')) {
       $installArgs['AcceptLicense'] = $true
     }
-    Install-Module @installArgs
+    try {
+      Install-Module @installArgs -ErrorAction Stop
+    } catch {
+      Write-Warning "Failed to install '$name' ${version}: $($_.Exception.Message)"
+      $failed.Add($name)
+    }
+  }
+
+  if ($failed.Count -gt 0) {
+    throw "failed to install module(s): $($failed -join ', ')"
   }
 }
 
 # Skip when dot-sourced (tests) so loading the file never installs anything.
 if ($MyInvocation.InvocationName -ne '.') {
-  Install-PinnedModule
+  try {
+    Install-PinnedModule
+    exit 0
+  } catch {
+    Write-Error $_
+    exit 1
+  }
 }

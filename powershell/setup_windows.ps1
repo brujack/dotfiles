@@ -594,7 +594,12 @@ function Get-UpdateModulesScriptPath {
 function Update-PowerShellModule {
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Wrapper that only runs the updater script; that script owns the changes and the setup script has no dry-run mode')]
   param()
+  # A stale code from an earlier native command must not fail this step.
+  $global:LASTEXITCODE = 0
   & (Get-UpdateModulesScriptPath)
+  if ($LASTEXITCODE -ne 0) {
+    throw "update_powershell_modules.ps1 exited with code $LASTEXITCODE"
+  }
 }
 
 function Invoke-DotfilesUpdate {
