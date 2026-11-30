@@ -10,12 +10,9 @@ BeforeAll {
 
   # Stub commands that don't exist on macOS so dot-sourcing and mocking work. The ones this
   # file defines are recorded and removed again in AfterAll.
-  $script:stubbedNames = @('Get-Boxstarter', 'Get-WindowsOptionalFeature', 'Enable-WindowsOptionalFeature',
+  $script:stubbedNames = @('Get-WindowsOptionalFeature', 'Enable-WindowsOptionalFeature',
     'Set-NetFirewallProfile', 'Get-NetFirewallProfile', 'Set-WindowsExplorerOptions', 'Install-Module', 'Update-Module',
     'Set-PSRepository') | Where-Object { -Not (Get-Command $_ -ErrorAction SilentlyContinue) }
-  if (-Not (Get-Command Get-Boxstarter -ErrorAction SilentlyContinue)) {
-    function global:Get-Boxstarter { }
-  }
   if (-Not (Get-Command Get-WindowsOptionalFeature -ErrorAction SilentlyContinue)) {
     function global:Get-WindowsOptionalFeature { [CmdletBinding()] param([switch]$Online, [string]$FeatureName) }
   }
@@ -59,7 +56,6 @@ BeforeAll {
   function global:git          { throw "unmocked call: git $args" }
   function global:npm          { throw "unmocked call: npm $args" }
   . "$PSScriptRoot/../setup_windows.ps1"
-  $script:packageCount = @(Get-ChocoPackageList).Count
 
   # Home guard (R9): every function below resolves its paths through Get-DotfilesHome and
   # $env:APPDATA, so both are moved into TestDrive before any test runs and the file refuses to
@@ -192,180 +188,217 @@ Describe "Get-ChocoPackageList" {
     $actual | Should -Be $expected
     @($actual | Select-Object -Unique).Count | Should -Be $actual.Count
   }
+
+  It "lists git (Chocolatey owns Git updates) and neither powershell-core nor boxstarter" {
+    $actual = @(Get-ChocoPackageList)
+    $actual | Should -Contain 'git'
+    $actual | Should -Not -Contain 'powershell-core'
+    $actual | Should -Not -Contain 'boxstarter'
+  }
+
+  It "fails naming the path when the data file is missing" {
+    $missing = Join-Path -Path $TestDrive -ChildPath 'no-such' -AdditionalChildPath 'choco_packages.psd1'
+    Mock Get-ChocoPackagesPath { $missing }
+    { Get-ChocoPackageList } | Should -Throw "choco_packages.psd1 not found at $missing"
+  }
+
+  It "fails naming the path when the data file is unreadable" {
+    $bad = Join-Path -Path $TestDrive -ChildPath 'bad.psd1'
+    Set-Content -LiteralPath $bad -Value '@{ Packages = ('
+    Mock Get-ChocoPackagesPath { $bad }
+    { Get-ChocoPackageList } | Should -Throw "choco_packages.psd1 not found at $bad"
+  }
 }
 
 Describe "Install-ChocolateyPackage" {
-  BeforeAll {
-    # Lower-case hex SHA256 of the given bytes, in the pin's format.
-    function global:Set-PinFor([byte[]]$Bytes) {
-      $h = [Security.Cryptography.SHA256]::Create()
-      try { $hex = [BitConverter]::ToString($h.ComputeHash($Bytes)).Replace('-', '') } finally { $h.Dispose() }
-      return $hex.ToLower()
-    }
-  }
-  AfterAll {
-    Remove-Item -LiteralPath "function:Set-PinFor" -ErrorAction SilentlyContinue
-    Remove-Variable -Name bootstrapBytes -Scope Global -ErrorAction SilentlyContinue
-  }
   BeforeEach {
-    $global:bootstrapBytes = [Text.Encoding]::UTF8.GetBytes('Write-Output stub')
-    Mock Invoke-Expression { }
-    Mock Get-Boxstarter { }
-    Mock Set-ExecutionPolicy { } -ParameterFilter { $ExecutionPolicy -eq 'Bypass' -and $Scope -eq 'Process' }
-    Mock New-Object {
-      $fakeWC = [PSCustomObject]@{}
-      $fakeWC | Add-Member -MemberType ScriptMethod -Name 'DownloadData' -Value { param($Url) , $global:bootstrapBytes }
-      return $fakeWC
-    } -ParameterFilter { $TypeName -eq 'System.Net.WebClient' }
-    Mock Write-Output { }
-  }
-
-  It "runs exactly the hashed bytes, decoded, when the SHA256 matches the pin" {
-    Mock Get-Command { return $null } -ParameterFilter { $Name -eq 'choco.exe' }
-    Mock choco { @() } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
-    Mock choco { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
-    # Local-scope variable read by the production function through PowerShell's dynamic scoping.
-    Set-Variable -Name BoxstarterBootstrapperSha256 -Value (Set-PinFor $global:bootstrapBytes)
-    Install-ChocolateyPackage
-    Should -Invoke Invoke-Expression -ParameterFilter { [string]::Equals($Command, 'Write-Output stub', [StringComparison]::Ordinal) } -Times 1 -Exactly
-    Should -Invoke Get-Boxstarter -Times 1 -Exactly
-    Should -Invoke Set-ExecutionPolicy -Times 1 -Exactly -ParameterFilter { $ExecutionPolicy -eq 'Bypass' -and $Scope -eq 'Process' }
-    Should -Invoke choco -Exactly -Times $script:packageCount -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
-    Should -Invoke choco -Exactly -Times $script:packageCount -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
-    Should -Invoke choco -Times 0 -Exactly -ParameterFilter { $args[0] -eq 'upgrade' }
-  }
-
-  It "strips a UTF-8 BOM before executing" {
-    Mock Get-Command { return $null } -ParameterFilter { $Name -eq 'choco.exe' }
-    Mock choco { @() } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
-    Mock choco { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
-    $global:bootstrapBytes = [byte[]](0xEF, 0xBB, 0xBF) + [Text.Encoding]::UTF8.GetBytes('Write-Output stub')
-    # Local-scope variable read by the production function through PowerShell's dynamic scoping.
-    Set-Variable -Name BoxstarterBootstrapperSha256 -Value (Set-PinFor $global:bootstrapBytes)
-    Install-ChocolateyPackage
-    Should -Invoke Invoke-Expression -ParameterFilter { [string]::Equals($Command, 'Write-Output stub', [StringComparison]::Ordinal) } -Times 1 -Exactly
-    # One list per package in the package list; nothing is installed, so one install each.
-    Should -Invoke choco -Exactly -Times $script:packageCount -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
-    Should -Invoke choco -Exactly -Times $script:packageCount -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
-    Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq 'git' -and $args[2] -eq '-y' }
-  }
-
-  It "throws naming expected and actual hash and never executes on mismatch" {
-    Mock Get-Command { return $null } -ParameterFilter { $Name -eq 'choco.exe' }
-    $actual = (Set-PinFor $global:bootstrapBytes).ToUpper()
-    { Install-ChocolateyPackage } | Should -Throw "*$BoxstarterBootstrapperSha256*$actual*"
-    Should -Invoke Invoke-Expression -Times 0
-    Should -Invoke Get-Boxstarter    -Times 0
-    Should -Invoke choco             -Times 0 -Exactly
-  }
-
-  It "skips the download entirely when choco.exe is already present" {
-    Mock Get-Command {
-      return [PSCustomObject]@{ Name = 'choco.exe' }
-    } -ParameterFilter { $Name -eq 'choco.exe' }
-    Mock choco { @() } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
-    Mock choco { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
-    Install-ChocolateyPackage
-    Should -Invoke New-Object        -Times 0
-    Should -Invoke Invoke-Expression -Times 0
-    Should -Invoke Get-Boxstarter    -Times 0
-    Should -Invoke Set-ExecutionPolicy -Times 0 -Exactly
-    # One list per package in the package list; nothing is installed, so one install each.
-    Should -Invoke choco -Exactly -Times $script:packageCount -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
-    Should -Invoke choco -Exactly -Times $script:packageCount -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
-    Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq 'git' -and $args[2] -eq '-y' }
-  }
-
-  It "calls choco install for packages not in the installed list" {
-    Mock Get-Command {
-      return [PSCustomObject]@{ Name = 'choco.exe' }
-    } -ParameterFilter { $Name -eq 'choco.exe' }
-    Mock choco { @() } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
-    Mock choco { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
-    Install-ChocolateyPackage
-    # Nothing is installed, so each package is installed once, with -y.
-    Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq 'zoxide' -and $args[2] -eq '-y' }
-    Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq 'git' -and $args[2] -eq '-y' }
-    Should -Invoke choco -Exactly -Times 0 -ParameterFilter { $args[0] -eq 'install' -and $args[1] -eq 'not-a-listed-package' }
-  }
-
-  It "skips choco install for packages already in the installed list" {
-    Mock Get-Command {
-      return [PSCustomObject]@{ Name = 'choco.exe' }
-    } -ParameterFilter { $Name -eq 'choco.exe' }
+    $script:out = [System.Collections.Generic.List[string]]::new()
+    $script:calls = [System.Collections.Generic.List[string]]::new()
+    $script:RebootRequired = $false
+    $script:RestartInProgress = $false
+    $script:chocoVersion = '2.7.5'
+    $script:chocoInstalled = @()
+    $script:listExit = 0
+    $script:pinExit = 0
+    $script:installExit = @{}
+    Mock Write-Information { $script:out.Add("$MessageData") }
+    Mock Get-ChocoPackageList { 'alpha', 'beta', 'gamma' }
+    Mock Get-Command { [PSCustomObject]@{ Name = 'choco.exe' } } -ParameterFilter { $Name -eq 'choco.exe' }
     Mock choco {
-      @(
-        "1password 1.0",
-        "adobereader 1.0",
-        "ag 1.0",
-        "atom 1.0",
-        "awscli 1.0",
-        "azure-cli 1.0",
-        "bat 1.0",
-        "bambustudio 1.0",
-        "beyondcompare 1.0",
-        "boxstarter 1.0",
-        "claude 1.0",
-        "claude-code 1.0",
-        "crystaldiskmark 1.0",
-        "cursoride 1.0",
-        "dbeaver 1.0",
-        "discord 1.0",
-        "docker-desktop 1.0",
-        "docker-compose 1.0",
-        "dotnet 1.0",
-        "evernote 1.0",
-        "firefox 1.0",
-        "fzf 1.0",
-        "gcloudsdk 1.0",
-        "geekbench 1.0",
-        "gh 1.0",
-        "git 1.0",
-        "git-lfs 1.0",
-        "golang 1.0",
-        "googlechrome 1.0",
-        "go-task 1.0",
-        "iperf3 1.0",
-        "k9s 1.0",
-        "kubernetes-cli 1.0",
-        "kubernetes-helm 1.0",
-        "launchy 1.0",
-        "lazydocker 1.0",
-        "make 1.0",
-        "microsoft-teams 1.0",
-        "microsoft-windows-terminal 1.0",
-        "mongosh 1.0",
-        "mongodb-atlas 1.0",
-        "neovim 1.0",
-        "nodejs 1.0",
-        "postman 1.0",
-        "powertoys 1.0",
-        "putty.install 1.0",
-        "python3 1.0",
-        "reflect-free 1.0",
-        "ripgrep 1.0",
-        "rust 1.0",
-        "simplenote 1.0",
-        "slack 1.0",
-        "sourcetree 1.0",
-        "spotify 1.0",
-        "starship 1.0",
-        "steam-client 1.0",
-        "teamviewer 1.0",
-        "terraform 1.0",
-        "typora 1.0",
-        "vlc 1.0",
-        "vscode 1.0",
-        "winscp 1.0",
-        "zed 1.0",
-        "zoom 1.0",
-        "zoxide 1.0",
-        "7zip 1.0"
-      )
-    } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
-    Mock choco { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
+      $global:LASTEXITCODE = 0
+      $script:calls.Add('version')
+      $script:chocoVersion
+    } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--version' }
+    Mock choco {
+      $script:calls.Add('list')
+      $global:LASTEXITCODE = $script:listExit
+      $script:chocoInstalled | ForEach-Object { "$_|1.0.0" }
+    } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--limit-output' }
+    Mock choco {
+      $script:calls.Add("pin $($args -join ' ')")
+      $global:LASTEXITCODE = $script:pinExit
+    } -ParameterFilter { $args.Count -eq 4 -and $args[0] -eq 'pin' -and $args[1] -eq 'add' -and $args[2] -eq '-n' -and $args[3] -eq 'powershell-core' }
+    Mock choco {
+      $script:calls.Add("install $($args[1])")
+      $code = $script:installExit[$args[1]]
+      $global:LASTEXITCODE = if ($null -eq $code) { 0 } else { $code }
+    } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
+  }
+
+  It "fails with the bootstrap hint when choco.exe is absent, running no choco command" {
+    Mock Get-Command { $null } -ParameterFilter { $Name -eq 'choco.exe' }
+    { Install-ChocolateyPackage } | Should -Throw 'Chocolatey not found; run bootstrap.ps1'
+    Should -Invoke choco -Times 0 -Exactly
+  }
+
+  It "fails below Chocolatey 2 naming the version, before listing or installing" {
+    $script:chocoVersion = '1.4.0'
+    { Install-ChocolateyPackage } | Should -Throw 'Chocolatey 2 or later is required (found 1.4.0)'
+    $script:calls | Should -Be @('version')
+  }
+
+  It "accepts Chocolatey 2 and later" {
+    $script:chocoVersion = '2.0.0'
+    { Install-ChocolateyPackage } | Should -Not -Throw
+  }
+
+  It "lists once, installs only the missing packages and matches names case-insensitively" {
+    $script:chocoInstalled = @('ALPHA')
     Install-ChocolateyPackage
-    Should -Invoke choco -ParameterFilter { $args[0] -eq 'install' } -Times 0 -Exactly
+    Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args[0] -eq 'list' }
+    $script:calls | Should -Be @('version', 'list', 'install beta', 'install gamma')
+    $script:out | Should -Be @('Installed beta', 'Installed gamma')
+  }
+
+  It "never runs a per-package local list" {
+    Install-ChocolateyPackage
+    Should -Invoke choco -Exactly -Times 0 -ParameterFilter { $args -contains '--local-only' }
+  }
+
+  It "treats exit 0 as installed with no reboot" {
+    Install-ChocolateyPackage
+    $script:out | Should -Contain 'Installed alpha'
+    $script:RebootRequired | Should -BeFalse
+  }
+
+  It "treats exit 3010 as installed and records a reboot" {
+    $script:installExit['beta'] = 3010
+    { Install-ChocolateyPackage } | Should -Not -Throw
+    $script:out | Should -Contain 'Installed beta'
+    $script:RebootRequired | Should -BeTrue
+    $script:RestartInProgress | Should -BeFalse
+    $script:calls | Should -Contain 'install gamma'
+  }
+
+  It "on exit 1641 records the restart, stops the loop and does not fail the step" {
+    $script:installExit['beta'] = 1641
+    { Install-ChocolateyPackage } | Should -Not -Throw
+    $script:out | Should -Contain 'Installed beta; restart in progress'
+    $script:RestartInProgress | Should -BeTrue
+    $script:RebootRequired | Should -BeTrue
+    $script:calls | Should -Not -Contain 'install gamma'
+  }
+
+  It "reports another exit code, continues with the next package and fails the step after the loop" {
+    $script:installExit['beta'] = 5
+    { Install-ChocolateyPackage } | Should -Throw '*beta*'
+    $script:out | Should -Contain 'Failed to install beta: exit 5'
+    $script:out | Should -Contain 'Installed gamma'
+    $script:calls | Should -Contain 'install gamma'
+    $script:RestartInProgress | Should -BeFalse
+  }
+
+  It "fails the step when the list command fails, installing nothing" {
+    $script:listExit = 1
+    { Install-ChocolateyPackage } | Should -Throw '*choco list*'
+    Should -Invoke choco -Exactly -Times 0 -ParameterFilter { $args[0] -eq 'install' }
+  }
+
+  It "pins powershell-core before any install when it is installed" {
+    $script:chocoInstalled = @('powershell-core')
+    Install-ChocolateyPackage
+    $script:calls | Should -Be @('version', 'list', 'pin add -n powershell-core', 'install alpha', 'install beta', 'install gamma')
+  }
+
+  It "does not pin when powershell-core is not installed" {
+    Install-ChocolateyPackage
+    Should -Invoke choco -Exactly -Times 0 -ParameterFilter { $args[0] -eq 'pin' }
+  }
+
+  It "fails the step on a non-zero pin exit before installing anything" {
+    $script:chocoInstalled = @('powershell-core')
+    $script:pinExit = 1
+    { Install-ChocolateyPackage } | Should -Throw '*pin*'
+    Should -Invoke choco -Exactly -Times 0 -ParameterFilter { $args[0] -eq 'install' }
+  }
+
+  It "is not fooled by a stale LASTEXITCODE from an earlier command" {
+    $global:LASTEXITCODE = 1
+    { Install-ChocolateyPackage } | Should -Not -Throw
+  }
+}
+
+Describe "Invoke-ChocolateyUpgrade" {
+  BeforeEach {
+    $script:out = [System.Collections.Generic.List[string]]::new()
+    $script:calls = [System.Collections.Generic.List[string]]::new()
+    $script:RebootRequired = $false
+    $script:RestartInProgress = $false
+    $script:chocoInstalled = @()
+    $script:pinExit = 0
+    $script:upgradeExit = 0
+    Mock Write-Information { $script:out.Add("$MessageData") }
+    Mock choco {
+      $script:calls.Add('list')
+      $global:LASTEXITCODE = 0
+      $script:chocoInstalled | ForEach-Object { "$_|1.0.0" }
+    } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--limit-output' }
+    Mock choco {
+      $script:calls.Add('pin')
+      $global:LASTEXITCODE = $script:pinExit
+    } -ParameterFilter { $args.Count -eq 4 -and $args[0] -eq 'pin' -and $args[1] -eq 'add' -and $args[2] -eq '-n' -and $args[3] -eq 'powershell-core' }
+    Mock choco {
+      $script:calls.Add('upgrade')
+      $global:LASTEXITCODE = $script:upgradeExit
+    } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' }
+  }
+
+  It "upgrades all with exit 0 and records no reboot" {
+    Invoke-ChocolateyUpgrade
+    $script:calls | Should -Be @('list', 'upgrade')
+    $script:RebootRequired | Should -BeFalse
+  }
+
+  It "treats 3010 as success and records a reboot" {
+    $script:upgradeExit = 3010
+    { Invoke-ChocolateyUpgrade } | Should -Not -Throw
+    $script:RebootRequired | Should -BeTrue
+    $script:RestartInProgress | Should -BeFalse
+  }
+
+  It "on 1641 records the restart in progress without failing" {
+    $script:upgradeExit = 1641
+    { Invoke-ChocolateyUpgrade } | Should -Not -Throw
+    $script:RestartInProgress | Should -BeTrue
+    $script:RebootRequired | Should -BeTrue
+  }
+
+  It "fails on any other code naming it" {
+    $script:upgradeExit = 7
+    { Invoke-ChocolateyUpgrade } | Should -Throw '*exit 7*'
+  }
+
+  It "pins powershell-core before the upgrade when it is installed" {
+    $script:chocoInstalled = @('powershell-core')
+    Invoke-ChocolateyUpgrade
+    $script:calls | Should -Be @('list', 'pin', 'upgrade')
+  }
+
+  It "fails before upgrading when the pin fails" {
+    $script:chocoInstalled = @('powershell-core')
+    $script:pinExit = 1
+    { Invoke-ChocolateyUpgrade } | Should -Throw '*pin*'
+    $script:calls | Should -Not -Contain 'upgrade'
   }
 }
 
@@ -1231,7 +1264,9 @@ Describe "Invoke-DotfilesSetup" {
 
 Describe "Invoke-DotfilesUpdate" {
   BeforeEach {
-    Mock choco                 { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' }
+    $script:RestartInProgress = $false
+    Mock choco                 { $global:LASTEXITCODE = 0 } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--limit-output' }
+    Mock choco                 { $global:LASTEXITCODE = 0 } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' }
     Mock Install-WindowsUpdate { }
     Mock Install-AiConfig      { }
     Mock Set-PowerShellProfile { }
@@ -1285,6 +1320,48 @@ Describe "Invoke-DotfilesUpdate" {
   It "does not pass -Reboot by default" {
     Invoke-DotfilesUpdate
     Should -Invoke Install-WindowsUpdate -Times 1 -Exactly -ParameterFilter { -not $Reboot }
+  }
+}
+
+Describe "Invoke-DotfilesUpdate chocolatey outcomes" {
+  BeforeEach {
+    $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
+    $script:RestartInProgress = $false
+    $script:RebootRequired = $false
+    $script:upgradeExit = 0
+    Mock Write-Information { }
+    Mock choco { $global:LASTEXITCODE = 0 } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--limit-output' }
+    Mock choco { $global:LASTEXITCODE = $script:upgradeExit } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' }
+    Mock Install-WindowsUpdate { }
+    Mock Install-AiConfig { }
+    Mock Set-PowerShellProfile { }
+    Mock Update-PowerShellModule { }
+    Mock Set-NpmGlobalPackages { }
+  }
+
+  It "fails only the choco step on another exit code and runs the later steps" {
+    $script:upgradeExit = 9
+    Invoke-DotfilesUpdate
+    $script:FailedSteps | Should -Be @('choco upgrade')
+    Should -Invoke Update-PowerShellModule -Times 1 -Exactly
+    Should -Invoke Install-WindowsUpdate -Times 1 -Exactly
+  }
+
+  It "ends -update with no later step on 1641" {
+    $script:upgradeExit = 1641
+    Invoke-DotfilesUpdate
+    $script:FailedSteps.Count | Should -Be 0
+    Should -Invoke Update-PowerShellModule -Times 0 -Exactly
+    Should -Invoke Install-AiConfig -Times 0 -Exactly
+    Should -Invoke Set-NpmGlobalPackages -Times 0 -Exactly
+    Should -Invoke Install-WindowsUpdate -Times 0 -Exactly
+  }
+
+  It "runs the later steps after 3010" {
+    $script:upgradeExit = 3010
+    Invoke-DotfilesUpdate
+    Should -Invoke Install-WindowsUpdate -Times 1 -Exactly
+    $script:RebootRequired | Should -BeTrue
   }
 }
 
@@ -1903,6 +1980,20 @@ Describe "Invoke-Main" {
       { Invoke-Main -Update -Edition 'Core' -IsElevated $true -OnWindows $true } | Should -Throw '*escaped*'
       $script:out | Should -Contain 'reboot required'
     }
+    It "prints reboot required: restart in progress, and not the short line, after a 1641" {
+      Mock Invoke-DotfilesSetup { $script:RebootRequired = $true; $script:RestartInProgress = $true }
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 0
+      $script:out | Should -Contain 'reboot required: restart in progress'
+      $script:out | Should -Not -Contain 'reboot required'
+    }
+    It "does not carry a restart in progress into the next run" {
+      Mock Invoke-DotfilesSetup { $script:RestartInProgress = $true }
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true | Out-Null
+      Mock Invoke-DotfilesSetup { }
+      $script:out.Clear()
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 0
+      $script:out | Should -BeNullOrEmpty
+    }
     It "does not carry failures from one run into the next" {
       Mock Invoke-DotfilesSetup { Invoke-Step -Name 'one' -Action { throw 'boom' } }
       Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 1
@@ -2184,10 +2275,30 @@ Describe "setup and update order and failure paths" {
     }
   }
 
+  Context "Invoke-DotfilesSetup after a restart in progress" {
+    It "runs no step after the package step reports 1641" {
+      $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
+      $script:RestartInProgress = $false
+      $script:order = [System.Collections.Generic.List[string]]::new()
+      foreach ($name in @('Set-MachineSetting', 'Write-SetupMarker', 'Set-WindowsExplorerOptions', 'Install-WSL',
+          'New-DirectoryStructure', 'Copy-GitConfig', 'Install-AiConfig', 'Set-ClaudeConfig', 'Set-CursorConfig',
+          'Set-PowerShellProfile', 'Set-NpmGlobalPackages')) {
+        $sb = [scriptblock]::Create("`$script:order.Add('$name')")
+        Mock $name $sb
+      }
+      Mock Set-ExecutionPolicy { $script:order.Add('Set-ExecutionPolicy') }
+      Mock Install-ChocolateyPackage { $script:order.Add('choco'); $script:RestartInProgress = $true }
+      Invoke-DotfilesSetup -Enforce
+      $script:order -join ',' | Should -Be 'Set-MachineSetting,Write-SetupMarker,choco'
+      $script:RestartInProgress = $false
+    }
+  }
+
   Context "Invoke-DotfilesUpdate" {
     BeforeEach {
       $script:order = [System.Collections.Generic.List[string]]::new()
-      Mock choco { $script:order.Add('choco') }
+      Mock choco { $global:LASTEXITCODE = 0 } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--limit-output' }
+      Mock choco { $global:LASTEXITCODE = 0; $script:order.Add('choco') } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' }
       Mock Update-PowerShellModule { $script:order.Add('modules') }
       Mock Install-AiConfig { $script:order.Add('ai-config') }
       Mock Set-PowerShellProfile { $script:order.Add('profile') }
