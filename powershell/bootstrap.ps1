@@ -31,8 +31,14 @@ $script:BootstrapRunGit = {
 }
 
 # Fixed root, never $env:ChocolateyInstall: a user-set variable could point the elevated run at a user-writable choco.exe.
+# The fixed root alone does not make choco.exe trustworthy, because ProgramData lets any user create folders; the root is
+# trusted only after the link, owner and Authenticode checks in Install-BootstrapChocolatey.
 $script:BootstrapChocolateyInstall = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'chocolatey'
 $script:BootstrapChocolateySha256 = $script:ChocolateyNupkgSha256
+# Simple name (CN) of the certificate that signs choco.exe, measured on the pinned 2.7.5 release.
+$script:ChocolateySignerName = 'Chocolatey Software, Inc'
+# Owner SIDs allowed to own the Chocolatey root: Administrators and SYSTEM.
+$script:ChocolateyTrustedOwnerSids = @('S-1-5-32-544', 'S-1-5-18')
 $script:BootstrapTempRoot = [IO.Path]::GetTempPath()
 $script:BootstrapDownload = {
     param($Uri, $OutFile)
@@ -45,6 +51,24 @@ $script:BootstrapExpand = {
 $script:BootstrapRunInstallScript = {
     param($ScriptPath)
     & $ScriptPath
+}
+# File attributes of a path; a reparse point (junction or symlink) would make the owner check read its target.
+$script:BootstrapGetAttributes = {
+    param($Path)
+    (Get-Item -LiteralPath $Path -Force).Attributes
+}
+# Owner SID of a path, e.g. S-1-5-32-544.
+$script:BootstrapGetOwnerSid = {
+    param($Path)
+    (Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value
+}
+# Authenticode status and the signer certificate's simple name (CN), or $null.
+$script:BootstrapGetSigner = {
+    param($Path)
+    $sig = Get-AuthenticodeSignature -LiteralPath $Path
+    $name = $null
+    if ($sig.SignerCertificate) { $name = $sig.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) }
+    [pscustomobject]@{ Status = "$($sig.Status)"; Name = $name }
 }
 # Runs choco and returns its exit code; stderr is not redirected, the caller sets Continue.
 $script:BootstrapRunChoco = {
@@ -76,11 +100,33 @@ function Sync-BootstrapPath {
     $env:Path = @($entries | Where-Object { $_ -and $_.Trim() } | Select-Object -Unique) -join ';'
 }
 
+# True when the file's Authenticode status is Valid and its signer is Chocolatey Software, Inc.
+function Test-BootstrapChocoSigned {
+    param([string]$ChocoExe)
+    $signer = & $script:BootstrapGetSigner $ChocoExe
+    ($signer.Status -eq 'Valid') -and ($signer.Name -ceq $script:ChocolateySignerName)
+}
+
 # Returns $null on success, or the exit code Invoke-Bootstrap must return.
 function Install-BootstrapChocolatey {
     $chocoRoot = $script:BootstrapChocolateyInstall
     $chocoExe = Join-Path (Join-Path $chocoRoot 'bin') 'choco.exe'
-    if (Test-Path -LiteralPath $chocoExe -PathType Leaf) { return $null }
+    if (Test-Path -LiteralPath $chocoRoot) {
+        if ((& $script:BootstrapGetAttributes $chocoRoot) -band [IO.FileAttributes]::ReparsePoint) {
+            Write-BootstrapMessage "Chocolatey folder $chocoRoot is a link: remove it, then re-run"
+            return 1
+        }
+        $owner = & $script:BootstrapGetOwnerSid $chocoRoot
+        if ($script:ChocolateyTrustedOwnerSids -notcontains $owner) {
+            Write-BootstrapMessage "Chocolatey folder $chocoRoot is owned by $owner, not Administrators or SYSTEM: remove it, then re-run"
+            return 1
+        }
+    }
+    if (Test-Path -LiteralPath $chocoExe -PathType Leaf) {
+        if (Test-BootstrapChocoSigned $chocoExe) { return $null }
+        Write-BootstrapMessage "choco.exe at $chocoExe is not signed by Chocolatey Software: remove $chocoRoot, then re-run"
+        return 1
+    }
 
     $work = Join-Path $script:BootstrapTempRoot ('chocolatey-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $work | Out-Null
@@ -111,7 +157,7 @@ function Install-BootstrapChocolatey {
         Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
     }
     Sync-BootstrapPath
-    if (-not (Test-Path -LiteralPath $chocoExe -PathType Leaf)) {
+    if (-not ((Test-Path -LiteralPath $chocoExe -PathType Leaf) -and (Test-BootstrapChocoSigned $chocoExe))) {
         Write-BootstrapMessage 'Chocolatey install failed'
         return 1
     }

@@ -21,6 +21,9 @@ BeforeAll {
   $script:realRunChoco = $script:BootstrapRunChoco
   $script:realRunPwsh = $script:BootstrapRunPwsh
   $script:realGetEnvPath = $script:BootstrapGetEnvPath
+  $script:realGetAttributes = $script:BootstrapGetAttributes
+  $script:realGetOwnerSid = $script:BootstrapGetOwnerSid
+  $script:realGetSigner = $script:BootstrapGetSigner
   $script:realChocoSha = $script:BootstrapChocolateySha256
   $script:hostLine = 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
 }
@@ -104,6 +107,18 @@ Describe "Invoke-Bootstrap" {
       param($PwshExe, $PwshArgs)
       $script:pwshCalls += , @{ Exe = $PwshExe; Args = @($PwshArgs) }
       $script:pwshCode
+    }
+    # Trust seams default to a good admin-owned, Chocolatey-signed root; no test reads a real ACL or signature.
+    $script:owner = 'S-1-5-32-544'
+    $script:attributes = [IO.FileAttributes]::Directory
+    $script:signer = [pscustomobject]@{ Status = 'Valid'; Name = 'Chocolatey Software, Inc' }
+    $script:signerCalls = @()
+    $script:BootstrapGetAttributes = { param($Path) $script:attributes }
+    $script:BootstrapGetOwnerSid = { param($Path) $script:owner }
+    $script:BootstrapGetSigner = {
+      param($Path)
+      $script:signerCalls += $Path
+      $script:signer
     }
     $script:BootstrapGetEnvPath = {
       param($Scope)
@@ -299,6 +314,71 @@ Describe "Invoke-Bootstrap" {
     }
   }
 
+  Context "Chocolatey trust checks" {
+    It "refuses a link as the Chocolatey root, running nothing and downloading nothing" {
+      $script:attributes = [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike "*Chocolatey folder $($script:chocoRoot) is a link: remove it, then re-run*"
+      $script:downloads | Should -HaveCount 0
+      $script:chocoCalls | Should -HaveCount 0
+    }
+
+    It "refuses a root owned by a user SID, running nothing and downloading nothing" {
+      $script:owner = 'S-1-5-21-1-2-3-1001'
+      Remove-Item -LiteralPath $script:chocoExe
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike "*Chocolatey folder $($script:chocoRoot) is owned by S-1-5-21-1-2-3-1001, not Administrators or SYSTEM: remove it, then re-run*"
+      $script:downloads | Should -HaveCount 0
+      $script:installScripts | Should -HaveCount 0
+      $script:chocoCalls | Should -HaveCount 0
+      $script:signerCalls | Should -HaveCount 0
+    }
+
+    It "trusts a root owned by <sid> holding a validly signed choco.exe and skips the install" -ForEach @(@{ sid = 'S-1-5-32-544' }, @{ sid = 'S-1-5-18' }) {
+      $script:owner = $sid
+      $r = Invoke-Captured
+      $r.RcCount | Should -Be 1
+      $r.Rc | Should -Be 0
+      $script:signerCalls | Should -Be @($script:chocoExe)
+      $script:downloads | Should -HaveCount 0
+      $script:chocoCalls | Should -HaveCount 2
+    }
+
+    It "refuses choco.exe whose status is <status> and signer is <name>" -ForEach @(
+      @{ status = 'Valid'; name = 'Someone Else, Inc' }
+      @{ status = 'Valid'; name = $null }
+      @{ status = 'NotSigned'; name = $null }
+      @{ status = 'HashMismatch'; name = 'Chocolatey Software, Inc' }
+    ) {
+      $script:signer = [pscustomobject]@{ Status = $status; Name = $name }
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike "*choco.exe at $($script:chocoExe) is not signed by Chocolatey Software: remove $($script:chocoRoot), then re-run*"
+      $script:downloads | Should -HaveCount 0
+      $script:chocoCalls | Should -HaveCount 0
+    }
+
+    It "installs when the root is absent, without an owner or link check" {
+      Remove-Item -LiteralPath $script:chocoRoot -Recurse -Force
+      $script:BootstrapGetOwnerSid = { throw 'owner must not be read for an absent root' }
+      $script:BootstrapGetAttributes = { throw 'attributes must not be read for an absent root' }
+      (Invoke-Bootstrap 6>$null) | Should -Be 0
+      $script:downloads | Should -HaveCount 1
+      $script:installScripts | Should -HaveCount 1
+    }
+
+    It "stops with 'Chocolatey install failed' when the freshly installed choco.exe is not Chocolatey-signed" {
+      Remove-Item -LiteralPath $script:chocoExe
+      $script:signer = [pscustomobject]@{ Status = 'NotSigned'; Name = $null }
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike '*Chocolatey install failed*'
+      $script:chocoCalls | Should -HaveCount 0
+    }
+  }
+
   It "installs powershell-core by full path with the Microsoft Update params, then pins it" {
     (Invoke-Bootstrap 6>$null) | Should -Be 0
     $script:chocoCalls | Should -HaveCount 2
@@ -424,6 +504,34 @@ Describe "default seams" {
     }
     finally { $env:ChocolateyInstall = $saved }
     $r | Should -Be $expected
+  }
+
+  It "the attributes seam reads a real directory's attributes" {
+    [bool]((& $script:realGetAttributes $TestDrive) -band [IO.FileAttributes]::Directory) | Should -BeTrue
+  }
+
+  It "the owner seam returns the SID value of the ACL owner" {
+    function Get-Acl { param($LiteralPath) $acl = [pscustomobject]@{}; $acl | Add-Member -MemberType ScriptMethod -Name GetOwner -Value { param($type) [pscustomobject]@{ Value = 'S-1-5-18' } }; $acl }
+    & $script:realGetOwnerSid $TestDrive | Should -Be 'S-1-5-18'
+  }
+
+  It "the signer seam returns the status and the certificate simple name" {
+    function Get-AuthenticodeSignature {
+      param($LiteralPath)
+      $cert = [pscustomobject]@{}
+      $cert | Add-Member -MemberType ScriptMethod -Name GetNameInfo -Value { param($type, $forIssuer) 'Chocolatey Software, Inc' }
+      [pscustomobject]@{ Status = 'Valid'; SignerCertificate = $cert }
+    }
+    $s = & $script:realGetSigner $TestDrive
+    $s.Status | Should -Be 'Valid'
+    $s.Name | Should -Be 'Chocolatey Software, Inc'
+  }
+
+  It "the signer seam returns a null name for an unsigned file" {
+    function Get-AuthenticodeSignature { param($LiteralPath) [pscustomobject]@{ Status = 'NotSigned'; SignerCertificate = $null } }
+    $s = & $script:realGetSigner $TestDrive
+    $s.Status | Should -Be 'NotSigned'
+    $s.Name | Should -BeNullOrEmpty
   }
 
   It "dot-sourcing runs nothing" {
