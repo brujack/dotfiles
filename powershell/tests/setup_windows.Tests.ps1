@@ -587,7 +587,9 @@ Describe "Set-MachineSetting" {
     } -ParameterFilter { $Path -eq 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -and $Name -eq 'fDenyTSConnections' }
     Mock Get-WindowsOptionalFeature {
       $script:eaps.Add("Get-WindowsOptionalFeature=$ErrorActionPreference")
-      if ($script:features.ContainsKey($FeatureName)) { [PSCustomObject]@{ FeatureName = $FeatureName; State = $script:features[$FeatureName] } }
+      # Like DISM: asking for one feature the edition lacks is an error; the list call returns what exists.
+      if ($FeatureName -and -not $script:features.ContainsKey($FeatureName)) { throw "feature $FeatureName not found" }
+      foreach ($n in $script:features.Keys) { [PSCustomObject]@{ FeatureName = $n; State = $script:features[$n] } }
     }
     Mock Set-NetFirewallProfile { $script:eaps.Add("Set-NetFirewallProfile=$ErrorActionPreference") } -ParameterFilter { $Enabled -eq 'False' }
     Mock Set-ItemProperty { $script:eaps.Add("Set-ItemProperty=$ErrorActionPreference") } -ParameterFilter {
@@ -668,6 +670,14 @@ Describe "Set-MachineSetting" {
       Set-MachineSetting
       $script:out | Should -Contain 'note: Microsoft-Hyper-V not available on this edition'
       Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
+    }
+
+    It "does not fail the step for a feature the edition lacks" {
+      $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
+      $script:features = @{ 'Containers-DisposableClientVM' = 'Enabled' }
+      Invoke-Step -Name 'Set-MachineSetting' -Action { Set-MachineSetting }
+      $script:FailedSteps.Count | Should -Be 0
+      Should -Invoke Get-WindowsOptionalFeature -Times 1 -Exactly
     }
 
     It "reports no drift for a feature the edition lacks" {

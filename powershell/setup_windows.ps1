@@ -335,8 +335,11 @@ function Set-MachineSetting {
       Where-Object { "$($_.Enabled)" -eq 'True' } | ForEach-Object { "$($_.Name)" })
   $rdpDisabled = (Get-ItemProperty -Path $rdpPath -Name 'fDenyTSConnections' -ErrorAction Stop).fDenyTSConnections -ne 0
   $notEnabled = [System.Collections.Generic.List[string]]::new()
+  # One list call: asking DISM for a feature the edition lacks (Home has no Hyper-V) is an error,
+  # so a missing one must be absent from the list, not a failed query.
+  $allFeatures = @(Get-WindowsOptionalFeature -Online -ErrorAction Stop)
   foreach ($name in $featureNames) {
-    $feature = Get-WindowsOptionalFeature -Online -FeatureName $name -ErrorAction Stop
+    $feature = $allFeatures | Where-Object { $_.FeatureName -eq $name } | Select-Object -First 1
     if ($null -eq $feature) {
       Write-Information "note: $name not available on this edition" -InformationAction Continue
     } elseif ("$($feature.State)" -notin @('Enabled', 'EnablePending')) {
