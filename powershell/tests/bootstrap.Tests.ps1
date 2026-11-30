@@ -511,12 +511,19 @@ Describe "default seams" {
   }
 
   It "the owner seam returns the SID value of the ACL owner" {
-    function Get-Acl { param($LiteralPath) $acl = [pscustomobject]@{}; $acl | Add-Member -MemberType ScriptMethod -Name GetOwner -Value { param($type) [pscustomobject]@{ Value = 'S-1-5-18' } }; $acl }
+    function Get-Acl {
+      [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Shadows the Windows-only cmdlet inside this test so the seam never reads a real ACL or signature; absent on Linux, unwanted on Windows.')]
+      param($LiteralPath)
+      $acl = [pscustomobject]@{}
+      $acl | Add-Member -MemberType ScriptMethod -Name GetOwner -Value { param($type) [pscustomobject]@{ Value = 'S-1-5-18' } }
+      $acl
+    }
     & $script:realGetOwnerSid $TestDrive | Should -Be 'S-1-5-18'
   }
 
   It "the signer seam returns the status and the certificate simple name" {
     function Get-AuthenticodeSignature {
+      [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Shadows the Windows-only cmdlet inside this test so the seam never reads a real ACL or signature; absent on Linux, unwanted on Windows.')]
       param($LiteralPath)
       $cert = [pscustomobject]@{}
       $cert | Add-Member -MemberType ScriptMethod -Name GetNameInfo -Value { param($type, $forIssuer) 'Chocolatey Software, Inc' }
@@ -528,7 +535,11 @@ Describe "default seams" {
   }
 
   It "the signer seam returns a null name for an unsigned file" {
-    function Get-AuthenticodeSignature { param($LiteralPath) [pscustomobject]@{ Status = 'NotSigned'; SignerCertificate = $null } }
+    function Get-AuthenticodeSignature {
+      [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Shadows the Windows-only cmdlet inside this test so the seam never reads a real ACL or signature; absent on Linux, unwanted on Windows.')]
+      param($LiteralPath)
+      [pscustomobject]@{ Status = 'NotSigned'; SignerCertificate = $null }
+    }
     $s = & $script:realGetSigner $TestDrive
     $s.Status | Should -Be 'NotSigned'
     $s.Name | Should -BeNullOrEmpty
