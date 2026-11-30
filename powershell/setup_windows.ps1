@@ -419,7 +419,9 @@ function Get-EnvironmentPath {
 function Update-SessionPath {
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Only sets the current session Path variable')]
   param()
-  $env:Path = (Get-EnvironmentPath -Scope 'Machine') + ';' + (Get-EnvironmentPath -Scope 'User')
+  # Empty entries are dropped: an empty Path element can make Windows search the current directory.
+  $entries = @((Get-EnvironmentPath -Scope 'Machine') -split ';') + @((Get-EnvironmentPath -Scope 'User') -split ';')
+  $env:Path = @($entries | Where-Object { $_ -and $_.Trim() } | Select-Object -Unique) -join ';'
 }
 
 # Explorer shows hidden and system files, file extensions and the full path. Writes HKCU directly

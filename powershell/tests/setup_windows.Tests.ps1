@@ -2393,6 +2393,16 @@ Describe "Update-SessionPath" {
     Update-SessionPath
     $env:Path | Should -Be 'C:\machine;C:\user'
   }
+  It "drops empty entries and duplicates, so no empty element puts the current directory on Path" {
+    Mock Get-EnvironmentPath { if ($Scope -eq 'Machine') { 'C:\machine;;C:\shared;' } else { '' } }
+    Update-SessionPath
+    $env:Path | Should -Be 'C:\machine;C:\shared'
+  }
+  It "keeps the first of two duplicate entries across machine and user" {
+    Mock Get-EnvironmentPath { if ($Scope -eq 'Machine') { 'C:\machine;C:\shared' } else { 'C:\shared;C:\user' } }
+    Update-SessionPath
+    $env:Path | Should -Be 'C:\machine;C:\shared;C:\user'
+  }
   It "leaves PSModulePath untouched" {
     Update-SessionPath
     $env:PSModulePath | Should -Be 'modules-before'
