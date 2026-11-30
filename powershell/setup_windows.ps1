@@ -408,6 +408,59 @@ function Set-MachineSetting {
   }
 }
 
+# Thin wrapper over the .NET call so tests need no Windows environment.
+function Get-EnvironmentPath {
+  param([Parameter(Mandatory)][string]$Scope)
+  [Environment]::GetEnvironmentVariable('Path', $Scope)
+}
+
+# A package install updates the machine and user Path; this session still holds the old one.
+# PSModulePath is deliberately left alone.
+function Update-SessionPath {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Only sets the current session Path variable')]
+  param()
+  $env:Path = (Get-EnvironmentPath -Scope 'Machine') + ';' + (Get-EnvironmentPath -Scope 'User')
+}
+
+# Explorer shows hidden and system files, file extensions and the full path. Writes HKCU directly
+# (no Boxstarter); the registry root is a seam so tests never touch the real registry.
+function Set-ExplorerOption {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning script with no dry-run mode; it writes four fixed Explorer values')]
+  [CmdletBinding()]
+  param()
+  $root = if ($script:RegistryRootOverride) { $script:RegistryRootOverride } else { 'HKCU:\Software\Microsoft\Windows\CurrentVersion' }
+  $settings = @(
+    @{ Key = 'Explorer\Advanced';     Name = 'Hidden';          Value = 1 }
+    @{ Key = 'Explorer\Advanced';     Name = 'HideFileExt';     Value = 0 }
+    @{ Key = 'Explorer\Advanced';     Name = 'ShowSuperHidden'; Value = 1 }
+    @{ Key = 'Explorer\CabinetState'; Name = 'FullPath';        Value = 1 }
+  )
+  foreach ($key in ($settings.Key | Select-Object -Unique)) {
+    $path = "$root\$key"
+    if (-Not (Test-Path -LiteralPath $path)) { $null = New-Item -Path $path -Force -ErrorAction Stop }
+  }
+  foreach ($setting in $settings) {
+    Set-ItemProperty -Path "$root\$($setting.Key)" -Name $setting.Name -Value $setting.Value -ErrorAction Stop
+  }
+  Write-Information 'note: Explorer settings apply after Explorer restarts or you sign in again' -InformationAction Continue
+}
+
+# A Group Policy or machine-scope policy outranks CurrentUser; that is a note, not a failure.
+function Set-UserExecutionPolicy {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning script with no dry-run mode; it sets one policy')]
+  [CmdletBinding()]
+  param()
+  if ((Get-ExecutionPolicy -Scope CurrentUser) -eq 'Unrestricted') { return }
+  try {
+    Set-ExecutionPolicy Unrestricted -Scope CurrentUser -Force -ErrorAction Stop
+  }
+  catch {
+    if ($_.FullyQualifiedErrorId -like 'ExecutionPolicyOverride*') {
+      Write-Information 'note: execution policy overridden by a higher scope' -InformationAction Continue
+    } else { throw }
+  }
+}
+
 function Install-WSL {
   # wsl.exe writes UTF-16LE unless WSL_UTF8=1, which PowerShell reads as text
   # with a NUL after every character, so the match below would never succeed.
@@ -501,11 +554,10 @@ function Invoke-DotfilesSetup {
     Invoke-Step -Name 'Write-SetupMarker' -Action { Write-SetupMarker }
   }
   Invoke-Step -Name 'Install-ChocolateyPackage' -Action { Install-ChocolateyPackage }
-  Invoke-Step -Name 'Set-WindowsExplorerOptions' -Action {
-    Set-WindowsExplorerOptions -EnableShowHiddenFilesFoldersDrives -EnableShowProtectedOSFiles -EnableShowFileExtensions -EnableShowFullPathInTitleBar
-  }
+  Invoke-Step -Name 'Update-SessionPath' -Action { Update-SessionPath }
+  Invoke-Step -Name 'Set-ExplorerOption' -Action { Set-ExplorerOption }
+  Invoke-Step -Name 'Set-UserExecutionPolicy' -Action { Set-UserExecutionPolicy }
   Invoke-Step -Name 'Install-WSL' -Action { Install-WSL }
-  Invoke-Step -Name 'Set-ExecutionPolicy' -Action { Set-ExecutionPolicy Unrestricted -Scope CurrentUser }
   Invoke-Step -Name 'New-DirectoryStructure' -Action { New-DirectoryStructure }
   Invoke-Step -Name 'Copy-GitConfig' -Action { Copy-GitConfig }
   Invoke-Step -Name 'Install-AiConfig' -Action { Install-AiConfig }

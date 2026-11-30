@@ -2305,8 +2305,10 @@ Describe "Set-ExplorerOption" {
   ) {
     Set-ExplorerOption
     $expectedPath = "HKCU:\Test\CurrentVersion\$key"
+    $settingName = $name
+    $settingValue = $value
     Should -Invoke Set-ItemProperty -Times 1 -Exactly -ParameterFilter {
-      $Path -eq $expectedPath -and $Name -eq $name -and $Value -eq $value
+      $Path -eq $expectedPath -and $Name -eq $settingName -and $Value -eq $settingValue
     }
   }
   It "passes -ErrorAction Stop on every write" {
