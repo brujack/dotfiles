@@ -402,3 +402,28 @@ Stopped: reviewer recommended stopping in round 1
 ## Amendments
 
 - R12 -> `[P2]` `bootstrap.ps1` downloads with `Invoke-WebRequest -UseBasicParsing` under `$ProgressPreference = 'SilentlyContinue'`; it installs `powershell-core` with Chocolatey passing `--params "/USE_MU /ENABLE_MU"` (0 and 3010 succeed, 3010 printing `reboot required`; 1641 stops with `reboot required: restart in progress; re-run bootstrap.ps1 after it`; anything else stops), runs `choco pin add -n powershell-core` and stops on a non-zero exit, reloads the process PATH, refuses when `$env:ProgramFiles\PowerShell\7\pwsh.exe` is absent, runs it with `-NoProfile -File (Join-Path $PSScriptRoot 'setup_windows.ps1') -setup`, and `Invoke-Bootstrap` returns that exit code to the guard line `exit (Invoke-Bootstrap)`. — V6 (2026-11-29): the `powershell-core` 7.6.10 package's `tools/chocolateyinstall.ps1` appends `USE_MU=0` and `ENABLE_MU=0` unless package parameters name them, so a pinned install would never update; the operator chose pin plus Microsoft Update.
+
+## Spec alignment (2026-11-30, P1)
+
+- spec: docs/superpowers/specs/2026-11-29-powershell-worldclass-design.md
+- anchor: 4c2dd7ae07e27c5bfd3c7f4e78c9b0bad8fa7a78
+- in scope: R1, R2, R3, R4, R5, R6, R7, R8, R9, R27
+- out of scope: R10, R11, R12, R13, R14, R15, R16, R17, R18, R19, R20, R21, R22, R23, R24, R25, R26, R28
+
+### Findings
+
+| ID | Reviewer | Verdict | Reason | Amendment |
+| --- | --- | --- | --- | --- |
+
+### Reviewed
+
+- none
+
+### Verifications
+
+- V1: no evidence recorded
+- V2: no evidence recorded
+- V3: no evidence recorded
+- V4: no evidence recorded
+- V5: no evidence recorded
+- V6: no evidence recorded
