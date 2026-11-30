@@ -70,7 +70,7 @@ function Invoke-Lint {
         @{ Settings = './PSScriptAnalyzerSettings.Tests.psd1'; Targets = $TestTargets }
         # Windows PowerShell 5.1 pass: bootstrap.ps1 must be clean; setup_windows.ps1 only has to parse.
         @{ Settings = './PSScriptAnalyzerSettings.Compat51.psd1'; Targets = @('./bootstrap.ps1') }
-        @{ Settings = './PSScriptAnalyzerSettings.Syntax51.psd1'; Targets = @('./setup_windows.ps1') }
+        @{ Settings = './PSScriptAnalyzerSettings.Syntax51.psd1'; Targets = @('./setup_windows.ps1', './tests/bootstrap.Tests.ps1') }
         # The canary holds one 7-only construct and must yield exactly one PSUseCompatibleSyntax
         # finding under each 5.1 settings file: proof both files are live and that no other rule fires.
         @{ Settings = './PSScriptAnalyzerSettings.Compat51.psd1'; Targets = @('./tests/compat-canary.ps1'); ExpectedRule = 'PSUseCompatibleSyntax' }
