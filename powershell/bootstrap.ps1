@@ -30,7 +30,8 @@ $script:BootstrapRunGit = {
     [pscustomobject]@{ Stderr = $stderr; ExitCode = $code }
 }
 
-$script:BootstrapChocolateyInstall = if ($env:ChocolateyInstall) { $env:ChocolateyInstall } else { Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'chocolatey' }
+# Fixed root, never $env:ChocolateyInstall: a user-set variable could point the elevated run at a user-writable choco.exe.
+$script:BootstrapChocolateyInstall = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'chocolatey'
 $script:BootstrapChocolateySha256 = $script:ChocolateyNupkgSha256
 $script:BootstrapTempRoot = [IO.Path]::GetTempPath()
 $script:BootstrapDownload = {

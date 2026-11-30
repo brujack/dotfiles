@@ -376,6 +376,18 @@ Describe "default seams" {
     $script:realChocoSha | Should -Be 'f86f99a18d236c2f99e6f67a20be7adc65c6c7756bf6cf3b43759e7ec0aa5839'
   }
 
+  It "the default Chocolatey root ignores a ChocolateyInstall environment variable" {
+    $expected = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'chocolatey'
+    $cmd = ". '$script:bootstrapPath'; `$script:BootstrapChocolateyInstall"
+    $saved = $env:ChocolateyInstall
+    try {
+      $env:ChocolateyInstall = Join-Path $TestDrive 'user-writable'
+      $r = & (Get-Process -Id $PID).Path -NoProfile -Command $cmd
+    }
+    finally { $env:ChocolateyInstall = $saved }
+    $r | Should -Be $expected
+  }
+
   It "dot-sourcing runs nothing" {
     $r = & (Get-Process -Id $PID).Path -NoProfile -Command ". '$script:bootstrapPath'; 'ok'"
     $r | Should -Be 'ok'
