@@ -588,16 +588,10 @@ Describe "Test-IsLinkTo" {
     }
   }
 
-  # Linux PowerShell 7 reports a HardLink with an empty Target, which would hide a missing
-  # LinkType check behind the null-target short-circuit; Windows lists the other absolute name.
-  It "is false for a hard link whose Target is the target path but whose LinkType is HardLink" -Skip:(-not $IsWindows) {
-    $hard = Join-Path $script:work 'hard.json'
-    $null = New-Item -ItemType HardLink -Path $hard -Target $script:target
-    $item = Get-Item -LiteralPath $hard -Force
-    $item.LinkType | Should -Be 'HardLink'
-    @($item.Target) | Should -Contain $script:target
-    Test-IsLinkTo -Item $item -Target $script:target | Should -BeFalse
-  }
+  # No test isolates the LinkType check: every real non-link item measured has a null Target
+  # (a regular file, and a hard link on both Linux and windows-2025 pwsh 7, dotfiles#510 CI),
+  # so the null-target short-circuit already returns false and a missing LinkType check
+  # cannot be observed. The check stays as a guard for reparse points that carry a Target.
 
   It "is false for a regular file, whose LinkType is null" {
     $item = Get-Item -LiteralPath $script:target -Force
