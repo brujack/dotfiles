@@ -955,7 +955,7 @@ Describe "Invoke-DotfilesSetup" {
   }
   It "records a failed step when the profile cannot be linked and still runs npm" {
     $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
-    Mock Write-Host { }
+    Mock Write-Information { }
     Mock Set-PowerShellProfile { throw 'link refused' }
     { Invoke-DotfilesSetup } | Should -Not -Throw
     $script:FailedSteps | Should -Be @('Set-PowerShellProfile')
@@ -1542,7 +1542,7 @@ Describe "Invoke-Main" {
     $script:out = [System.Collections.Generic.List[string]]::new()
     Mock Invoke-DotfilesSetup  { $script:calls += 'setup' }
     Mock Invoke-DotfilesUpdate { $script:calls += 'update' }
-    Mock Write-Host { $script:out.Add("$Object") }
+    Mock Write-Information { $script:out.Add("$MessageData") }
   }
 
   Context "checks" {
@@ -1571,7 +1571,6 @@ Describe "Invoke-Main" {
   }
 
   Context "switch rules" {
-    $usage = 'usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]'
     It "refuses <name> with the usage line" -ForEach @(
       @{ name = 'no switch';           a = @{} }
       @{ name = '-Setup -Update';      a = @{ Setup = $true; Update = $true } }
@@ -1666,6 +1665,12 @@ Describe "Invoke-Main" {
       $r.Code | Should -Be 1
       ($r.Out -join "`n") | Should -Match 'usage: setup_windows.ps1'
     }
+    # Windows CI would run the real setup here (N5); off Windows the same call stops at the platform check.
+    It "-Setup reaches Invoke-Main through the guard: exits 0 and prints nothing off Windows" -Skip:$IsWindows {
+      $r = Invoke-ChildPwsh -PwshArgs @('-File', $script:scriptPath, '-Setup')
+      $r.Code | Should -Be 0
+      $r.Out.Count | Should -Be 0
+    }
     It "dot-sourcing runs nothing, even with a switch that would be refused" {
       $r = Invoke-ChildPwsh -PwshArgs @('-Command', ". '$($script:scriptPath)' -Enforce; exit 0")
       $r.Code | Should -Be 0
@@ -1678,7 +1683,7 @@ Describe "Invoke-Step" {
   BeforeEach {
     $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
     $script:out = [System.Collections.Generic.List[string]]::new()
-    Mock Write-Host { $script:out.Add("$Object") }
+    Mock Write-Information { $script:out.Add("$MessageData") }
   }
 
   It "runs the action and records nothing on success" {
@@ -1900,7 +1905,7 @@ Describe "setup and update order and failure paths" {
     It "records the module update failure with its message and still runs the later steps" {
       $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
       $script:out = [System.Collections.Generic.List[string]]::new()
-      Mock Write-Host { $script:out.Add("$Object") }
+      Mock Write-Information { $script:out.Add("$MessageData") }
       Mock Update-PowerShellModule { $script:order.Add('modules'); throw [System.IO.IOException]::new('module update boom') }
       { Invoke-DotfilesUpdate } | Should -Not -Throw
       $script:order -join ',' | Should -Be 'choco,modules,ai-config,profile,npm,windows-update'

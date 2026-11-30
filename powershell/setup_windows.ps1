@@ -9,11 +9,19 @@ Whether to do an initial setup
 .PARAMETER -update
 Whether to update installed chocolatey, windows packages and powershell modules
 
+.PARAMETER -Enforce
+With -setup only: reserved for enforcing machine settings.
+
+.PARAMETER -Reboot
+With -update only: reserved for restarting when a step needs it.
+
 #>
 
 param(
   [Switch]$setup,
-  [Switch]$update
+  [Switch]$update,
+  [Switch]$Enforce,
+  [Switch]$Reboot
 )
 
 # Copy of FIRECRAWL_CLI_VER in lib/constants.sh (this script cannot source it);
@@ -375,19 +383,40 @@ function Copy-GitConfig {
   }
 }
 
+# Steps that failed and whether any step needs a restart; Invoke-Main resets both per run.
+$script:FailedSteps = [System.Collections.Generic.List[string]]::new()
+$script:RebootRequired = $false
+
+# Runs one step. The Stop preference is local to this function: it reaches script functions
+# the step calls but not CDXML or script module functions, which need -ErrorAction Stop.
+function Invoke-Step {
+  param(
+    [Parameter(Mandatory)][string]$Name,
+    [Parameter(Mandatory)][scriptblock]$Action
+  )
+  $ErrorActionPreference = 'Stop'
+  try {
+    & $Action
+  }
+  catch {
+    Write-Information "failed: ${Name}: $($_.Exception.Message)" -InformationAction Continue
+    $script:FailedSteps.Add($Name)
+  }
+}
+
 function Invoke-DotfilesSetup {
-  Set-WindowsOption
-  Install-ChocolateyPackage
-  Enable-RequiredWindowsOptionalFeature
-  Install-WSL
-  Set-ExecutionPolicy Unrestricted -Scope CurrentUser
-  New-DirectoryStructure
-  Copy-GitConfig
-  Install-AiConfig
-  Set-ClaudeConfig
-  Set-CursorConfig
-  Set-PowerShellProfile
-  Set-NpmGlobalPackages
+  Invoke-Step -Name 'Set-WindowsOption' -Action { Set-WindowsOption }
+  Invoke-Step -Name 'Install-ChocolateyPackage' -Action { Install-ChocolateyPackage }
+  Invoke-Step -Name 'Enable-RequiredWindowsOptionalFeature' -Action { Enable-RequiredWindowsOptionalFeature }
+  Invoke-Step -Name 'Install-WSL' -Action { Install-WSL }
+  Invoke-Step -Name 'Set-ExecutionPolicy' -Action { Set-ExecutionPolicy Unrestricted -Scope CurrentUser }
+  Invoke-Step -Name 'New-DirectoryStructure' -Action { New-DirectoryStructure }
+  Invoke-Step -Name 'Copy-GitConfig' -Action { Copy-GitConfig }
+  Invoke-Step -Name 'Install-AiConfig' -Action { Install-AiConfig }
+  Invoke-Step -Name 'Set-ClaudeConfig' -Action { Set-ClaudeConfig }
+  Invoke-Step -Name 'Set-CursorConfig' -Action { Set-CursorConfig }
+  Invoke-Step -Name 'Set-PowerShellProfile' -Action { Set-PowerShellProfile }
+  Invoke-Step -Name 'Set-NpmGlobalPackages' -Action { Set-NpmGlobalPackages }
 }
 
 # The updater sits at the repo root, one above this directory; a function so a test checks
@@ -404,39 +433,75 @@ function Update-PowerShellModule {
 }
 
 function Invoke-DotfilesUpdate {
-  Write-Output "Updating chocolatey packages"
-  choco upgrade all -y
-
-  try {
+  Invoke-Step -Name 'choco upgrade' -Action {
+    Write-Output "Updating chocolatey packages"
+    choco upgrade all -y
+  }
+  Invoke-Step -Name 'Update-PowerShellModule' -Action {
     Write-Output "Updating powershell modules"
     Update-PowerShellModule
   }
-  catch {
-    throw
+  Invoke-Step -Name 'Install-AiConfig' -Action { Install-AiConfig }
+  # The profile is a convenience: a failure (no symlink right, locked file) is only a warning,
+  # unlike -setup where it is a failed step.
+  Invoke-Step -Name 'Set-PowerShellProfile' -Action {
+    try { Set-PowerShellProfile }
+    catch { Write-Warning "PowerShell profile not linked: $($_.Exception.Message)" }
   }
-
-  Install-AiConfig
-  # The profile is a convenience: a failure (no symlink right, locked file) must not stop npm
-  # and Windows Update, unlike -setup where it fails hard.
-  try { Set-PowerShellProfile }
-  catch { Write-Warning "PowerShell profile not linked: $($_.Exception.Message)" }
-  Set-NpmGlobalPackages
-
-  Write-Output "Installing Windows Updates"
-  Install-WindowsUpdate
+  Invoke-Step -Name 'Set-NpmGlobalPackages' -Action { Set-NpmGlobalPackages }
+  Invoke-Step -Name 'Install-WindowsUpdate' -Action {
+    Write-Output "Installing Windows Updates"
+    Install-WindowsUpdate
+  }
 }
 
+# Seam: tests pass -IsElevated; off Windows there is no Administrator role to check.
+function Test-IsElevated {
+  if (-Not $IsWindows) { return $true }
+  ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+# Returns the exit code; never calls exit (the guard line below does).
 function Invoke-Main {
   param(
     [switch]$Setup,
     [switch]$Update,
+    [switch]$Enforce,
+    [switch]$Reboot,
+    [string]$Edition = $PSVersionTable.PSEdition,
+    [bool]$IsElevated = (Test-IsElevated),
     [bool]$OnWindows = [bool]$IsWindows
   )
-  if ($OnWindows) {
-    if ($Setup)  { Invoke-DotfilesSetup }
-    if ($Update) { Invoke-DotfilesUpdate }
+  if ($Edition -eq 'Desktop') {
+    Write-Information 'setup_windows.ps1 needs PowerShell 7; on a new machine run bootstrap.ps1' -InformationAction Continue
+    return 1
   }
+  if ($OnWindows -and -Not $IsElevated) {
+    Write-Information 'setup_windows.ps1 must run as Administrator' -InformationAction Continue
+    return 1
+  }
+  if (($Setup -eq $Update) -or ($Enforce -and -Not $Setup) -or ($Reboot -and -Not $Update)) {
+    Write-Information 'usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]' -InformationAction Continue
+    return 1
+  }
+  if (-Not $OnWindows) { return 0 }
+
+  $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
+  $script:RebootRequired = $false
+  try {
+    # Out-Host: step output is shown, not returned as part of the exit code.
+    if ($Setup)  { Invoke-DotfilesSetup | Out-Host }
+    if ($Update) { Invoke-DotfilesUpdate | Out-Host }
+  }
+  finally {
+    if ($script:RebootRequired) { Write-Information 'reboot required' -InformationAction Continue }
+    if ($script:FailedSteps.Count -gt 0) {
+      Write-Information "$($script:FailedSteps.Count) step(s) failed: $($script:FailedSteps -join ', ')" -InformationAction Continue
+    }
+  }
+  if ($script:FailedSteps.Count -gt 0) { return 1 }
+  return 0
 }
 
 # Dot-sourcing (the tests do) defines the functions and runs nothing.
-if ($MyInvocation.InvocationName -ne '.') { Invoke-Main -Setup:$setup -Update:$update }
+if ($MyInvocation.InvocationName -ne '.') { exit (Invoke-Main @PSBoundParameters) }
