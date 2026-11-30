@@ -55,7 +55,7 @@ function Initialize-Runner {
 
 # Lint targets. The production list sits next to the test list so both runners lint the same
 # files; relative paths resolve against this directory (Initialize-Runner sets the location).
-$ProductionTargets = @('./run-lint.ps1', './run-tests.ps1', './runner-common.ps1', './install-test-modules.ps1', './setup_windows.ps1', '../install_powershell_modules.ps1', '../update_powershell_modules.ps1', '../profile.ps1')
+$ProductionTargets = @('./run-lint.ps1', './run-tests.ps1', './runner-common.ps1', './install-test-modules.ps1', './setup_windows.ps1', '../install_powershell_modules.ps1', '../update_powershell_modules.ps1', '../profile.ps1', './bootstrap.ps1')
 
 # Fail closed: -ErrorAction Stop does not terminate Invoke-ScriptAnalyzer, so a missing
 # settings file or target would print an error and still exit 0. Check every path up

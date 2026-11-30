@@ -211,10 +211,11 @@ Describe "run-lint.ps1 resolves its inputs against its own directory" {
     $assign = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$ProductionTargets' }, $true)
     $assign | Should -Not -BeNullOrEmpty
     $strings = @($assign.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
-    $strings | Should -HaveCount 8
+    $strings | Should -HaveCount 9
     $strings | Should -Contain './install-test-modules.ps1'
     $strings | Should -Contain './setup_windows.ps1'
     $strings | Should -Contain './runner-common.ps1'
+    $strings | Should -Contain './bootstrap.ps1'
   }
 
   It "<runner> exits 1 naming the path when a lint input is missing" -ForEach @(
