@@ -11,22 +11,30 @@ BeforeAll {
   # Stub commands that don't exist on macOS so dot-sourcing and mocking work. The ones this
   # file defines are recorded and removed again in AfterAll.
   $script:stubbedNames = @('Get-Boxstarter', 'Get-WindowsOptionalFeature', 'Enable-WindowsOptionalFeature',
-    'Set-NetFirewallProfile', 'Set-WindowsExplorerOptions', 'Install-Module', 'Update-Module',
+    'Set-NetFirewallProfile', 'Get-NetFirewallProfile', 'Set-WindowsExplorerOptions', 'Install-Module', 'Update-Module',
     'Set-PSRepository') | Where-Object { -Not (Get-Command $_ -ErrorAction SilentlyContinue) }
   if (-Not (Get-Command Get-Boxstarter -ErrorAction SilentlyContinue)) {
     function global:Get-Boxstarter { }
   }
   if (-Not (Get-Command Get-WindowsOptionalFeature -ErrorAction SilentlyContinue)) {
-    function global:Get-WindowsOptionalFeature { param([switch]$Online, [string]$FeatureName) }
+    function global:Get-WindowsOptionalFeature { [CmdletBinding()] param([switch]$Online, [string]$FeatureName) }
   }
   if (-Not (Get-Command Enable-WindowsOptionalFeature -ErrorAction SilentlyContinue)) {
-    function global:Enable-WindowsOptionalFeature { param([switch]$Online, [string]$FeatureName) }
+    function global:Enable-WindowsOptionalFeature { [CmdletBinding()] param([switch]$Online, [string]$FeatureName, [switch]$NoRestart) }
   }
   if (-Not (Get-Command Set-NetFirewallProfile -ErrorAction SilentlyContinue)) {
     function global:Set-NetFirewallProfile {
       # Stub of the real cmdlet: its parameter is named Profile and the production call binds it by that name.
       [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidAssignmentToAutomaticVariable', '', Justification='Stub mirrors the real cmdlet parameter name Profile')]
+      [CmdletBinding()]
       param([string[]]$Profile, [string]$Enabled)
+    }
+  }
+  if (-Not (Get-Command Get-NetFirewallProfile -ErrorAction SilentlyContinue)) {
+    function global:Get-NetFirewallProfile {
+      [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidAssignmentToAutomaticVariable', '', Justification='Stub mirrors the real cmdlet parameter name Profile')]
+      [CmdletBinding()]
+      param([string[]]$Profile)
     }
   }
   if (-Not (Get-Command Set-WindowsExplorerOptions -ErrorAction SilentlyContinue)) {
@@ -83,7 +91,10 @@ BeforeAll {
   $script:DotfilesHomeOverride = Join-Path $TestDrive 'home'
   $env:APPDATA = Join-Path $TestDrive 'appdata'
   $script:DocumentsOverride = Join-Path $TestDrive 'documents'
+  # The setup marker never resolves to the real %ProgramData%: Get-MarkerPath reads this seam.
+  $script:MarkerPathOverride = Join-DotfilesPath $TestDrive 'programdata', 'dotfiles', 'setup-applied'
   Assert-TestDriveHome
+  if (-not (Test-UnderTestDrive (Get-MarkerPath))) { throw 'marker path outside TestDrive' }
   $script:aiConfigPath = Join-Segment (Get-DotfilesHome) 'git-repos/personal/ai-config'
 
   # Real-effect helpers. Every one re-checks the TestDrive guard before it deletes or writes
@@ -136,6 +147,9 @@ BeforeAll {
   Mock choco                          { throw "unmocked call: choco $args" }
   Mock Enable-WindowsOptionalFeature  { throw "unmocked call: Enable-WindowsOptionalFeature $args" }
   Mock Set-NetFirewallProfile         { throw "unmocked call: Set-NetFirewallProfile $args" }
+  Mock Get-NetFirewallProfile         { throw "unmocked call: Get-NetFirewallProfile $args" }
+  Mock Get-WindowsOptionalFeature     { throw "unmocked call: Get-WindowsOptionalFeature $args" }
+  Mock Get-ItemProperty               { throw "unmocked call: Get-ItemProperty $args" }
   Mock Set-WindowsExplorerOptions     { throw "unmocked call: Set-WindowsExplorerOptions $args" }
   Mock Get-UpdateSession              { throw "unmocked call: Get-UpdateSession $args" }
   Mock Get-UpdateSearcher             { throw "unmocked call: Get-UpdateSearcher $args" }
@@ -454,7 +468,7 @@ Describe "Install-WindowsUpdate" {
     Should -Invoke 'shutdown.exe' -Exactly -Times 0
   }
 
-  It "calls shutdown when rebootRequired is true" {
+  It "calls shutdown only with -Reboot when rebootRequired is true" {
     $script:installResult = [PSCustomObject]@{ rebootRequired = $true }
 
     $fakeDownloader = [PSCustomObject]@{ Updates = $null }
@@ -487,49 +501,251 @@ Describe "Install-WindowsUpdate" {
     Mock Get-UpdateSession   { return $script:session   } -ParameterFilter { $args.Count -eq 0 }
     Mock Get-UpdateInstaller { return $script:installer } -ParameterFilter { $args.Count -eq 0 }
 
-    Install-WindowsUpdate
+    Install-WindowsUpdate -Reboot
 
     Should -Invoke Get-UpdateSearcher  -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
     Should -Invoke Get-UpdateSession   -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
     Should -Invoke Get-UpdateInstaller -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
     Should -Invoke 'shutdown.exe' -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq '/t' -and $args[1] -eq '0' -and $args[2] -eq '/r' }
   }
+
+  Context "restart collection" {
+    BeforeEach {
+      $script:RebootRequired = $false
+      $fakeDownloader = [PSCustomObject]@{ Updates = $null }
+      $fakeDownloader | Add-Member -MemberType ScriptMethod -Name 'Download' -Value { }
+      $fakeInstaller = [PSCustomObject]@{ Updates = $null }
+      $fakeInstaller | Add-Member -MemberType ScriptMethod -Name 'Install' -Value { return $script:installResult }
+      $fakeSearcher = [PSCustomObject]@{}
+      $fakeSearcher | Add-Member -MemberType ScriptMethod -Name 'Search' -Value {
+        return [PSCustomObject]@{ Updates = @([PSCustomObject]@{ Title = 'Update 1' }) }
+      }
+      $fakeSession = [PSCustomObject]@{}
+      $fakeSession | Add-Member -MemberType ScriptMethod -Name 'CreateUpdateDownloader' -Value { return $script:downloader }
+      $script:downloader = $fakeDownloader
+      $script:searcher = $fakeSearcher
+      $script:session = $fakeSession
+      $script:installer = $fakeInstaller
+      Mock Get-UpdateSearcher  { return $script:searcher }
+      Mock Get-UpdateSession   { return $script:session }
+      Mock Get-UpdateInstaller { return $script:installer }
+    }
+
+    It "collects the restart instead of calling shutdown.exe without -Reboot" {
+      $script:installResult = [PSCustomObject]@{ rebootRequired = $true }
+      Install-WindowsUpdate
+      $script:RebootRequired | Should -BeTrue
+      Should -Invoke 'shutdown.exe' -Exactly -Times 0
+    }
+
+    It "collects nothing and does not shut down with -Reboot when no restart is needed" {
+      $script:installResult = [PSCustomObject]@{ rebootRequired = $false }
+      Install-WindowsUpdate -Reboot
+      $script:RebootRequired | Should -BeFalse
+      Should -Invoke 'shutdown.exe' -Exactly -Times 0
+    }
+  }
 }
 
-Describe "Set-WindowsOption" {
+Describe "Get-MarkerPath" {
+  It "uses the seam when set" {
+    Get-MarkerPath | Should -Be $script:MarkerPathOverride
+  }
+
+  It "defaults to dotfiles\setup-applied under ProgramData" {
+    $savedSeam = $script:MarkerPathOverride
+    $savedPD = $env:ProgramData
+    try {
+      Remove-Variable -Name MarkerPathOverride -Scope Script
+      $env:ProgramData = Join-Path $TestDrive 'pd'
+      Get-MarkerPath | Should -Be (Join-DotfilesPath (Join-Path $TestDrive 'pd') 'dotfiles', 'setup-applied')
+    } finally {
+      $script:MarkerPathOverride = $savedSeam
+      if ($null -eq $savedPD) { Remove-Item -LiteralPath 'Env:ProgramData' -ErrorAction SilentlyContinue } else { $env:ProgramData = $savedPD }
+    }
+  }
+}
+
+Describe "Set-MachineSetting" {
   BeforeEach {
-    Mock Set-ItemProperty { } -ParameterFilter {
+    $script:RebootRequired = $false
+    $script:out = [System.Collections.Generic.List[string]]::new()
+    Mock Write-Information { $script:out.Add("$MessageData") }
+    if (Test-Path -LiteralPath (Get-MarkerPath)) { Remove-Item -LiteralPath (Get-MarkerPath) -Force }
+    $script:fw = @{ Domain = $false; Public = $false; Private = $false }
+    $script:rdp = 0
+    $script:features = @{ 'Microsoft-Hyper-V' = 'Enabled'; 'Containers-DisposableClientVM' = 'Enabled' }
+    $script:restartNeeded = $false
+    $script:eaps = [System.Collections.Generic.List[string]]::new()
+    Mock Get-NetFirewallProfile {
+      $script:eaps.Add("Get-NetFirewallProfile=$ErrorActionPreference")
+      foreach ($n in 'Domain', 'Public', 'Private') { [PSCustomObject]@{ Name = $n; Enabled = $script:fw[$n] } }
+    }
+    Mock Get-ItemProperty {
+      $script:eaps.Add("Get-ItemProperty=$ErrorActionPreference")
+      [PSCustomObject]@{ fDenyTSConnections = $script:rdp }
+    } -ParameterFilter { $Path -eq 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -and $Name -eq 'fDenyTSConnections' }
+    Mock Get-WindowsOptionalFeature {
+      $script:eaps.Add("Get-WindowsOptionalFeature=$ErrorActionPreference")
+      if ($script:features.ContainsKey($FeatureName)) { [PSCustomObject]@{ FeatureName = $FeatureName; State = $script:features[$FeatureName] } }
+    }
+    Mock Set-NetFirewallProfile { $script:eaps.Add("Set-NetFirewallProfile=$ErrorActionPreference") } -ParameterFilter { $Enabled -eq 'False' }
+    Mock Set-ItemProperty { $script:eaps.Add("Set-ItemProperty=$ErrorActionPreference") } -ParameterFilter {
       $Path -eq 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -and $Name -eq 'fDenyTSConnections'
     }
-    Mock Set-NetFirewallProfile { } -ParameterFilter {
-      ($Profile -join ',') -eq 'Domain,Public,Private' -and $Enabled -eq 'False'
+    Mock Enable-WindowsOptionalFeature {
+      $script:eaps.Add("Enable-WindowsOptionalFeature=$ErrorActionPreference")
+      [PSCustomObject]@{ RestartNeeded = $script:restartNeeded }
+    } -ParameterFilter { $Online -and $FeatureName -in @('Microsoft-Hyper-V', 'Containers-DisposableClientVM') }
+  }
+  AfterEach {
+    if (Test-Path -LiteralPath (Get-MarkerPath)) { Remove-Item -LiteralPath (Get-MarkerPath) -Force }
+  }
+
+  Context "no marker applies" {
+    It "sets every differing setting with -ErrorAction Stop and -NoRestart" {
+      $script:fw = @{ Domain = $true; Public = $true; Private = $true }
+      $script:rdp = 1
+      $script:features = @{ 'Microsoft-Hyper-V' = 'Disabled'; 'Containers-DisposableClientVM' = 'DisabledWithPayloadRemoved' }
+      Set-MachineSetting
+      Should -Invoke Set-NetFirewallProfile -Times 1 -Exactly -ParameterFilter { ($Profile -join ',') -eq 'Domain,Public,Private' -and $Enabled -eq 'False' }
+      Should -Invoke Set-ItemProperty -Times 1 -Exactly -ParameterFilter { $Value -eq 0 }
+      Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $FeatureName -eq 'Microsoft-Hyper-V' -and $NoRestart }
+      Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $FeatureName -eq 'Containers-DisposableClientVM' -and $NoRestart }
+      foreach ($cmd in 'Get-NetFirewallProfile', 'Get-ItemProperty', 'Get-WindowsOptionalFeature', 'Set-NetFirewallProfile', 'Set-ItemProperty', 'Enable-WindowsOptionalFeature') {
+        $script:eaps | Should -Contain "$cmd=Stop"
+      }
+      $script:eaps | Where-Object { $_ -notlike '*=Stop' } | Should -BeNullOrEmpty
+      $script:out | Should -Contain 'Enabled feature Microsoft-Hyper-V'
     }
-    Mock Set-WindowsExplorerOptions { } -ParameterFilter {
-      $EnableShowHiddenFilesFoldersDrives -and $EnableShowProtectedOSFiles -and
-      $EnableShowFileExtensions -and $EnableShowFullPathInTitleBar
+
+    It "changes nothing and prints nothing when every setting already matches" {
+      Set-MachineSetting
+      Should -Invoke Set-NetFirewallProfile -Times 0 -Exactly
+      Should -Invoke Set-ItemProperty -Times 0 -Exactly
+      Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
+      $script:out | Should -BeNullOrEmpty
+    }
+
+    It "emits nothing on the output stream (feature objects are discarded)" {
+      $script:features = @{ 'Microsoft-Hyper-V' = 'Disabled'; 'Containers-DisposableClientVM' = 'Enabled' }
+      $result = @(Set-MachineSetting)
+      $result.Count | Should -Be 0
+    }
+
+    It "sets the reboot flag when a feature needs a restart" {
+      $script:features = @{ 'Microsoft-Hyper-V' = 'Disabled'; 'Containers-DisposableClientVM' = 'Enabled' }
+      $script:restartNeeded = $true
+      Set-MachineSetting
+      $script:RebootRequired | Should -BeTrue
+    }
+
+    It "leaves the reboot flag alone when no feature needs a restart" {
+      $script:features = @{ 'Microsoft-Hyper-V' = 'Disabled'; 'Containers-DisposableClientVM' = 'Enabled' }
+      Set-MachineSetting
+      $script:RebootRequired | Should -BeFalse
     }
   }
 
-  It "calls Set-ItemProperty to enable RDP" {
-    Set-WindowsOption
-    Should -Invoke Set-ItemProperty -Exactly -Times 1 -ParameterFilter {
-      $Path -eq 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -and $Name -eq 'fDenyTSConnections' -and $Value -eq 0
+  Context "feature states" {
+    It "treats <state> as enabled" -ForEach @(@{ state = 'Enabled' }, @{ state = 'EnablePending' }) {
+      New-Item -ItemType Directory -Path (Split-Path (Get-MarkerPath)) -Force | Out-Null
+      Set-Content -LiteralPath (Get-MarkerPath) -Value '2026-01-01'
+      $script:features = @{ 'Microsoft-Hyper-V' = $state; 'Containers-DisposableClientVM' = $state }
+      Set-MachineSetting
+      $script:out | Should -BeNullOrEmpty
+    }
+
+    It "treats <state> as not enabled" -ForEach @(
+      @{ state = 'Disabled' }, @{ state = 'DisablePending' }, @{ state = 'DisabledWithPayloadRemoved' }) {
+      $script:features = @{ 'Microsoft-Hyper-V' = $state; 'Containers-DisposableClientVM' = 'Enabled' }
+      Set-MachineSetting
+      Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $FeatureName -eq 'Microsoft-Hyper-V' }
+    }
+
+    It "prints a note and skips a feature the edition lacks" {
+      $script:features = @{ 'Containers-DisposableClientVM' = 'Enabled' }
+      Set-MachineSetting
+      $script:out | Should -Contain 'note: Microsoft-Hyper-V not available on this edition'
+      Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
+    }
+
+    It "reports no drift for a feature the edition lacks" {
+      New-Item -ItemType Directory -Path (Split-Path (Get-MarkerPath)) -Force | Out-Null
+      Set-Content -LiteralPath (Get-MarkerPath) -Value '2026-01-01'
+      $script:features = @{ 'Containers-DisposableClientVM' = 'Enabled' }
+      Set-MachineSetting
+      $script:out | Should -Be @('note: Microsoft-Hyper-V not available on this edition')
     }
   }
 
-  It "calls Set-NetFirewallProfile to disable all profiles" {
-    Set-WindowsOption
-    Should -Invoke Set-NetFirewallProfile -Exactly -Times 1 -ParameterFilter {
-      ($Profile -join ',') -eq 'Domain,Public,Private' -and $Enabled -eq 'False'
+  Context "marker present and no -Enforce reports drift" {
+    BeforeEach {
+      New-Item -ItemType Directory -Path (Split-Path (Get-MarkerPath)) -Force | Out-Null
+      Set-Content -LiteralPath (Get-MarkerPath) -Value '2026-01-01'
+    }
+
+    It "prints all four drift lines and changes nothing" {
+      $script:fw = @{ Domain = $false; Public = $true; Private = $false }
+      $script:rdp = 1
+      $script:features = @{ 'Microsoft-Hyper-V' = 'Disabled'; 'Containers-DisposableClientVM' = 'Enabled' }
+      { Set-MachineSetting } | Should -Not -Throw
+      $script:out | Should -Be @(
+        'drift: firewall Public enabled'
+        'drift: rdp disabled'
+        'drift: feature Microsoft-Hyper-V not enabled'
+        'run setup_windows.ps1 -setup -Enforce to apply')
+      Should -Invoke Set-NetFirewallProfile -Times 0 -Exactly
+      Should -Invoke Set-ItemProperty -Times 0 -Exactly
+      Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
+      $script:RebootRequired | Should -BeFalse
+    }
+
+    It "names every firewall profile that is enabled" {
+      $script:fw = @{ Domain = $true; Public = $true; Private = $true }
+      Set-MachineSetting
+      $script:out | Should -Contain 'drift: firewall Domain enabled'
+      $script:out | Should -Contain 'drift: firewall Public enabled'
+      $script:out | Should -Contain 'drift: firewall Private enabled'
+    }
+
+    It "prints nothing when there is no drift" {
+      Set-MachineSetting
+      $script:out | Should -BeNullOrEmpty
+    }
+
+    It "applies with -Enforce" {
+      $script:rdp = 1
+      Set-MachineSetting -Enforce
+      Should -Invoke Set-ItemProperty -Times 1 -Exactly
+      $script:out | Should -Not -Contain 'run setup_windows.ps1 -setup -Enforce to apply'
     }
   }
 
-  It "calls Set-WindowsExplorerOptions with correct flags" {
-    Set-WindowsOption
-    Should -Invoke Set-WindowsExplorerOptions -Exactly -Times 1 -ParameterFilter {
-      $EnableShowHiddenFilesFoldersDrives -and $EnableShowProtectedOSFiles -and
-      $EnableShowFileExtensions -and $EnableShowFullPathInTitleBar
+  Context "a setting that cannot be read" {
+    It "fails on a firewall read error and changes nothing" {
+      Mock Get-NetFirewallProfile { throw 'firewall read boom' }
+      { Set-MachineSetting } | Should -Throw '*firewall read boom*'
+      Should -Invoke Set-ItemProperty -Times 0 -Exactly
+      Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
     }
+    It "fails on an RDP read error" {
+      Mock Get-ItemProperty { throw 'rdp read boom' }
+      { Set-MachineSetting } | Should -Throw '*rdp read boom*'
+    }
+    It "fails on a feature read error" {
+      Mock Get-WindowsOptionalFeature { throw 'feature read boom' }
+      { Set-MachineSetting } | Should -Throw '*feature read boom*'
+    }
+  }
+}
+
+Describe "Write-SetupMarker" {
+  It "writes the UTC date under the marker path" {
+    if (Test-Path -LiteralPath (Get-MarkerPath)) { Remove-Item -LiteralPath (Get-MarkerPath) -Force }
+    Write-SetupMarker
+    (Get-Content -LiteralPath (Get-MarkerPath)) | Should -Be ([DateTime]::UtcNow.ToString('yyyy-MM-dd'))
+    Remove-Item -LiteralPath (Get-MarkerPath) -Force
   }
 }
 
@@ -702,51 +918,30 @@ Describe "Install-WSL" {
     Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' } -Times 1 -Exactly
     Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 0 -Exactly
   }
-}
 
-Describe "Enable-RequiredWindowsOptionalFeature" {
-  BeforeEach {
-    Mock Write-Output { }
+  It "runs wsl --install inside the WSL_UTF8 window and collects the restart" {
+    $script:RebootRequired = $false
+    Remove-Item -LiteralPath 'Env:WSL_UTF8' -ErrorAction SilentlyContinue
+    Mock wsl { "Default Version: 1" } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    Mock wsl { $script:seenWslUtf8 = $env:WSL_UTF8 } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' }
+    Install-WSL
+    $script:seenWslUtf8 | Should -Be '1'
+    $script:RebootRequired | Should -BeTrue
+    Test-Path -LiteralPath 'Env:WSL_UTF8' | Should -BeFalse
   }
 
-  It "enables features that are disabled" {
-    Mock Get-WindowsOptionalFeature {
-      [PSCustomObject]@{ FeatureName = $FeatureName; State = 'Disabled' }
-    }
-    Mock Enable-WindowsOptionalFeature { } -ParameterFilter { $Online -and $FeatureName -in @('Microsoft-Hyper-V', 'Containers-DisposableClientVM') }
-
-    Enable-RequiredWindowsOptionalFeature
-
-    Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $Online -and $FeatureName -eq 'Microsoft-Hyper-V' }
-    Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $Online -and $FeatureName -eq 'Containers-DisposableClientVM' }
+  It "strips NULs from wsl --install output" {
+    Mock wsl { "Default Version: 1" } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    Mock wsl { "i`0n`0s`0t`0" } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' }
+    $result = @(Install-WSL)
+    ($result -join '') | Should -Be 'inst'
   }
 
-  It "skips enabling features that are already enabled" {
-    Mock Get-WindowsOptionalFeature {
-      [PSCustomObject]@{ FeatureName = $FeatureName; State = 'Enabled' }
-    }
-    Mock Enable-WindowsOptionalFeature { } -ParameterFilter { $Online -and $FeatureName -in @('Microsoft-Hyper-V', 'Containers-DisposableClientVM') }
-
-    Enable-RequiredWindowsOptionalFeature
-
-    Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
-  }
-
-  It "enables only the disabled feature when one is disabled and one is already enabled" {
-    Mock Get-WindowsOptionalFeature {
-      param([switch]$Online, $FeatureName)
-      if ($FeatureName -eq 'Microsoft-Hyper-V') {
-        [PSCustomObject]@{ FeatureName = 'Microsoft-Hyper-V'; State = 'Disabled' }
-      } else {
-        [PSCustomObject]@{ FeatureName = $FeatureName; State = 'Enabled' }
-      }
-    }
-    Mock Enable-WindowsOptionalFeature { } -ParameterFilter { $Online -and $FeatureName -in @('Microsoft-Hyper-V', 'Containers-DisposableClientVM') }
-
-    Enable-RequiredWindowsOptionalFeature
-
-    Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly
-    Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $Online -and $FeatureName -eq 'Microsoft-Hyper-V' }
+  It "does not collect a restart when WSL2 is already the default" {
+    $script:RebootRequired = $false
+    Mock wsl { $script:plainStatus } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    Install-WSL
+    $script:RebootRequired | Should -BeFalse
   }
 }
 
@@ -893,9 +1088,11 @@ Describe "Copy-GitConfig" {
 
 Describe "Invoke-DotfilesSetup" {
   BeforeEach {
-    Mock Set-WindowsOption                     { }
+    if (Test-Path -LiteralPath (Get-MarkerPath)) { Remove-Item -LiteralPath (Get-MarkerPath) -Force }
+    $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
+    Mock Set-MachineSetting                   { }
     Mock Install-ChocolateyPackage             { }
-    Mock Enable-RequiredWindowsOptionalFeature { }
+    Mock Set-WindowsExplorerOptions            { }
     Mock Install-WSL                           { }
     Mock Set-ExecutionPolicy                   { } -ParameterFilter { $ExecutionPolicy -eq 'Unrestricted' -and $Scope -eq 'CurrentUser' }
     Mock New-DirectoryStructure                { }
@@ -907,17 +1104,28 @@ Describe "Invoke-DotfilesSetup" {
     Mock Set-NpmGlobalPackages                 { }
   }
 
-  It "calls Set-WindowsOption" {
+  It "calls Set-MachineSetting" {
     Invoke-DotfilesSetup
-    Should -Invoke Set-WindowsOption -Times 1 -Exactly
+    Should -Invoke Set-MachineSetting -Times 1 -Exactly
+  }
+  It "passes -Enforce to Set-MachineSetting" {
+    Invoke-DotfilesSetup -Enforce
+    Should -Invoke Set-MachineSetting -Times 1 -Exactly -ParameterFilter { $Enforce }
+  }
+  It "does not pass -Enforce by default" {
+    Invoke-DotfilesSetup
+    Should -Invoke Set-MachineSetting -Times 1 -Exactly -ParameterFilter { -not $Enforce }
   }
   It "calls Install-ChocolateyPackage" {
     Invoke-DotfilesSetup
     Should -Invoke Install-ChocolateyPackage -Times 1 -Exactly
   }
-  It "calls Enable-RequiredWindowsOptionalFeature" {
+  It "calls Set-WindowsExplorerOptions with correct flags" {
     Invoke-DotfilesSetup
-    Should -Invoke Enable-RequiredWindowsOptionalFeature -Times 1 -Exactly
+    Should -Invoke Set-WindowsExplorerOptions -Times 1 -Exactly -ParameterFilter {
+      $EnableShowHiddenFilesFoldersDrives -and $EnableShowProtectedOSFiles -and
+      $EnableShowFileExtensions -and $EnableShowFullPathInTitleBar
+    }
   }
   It "calls Install-WSL" {
     Invoke-DotfilesSetup
@@ -964,6 +1172,50 @@ Describe "Invoke-DotfilesSetup" {
   It "calls Set-NpmGlobalPackages" {
     Invoke-DotfilesSetup
     Should -Invoke Set-NpmGlobalPackages -Times 1 -Exactly
+  }
+
+  Context "marker" {
+    BeforeEach { Mock Write-Information { } }
+
+    It "writes the marker when the settings step recorded no failure" {
+      Invoke-DotfilesSetup
+      Test-Path -LiteralPath (Get-MarkerPath) | Should -BeTrue
+      (Get-Content -LiteralPath (Get-MarkerPath)) | Should -Match '^\d{4}-\d{2}-\d{2}$'
+    }
+
+    It "does not write the marker when the settings step failed" {
+      Mock Set-MachineSetting { throw 'settings boom' }
+      Invoke-DotfilesSetup
+      Test-Path -LiteralPath (Get-MarkerPath) | Should -BeFalse
+      $script:FailedSteps | Should -Contain 'Set-MachineSetting'
+    }
+
+    It "still writes the marker when a later step failed but settings did not" {
+      Mock Install-WSL { throw 'wsl boom' }
+      Invoke-DotfilesSetup
+      Test-Path -LiteralPath (Get-MarkerPath) | Should -BeTrue
+    }
+
+    It "leaves an existing marker untouched when settings only reported drift" {
+      New-Item -ItemType Directory -Path (Split-Path (Get-MarkerPath)) -Force | Out-Null
+      Set-Content -LiteralPath (Get-MarkerPath) -Value '2020-02-02'
+      Invoke-DotfilesSetup
+      (Get-Content -LiteralPath (Get-MarkerPath)) | Should -Be '2020-02-02'
+    }
+
+    It "rewrites an existing marker with -Enforce" {
+      New-Item -ItemType Directory -Path (Split-Path (Get-MarkerPath)) -Force | Out-Null
+      Set-Content -LiteralPath (Get-MarkerPath) -Value '2020-02-02'
+      Invoke-DotfilesSetup -Enforce
+      (Get-Content -LiteralPath (Get-MarkerPath)) | Should -Not -Be '2020-02-02'
+    }
+
+    It "runs the marker write before the package step" {
+      $script:seenMarker = $null
+      Mock Install-ChocolateyPackage { $script:seenMarker = Test-Path -LiteralPath (Get-MarkerPath) }
+      Invoke-DotfilesSetup
+      $script:seenMarker | Should -BeTrue
+    }
   }
 }
 
@@ -1015,6 +1267,14 @@ Describe "Invoke-DotfilesUpdate" {
     Should -Invoke Set-NpmGlobalPackages -Times 1 -Exactly
     Should -Invoke Install-WindowsUpdate -Times 1 -Exactly
     Should -Invoke choco -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' } -Times 1 -Exactly
+  }
+  It "passes -Reboot to Install-WindowsUpdate" {
+    Invoke-DotfilesUpdate -Reboot
+    Should -Invoke Install-WindowsUpdate -Times 1 -Exactly -ParameterFilter { $Reboot }
+  }
+  It "does not pass -Reboot by default" {
+    Invoke-DotfilesUpdate
+    Should -Invoke Install-WindowsUpdate -Times 1 -Exactly -ParameterFilter { -not $Reboot }
   }
 }
 
@@ -1898,7 +2158,7 @@ Describe "setup and update order and failure paths" {
   Context "Invoke-DotfilesSetup call order" {
     It "calls its 12 steps in source order" {
       $script:order = [System.Collections.Generic.List[string]]::new()
-      foreach ($name in @('Set-WindowsOption', 'Install-ChocolateyPackage', 'Enable-RequiredWindowsOptionalFeature',
+      foreach ($name in @('Set-MachineSetting', 'Install-ChocolateyPackage', 'Set-WindowsExplorerOptions',
           'Install-WSL', 'New-DirectoryStructure', 'Copy-GitConfig', 'Install-AiConfig', 'Set-ClaudeConfig',
           'Set-CursorConfig', 'Set-PowerShellProfile', 'Set-NpmGlobalPackages')) {
         $sb = [scriptblock]::Create("`$script:order.Add('$name')")
@@ -1908,7 +2168,7 @@ Describe "setup and update order and failure paths" {
 
       Invoke-DotfilesSetup
 
-      $script:order -join ',' | Should -Be ('Set-WindowsOption,Install-ChocolateyPackage,Enable-RequiredWindowsOptionalFeature,' +
+      $script:order -join ',' | Should -Be ('Set-MachineSetting,Install-ChocolateyPackage,Set-WindowsExplorerOptions,' +
         'Install-WSL,Set-ExecutionPolicy,New-DirectoryStructure,Copy-GitConfig,Install-AiConfig,Set-ClaudeConfig,' +
         'Set-CursorConfig,Set-PowerShellProfile,Set-NpmGlobalPackages')
     }
@@ -1940,17 +2200,6 @@ Describe "setup and update order and failure paths" {
       $script:order -join ',' | Should -Be 'choco,modules,ai-config,profile,npm,windows-update'
       $script:FailedSteps | Should -Be @('Update-PowerShellModule')
       $script:out | Should -Contain 'failed: Update-PowerShellModule: module update boom'
-    }
-  }
-
-  Context "Enable-RequiredWindowsOptionalFeature on an edition without the feature" {
-    It "neither enables the absent feature nor throws" {
-      Mock Write-Output { }
-      Mock Get-WindowsOptionalFeature { $null }
-      Mock Enable-WindowsOptionalFeature { }
-      { Enable-RequiredWindowsOptionalFeature } | Should -Not -Throw
-      Should -Invoke Get-WindowsOptionalFeature -Times 2 -Exactly
-      Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
     }
   }
 
