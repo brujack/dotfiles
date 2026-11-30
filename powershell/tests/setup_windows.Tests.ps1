@@ -135,6 +135,8 @@ BeforeAll {
 
   # Update-PowerShellModule is mocked below, so keep its real body for its own test.
   $global:RealUpdatePowerShellModule = ${function:Update-PowerShellModule}
+  $global:RealInvokeDotfilesSetup = ${function:Invoke-DotfilesSetup}
+  $global:RealInvokeDotfilesUpdate = ${function:Invoke-DotfilesUpdate}
 
   # Fail closed: every command that changes the machine throws unless a test mocks it with a
   # -ParameterFilter that matches the call. An unfiltered inner mock would replace these
@@ -1982,9 +1984,48 @@ Describe "Invoke-Main" {
     }
     It "prints reboot required: restart in progress, and not the short line, after a 1641" {
       Mock Invoke-DotfilesSetup { $script:RebootRequired = $true; $script:RestartInProgress = $true }
-      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 0
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 1
       $script:out | Should -Contain 'reboot required: restart in progress'
       $script:out | Should -Not -Contain 'reboot required'
+    }
+    It "returns 1 and names every later step as not run when the package step hits 1641 in -setup" {
+      Mock Invoke-DotfilesSetup { & $global:RealInvokeDotfilesSetup @PesterBoundParameters }
+      Mock Set-MachineSetting { }
+      Mock Write-SetupMarker { }
+      Mock Install-ChocolateyPackage { $script:RebootRequired = $true; $script:RestartInProgress = $true }
+      Mock Set-WindowsExplorerOptions { }
+      Mock Install-WSL { }
+      Mock Set-ExecutionPolicy { }
+      Mock New-DirectoryStructure { }
+      Mock Copy-GitConfig { }
+      Mock Install-AiConfig { }
+      Mock Set-ClaudeConfig { }
+      Mock Set-CursorConfig { }
+      Mock Set-PowerShellProfile { }
+      Mock Set-NpmGlobalPackages { }
+      Mock Out-Host { }
+      Invoke-Main -Setup -Enforce -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 1
+      $i = $script:out.IndexOf('reboot required: restart in progress')
+      $i | Should -BeGreaterOrEqual 0
+      $script:out[$i + 1] | Should -Be ('10 step(s) not run: Set-WindowsExplorerOptions, Install-WSL, Set-ExecutionPolicy, ' +
+        'New-DirectoryStructure, Copy-GitConfig, Install-AiConfig, Set-ClaudeConfig, Set-CursorConfig, Set-PowerShellProfile, Set-NpmGlobalPackages')
+    }
+    It "returns 1 and names every later step as not run when choco upgrade hits 1641 in -update" {
+      Mock Invoke-DotfilesUpdate { & $global:RealInvokeDotfilesUpdate @PesterBoundParameters }
+      Mock choco { $global:LASTEXITCODE = 0 } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--limit-output' }
+      Mock choco { $global:LASTEXITCODE = 1641 } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' }
+      Mock Update-PowerShellModule { }
+      Mock Install-AiConfig { }
+      Mock Set-PowerShellProfile { }
+      Mock Set-NpmGlobalPackages { }
+      Mock Install-WindowsUpdate { }
+      Mock Write-Output { }
+      Mock Out-Host { }
+      Invoke-Main -Update -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 1
+      $i = $script:out.IndexOf('reboot required: restart in progress')
+      $i | Should -BeGreaterOrEqual 0
+      $script:out[$i + 1] | Should -Be '5 step(s) not run: Update-PowerShellModule, Install-AiConfig, Set-PowerShellProfile, Set-NpmGlobalPackages, Install-WindowsUpdate'
+      Should -Invoke Install-WindowsUpdate -Times 0 -Exactly
     }
     It "does not carry a restart in progress into the next run" {
       Mock Invoke-DotfilesSetup { $script:RestartInProgress = $true }

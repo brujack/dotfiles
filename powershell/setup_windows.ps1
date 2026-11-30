@@ -469,6 +469,7 @@ function Copy-GitConfig {
 $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
 $script:RebootRequired = $false
 $script:RestartInProgress = $false
+$script:SkippedSteps = [System.Collections.Generic.List[string]]::new()
 
 # Runs one step. The Stop preference is local to this function: it reaches script functions
 # the step calls but not CDXML or script module functions, which need -ErrorAction Stop.
@@ -478,7 +479,7 @@ function Invoke-Step {
     [Parameter(Mandatory)][scriptblock]$Action
   )
   # Chocolatey exit 1641 started a restart: no later step runs.
-  if ($script:RestartInProgress) { return }
+  if ($script:RestartInProgress) { $script:SkippedSteps.Add($Name); return }
   $ErrorActionPreference = 'Stop'
   try {
     & $Action
@@ -587,19 +588,26 @@ function Invoke-Main {
   $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
   $script:RebootRequired = $false
   $script:RestartInProgress = $false
+  $script:SkippedSteps = [System.Collections.Generic.List[string]]::new()
   try {
     # Out-Host: step output is shown, not returned as part of the exit code.
     if ($Setup)  { Invoke-DotfilesSetup -Enforce:$Enforce | Out-Host }
     if ($Update) { Invoke-DotfilesUpdate -Reboot:$Reboot | Out-Host }
   }
   finally {
-    if ($script:RestartInProgress) { Write-Information 'reboot required: restart in progress' -InformationAction Continue }
+    if ($script:RestartInProgress) {
+      Write-Information 'reboot required: restart in progress' -InformationAction Continue
+      if ($script:SkippedSteps.Count -gt 0) {
+        Write-Information "$($script:SkippedSteps.Count) step(s) not run: $($script:SkippedSteps -join ', ')" -InformationAction Continue
+      }
+    }
     elseif ($script:RebootRequired) { Write-Information 'reboot required' -InformationAction Continue }
     if ($script:FailedSteps.Count -gt 0) {
       Write-Information "$($script:FailedSteps.Count) step(s) failed: $($script:FailedSteps -join ', ')" -InformationAction Continue
     }
   }
-  if ($script:FailedSteps.Count -gt 0) { return 1 }
+  # A restart cut the run short, so it is not a complete success.
+  if ($script:FailedSteps.Count -gt 0 -or $script:RestartInProgress) { return 1 }
   return 0
 }
 
