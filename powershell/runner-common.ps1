@@ -68,7 +68,7 @@ function Invoke-Lint {
     $jobs = @(
         @{ Settings = './PSScriptAnalyzerSettings.psd1'; Targets = $ProductionTargets }
         @{ Settings = './PSScriptAnalyzerSettings.Tests.psd1'; Targets = $TestTargets }
-        # Windows PowerShell 5.1 pass: bootstrap.ps1 must be clean; setup_windows.ps1 only has to parse.
+        # Windows PowerShell 5.1 pass: bootstrap.ps1 must be clean; setup_windows.ps1 and tests/bootstrap.Tests.ps1 (run by the 5.1 CI step) only have to parse.
         @{ Settings = './PSScriptAnalyzerSettings.Compat51.psd1'; Targets = @('./bootstrap.ps1') }
         @{ Settings = './PSScriptAnalyzerSettings.Syntax51.psd1'; Targets = @('./setup_windows.ps1', './tests/bootstrap.Tests.ps1') }
         # The canary holds one 7-only construct and must yield exactly one PSUseCompatibleSyntax

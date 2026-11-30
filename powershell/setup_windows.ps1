@@ -434,7 +434,7 @@ function Set-MachineSetting {
   if ($firewallOn.Count -gt 0) { Set-NetFirewallProfile -Profile $firewallOn -Enabled False -ErrorAction Stop }
   if ($rdpDisabled) { Set-ItemProperty -Path $rdpPath -Name 'fDenyTSConnections' -Value 0 -ErrorAction Stop }
   foreach ($name in $notEnabled) {
-    # The returned object is discarded so feature output never prints after a later failed: line.
+    # The result is captured, not emitted, so feature output never prints after a later failed: line; only RestartNeeded is read.
     $result = Enable-WindowsOptionalFeature -Online -FeatureName $name -All -NoRestart -ErrorAction Stop
     if ($result.RestartNeeded) { $script:RebootRequired = $true }
     Write-Information "Enabled feature $name" -InformationAction Continue
