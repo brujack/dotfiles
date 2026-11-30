@@ -20,13 +20,14 @@ BeforeAll {
 
   $script:powershellDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
   $script:pwshExe = Join-Path $PSHOME 'pwsh'
-  $script:pins = (Import-PowerShellDataFile -LiteralPath (Join-Path $script:powershellDir '..' 'powershell_module_pins.psd1')).Test
+  $script:pins = (Import-PowerShellDataFile -LiteralPath (Join-Path -Path $script:powershellDir -ChildPath '..' -AdditionalChildPath 'powershell_module_pins.psd1')).Test
 
   # Run a runner script in a child pwsh whose HOME and PSModulePath point at empty fixtures,
   # so PSScriptAnalyzer and Pester cannot load. Bounded by a timeout; a child that overruns
   # it is killed by PID (only the one started here).
-  function global:Invoke-RunnerWithoutModules {
-    param([string]$Runner, [string]$FixtureRoot, [int]$TimeoutSeconds = 90, [switch]$StubAnalyzer, [string]$AnalyzerVersion, [string]$PesterVersion, [string]$PinFileContent, [switch]$MissingPinFile)
+  function global:Invoke-RunnerWithoutModule {
+    param([string]$Runner, [string]$FixtureRoot, [int]$TimeoutSeconds = 90, [switch]$StubAnalyzer, [string]$AnalyzerVersion, [string]$PesterVersion, [string]$PinFileContent, [switch]$MissingPinFile, [string]$RunnerDir, [string]$AnalyzerBody)
+    if (-not $RunnerDir) { $RunnerDir = $script:powershellDir }
     $emptyHome = Join-Path $FixtureRoot 'home'
     $emptyModules = Join-Path $FixtureRoot 'modules'
     $null = New-Item -ItemType Directory -Path $emptyHome, $emptyModules -Force
@@ -35,7 +36,7 @@ BeforeAll {
       # A PSScriptAnalyzer that loads and finds nothing, so the runner reaches the Pester check.
       $stubDir = Join-Path $emptyModules 'PSScriptAnalyzer'
       $null = New-Item -ItemType Directory -Path $stubDir -Force
-      Set-Content -LiteralPath (Join-Path $stubDir 'PSScriptAnalyzer.psm1') -Value 'function Invoke-ScriptAnalyzer { [CmdletBinding()] param([string]$Path, [string]$Settings) }'
+      Set-Content -LiteralPath (Join-Path $stubDir 'PSScriptAnalyzer.psm1') -Value ('function Invoke-ScriptAnalyzer { [CmdletBinding()] param([string]$Path, [string]$Settings) ' + $AnalyzerBody + ' }')
       Set-Content -LiteralPath (Join-Path $stubDir 'PSScriptAnalyzer.psd1') -Value "@{ RootModule = 'PSScriptAnalyzer.psm1'; ModuleVersion = '$AnalyzerVersion'; GUID = '11111111-2222-3333-4444-555555555555'; FunctionsToExport = @('Invoke-ScriptAnalyzer') }"
     }
     if ($PesterVersion) {
@@ -53,7 +54,7 @@ BeforeAll {
     # alone cannot hide them. Reset $env:PSModulePath inside the child before running the
     # runner: in-session module discovery reads only that value.
     $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
-    $command = '$env:PSModulePath = {0}; & {1}; $code = $LASTEXITCODE; Write-Output ("PSMP=" + $env:PSModulePath); exit $code' -f (& $q $emptyModules), (& $q (Join-Path $script:powershellDir $Runner))
+    $command = '$env:PSModulePath = {0}; & {1}; $code = $LASTEXITCODE; Write-Output ("PSMP=" + $env:PSModulePath); exit $code' -f (& $q $emptyModules), (& $q (Join-Path $RunnerDir $Runner))
     foreach ($a in @('-NoProfile', '-NonInteractive', '-Command', $command)) { $psi.ArgumentList.Add($a) }
     # The working directory is a fixture too: nothing the runner resolves relatively may
     # find the repo's files by accident.
@@ -99,7 +100,7 @@ AfterAll {
     }
     (Get-PSProvider FileSystem).Home = $script:savedProviderHome
   }
-  Remove-Item -LiteralPath "function:Invoke-RunnerWithoutModules" -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath "function:Invoke-RunnerWithoutModule" -ErrorAction SilentlyContinue
 }
 
 Describe "runner scripts fail closed when a tool module cannot load" {
@@ -107,7 +108,7 @@ Describe "runner scripts fail closed when a tool module cannot load" {
     @{ runner = 'run-lint.ps1' }
     @{ runner = 'run-tests.ps1' }
   ) {
-    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot (Join-Path $TestDrive $runner)
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot (Join-Path $TestDrive $runner)
     $r.TimedOut | Should -BeFalse
     $r.ExitCode | Should -Not -Be 0
     $r.Output | Should -Match 'cannot be loaded\. Install it: pwsh -NoProfile -File \./install-test-modules\.ps1'
@@ -116,7 +117,7 @@ Describe "runner scripts fail closed when a tool module cannot load" {
   }
 
   It "run-tests.ps1 reaches and fails closed on the Pester check when only the analyzer loads" {
-    $r = Invoke-RunnerWithoutModules -Runner 'run-tests.ps1' -FixtureRoot (Join-Path $TestDrive 'pester-branch') -StubAnalyzer
+    $r = Invoke-RunnerWithoutModule -Runner 'run-tests.ps1' -FixtureRoot (Join-Path $TestDrive 'pester-branch') -StubAnalyzer
     $r.TimedOut | Should -BeFalse
     $r.ExitCode | Should -Not -Be 0
     $r.Output | Should -Match 'Pester 6\.2\.0 cannot be loaded\. Install it: pwsh -NoProfile -File \./install-test-modules\.ps1'
@@ -132,7 +133,7 @@ Describe "runner scripts fail closed on a missing or wrong pin" {
     @{ runner = 'run-tests.ps1'; case = 'lacks the module key'; content = "@{ Test = @{ 'PSScriptAnalyzer' = '1.25.0' } }" }
   ) {
     # Stubs that would load (any version) prove a missing pin does not fall through to "any version".
-    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot (Join-Path $TestDrive "pin-$runner-$case") -StubAnalyzer -PesterVersion '9.9.9' -PinFileContent $content
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot (Join-Path $TestDrive "pin-$runner-$case") -StubAnalyzer -PesterVersion '9.9.9' -PinFileContent $content
     $r.TimedOut | Should -BeFalse
     $r.ExitCode | Should -Be 1
     $r.Output | Should -Match 'has no pin in powershell_module_pins\.psd1 \(Test section\)'
@@ -143,7 +144,7 @@ Describe "runner scripts fail closed on a missing or wrong pin" {
     @{ runner = 'run-tests.ps1' }
   ) {
     $root = Join-Path $TestDrive "nopin-$runner"
-    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot $root -StubAnalyzer -PesterVersion '9.9.9' -MissingPinFile
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot $root -StubAnalyzer -PesterVersion '9.9.9' -MissingPinFile
     $r.ExitCode | Should -Be 1
     $r.Output | Should -Match 'cannot read pin file .*absent-pins\.psd1: '
     $r.Output | Should -Not -Match 'has no pin'
@@ -153,7 +154,7 @@ Describe "runner scripts fail closed on a missing or wrong pin" {
     @{ runner = 'run-lint.ps1' }
     @{ runner = 'run-tests.ps1' }
   ) {
-    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot (Join-Path $TestDrive "badpin-$runner") -StubAnalyzer -PesterVersion '9.9.9' -PinFileContent "@{ Test = @{ 'Pester' = "
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot (Join-Path $TestDrive "badpin-$runner") -StubAnalyzer -PesterVersion '9.9.9' -PinFileContent "@{ Test = @{ 'Pester' = "
     $r.TimedOut | Should -BeFalse
     $r.ExitCode | Should -Be 1
     $r.Output | Should -Match 'cannot read pin file .*pins\.psd1: .+'
@@ -164,7 +165,7 @@ Describe "runner scripts fail closed on a missing or wrong pin" {
     @{ runner = 'run-lint.ps1' }
     @{ runner = 'run-tests.ps1' }
   ) {
-    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot (Join-Path $TestDrive "announce-$runner") -StubAnalyzer -PesterVersion '9.9.9' -PinFileContent "@{ Common = @{} }"
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot (Join-Path $TestDrive "announce-$runner") -StubAnalyzer -PesterVersion '9.9.9' -PinFileContent "@{ Common = @{} }"
     $r.Output | Should -Match 'using pin file override: .*pins\.psd1'
   }
 
@@ -172,7 +173,7 @@ Describe "runner scripts fail closed on a missing or wrong pin" {
     @{ runner = 'run-lint.ps1' }
     @{ runner = 'run-tests.ps1' }
   ) {
-    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot (Join-Path $TestDrive "noannounce-$runner")
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot (Join-Path $TestDrive "noannounce-$runner")
     $r.Output | Should -Not -Match 'pin file override'
   }
 
@@ -180,14 +181,14 @@ Describe "runner scripts fail closed on a missing or wrong pin" {
     @{ runner = 'run-lint.ps1' }
     @{ runner = 'run-tests.ps1' }
   ) {
-    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot (Join-Path $TestDrive "wrongpsa-$runner") -StubAnalyzer -AnalyzerVersion '1.24.0'
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot (Join-Path $TestDrive "wrongpsa-$runner") -StubAnalyzer -AnalyzerVersion '1.24.0'
     $r.TimedOut | Should -BeFalse
     $r.ExitCode | Should -Be 1
     $r.Output | Should -Match 'PSScriptAnalyzer 1\.25\.0 cannot be loaded'
   }
 
   It "run-tests.ps1 rejects a Pester whose version is not the pin" {
-    $r = Invoke-RunnerWithoutModules -Runner 'run-tests.ps1' -FixtureRoot (Join-Path $TestDrive 'wrongpester') -StubAnalyzer -PesterVersion '6.1.0'
+    $r = Invoke-RunnerWithoutModule -Runner 'run-tests.ps1' -FixtureRoot (Join-Path $TestDrive 'wrongpester') -StubAnalyzer -PesterVersion '6.1.0'
     $r.TimedOut | Should -BeFalse
     $r.ExitCode | Should -Be 1
     $r.Output | Should -Match 'Pester 6\.2\.0 cannot be loaded'
@@ -199,19 +200,54 @@ Describe "run-lint.ps1 resolves its inputs against its own directory" {
     # The helper's cwd is an empty fixture dir: without run-lint.ps1's own Set-Location the
     # relative settings and target paths would not exist there.
     $content = "@{ Test = @{ 'PSScriptAnalyzer' = '$($script:pins['PSScriptAnalyzer'])' } }"
-    $r = Invoke-RunnerWithoutModules -Runner 'run-lint.ps1' -FixtureRoot (Join-Path $TestDrive 'lint-cwd') -StubAnalyzer -PinFileContent $content
+    $r = Invoke-RunnerWithoutModule -Runner 'run-lint.ps1' -FixtureRoot (Join-Path $TestDrive 'lint-cwd') -StubAnalyzer -PinFileContent $content
     $r.TimedOut | Should -BeFalse
     $r.Output | Should -Not -BeLike '*lint input missing*'
     $r.ExitCode | Should -Be 0
   }
 
   It "lints install-test-modules.ps1 along with the other scripts" {
-    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:powershellDir 'run-lint.ps1'), [ref]$null, [ref]$null)
-    $assign = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$targets' }, $true)
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:powershellDir 'runner-common.ps1'), [ref]$null, [ref]$null)
+    $assign = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$ProductionTargets' }, $true)
     $assign | Should -Not -BeNullOrEmpty
     $strings = @($assign.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
+    $strings | Should -HaveCount 8
     $strings | Should -Contain './install-test-modules.ps1'
     $strings | Should -Contain './setup_windows.ps1'
+    $strings | Should -Contain './runner-common.ps1'
+  }
+
+  It "<runner> exits 1 naming the path when a lint input is missing" -ForEach @(
+    @{ runner = 'run-lint.ps1' }
+    @{ runner = 'run-tests.ps1' }
+  ) {
+    # Mirror the repo layout in TestDrive (powershell/ and its parent), then delete one
+    # production target there; nothing in the real tree is touched.
+    $mirror = Join-Path $TestDrive "mirror-$runner"
+    $mirrorPs = Join-Path $mirror 'powershell'
+    $null = New-Item -ItemType Directory -Path (Join-Path $mirrorPs 'tests') -Force
+    Copy-Item -Path (Join-Path $script:powershellDir '*.ps1'), (Join-Path $script:powershellDir '*.psd1') -Destination $mirrorPs
+    Copy-Item -Path (Join-Path -Path $script:powershellDir -ChildPath 'tests' -AdditionalChildPath '*.Tests.ps1') -Destination (Join-Path $mirrorPs 'tests')
+    foreach ($f in 'install_powershell_modules.ps1', 'update_powershell_modules.ps1', 'profile.ps1') {
+      Copy-Item -LiteralPath (Join-Path -Path $script:powershellDir -ChildPath '..' -AdditionalChildPath $f) -Destination $mirror
+    }
+    Remove-Item -LiteralPath (Join-Path $mirror 'profile.ps1')
+    $content = "@{ Test = @{ 'PSScriptAnalyzer' = '$($script:pins['PSScriptAnalyzer'])' } }"
+    $r = Invoke-RunnerWithoutModule -Runner $runner -RunnerDir $mirrorPs -FixtureRoot (Join-Path $TestDrive "missing-$runner") -StubAnalyzer -PinFileContent $content
+    $r.TimedOut | Should -BeFalse
+    $r.ExitCode | Should -Be 1
+    $r.Output | Should -Match 'lint input missing: .*profile\.ps1'
+  }
+
+  It "<runner> exits 1 when the analyzer records an error" -ForEach @(
+    @{ runner = 'run-lint.ps1' }
+    @{ runner = 'run-tests.ps1' }
+  ) {
+    $content = "@{ Test = @{ 'PSScriptAnalyzer' = '$($script:pins['PSScriptAnalyzer'])' } }"
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot (Join-Path $TestDrive "boom-$runner") -StubAnalyzer -AnalyzerBody "Write-Error 'boom'" -PinFileContent $content
+    $r.TimedOut | Should -BeFalse
+    $r.ExitCode | Should -Be 1
+    $r.Output | Should -Match 'PSScriptAnalyzer failed on .*boom'
   }
 }
 
@@ -223,11 +259,11 @@ Describe "runner module isolation" {
     # A CurrentUser Pester under the real Documents would load in the child and re-run
     # the whole suite, so any path outside the fixture is a leak.
     $root = Join-Path $TestDrive "iso-$runner"
-    $r = Invoke-RunnerWithoutModules -Runner $runner -FixtureRoot $root
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot $root
     $r.TimedOut | Should -BeFalse
     $line = @($r.Output -split "`r?`n" | Where-Object { $_ -like 'PSMP=*' })
     $line.Count | Should -Be 1
-    $allUsers = if ($IsWindows) { Join-Path $env:ProgramFiles 'PowerShell' 'Modules' } else { '/usr/local/share/powershell/Modules' }
+    $allUsers = if ($IsWindows) { Join-Path -Path $env:ProgramFiles -ChildPath 'PowerShell' -AdditionalChildPath 'Modules' } else { '/usr/local/share/powershell/Modules' }
     $allowed = @($TestDrive, $PSHOME, $allUsers) | ForEach-Object { [IO.Path]::GetFullPath($_) }
     $paths = @($line[0].Substring(5) -split [IO.Path]::PathSeparator | Where-Object { $_ })
     $paths.Count | Should -BeGreaterThan 0

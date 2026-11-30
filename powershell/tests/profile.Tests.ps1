@@ -38,8 +38,8 @@ BeforeAll {
     }
   }
 
-  $script:profilePath = (Resolve-Path (Join-Path $PSScriptRoot '..' '..' 'profile.ps1')).Path
-  $script:realPinFile = (Resolve-Path (Join-Path $PSScriptRoot '..' '..' 'powershell_module_pins.psd1')).Path
+  $script:profilePath = (Resolve-Path (Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath '..', 'profile.ps1')).Path
+  $script:realPinFile = (Resolve-Path (Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath '..', 'powershell_module_pins.psd1')).Path
   $global:ProfileTestPins = @{}
   $data = Import-PowerShellDataFile -LiteralPath $script:realPinFile
   foreach ($g in 'Common', 'Unix') { foreach ($k in $data[$g].Keys) { $global:ProfileTestPins[$k] = $data[$g][$k] } }
@@ -132,6 +132,14 @@ Describe "profile.ps1 loaded whole" {
     Should -Invoke zoxide -Exactly -Times 1 -ParameterFilter { $args -contains '--hook' -and $args -contains 'pwd' }
   }
 
+  It "passes the init arguments in order: starship init powershell, zoxide init --hook pwd powershell" {
+    . $script:profilePath -OnUnix $true
+    Should -Invoke starship -Exactly -Times 1 -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'init' -and $args[1] -eq 'powershell' }
+    Should -Invoke zoxide -Exactly -Times 1 -ParameterFilter {
+      $args.Count -eq 4 -and $args[0] -eq 'init' -and $args[1] -eq '--hook' -and $args[2] -eq 'pwd' -and $args[3] -eq 'powershell'
+    }
+  }
+
   It "-OnUnix `$<value> says so when starship and zoxide are missing" -ForEach @(
     @{ Value = $true;  Names = @('starship', 'zoxide');         Tail = '' }
     @{ Value = $false; Names = @('starship.exe', 'zoxide.exe'); Tail = '.exe' }
@@ -193,6 +201,43 @@ Describe "profile.ps1 loaded whole" {
       Get-Item -LiteralPath "function:$fn" -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
     }
     $global:PsrImports.Name | Should -Not -Contain 'AWSPowerShell.NetCore'
+  }
+}
+
+Describe "Initialize-ShellTool" {
+  # Define only the function under test, so loading the profile does not add calls to the mocks.
+  # The cases use the name $Unix because the profile removes its own $OnUnix.
+  BeforeEach {
+    . $script:setupMocks
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:profilePath, [ref]$null, [ref]$null)
+    $def = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Initialize-ShellTool' }, $true)
+    . ([scriptblock]::Create($def.Extent.Text))
+  }
+
+  It "OnUnix `$<Unix> runs <Exe> with exactly the init arguments and evaluates its output" -ForEach @(
+    @{ Unix = $true;  Exe = 'zoxide' }
+    @{ Unix = $false; Exe = 'zoxide.exe' }
+  ) {
+    Mock $Exe { 'line one'; 'line two' }
+    Mock Invoke-Expression { }
+    Initialize-ShellTool -Name zoxide -InitArgs init, --hook, pwd, powershell -OnUnix $Unix
+
+    Should -Invoke $Exe -Exactly -Times 1 -ParameterFilter {
+      $args.Count -eq 4 -and $args[0] -eq 'init' -and $args[1] -eq '--hook' -and $args[2] -eq 'pwd' -and $args[3] -eq 'powershell'
+    }
+    $expected = ('line one', 'line two' | Out-String)
+    Should -Invoke Invoke-Expression -Exactly -Times 1 -ParameterFilter { "$Command" -eq $expected }
+  }
+
+  It "OnUnix `$<Unix> says <Exe> not installed and evaluates nothing" -ForEach @(
+    @{ Unix = $true;  Exe = 'zoxide' }
+    @{ Unix = $false; Exe = 'zoxide.exe' }
+  ) {
+    $global:PsrNotInstalled = @($Exe)
+    $out = Initialize-ShellTool -Name zoxide -InitArgs init, powershell -OnUnix $Unix
+    $out | Should -Contain "$Exe not installed"
+    Should -Invoke $Exe -Exactly -Times 0
+    Should -Invoke Invoke-Expression -Exactly -Times 0
   }
 }
 

@@ -56,7 +56,33 @@ function ConvertTo-NormalisedPath {
   $full.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
 }
 
+# The ai-config and dotfiles checkouts, the one place their location under the home is spelled.
+function Get-AiConfigPath {
+  Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'ai-config'
+}
+
+function Get-DotfilesRepoPath {
+  Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'dotfiles'
+}
+
+# True only for a real symlink or junction whose first stored target is rooted and equals $Target.
+# A relative stored target resolves against the link's directory for the OS but against the
+# process cwd for GetFullPath, so it never counts as linked; callers pass absolute targets.
+# Any other reparse point (a OneDrive Files On-Demand placeholder has LinkType $null) is not a link.
+function Test-IsLinkTo {
+  param(
+    [IO.FileSystemInfo]$Item,
+    [string]$Target
+  )
+  if ($Item.LinkType -notin @('SymbolicLink', 'Junction')) { return $false }
+  $storedTarget = @($Item.Target)[0]
+  [bool]($storedTarget -and
+    [IO.Path]::IsPathRooted($storedTarget) -and
+    (ConvertTo-NormalisedPath $storedTarget) -eq (ConvertTo-NormalisedPath $Target))
+}
+
 function New-SafeLink {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run with no dry-run mode; deletes only a symlink or junction (a reparse point holding no data) and moves any other item to <link>.bak, never overwriting an earlier backup')]
   param(
     [string]$Target,
     [string]$Link,
@@ -66,14 +92,10 @@ function New-SafeLink {
   $madeBackup = $false
   $existing = Get-Item -LiteralPath $Link -Force -ErrorAction SilentlyContinue
   if ($null -ne $existing) {
-    # Only a real symlink or junction is deleted. Any other reparse point (a OneDrive Files
-    # On-Demand placeholder has LinkType $null) holds the user's data and takes the backup path.
+    # Only a real symlink or junction is deleted. Any other item (a real file or directory, or a
+    # reparse point that is not a symlink or junction) holds the user's data and takes the backup path.
     if ($existing.LinkType -in @('SymbolicLink', 'Junction')) {
-      # A relative stored target resolves against the link's directory for the OS but against the
-      # process cwd for GetFullPath, so it never counts as already linked; callers pass absolute targets.
-      $storedTarget = @($existing.Target)[0]
-      if ([IO.Path]::IsPathRooted($storedTarget) -and
-          (ConvertTo-NormalisedPath $storedTarget) -eq (ConvertTo-NormalisedPath $Target)) {
+      if (Test-IsLinkTo -Item $existing -Target $Target) {
         Write-Output "Already linked: $Link"
         return
       }
@@ -106,7 +128,7 @@ function New-SafeLink {
 }
 
 function Install-AiConfig {
-  $aiConfigDir = Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'ai-config'
+  $aiConfigDir = Get-AiConfigPath
   if (-Not (Test-Path -Path $aiConfigDir -PathType Container)) {
     Write-Output "Cloning ai-config..."
     git clone git@github.com:brujack/ai-config $aiConfigDir
@@ -119,7 +141,9 @@ function Install-AiConfig {
 }
 
 function Set-ClaudeConfig {
-  $aiClaude  = Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'ai-config', '.claude'
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it creates missing directories and links into the home directory through New-SafeLink')]
+  param()
+  $aiClaude  = (Join-Path (Get-AiConfigPath) '.claude')
   $claudeDir = Join-Path (Get-DotfilesHome) '.claude'
 
   if (-Not (Test-Path -Path $claudeDir -PathType Container)) {
@@ -136,7 +160,9 @@ function Set-ClaudeConfig {
 }
 
 function Set-CursorConfig {
-  $aiCursor      = Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'ai-config', '.cursor'
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it creates missing directories and links into the home and Cursor user directories through New-SafeLink')]
+  param()
+  $aiCursor      = (Join-Path (Get-AiConfigPath) '.cursor')
   $cursorDir     = Join-Path (Get-DotfilesHome) '.cursor'
   $cursorUserDir = Join-DotfilesPath $env:APPDATA 'Cursor', 'User'
 
@@ -163,9 +189,11 @@ function Set-CursorConfig {
 # profile would load it twice, so that link goes (a reparse point, no data); any other item
 # is renamed aside with a timestamp, never deleted.
 function Set-PowerShellProfile {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; deletes only links (no data) and moves any other conflicting item to a backup')]
+  param()
   $docs = if ($script:DocumentsOverride) { $script:DocumentsOverride } else { [Environment]::GetFolderPath('MyDocuments') }
   $psDir = Join-Path $docs 'PowerShell'
-  $repoProfile = Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'dotfiles', 'profile.ps1'
+  $repoProfile = (Join-Path (Get-DotfilesRepoPath) 'profile.ps1')
 
   if (-Not (Test-Path -Path $psDir -PathType Container)) {
     $null = New-Item -ItemType Directory -Path $psDir -Force
@@ -176,10 +204,7 @@ function Set-PowerShellProfile {
   $currentHost = Join-Path $psDir 'Microsoft.PowerShell_profile.ps1'
   $existing = Get-Item -LiteralPath $currentHost -Force -ErrorAction SilentlyContinue
   if ($null -eq $existing) { return }
-  $storedTarget = @($existing.Target)[0]
-  if ($existing.LinkType -in @('SymbolicLink', 'Junction') -and $storedTarget -and
-      [IO.Path]::IsPathRooted($storedTarget) -and
-      (ConvertTo-NormalisedPath $storedTarget) -eq (ConvertTo-NormalisedPath $repoProfile)) {
+  if (Test-IsLinkTo -Item $existing -Target $repoProfile) {
     # Delete() removes only the link, never the repo profile it points at.
     $existing.Delete()
     Write-Output "Removed redundant profile link: $currentHost"
@@ -192,7 +217,8 @@ function Set-PowerShellProfile {
 }
 
 function Set-NpmGlobalPackages {
-  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification='Installs multiple npm global packages by design')]
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it only installs one pinned npm global')]
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification='Named for the npm globals it manages, a list that can grow')]
   [CmdletBinding()]
   param()
   if (-Not (Get-Command node -ErrorAction SilentlyContinue)) {
@@ -203,7 +229,13 @@ function Set-NpmGlobalPackages {
   npm install -g "firecrawl-cli@$FirecrawlCliVersion"
 }
 
+function Get-ChocoPackageList {
+  (Import-PowerShellDataFile -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'choco_packages.psd1')).Packages
+}
+
 function Install-ChocolateyPackage {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingInvokeExpression', '', Justification = 'The Chocolatey bootstrapper is a script; its hash-verified text is executed in memory by design')]
+  param()
   if (-Not (Get-Command "choco.exe" -ErrorAction SilentlyContinue)) {
     Set-ExecutionPolicy Bypass -Scope Process -Force
     [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
@@ -224,76 +256,7 @@ function Install-ChocolateyPackage {
     Get-Boxstarter -Force
   }
 
-  $ChocoPackagesToBeInstalled = @(
-    "1password",
-    "adobereader",
-    "ag",
-    "atom",
-    "awscli",
-    "azure-cli",
-    "bat",
-    "bambustudio",
-    "beyondcompare",
-    "boxstarter",
-    "claude",
-    "claude-code",
-    "crystaldiskmark",
-    "cursoride",
-    "dbeaver",
-    "discord",
-    "docker-desktop",
-    "docker-compose",
-    "dotnet",
-    "evernote",
-    "firefox",
-    "fzf",
-    "gcloudsdk",
-    "geekbench",
-    "gh",
-    "git",
-    "git-lfs",
-    "golang",
-    "googlechrome",
-    "go-task",
-    "iperf3",
-    "k9s",
-    "kubernetes-cli",
-    "kubernetes-helm",
-    "launchy",
-    "lazydocker",
-    "make",
-    "microsoft-teams",
-    "microsoft-windows-terminal",
-    "mongosh",
-    "mongodb-atlas",
-    "neovim",
-    "nodejs",
-    "postman",
-    "powertoys",
-    "putty.install",
-    "python3",
-    "reflect-free",
-    "ripgrep",
-    "rust",
-    "simplenote",
-    "slack",
-    "sourcetree",
-    "spotify",
-    "starship",
-    "steam-client",
-    "teamviewer",
-    "terraform",
-    "typora",
-    "vlc",
-    "vscode",
-    "winscp",
-    "zed",
-    "zoom",
-    "zoxide",
-    "7zip"
-  )
-
-  foreach ($package in $ChocoPackagesToBeInstalled) {
+  foreach ($package in Get-ChocoPackageList) {
     $result = choco list --local-only | Where-Object { ($_ -split ' ')[0].ToLower() -eq $package.ToLower() }
     if ($null -eq $result) {
       choco install $package -y
@@ -350,6 +313,8 @@ function Enable-RequiredWindowsOptionalFeature {
 }
 
 function Set-WindowsOption {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning script with no dry-run mode; it applies a fixed set of Windows settings')]
+  param()
   Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -value 0
   Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
   Set-WindowsExplorerOptions -EnableShowHiddenFilesFoldersDrives -EnableShowProtectedOSFiles -EnableShowFileExtensions -EnableShowFullPathInTitleBar
@@ -379,6 +344,8 @@ function Install-WSL {
 }
 
 function New-DirectoryStructure {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it only creates missing directories and is idempotent')]
+  param()
   $Dirs = @((Join-Path (Get-DotfilesHome) '.config'), (Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal'))
   foreach ($dir in $Dirs) {
     if (-Not (Test-Path -Path $dir -PathType Container)) {
@@ -387,14 +354,14 @@ function New-DirectoryStructure {
         Write-Output "The directory [$dir] has been created."
       }
       catch {
-        throw $_.Exception.Message
+        throw
       }
     }
   }
 }
 
 function Copy-GitConfig {
-  $GitConfigSource = Join-DotfilesPath (Get-DotfilesHome) 'git-repos', 'personal', 'dotfiles', '.gitconfig_windows'
+  $GitConfigSource = (Join-Path (Get-DotfilesRepoPath) '.gitconfig_windows')
   $GitConfigDest = Join-Path (Get-DotfilesHome) '.gitconfig'
   if (Test-Path -Path $GitConfigSource -PathType Leaf) {
     try {
@@ -403,7 +370,7 @@ function Copy-GitConfig {
       Write-Output "copied $GitConfigDest"
     }
     catch {
-      throw $_.Exception.Message
+      throw
     }
   }
 }
@@ -431,6 +398,8 @@ function Get-UpdateModulesScriptPath {
 
 # Wrapper so tests mock the call.
 function Update-PowerShellModule {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Wrapper that only runs the updater script; that script owns the changes and the setup script has no dry-run mode')]
+  param()
   & (Get-UpdateModulesScriptPath)
 }
 
@@ -443,7 +412,7 @@ function Invoke-DotfilesUpdate {
     Update-PowerShellModule
   }
   catch {
-    throw $_.Exception.Message
+    throw
   }
 
   Install-AiConfig
@@ -457,7 +426,17 @@ function Invoke-DotfilesUpdate {
   Install-WindowsUpdate
 }
 
-if ($IsWindows) {
-  if ($setup.IsPresent)  { Invoke-DotfilesSetup }
-  if ($update.IsPresent) { Invoke-DotfilesUpdate }
+function Invoke-Main {
+  param(
+    [switch]$Setup,
+    [switch]$Update,
+    [bool]$OnWindows = [bool]$IsWindows
+  )
+  if ($OnWindows) {
+    if ($Setup)  { Invoke-DotfilesSetup }
+    if ($Update) { Invoke-DotfilesUpdate }
+  }
 }
+
+# Dot-sourcing (the tests do) defines the functions and runs nothing.
+if ($MyInvocation.InvocationName -ne '.') { Invoke-Main -Setup:$setup -Update:$update }
