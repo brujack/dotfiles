@@ -229,6 +229,7 @@ function Set-PowerShellProfile {
 function Set-NpmGlobalPackages {
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it only installs one pinned npm global')]
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification='Named for the npm globals it manages, a list that can grow')]
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPositionalParameters', '', Justification = 'On Windows npm resolves to npm.ps1, so the analyzer reads npm subcommands and flags as positional PowerShell parameters; they are npm arguments')]
   [CmdletBinding()]
   param()
   if (-Not (Get-Command node -ErrorAction SilentlyContinue)) {
