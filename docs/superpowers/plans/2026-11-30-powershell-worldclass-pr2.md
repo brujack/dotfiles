@@ -3,6 +3,8 @@
 spec: docs/superpowers/specs/2026-11-29-powershell-worldclass-design.md
 scope: P2
 
+> **Status: DONE** — merged as dotfiles#514 (b2943255), 2026-12-01. Phase 3 widened the Chocolatey trust work over four security cycles (R11 amended four times: locked pre-created root, whole-tree owner/write/link check, both choco.exe signatures, refusal on unreadable items) and moved the setup marker to HKLM (R19). First real Windows run: 444 passed, coverage 97.06%; Windows PowerShell 5.1 bootstrap tests 89 passed; the trust check accepted the runner's real Chocolatey tree (about 38,334 items in 61 s under 5.1).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** The behaviour changes the operator chose: a Windows PowerShell 5.1 `bootstrap.ps1`, a step runner that collects failures, machine settings with drift reporting, checked Chocolatey exit codes, reboot collection, a linked `.gitconfig`, module and npm failures that surface, and a quiet profile.

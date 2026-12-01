@@ -48,7 +48,7 @@ Run `setup_windows.ps1` from an elevated pwsh 7 (Windows PowerShell 5.1 is refus
 | `-setup` | First run applies machine settings and writes the marker, the `SetupApplied` value under `HKLM:\SOFTWARE\dotfiles`. With the marker present it only reports drift. |
 | `-setup -Enforce` | Re-applies machine settings over the marker. |
 | `-update` | Updates packages, modules and Windows. |
-| `-update -Reboot` | As `-update`, and restarts at the end if one is needed. |
+| `-update -Reboot` | As `-update`, and restarts right away when Windows Update needs it; any other pending restart (a Chocolatey 3010, a feature) is only reported. |
 
 `-Enforce` needs `-setup`, `-Reboot` needs `-update`, and exactly one of `-setup` or `-update` is required; otherwise it prints `usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]` and exits 1.
 
