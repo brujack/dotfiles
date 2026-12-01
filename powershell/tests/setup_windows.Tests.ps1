@@ -10,31 +10,28 @@ BeforeAll {
 
   # Stub commands that don't exist on macOS so dot-sourcing and mocking work. The ones this
   # file defines are recorded and removed again in AfterAll.
-  $script:stubbedNames = @('Get-Boxstarter', 'Get-WindowsOptionalFeature', 'Enable-WindowsOptionalFeature',
-    'Set-NetFirewallProfile', 'Set-WindowsExplorerOptions', 'Install-Module', 'Update-Module',
+  $script:stubbedNames = @('Get-WindowsOptionalFeature', 'Enable-WindowsOptionalFeature',
+    'Set-NetFirewallProfile', 'Get-NetFirewallProfile', 'Install-Module', 'Update-Module',
     'Set-PSRepository') | Where-Object { -Not (Get-Command $_ -ErrorAction SilentlyContinue) }
-  if (-Not (Get-Command Get-Boxstarter -ErrorAction SilentlyContinue)) {
-    function global:Get-Boxstarter { }
-  }
   if (-Not (Get-Command Get-WindowsOptionalFeature -ErrorAction SilentlyContinue)) {
-    function global:Get-WindowsOptionalFeature { param([switch]$Online, [string]$FeatureName) }
+    function global:Get-WindowsOptionalFeature { [CmdletBinding()] param([switch]$Online, [string]$FeatureName) }
   }
   if (-Not (Get-Command Enable-WindowsOptionalFeature -ErrorAction SilentlyContinue)) {
-    function global:Enable-WindowsOptionalFeature { param([switch]$Online, [string]$FeatureName) }
+    function global:Enable-WindowsOptionalFeature { [CmdletBinding()] param([switch]$Online, [string]$FeatureName, [switch]$NoRestart, [switch]$All) }
   }
   if (-Not (Get-Command Set-NetFirewallProfile -ErrorAction SilentlyContinue)) {
     function global:Set-NetFirewallProfile {
       # Stub of the real cmdlet: its parameter is named Profile and the production call binds it by that name.
       [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidAssignmentToAutomaticVariable', '', Justification='Stub mirrors the real cmdlet parameter name Profile')]
+      [CmdletBinding()]
       param([string[]]$Profile, [string]$Enabled)
     }
   }
-  if (-Not (Get-Command Set-WindowsExplorerOptions -ErrorAction SilentlyContinue)) {
-    function global:Set-WindowsExplorerOptions {
-      # Stub of the real Boxstarter cmdlet, whose name is plural.
-      [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification='Stub mirrors the real Boxstarter cmdlet name')]
-      param([switch]$EnableShowHiddenFilesFoldersDrives, [switch]$EnableShowProtectedOSFiles,
-        [switch]$EnableShowFileExtensions, [switch]$EnableShowFullPathInTitleBar)
+  if (-Not (Get-Command Get-NetFirewallProfile -ErrorAction SilentlyContinue)) {
+    function global:Get-NetFirewallProfile {
+      [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidAssignmentToAutomaticVariable', '', Justification='Stub mirrors the real cmdlet parameter name Profile')]
+      [CmdletBinding()]
+      param([string[]]$Profile)
     }
   }
   foreach ($name in @('Install-Module', 'Update-Module', 'Set-PSRepository')) {
@@ -51,7 +48,6 @@ BeforeAll {
   function global:git          { throw "unmocked call: git $args" }
   function global:npm          { throw "unmocked call: npm $args" }
   . "$PSScriptRoot/../setup_windows.ps1"
-  $script:packageCount = @(Get-ChocoPackageList).Count
 
   # Home guard (R9): every function below resolves its paths through Get-DotfilesHome and
   # $env:APPDATA, so both are moved into TestDrive before any test runs and the file refuses to
@@ -128,6 +124,8 @@ BeforeAll {
 
   # Update-PowerShellModule is mocked below, so keep its real body for its own test.
   $global:RealUpdatePowerShellModule = ${function:Update-PowerShellModule}
+  $global:RealInvokeDotfilesSetup = ${function:Invoke-DotfilesSetup}
+  $global:RealInvokeDotfilesUpdate = ${function:Invoke-DotfilesUpdate}
 
   # Fail closed: every command that changes the machine throws unless a test mocks it with a
   # -ParameterFilter that matches the call. An unfiltered inner mock would replace these
@@ -136,7 +134,10 @@ BeforeAll {
   Mock choco                          { throw "unmocked call: choco $args" }
   Mock Enable-WindowsOptionalFeature  { throw "unmocked call: Enable-WindowsOptionalFeature $args" }
   Mock Set-NetFirewallProfile         { throw "unmocked call: Set-NetFirewallProfile $args" }
-  Mock Set-WindowsExplorerOptions     { throw "unmocked call: Set-WindowsExplorerOptions $args" }
+  Mock Get-NetFirewallProfile         { throw "unmocked call: Get-NetFirewallProfile $args" }
+  Mock Get-WindowsOptionalFeature     { throw "unmocked call: Get-WindowsOptionalFeature $args" }
+  Mock Get-ItemProperty               { throw "unmocked call: Get-ItemProperty $args" }
+  Mock Get-ExecutionPolicy            { throw "unmocked call: Get-ExecutionPolicy $args" }
   Mock Get-UpdateSession              { throw "unmocked call: Get-UpdateSession $args" }
   Mock Get-UpdateSearcher             { throw "unmocked call: Get-UpdateSearcher $args" }
   Mock Get-UpdateInstaller            { throw "unmocked call: Get-UpdateInstaller $args" }
@@ -178,180 +179,244 @@ Describe "Get-ChocoPackageList" {
     $actual | Should -Be $expected
     @($actual | Select-Object -Unique).Count | Should -Be $actual.Count
   }
+
+  It "lists git (Chocolatey owns Git updates) and neither powershell-core nor boxstarter" {
+    $actual = @(Get-ChocoPackageList)
+    $actual | Should -Contain 'git'
+    $actual | Should -Not -Contain 'powershell-core'
+    $actual | Should -Not -Contain 'boxstarter'
+  }
+
+  It "fails naming the path when the data file is missing" {
+    $missing = Join-Path -Path $TestDrive -ChildPath 'no-such' -AdditionalChildPath 'choco_packages.psd1'
+    Mock Get-ChocoPackageListPath { $missing }
+    { Get-ChocoPackageList } | Should -Throw "choco_packages.psd1 not found at $missing"
+  }
+
+  It "fails naming the path when the data file is unreadable" {
+    $bad = Join-Path -Path $TestDrive -ChildPath 'bad.psd1'
+    Set-Content -LiteralPath $bad -Value '@{ Packages = ('
+    Mock Get-ChocoPackageListPath { $bad }
+    { Get-ChocoPackageList } | Should -Throw "choco_packages.psd1 not found at $bad"
+  }
+}
+
+Describe "Get-ChocoExitOutcome" {
+  BeforeEach {
+    $script:RebootRequired = $false
+    $script:RestartInProgress = $false
+  }
+  It "returns ok for 0 and sets no flag" {
+    Get-ChocoExitOutcome -Code 0 | Should -Be 'ok'
+    $script:RebootRequired | Should -BeFalse
+    $script:RestartInProgress | Should -BeFalse
+  }
+  It "returns reboot for 3010 and sets only RebootRequired" {
+    Get-ChocoExitOutcome -Code 3010 | Should -Be 'reboot'
+    $script:RebootRequired | Should -BeTrue
+    $script:RestartInProgress | Should -BeFalse
+  }
+  It "returns restart for 1641 and sets both flags" {
+    Get-ChocoExitOutcome -Code 1641 | Should -Be 'restart'
+    $script:RebootRequired | Should -BeTrue
+    $script:RestartInProgress | Should -BeTrue
+  }
+  It "returns failed for <code> and sets no flag" -ForEach @(@{ code = 1 }, @{ code = 2 }, @{ code = -1 }) {
+    Get-ChocoExitOutcome -Code $code | Should -Be 'failed'
+    $script:RebootRequired | Should -BeFalse
+    $script:RestartInProgress | Should -BeFalse
+  }
 }
 
 Describe "Install-ChocolateyPackage" {
-  BeforeAll {
-    # Lower-case hex SHA256 of the given bytes, in the pin's format.
-    function global:Set-PinFor([byte[]]$Bytes) {
-      $h = [Security.Cryptography.SHA256]::Create()
-      try { $hex = [BitConverter]::ToString($h.ComputeHash($Bytes)).Replace('-', '') } finally { $h.Dispose() }
-      return $hex.ToLower()
-    }
-  }
-  AfterAll {
-    Remove-Item -LiteralPath "function:Set-PinFor" -ErrorAction SilentlyContinue
-    Remove-Variable -Name bootstrapBytes -Scope Global -ErrorAction SilentlyContinue
-  }
   BeforeEach {
-    $global:bootstrapBytes = [Text.Encoding]::UTF8.GetBytes('Write-Output stub')
-    Mock Invoke-Expression { }
-    Mock Get-Boxstarter { }
-    Mock Set-ExecutionPolicy { } -ParameterFilter { $ExecutionPolicy -eq 'Bypass' -and $Scope -eq 'Process' }
-    Mock New-Object {
-      $fakeWC = [PSCustomObject]@{}
-      $fakeWC | Add-Member -MemberType ScriptMethod -Name 'DownloadData' -Value { param($Url) , $global:bootstrapBytes }
-      return $fakeWC
-    } -ParameterFilter { $TypeName -eq 'System.Net.WebClient' }
-    Mock Write-Output { }
-  }
-
-  It "runs exactly the hashed bytes, decoded, when the SHA256 matches the pin" {
-    Mock Get-Command { return $null } -ParameterFilter { $Name -eq 'choco.exe' }
-    Mock choco { @() } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
-    Mock choco { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
-    # Local-scope variable read by the production function through PowerShell's dynamic scoping.
-    Set-Variable -Name BoxstarterBootstrapperSha256 -Value (Set-PinFor $global:bootstrapBytes)
-    Install-ChocolateyPackage
-    Should -Invoke Invoke-Expression -ParameterFilter { [string]::Equals($Command, 'Write-Output stub', [StringComparison]::Ordinal) } -Times 1 -Exactly
-    Should -Invoke Get-Boxstarter -Times 1 -Exactly
-    Should -Invoke Set-ExecutionPolicy -Times 1 -Exactly -ParameterFilter { $ExecutionPolicy -eq 'Bypass' -and $Scope -eq 'Process' }
-    Should -Invoke choco -Exactly -Times $script:packageCount -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
-    Should -Invoke choco -Exactly -Times $script:packageCount -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
-    Should -Invoke choco -Times 0 -Exactly -ParameterFilter { $args[0] -eq 'upgrade' }
-  }
-
-  It "strips a UTF-8 BOM before executing" {
-    Mock Get-Command { return $null } -ParameterFilter { $Name -eq 'choco.exe' }
-    Mock choco { @() } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
-    Mock choco { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
-    $global:bootstrapBytes = [byte[]](0xEF, 0xBB, 0xBF) + [Text.Encoding]::UTF8.GetBytes('Write-Output stub')
-    # Local-scope variable read by the production function through PowerShell's dynamic scoping.
-    Set-Variable -Name BoxstarterBootstrapperSha256 -Value (Set-PinFor $global:bootstrapBytes)
-    Install-ChocolateyPackage
-    Should -Invoke Invoke-Expression -ParameterFilter { [string]::Equals($Command, 'Write-Output stub', [StringComparison]::Ordinal) } -Times 1 -Exactly
-    # One list per package in the package list; nothing is installed, so one install each.
-    Should -Invoke choco -Exactly -Times $script:packageCount -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
-    Should -Invoke choco -Exactly -Times $script:packageCount -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
-    Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq 'git' -and $args[2] -eq '-y' }
-  }
-
-  It "throws naming expected and actual hash and never executes on mismatch" {
-    Mock Get-Command { return $null } -ParameterFilter { $Name -eq 'choco.exe' }
-    $actual = (Set-PinFor $global:bootstrapBytes).ToUpper()
-    { Install-ChocolateyPackage } | Should -Throw "*$BoxstarterBootstrapperSha256*$actual*"
-    Should -Invoke Invoke-Expression -Times 0
-    Should -Invoke Get-Boxstarter    -Times 0
-    Should -Invoke choco             -Times 0 -Exactly
-  }
-
-  It "skips the download entirely when choco.exe is already present" {
-    Mock Get-Command {
-      return [PSCustomObject]@{ Name = 'choco.exe' }
-    } -ParameterFilter { $Name -eq 'choco.exe' }
-    Mock choco { @() } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
-    Mock choco { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
-    Install-ChocolateyPackage
-    Should -Invoke New-Object        -Times 0
-    Should -Invoke Invoke-Expression -Times 0
-    Should -Invoke Get-Boxstarter    -Times 0
-    Should -Invoke Set-ExecutionPolicy -Times 0 -Exactly
-    # One list per package in the package list; nothing is installed, so one install each.
-    Should -Invoke choco -Exactly -Times $script:packageCount -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
-    Should -Invoke choco -Exactly -Times $script:packageCount -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
-    Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq 'git' -and $args[2] -eq '-y' }
-  }
-
-  It "calls choco install for packages not in the installed list" {
-    Mock Get-Command {
-      return [PSCustomObject]@{ Name = 'choco.exe' }
-    } -ParameterFilter { $Name -eq 'choco.exe' }
-    Mock choco { @() } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
-    Mock choco { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
-    Install-ChocolateyPackage
-    # Nothing is installed, so each package is installed once, with -y.
-    Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq 'zoxide' -and $args[2] -eq '-y' }
-    Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq 'git' -and $args[2] -eq '-y' }
-    Should -Invoke choco -Exactly -Times 0 -ParameterFilter { $args[0] -eq 'install' -and $args[1] -eq 'not-a-listed-package' }
-  }
-
-  It "skips choco install for packages already in the installed list" {
-    Mock Get-Command {
-      return [PSCustomObject]@{ Name = 'choco.exe' }
-    } -ParameterFilter { $Name -eq 'choco.exe' }
+    $script:out = [System.Collections.Generic.List[string]]::new()
+    $script:calls = [System.Collections.Generic.List[string]]::new()
+    $script:RebootRequired = $false
+    $script:RestartInProgress = $false
+    $script:chocoVersion = '2.7.5'
+    $script:chocoInstalled = @()
+    $script:listExit = 0
+    $script:pinExit = 0
+    $script:installExit = @{}
+    Mock Write-Information { $script:out.Add("$MessageData") }
+    Mock Get-ChocoPackageList { 'alpha', 'beta', 'gamma' }
+    Mock Get-Command { [PSCustomObject]@{ Name = 'choco.exe' } } -ParameterFilter { $Name -eq 'choco.exe' }
     Mock choco {
-      @(
-        "1password 1.0",
-        "adobereader 1.0",
-        "ag 1.0",
-        "atom 1.0",
-        "awscli 1.0",
-        "azure-cli 1.0",
-        "bat 1.0",
-        "bambustudio 1.0",
-        "beyondcompare 1.0",
-        "boxstarter 1.0",
-        "claude 1.0",
-        "claude-code 1.0",
-        "crystaldiskmark 1.0",
-        "cursoride 1.0",
-        "dbeaver 1.0",
-        "discord 1.0",
-        "docker-desktop 1.0",
-        "docker-compose 1.0",
-        "dotnet 1.0",
-        "evernote 1.0",
-        "firefox 1.0",
-        "fzf 1.0",
-        "gcloudsdk 1.0",
-        "geekbench 1.0",
-        "gh 1.0",
-        "git 1.0",
-        "git-lfs 1.0",
-        "golang 1.0",
-        "googlechrome 1.0",
-        "go-task 1.0",
-        "iperf3 1.0",
-        "k9s 1.0",
-        "kubernetes-cli 1.0",
-        "kubernetes-helm 1.0",
-        "launchy 1.0",
-        "lazydocker 1.0",
-        "make 1.0",
-        "microsoft-teams 1.0",
-        "microsoft-windows-terminal 1.0",
-        "mongosh 1.0",
-        "mongodb-atlas 1.0",
-        "neovim 1.0",
-        "nodejs 1.0",
-        "postman 1.0",
-        "powertoys 1.0",
-        "putty.install 1.0",
-        "python3 1.0",
-        "reflect-free 1.0",
-        "ripgrep 1.0",
-        "rust 1.0",
-        "simplenote 1.0",
-        "slack 1.0",
-        "sourcetree 1.0",
-        "spotify 1.0",
-        "starship 1.0",
-        "steam-client 1.0",
-        "teamviewer 1.0",
-        "terraform 1.0",
-        "typora 1.0",
-        "vlc 1.0",
-        "vscode 1.0",
-        "winscp 1.0",
-        "zed 1.0",
-        "zoom 1.0",
-        "zoxide 1.0",
-        "7zip 1.0"
-      )
-    } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--local-only' }
-    Mock choco { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
+      $global:LASTEXITCODE = 0
+      $script:calls.Add('version')
+      $script:chocoVersion
+    } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--version' }
+    Mock choco {
+      $script:calls.Add('list')
+      $global:LASTEXITCODE = $script:listExit
+      $script:chocoInstalled | ForEach-Object { "$_|1.0.0" }
+    } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--limit-output' }
+    Mock choco {
+      $script:calls.Add($args -join ' ')
+      $global:LASTEXITCODE = $script:pinExit
+    } -ParameterFilter { $args.Count -eq 4 -and $args[0] -eq 'pin' -and $args[1] -eq 'add' -and $args[2] -eq '-n' -and $args[3] -eq 'powershell-core' }
+    Mock choco {
+      $script:calls.Add("install $($args[1])")
+      $code = $script:installExit[$args[1]]
+      $global:LASTEXITCODE = if ($null -eq $code) { 0 } else { $code }
+    } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[2] -eq '-y' }
+  }
+
+  It "fails with the bootstrap hint when choco.exe is absent, running no choco command" {
+    Mock Get-Command { $null } -ParameterFilter { $Name -eq 'choco.exe' }
+    { Install-ChocolateyPackage } | Should -Throw 'Chocolatey not found; run bootstrap.ps1'
+    Should -Invoke choco -Times 0 -Exactly
+  }
+
+  It "fails below Chocolatey 2 naming the version, before listing or installing" {
+    $script:chocoVersion = '1.4.0'
+    { Install-ChocolateyPackage } | Should -Throw 'Chocolatey 2 or later is required (found 1.4.0)'
+    $script:calls | Should -Be @('version')
+  }
+
+  It "accepts Chocolatey 2 and later" {
+    $script:chocoVersion = '2.0.0'
+    { Install-ChocolateyPackage } | Should -Not -Throw
+  }
+
+  It "lists once, installs only the missing packages and matches names case-insensitively" {
+    $script:chocoInstalled = @('ALPHA')
     Install-ChocolateyPackage
-    Should -Invoke choco -ParameterFilter { $args[0] -eq 'install' } -Times 0 -Exactly
+    Should -Invoke choco -Exactly -Times 1 -ParameterFilter { $args[0] -eq 'list' }
+    $script:calls | Should -Be @('version', 'list', 'install beta', 'install gamma')
+    $script:out | Should -Be @('Installed beta', 'Installed gamma')
+  }
+
+  It "never runs a per-package local list" {
+    Install-ChocolateyPackage
+    Should -Invoke choco -Exactly -Times 0 -ParameterFilter { $args -contains '--local-only' }
+  }
+
+  It "treats exit 0 as installed with no reboot" {
+    Install-ChocolateyPackage
+    $script:out | Should -Contain 'Installed alpha'
+    $script:RebootRequired | Should -BeFalse
+  }
+
+  It "treats exit 3010 as installed and records a reboot" {
+    $script:installExit['beta'] = 3010
+    { Install-ChocolateyPackage } | Should -Not -Throw
+    $script:out | Should -Contain 'Installed beta'
+    $script:RebootRequired | Should -BeTrue
+    $script:RestartInProgress | Should -BeFalse
+    $script:calls | Should -Contain 'install gamma'
+  }
+
+  It "on exit 1641 records the restart, stops the loop and does not fail the step" {
+    $script:installExit['beta'] = 1641
+    { Install-ChocolateyPackage } | Should -Not -Throw
+    $script:out | Should -Contain 'Installed beta; restart in progress'
+    $script:RestartInProgress | Should -BeTrue
+    $script:RebootRequired | Should -BeTrue
+    $script:calls | Should -Not -Contain 'install gamma'
+  }
+
+  It "reports another exit code, continues with the next package and fails the step after the loop" {
+    $script:installExit['beta'] = 5
+    { Install-ChocolateyPackage } | Should -Throw '*beta*'
+    $script:out | Should -Contain 'Failed to install beta: exit 5'
+    $script:out | Should -Contain 'Installed gamma'
+    $script:calls | Should -Contain 'install gamma'
+    $script:RestartInProgress | Should -BeFalse
+  }
+
+  It "fails the step when the list command fails, installing nothing" {
+    $script:listExit = 1
+    { Install-ChocolateyPackage } | Should -Throw '*choco list*'
+    Should -Invoke choco -Exactly -Times 0 -ParameterFilter { $args[0] -eq 'install' }
+  }
+
+  It "pins powershell-core before any install when it is installed" {
+    $script:chocoInstalled = @('powershell-core')
+    Install-ChocolateyPackage
+    $script:calls | Should -Be @('version', 'list', 'pin add -n powershell-core', 'install alpha', 'install beta', 'install gamma')
+  }
+
+  It "does not pin when powershell-core is not installed" {
+    Install-ChocolateyPackage
+    Should -Invoke choco -Exactly -Times 0 -ParameterFilter { $args[0] -eq 'pin' }
+  }
+
+  It "fails the step on a non-zero pin exit before installing anything" {
+    $script:chocoInstalled = @('powershell-core')
+    $script:pinExit = 1
+    { Install-ChocolateyPackage } | Should -Throw '*pin*'
+    Should -Invoke choco -Exactly -Times 0 -ParameterFilter { $args[0] -eq 'install' }
+  }
+
+  It "is not fooled by a stale LASTEXITCODE from an earlier command" {
+    $global:LASTEXITCODE = 1
+    { Install-ChocolateyPackage } | Should -Not -Throw
+  }
+}
+
+Describe "Invoke-ChocolateyUpgrade" {
+  BeforeEach {
+    $script:out = [System.Collections.Generic.List[string]]::new()
+    $script:calls = [System.Collections.Generic.List[string]]::new()
+    $script:RebootRequired = $false
+    $script:RestartInProgress = $false
+    $script:chocoInstalled = @()
+    $script:pinExit = 0
+    $script:upgradeExit = 0
+    Mock Write-Information { $script:out.Add("$MessageData") }
+    Mock choco {
+      $script:calls.Add('list')
+      $global:LASTEXITCODE = 0
+      $script:chocoInstalled | ForEach-Object { "$_|1.0.0" }
+    } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--limit-output' }
+    Mock choco {
+      $script:calls.Add('pin')
+      $global:LASTEXITCODE = $script:pinExit
+    } -ParameterFilter { $args.Count -eq 4 -and $args[0] -eq 'pin' -and $args[1] -eq 'add' -and $args[2] -eq '-n' -and $args[3] -eq 'powershell-core' }
+    Mock choco {
+      $script:calls.Add('upgrade')
+      $global:LASTEXITCODE = $script:upgradeExit
+    } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' }
+  }
+
+  It "upgrades all with exit 0 and records no reboot" {
+    Invoke-ChocolateyUpgrade
+    $script:calls | Should -Be @('list', 'upgrade')
+    $script:RebootRequired | Should -BeFalse
+  }
+
+  It "treats 3010 as success and records a reboot" {
+    $script:upgradeExit = 3010
+    { Invoke-ChocolateyUpgrade } | Should -Not -Throw
+    $script:RebootRequired | Should -BeTrue
+    $script:RestartInProgress | Should -BeFalse
+  }
+
+  It "on 1641 records the restart in progress without failing" {
+    $script:upgradeExit = 1641
+    { Invoke-ChocolateyUpgrade } | Should -Not -Throw
+    $script:RestartInProgress | Should -BeTrue
+    $script:RebootRequired | Should -BeTrue
+  }
+
+  It "fails on any other code naming it" {
+    $script:upgradeExit = 7
+    { Invoke-ChocolateyUpgrade } | Should -Throw '*exit 7*'
+  }
+
+  It "pins powershell-core before the upgrade when it is installed" {
+    $script:chocoInstalled = @('powershell-core')
+    Invoke-ChocolateyUpgrade
+    $script:calls | Should -Be @('list', 'pin', 'upgrade')
+  }
+
+  It "fails before upgrading when the pin fails" {
+    $script:chocoInstalled = @('powershell-core')
+    $script:pinExit = 1
+    { Invoke-ChocolateyUpgrade } | Should -Throw '*pin*'
+    $script:calls | Should -Not -Contain 'upgrade'
   }
 }
 
@@ -454,7 +519,7 @@ Describe "Install-WindowsUpdate" {
     Should -Invoke 'shutdown.exe' -Exactly -Times 0
   }
 
-  It "calls shutdown when rebootRequired is true" {
+  It "calls shutdown only with -Reboot when rebootRequired is true" {
     $script:installResult = [PSCustomObject]@{ rebootRequired = $true }
 
     $fakeDownloader = [PSCustomObject]@{ Updates = $null }
@@ -487,48 +552,283 @@ Describe "Install-WindowsUpdate" {
     Mock Get-UpdateSession   { return $script:session   } -ParameterFilter { $args.Count -eq 0 }
     Mock Get-UpdateInstaller { return $script:installer } -ParameterFilter { $args.Count -eq 0 }
 
-    Install-WindowsUpdate
+    Install-WindowsUpdate -Reboot
 
     Should -Invoke Get-UpdateSearcher  -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
     Should -Invoke Get-UpdateSession   -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
     Should -Invoke Get-UpdateInstaller -Exactly -Times 1 -ParameterFilter { $args.Count -eq 0 }
     Should -Invoke 'shutdown.exe' -Exactly -Times 1 -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq '/t' -and $args[1] -eq '0' -and $args[2] -eq '/r' }
   }
+
+  Context "restart collection" {
+    BeforeEach {
+      $script:RebootRequired = $false
+      $fakeDownloader = [PSCustomObject]@{ Updates = $null }
+      $fakeDownloader | Add-Member -MemberType ScriptMethod -Name 'Download' -Value { }
+      $fakeInstaller = [PSCustomObject]@{ Updates = $null }
+      $fakeInstaller | Add-Member -MemberType ScriptMethod -Name 'Install' -Value { return $script:installResult }
+      $fakeSearcher = [PSCustomObject]@{}
+      $fakeSearcher | Add-Member -MemberType ScriptMethod -Name 'Search' -Value {
+        return [PSCustomObject]@{ Updates = @([PSCustomObject]@{ Title = 'Update 1' }) }
+      }
+      $fakeSession = [PSCustomObject]@{}
+      $fakeSession | Add-Member -MemberType ScriptMethod -Name 'CreateUpdateDownloader' -Value { return $script:downloader }
+      $script:downloader = $fakeDownloader
+      $script:searcher = $fakeSearcher
+      $script:session = $fakeSession
+      $script:installer = $fakeInstaller
+      Mock Get-UpdateSearcher  { return $script:searcher }
+      Mock Get-UpdateSession   { return $script:session }
+      Mock Get-UpdateInstaller { return $script:installer }
+    }
+
+    It "collects the restart instead of calling shutdown.exe without -Reboot" {
+      $script:installResult = [PSCustomObject]@{ rebootRequired = $true }
+      Install-WindowsUpdate
+      $script:RebootRequired | Should -BeTrue
+      Should -Invoke 'shutdown.exe' -Exactly -Times 0
+    }
+
+    It "collects nothing and does not shut down with -Reboot when no restart is needed" {
+      $script:installResult = [PSCustomObject]@{ rebootRequired = $false }
+      Install-WindowsUpdate -Reboot
+      $script:RebootRequired | Should -BeFalse
+      Should -Invoke 'shutdown.exe' -Exactly -Times 0
+    }
+  }
 }
 
-Describe "Set-WindowsOption" {
+Describe "Set-MachineSetting" {
   BeforeEach {
-    Mock Set-ItemProperty { } -ParameterFilter {
+    $script:RebootRequired = $false
+    $script:out = [System.Collections.Generic.List[string]]::new()
+    Mock Write-Information { $script:out.Add("$MessageData") }
+    $script:fw = @{ Domain = $false; Public = $false; Private = $false }
+    $script:rdp = 0
+    $script:features = @{ 'Microsoft-Hyper-V' = 'Enabled'; 'Containers-DisposableClientVM' = 'Enabled' }
+    $script:restartNeeded = $false
+    $script:eaps = [System.Collections.Generic.List[string]]::new()
+    Mock Get-NetFirewallProfile {
+      $script:eaps.Add("Get-NetFirewallProfile=$ErrorActionPreference")
+      foreach ($n in 'Domain', 'Public', 'Private') { [PSCustomObject]@{ Name = $n; Enabled = $script:fw[$n] } }
+    }
+    Mock Get-ItemProperty {
+      $script:eaps.Add("Get-ItemProperty=$ErrorActionPreference")
+      [PSCustomObject]@{ fDenyTSConnections = $script:rdp }
+    } -ParameterFilter { $Path -eq 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -and $Name -eq 'fDenyTSConnections' }
+    Mock Get-WindowsOptionalFeature {
+      $script:eaps.Add("Get-WindowsOptionalFeature=$ErrorActionPreference")
+      # Like DISM: asking for one feature the edition lacks is an error; the list call returns what exists.
+      if ($FeatureName -and -not $script:features.ContainsKey($FeatureName)) { throw "feature $FeatureName not found" }
+      foreach ($n in $script:features.Keys) { [PSCustomObject]@{ FeatureName = $n; State = $script:features[$n] } }
+    }
+    Mock Set-NetFirewallProfile { $script:eaps.Add("Set-NetFirewallProfile=$ErrorActionPreference") } -ParameterFilter { $Enabled -eq 'False' }
+    Mock Set-ItemProperty { $script:eaps.Add("Set-ItemProperty=$ErrorActionPreference") } -ParameterFilter {
       $Path -eq 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -and $Name -eq 'fDenyTSConnections'
     }
-    Mock Set-NetFirewallProfile { } -ParameterFilter {
-      ($Profile -join ',') -eq 'Domain,Public,Private' -and $Enabled -eq 'False'
+    Mock Enable-WindowsOptionalFeature {
+      $script:eaps.Add("Enable-WindowsOptionalFeature=$ErrorActionPreference")
+      [PSCustomObject]@{ RestartNeeded = $script:restartNeeded }
+    } -ParameterFilter { $Online -and $FeatureName -in @('Microsoft-Hyper-V', 'Containers-DisposableClientVM') }
+  }
+
+  Context "-Apply applies" {
+    It "sets every differing setting with -ErrorAction Stop, -All and -NoRestart" {
+      $script:fw = @{ Domain = $true; Public = $true; Private = $true }
+      $script:rdp = 1
+      $script:features = @{ 'Microsoft-Hyper-V' = 'Disabled'; 'Containers-DisposableClientVM' = 'DisabledWithPayloadRemoved' }
+      Set-MachineSetting -Apply
+      Should -Invoke Set-NetFirewallProfile -Times 1 -Exactly -ParameterFilter { ($Profile -join ',') -eq 'Domain,Public,Private' -and $Enabled -eq 'False' }
+      Should -Invoke Set-ItemProperty -Times 1 -Exactly -ParameterFilter { $Value -eq 0 }
+      Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $FeatureName -eq 'Microsoft-Hyper-V' -and $NoRestart -and $All }
+      Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $FeatureName -eq 'Containers-DisposableClientVM' -and $NoRestart -and $All }
+      foreach ($cmd in 'Get-NetFirewallProfile', 'Get-ItemProperty', 'Get-WindowsOptionalFeature', 'Set-NetFirewallProfile', 'Set-ItemProperty', 'Enable-WindowsOptionalFeature') {
+        $script:eaps | Should -Contain "$cmd=Stop"
+      }
+      $script:eaps | Where-Object { $_ -notlike '*=Stop' } | Should -BeNullOrEmpty
+      $script:out | Should -Contain 'Enabled feature Microsoft-Hyper-V'
     }
-    Mock Set-WindowsExplorerOptions { } -ParameterFilter {
-      $EnableShowHiddenFilesFoldersDrives -and $EnableShowProtectedOSFiles -and
-      $EnableShowFileExtensions -and $EnableShowFullPathInTitleBar
+
+    It "changes nothing and prints nothing when every setting already matches" {
+      Set-MachineSetting -Apply
+      Should -Invoke Set-NetFirewallProfile -Times 0 -Exactly
+      Should -Invoke Set-ItemProperty -Times 0 -Exactly
+      Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
+      $script:out | Should -BeNullOrEmpty
+    }
+
+    It "emits nothing on the output stream (feature objects are discarded)" {
+      $script:features = @{ 'Microsoft-Hyper-V' = 'Disabled'; 'Containers-DisposableClientVM' = 'Enabled' }
+      $result = @(Set-MachineSetting -Apply)
+      $result.Count | Should -Be 0
+    }
+
+    It "sets the reboot flag when a feature needs a restart" {
+      $script:features = @{ 'Microsoft-Hyper-V' = 'Disabled'; 'Containers-DisposableClientVM' = 'Enabled' }
+      $script:restartNeeded = $true
+      Set-MachineSetting -Apply
+      $script:RebootRequired | Should -BeTrue
+    }
+
+    It "leaves the reboot flag alone when no feature needs a restart" {
+      $script:features = @{ 'Microsoft-Hyper-V' = 'Disabled'; 'Containers-DisposableClientVM' = 'Enabled' }
+      Set-MachineSetting -Apply
+      $script:RebootRequired | Should -BeFalse
     }
   }
 
-  It "calls Set-ItemProperty to enable RDP" {
-    Set-WindowsOption
-    Should -Invoke Set-ItemProperty -Exactly -Times 1 -ParameterFilter {
-      $Path -eq 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -and $Name -eq 'fDenyTSConnections' -and $Value -eq 0
+  Context "feature states" {
+    It "treats <state> as enabled" -ForEach @(@{ state = 'Enabled' }, @{ state = 'EnablePending' }) {
+      $script:features = @{ 'Microsoft-Hyper-V' = $state; 'Containers-DisposableClientVM' = $state }
+      Set-MachineSetting
+      $script:out | Should -BeNullOrEmpty
+    }
+
+    It "treats <state> as not enabled" -ForEach @(
+      @{ state = 'Disabled' }, @{ state = 'DisablePending' }, @{ state = 'DisabledWithPayloadRemoved' }) {
+      $script:features = @{ 'Microsoft-Hyper-V' = $state; 'Containers-DisposableClientVM' = 'Enabled' }
+      Set-MachineSetting -Apply
+      Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $FeatureName -eq 'Microsoft-Hyper-V' }
+    }
+
+    It "prints a note and skips a feature the edition lacks" {
+      $script:features = @{ 'Containers-DisposableClientVM' = 'Enabled' }
+      Set-MachineSetting
+      $script:out | Should -Contain 'note: Microsoft-Hyper-V not available on this edition'
+      Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
+    }
+
+    It "does not fail the step for a feature the edition lacks" {
+      $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
+      $script:features = @{ 'Containers-DisposableClientVM' = 'Enabled' }
+      Invoke-Step -Name 'Set-MachineSetting' -Action { Set-MachineSetting -Apply }
+      $script:FailedSteps.Count | Should -Be 0
+      Should -Invoke Get-WindowsOptionalFeature -Times 1 -Exactly
+    }
+
+    It "reports no drift for a feature the edition lacks" {
+      $script:features = @{ 'Containers-DisposableClientVM' = 'Enabled' }
+      Set-MachineSetting
+      $script:out | Should -Be @('note: Microsoft-Hyper-V not available on this edition')
     }
   }
 
-  It "calls Set-NetFirewallProfile to disable all profiles" {
-    Set-WindowsOption
-    Should -Invoke Set-NetFirewallProfile -Exactly -Times 1 -ParameterFilter {
-      ($Profile -join ',') -eq 'Domain,Public,Private' -and $Enabled -eq 'False'
+  Context "without -Apply reports drift" {
+    It "prints all four drift lines and changes nothing" {
+      $script:fw = @{ Domain = $false; Public = $true; Private = $false }
+      $script:rdp = 1
+      $script:features = @{ 'Microsoft-Hyper-V' = 'Disabled'; 'Containers-DisposableClientVM' = 'Enabled' }
+      { Set-MachineSetting } | Should -Not -Throw
+      $script:out | Should -Be @(
+        'drift: firewall Public enabled'
+        'drift: rdp disabled'
+        'drift: feature Microsoft-Hyper-V not enabled'
+        'run setup_windows.ps1 -setup -Enforce to apply')
+      Should -Invoke Set-NetFirewallProfile -Times 0 -Exactly
+      Should -Invoke Set-ItemProperty -Times 0 -Exactly
+      Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
+      $script:RebootRequired | Should -BeFalse
+    }
+
+    It "names every firewall profile that is enabled" {
+      $script:fw = @{ Domain = $true; Public = $true; Private = $true }
+      Set-MachineSetting
+      $script:out | Should -Contain 'drift: firewall Domain enabled'
+      $script:out | Should -Contain 'drift: firewall Public enabled'
+      $script:out | Should -Contain 'drift: firewall Private enabled'
+    }
+
+    It "prints nothing when there is no drift" {
+      Set-MachineSetting
+      $script:out | Should -BeNullOrEmpty
+    }
+
+    It "applies with -Apply" {
+      $script:rdp = 1
+      Set-MachineSetting -Apply
+      Should -Invoke Set-ItemProperty -Times 1 -Exactly
+      $script:out | Should -Not -Contain 'run setup_windows.ps1 -setup -Enforce to apply'
     }
   }
 
-  It "calls Set-WindowsExplorerOptions with correct flags" {
-    Set-WindowsOption
-    Should -Invoke Set-WindowsExplorerOptions -Exactly -Times 1 -ParameterFilter {
-      $EnableShowHiddenFilesFoldersDrives -and $EnableShowProtectedOSFiles -and
-      $EnableShowFileExtensions -and $EnableShowFullPathInTitleBar
+  Context "a setting that cannot be read" {
+    It "fails on a firewall read error and changes nothing" {
+      Mock Get-NetFirewallProfile { throw 'firewall read boom' }
+      { Set-MachineSetting -Apply } | Should -Throw '*firewall read boom*'
+      Should -Invoke Set-ItemProperty -Times 0 -Exactly
+      Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
+    }
+    It "fails on an RDP read error" {
+      Mock Get-ItemProperty { throw 'rdp read boom' } -ParameterFilter { $Name -eq 'fDenyTSConnections' }
+      { Set-MachineSetting -Apply } | Should -Throw '*rdp read boom*'
+    }
+    It "fails on a feature read error" {
+      Mock Get-WindowsOptionalFeature { throw 'feature read boom' }
+      { Set-MachineSetting -Apply } | Should -Throw '*feature read boom*'
+    }
+  }
+}
+
+Describe "setup marker in the registry" {
+  BeforeEach {
+    $script:MarkerKeyOverride = 'HKLM:\Test\dotfiles'
+    Mock Test-Path { $true }
+    Mock New-Item { }
+    Mock Set-ItemProperty { }
+    Mock Get-ItemProperty { [PSCustomObject]@{ SetupApplied = '2026-01-01' } } -ParameterFilter { $Path -eq 'HKLM:\Test\dotfiles' -and $Name -eq 'SetupApplied' }
+  }
+  AfterEach { $script:MarkerKeyOverride = $null }
+
+  Context "Test-SetupMarker" {
+    It "is true when the SetupApplied value exists" {
+      Test-SetupMarker | Should -BeTrue
+    }
+    It "reads with -ErrorAction SilentlyContinue" {
+      Test-SetupMarker | Out-Null
+      Should -Invoke Get-ItemProperty -Times 1 -Exactly -ParameterFilter { $ErrorAction -eq 'SilentlyContinue' }
+    }
+    It "is false when the key or value is absent" {
+      Mock Get-ItemProperty { $null } -ParameterFilter { $Name -eq 'SetupApplied' }
+      Test-SetupMarker | Should -BeFalse
+    }
+    It "is false when the property object lacks the value" {
+      Mock Get-ItemProperty { [PSCustomObject]@{ Other = 1 } } -ParameterFilter { $Name -eq 'SetupApplied' }
+      Test-SetupMarker | Should -BeFalse
+    }
+    It "defaults to HKLM:\SOFTWARE\dotfiles" {
+      $script:MarkerKeyOverride = $null
+      Mock Get-ItemProperty { [PSCustomObject]@{ SetupApplied = 'x' } } -ParameterFilter { $Path -eq 'HKLM:\SOFTWARE\dotfiles' }
+      Test-SetupMarker | Should -BeTrue
+    }
+  }
+
+  Context "Write-SetupMarker" {
+    It "writes the UTC date as SetupApplied with -ErrorAction Stop" {
+      $today = [DateTime]::UtcNow.ToString('yyyy-MM-dd')
+      Write-SetupMarker
+      Should -Invoke Set-ItemProperty -Times 1 -Exactly -ParameterFilter {
+        $Path -eq 'HKLM:\Test\dotfiles' -and $Name -eq 'SetupApplied' -and $Value -eq $today -and $ErrorAction -eq 'Stop'
+      }
+    }
+    It "creates nothing when the key exists" {
+      Write-SetupMarker
+      Should -Invoke New-Item -Times 0 -Exactly
+    }
+    It "creates an absent key with -Force and -ErrorAction Stop first" {
+      Mock Test-Path { $false }
+      Write-SetupMarker
+      Should -Invoke New-Item -Times 1 -Exactly -ParameterFilter { $Path -eq 'HKLM:\Test\dotfiles' -and $Force -and $ErrorAction -eq 'Stop' }
+      Should -Invoke Set-ItemProperty -Times 1 -Exactly
+    }
+    It "fails when the key cannot be created, and writes no value" {
+      Mock Test-Path { $false }
+      Mock New-Item { throw 'denied' }
+      { Write-SetupMarker } | Should -Throw '*denied*'
+      Should -Invoke Set-ItemProperty -Times 0 -Exactly
+    }
+    It "fails when the value cannot be written" {
+      Mock Set-ItemProperty { throw 'denied' }
+      { Write-SetupMarker } | Should -Throw '*denied*'
     }
   }
 }
@@ -610,10 +910,10 @@ Describe "Get-AiConfigPath and Get-DotfilesRepoPath" {
 Describe "rethrown errors" {
   BeforeEach { New-ConfigFixture }
 
-  It "Copy-GitConfig keeps the original exception type and message" {
-    Mock Copy-Item { throw [System.IO.IOException]::new('disk exploded') }
+  It "Set-GitConfigLink keeps the original exception type and message from New-SafeLink" {
+    Mock New-SafeLink { throw [System.IO.IOException]::new('disk exploded') }
     $caught = $null
-    try { Copy-GitConfig } catch { $caught = $_ }
+    try { Set-GitConfigLink } catch { $caught = $_ }
     $caught.Exception | Should -BeOfType ([System.IO.IOException])
     $caught.Exception.Message | Should -Be 'disk exploded'
   }
@@ -702,51 +1002,30 @@ Describe "Install-WSL" {
     Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' } -Times 1 -Exactly
     Should -Invoke wsl -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' } -Times 0 -Exactly
   }
-}
 
-Describe "Enable-RequiredWindowsOptionalFeature" {
-  BeforeEach {
-    Mock Write-Output { }
+  It "runs wsl --install inside the WSL_UTF8 window and collects the restart" {
+    $script:RebootRequired = $false
+    Remove-Item -LiteralPath 'Env:WSL_UTF8' -ErrorAction SilentlyContinue
+    Mock wsl { "Default Version: 1" } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    Mock wsl { $script:seenWslUtf8 = $env:WSL_UTF8 } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' }
+    Install-WSL
+    $script:seenWslUtf8 | Should -Be '1'
+    $script:RebootRequired | Should -BeTrue
+    Test-Path -LiteralPath 'Env:WSL_UTF8' | Should -BeFalse
   }
 
-  It "enables features that are disabled" {
-    Mock Get-WindowsOptionalFeature {
-      [PSCustomObject]@{ FeatureName = $FeatureName; State = 'Disabled' }
-    }
-    Mock Enable-WindowsOptionalFeature { } -ParameterFilter { $Online -and $FeatureName -in @('Microsoft-Hyper-V', 'Containers-DisposableClientVM') }
-
-    Enable-RequiredWindowsOptionalFeature
-
-    Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $Online -and $FeatureName -eq 'Microsoft-Hyper-V' }
-    Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $Online -and $FeatureName -eq 'Containers-DisposableClientVM' }
+  It "strips NULs from wsl --install output" {
+    Mock wsl { "Default Version: 1" } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    Mock wsl { "i`0n`0s`0t`0" } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--install' }
+    $result = @(Install-WSL)
+    ($result -join '') | Should -Be 'inst'
   }
 
-  It "skips enabling features that are already enabled" {
-    Mock Get-WindowsOptionalFeature {
-      [PSCustomObject]@{ FeatureName = $FeatureName; State = 'Enabled' }
-    }
-    Mock Enable-WindowsOptionalFeature { } -ParameterFilter { $Online -and $FeatureName -in @('Microsoft-Hyper-V', 'Containers-DisposableClientVM') }
-
-    Enable-RequiredWindowsOptionalFeature
-
-    Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
-  }
-
-  It "enables only the disabled feature when one is disabled and one is already enabled" {
-    Mock Get-WindowsOptionalFeature {
-      param([switch]$Online, $FeatureName)
-      if ($FeatureName -eq 'Microsoft-Hyper-V') {
-        [PSCustomObject]@{ FeatureName = 'Microsoft-Hyper-V'; State = 'Disabled' }
-      } else {
-        [PSCustomObject]@{ FeatureName = $FeatureName; State = 'Enabled' }
-      }
-    }
-    Mock Enable-WindowsOptionalFeature { } -ParameterFilter { $Online -and $FeatureName -in @('Microsoft-Hyper-V', 'Containers-DisposableClientVM') }
-
-    Enable-RequiredWindowsOptionalFeature
-
-    Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly
-    Should -Invoke Enable-WindowsOptionalFeature -Times 1 -Exactly -ParameterFilter { $Online -and $FeatureName -eq 'Microsoft-Hyper-V' }
+  It "does not collect a restart when WSL2 is already the default" {
+    $script:RebootRequired = $false
+    Mock wsl { $script:plainStatus } -ParameterFilter { $args.Count -eq 1 -and $args[0] -eq '--status' }
+    Install-WSL
+    $script:RebootRequired | Should -BeFalse
   }
 }
 
@@ -843,63 +1122,60 @@ Describe "New-DirectoryStructure" {
   }
 }
 
-Describe "Copy-GitConfig" {
+Describe "Set-GitConfigLink" {
   BeforeEach { New-ConfigFixture }
 
-  It "copies the windows gitconfig to the home" {
-    Copy-GitConfig | Out-Null
-    Get-Content -LiteralPath (Join-Path (Get-DotfilesHome) '.gitconfig') | Should -Be 'windows gitconfig'
-  }
-
-  It "replaces an existing gitconfig" {
+  It "links the home gitconfig to the repo's windows gitconfig" {
+    Set-GitConfigLink | Out-Null
     $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
-    Set-Content -LiteralPath $dest -Value 'old'
-    Copy-GitConfig | Out-Null
+    $item = Get-Item -LiteralPath $dest -Force
+    $item.LinkType | Should -Be 'SymbolicLink'
+    $item.Target | Should -Be (Join-Segment (Get-DotfilesHome) 'git-repos/personal/dotfiles/.gitconfig_windows')
     Get-Content -LiteralPath $dest | Should -Be 'windows gitconfig'
   }
 
-  It "does nothing when the source is missing" {
+  It "backs up a regular gitconfig once and links in its place" {
     $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
-    Set-Content -LiteralPath $dest -Value 'old'
-    Remove-Item -LiteralPath (Join-Segment (Get-DotfilesHome) 'git-repos/personal/dotfiles/.gitconfig_windows') -Force
-    @(Copy-GitConfig).Count | Should -Be 0
-    Get-Content -LiteralPath $dest | Should -Be 'old'
+    Set-Content -LiteralPath $dest -Value 'mine'
+    Set-GitConfigLink | Out-Null
+    Get-Content -LiteralPath "$dest.bak" | Should -Be 'mine'
+    (Get-Item -LiteralPath $dest -Force).LinkType | Should -Be 'SymbolicLink'
+    Set-GitConfigLink | Out-Null
+    Get-Content -LiteralPath "$dest.bak" | Should -Be 'mine'
   }
 
-  It "rethrows when the copy fails" {
-    # Holding the source open with no sharing makes the real Copy-Item fail on every OS.
+  It "fails naming the missing source and leaves the home gitconfig alone" {
+    $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
+    Set-Content -LiteralPath $dest -Value 'old'
     $source = Join-Segment (Get-DotfilesHome) 'git-repos/personal/dotfiles/.gitconfig_windows'
-    $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
-    $handle = [IO.File]::Open($source, 'Open', 'ReadWrite', 'None')
-    try {
-      { Copy-GitConfig } | Should -Throw
-    } finally {
-      $handle.Close()
-    }
-    Test-Path -LiteralPath $dest | Should -BeFalse
+    Remove-Item -LiteralPath $source -Force
+    { Set-GitConfigLink } | Should -Throw ".gitconfig_windows not found at $source"
+    Get-Content -LiteralPath $dest | Should -Be 'old'
+    Test-Path -LiteralPath "$dest.bak" | Should -BeFalse
   }
 
-  It "never writes through a symlinked destination" {
-    $fixture = Join-Path (Get-DotfilesHome) 'repo-gitconfig'
-    Set-Content -LiteralPath $fixture -Value 'linux gitconfig'
-    $dest = Join-Path (Get-DotfilesHome) '.gitconfig'
-    $null = New-Item -ItemType SymbolicLink -Path $dest -Target $fixture
-    Copy-GitConfig | Out-Null
-    Get-Content -LiteralPath $fixture | Should -Be 'linux gitconfig'
-    (Get-Item -LiteralPath $dest -Force).LinkType | Should -BeNullOrEmpty
-    Get-Content -LiteralPath $dest | Should -Be 'windows gitconfig'
+  It "deletes nothing at the destination" {
+    Mock Remove-Item { throw 'Remove-Item must not run' }
+    Mock New-SafeLink { }
+    { Set-GitConfigLink } | Should -Not -Throw
+    Should -Invoke Remove-Item -Times 0 -Exactly
   }
 }
 
 Describe "Invoke-DotfilesSetup" {
   BeforeEach {
-    Mock Set-WindowsOption                     { }
+    $script:markerPresent = $false
+    Mock Test-SetupMarker                      { $script:markerPresent }
+    Mock Write-SetupMarker                     { }
+    $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
+    Mock Set-MachineSetting                   { }
     Mock Install-ChocolateyPackage             { }
-    Mock Enable-RequiredWindowsOptionalFeature { }
+    Mock Update-SessionPath                    { }
+    Mock Set-ExplorerOption                    { }
     Mock Install-WSL                           { }
-    Mock Set-ExecutionPolicy                   { } -ParameterFilter { $ExecutionPolicy -eq 'Unrestricted' -and $Scope -eq 'CurrentUser' }
+    Mock Set-UserExecutionPolicy               { }
     Mock New-DirectoryStructure                { }
-    Mock Copy-GitConfig                        { }
+    Mock Set-GitConfigLink                        { }
     Mock Install-AiConfig                      { }
     Mock Set-ClaudeConfig                      { }
     Mock Set-CursorConfig                      { }
@@ -907,35 +1183,52 @@ Describe "Invoke-DotfilesSetup" {
     Mock Set-NpmGlobalPackages                 { }
   }
 
-  It "calls Set-WindowsOption" {
+  It "calls Set-MachineSetting" {
     Invoke-DotfilesSetup
-    Should -Invoke Set-WindowsOption -Times 1 -Exactly
+    Should -Invoke Set-MachineSetting -Times 1 -Exactly
+  }
+  It "passes -Apply when there is no marker" {
+    Invoke-DotfilesSetup
+    Should -Invoke Set-MachineSetting -Times 1 -Exactly -ParameterFilter { $Apply }
+  }
+  It "does not pass -Apply when the marker is present and -Enforce is absent" {
+    $script:markerPresent = $true
+    Invoke-DotfilesSetup
+    Should -Invoke Set-MachineSetting -Times 1 -Exactly -ParameterFilter { -not $Apply }
+  }
+  It "passes -Apply with -Enforce even when the marker is present" {
+    $script:markerPresent = $true
+    Invoke-DotfilesSetup -Enforce
+    Should -Invoke Set-MachineSetting -Times 1 -Exactly -ParameterFilter { $Apply }
+  }
+  It "reads the marker once" {
+    Invoke-DotfilesSetup
+    Should -Invoke Test-SetupMarker -Times 1 -Exactly
   }
   It "calls Install-ChocolateyPackage" {
     Invoke-DotfilesSetup
     Should -Invoke Install-ChocolateyPackage -Times 1 -Exactly
   }
-  It "calls Enable-RequiredWindowsOptionalFeature" {
+  It "calls Update-SessionPath and Set-ExplorerOption" {
     Invoke-DotfilesSetup
-    Should -Invoke Enable-RequiredWindowsOptionalFeature -Times 1 -Exactly
+    Should -Invoke Update-SessionPath -Times 1 -Exactly
+    Should -Invoke Set-ExplorerOption -Times 1 -Exactly
   }
   It "calls Install-WSL" {
     Invoke-DotfilesSetup
     Should -Invoke Install-WSL -Times 1 -Exactly
   }
-  It "calls Set-ExecutionPolicy with Unrestricted CurrentUser" {
+  It "calls Set-UserExecutionPolicy" {
     Invoke-DotfilesSetup
-    Should -Invoke Set-ExecutionPolicy -ParameterFilter {
-      $ExecutionPolicy -eq 'Unrestricted' -and $Scope -eq 'CurrentUser'
-    } -Times 1 -Exactly
+    Should -Invoke Set-UserExecutionPolicy -Times 1 -Exactly
   }
   It "calls New-DirectoryStructure" {
     Invoke-DotfilesSetup
     Should -Invoke New-DirectoryStructure -Times 1 -Exactly
   }
-  It "calls Copy-GitConfig" {
+  It "calls Set-GitConfigLink" {
     Invoke-DotfilesSetup
-    Should -Invoke Copy-GitConfig -Times 1 -Exactly
+    Should -Invoke Set-GitConfigLink -Times 1 -Exactly
   }
   It "calls Install-AiConfig" {
     Invoke-DotfilesSetup
@@ -953,19 +1246,67 @@ Describe "Invoke-DotfilesSetup" {
     Invoke-DotfilesSetup
     Should -Invoke Set-PowerShellProfile -Times 1 -Exactly
   }
-  It "fails hard when the profile cannot be linked" {
+  It "records a failed step when the profile cannot be linked and still runs npm" {
+    $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
+    Mock Write-Information { }
     Mock Set-PowerShellProfile { throw 'link refused' }
-    { Invoke-DotfilesSetup } | Should -Throw '*link refused*'
+    { Invoke-DotfilesSetup } | Should -Not -Throw
+    $script:FailedSteps | Should -Be @('Set-PowerShellProfile')
+    Should -Invoke Set-NpmGlobalPackages -Times 1 -Exactly
   }
   It "calls Set-NpmGlobalPackages" {
     Invoke-DotfilesSetup
     Should -Invoke Set-NpmGlobalPackages -Times 1 -Exactly
   }
+
+  Context "marker" {
+    BeforeEach { Mock Write-Information { } }
+
+    It "writes the marker when the settings step recorded no failure" {
+      Invoke-DotfilesSetup
+      Should -Invoke Write-SetupMarker -Times 1 -Exactly
+    }
+
+    It "does not write the marker when the settings step failed" {
+      Mock Set-MachineSetting { throw 'settings boom' }
+      Invoke-DotfilesSetup
+      Should -Invoke Write-SetupMarker -Times 0 -Exactly
+      $script:FailedSteps | Should -Contain 'Set-MachineSetting'
+    }
+
+    It "still writes the marker when a later step failed but settings did not" {
+      Mock Install-WSL { throw 'wsl boom' }
+      Invoke-DotfilesSetup
+      Should -Invoke Write-SetupMarker -Times 1 -Exactly
+    }
+
+    It "does not write the marker when settings only reported drift" {
+      $script:markerPresent = $true
+      Invoke-DotfilesSetup
+      Should -Invoke Write-SetupMarker -Times 0 -Exactly
+    }
+
+    It "rewrites an existing marker with -Enforce" {
+      $script:markerPresent = $true
+      Invoke-DotfilesSetup -Enforce
+      Should -Invoke Write-SetupMarker -Times 1 -Exactly
+    }
+
+    It "runs the marker write before the package step" {
+      $script:seq = [System.Collections.Generic.List[string]]::new()
+      Mock Write-SetupMarker { $script:seq.Add('marker') }
+      Mock Install-ChocolateyPackage { $script:seq.Add('choco') }
+      Invoke-DotfilesSetup
+      $script:seq -join ',' | Should -Be 'marker,choco'
+    }
+  }
 }
 
 Describe "Invoke-DotfilesUpdate" {
   BeforeEach {
-    Mock choco                 { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' }
+    $script:RestartInProgress = $false
+    Mock choco                 { $global:LASTEXITCODE = 0 } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--limit-output' }
+    Mock choco                 { $global:LASTEXITCODE = 0 } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' }
     Mock Install-WindowsUpdate { }
     Mock Install-AiConfig      { }
     Mock Set-PowerShellProfile { }
@@ -1011,6 +1352,56 @@ Describe "Invoke-DotfilesUpdate" {
     Should -Invoke Set-NpmGlobalPackages -Times 1 -Exactly
     Should -Invoke Install-WindowsUpdate -Times 1 -Exactly
     Should -Invoke choco -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' } -Times 1 -Exactly
+  }
+  It "passes -Reboot to Install-WindowsUpdate" {
+    Invoke-DotfilesUpdate -Reboot
+    Should -Invoke Install-WindowsUpdate -Times 1 -Exactly -ParameterFilter { $Reboot }
+  }
+  It "does not pass -Reboot by default" {
+    Invoke-DotfilesUpdate
+    Should -Invoke Install-WindowsUpdate -Times 1 -Exactly -ParameterFilter { -not $Reboot }
+  }
+}
+
+Describe "Invoke-DotfilesUpdate chocolatey outcomes" {
+  BeforeEach {
+    $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
+    $script:RestartInProgress = $false
+    $script:RebootRequired = $false
+    $script:upgradeExit = 0
+    Mock Write-Information { }
+    Mock choco { $global:LASTEXITCODE = 0 } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--limit-output' }
+    Mock choco { $global:LASTEXITCODE = $script:upgradeExit } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' -and $args[1] -eq 'all' -and $args[2] -eq '-y' }
+    Mock Install-WindowsUpdate { }
+    Mock Install-AiConfig { }
+    Mock Set-PowerShellProfile { }
+    Mock Update-PowerShellModule { }
+    Mock Set-NpmGlobalPackages { }
+  }
+
+  It "fails only the choco step on another exit code and runs the later steps" {
+    $script:upgradeExit = 9
+    Invoke-DotfilesUpdate
+    $script:FailedSteps | Should -Be @('choco upgrade')
+    Should -Invoke Update-PowerShellModule -Times 1 -Exactly
+    Should -Invoke Install-WindowsUpdate -Times 1 -Exactly
+  }
+
+  It "ends -update with no later step on 1641" {
+    $script:upgradeExit = 1641
+    Invoke-DotfilesUpdate
+    $script:FailedSteps.Count | Should -Be 0
+    Should -Invoke Update-PowerShellModule -Times 0 -Exactly
+    Should -Invoke Install-AiConfig -Times 0 -Exactly
+    Should -Invoke Set-NpmGlobalPackages -Times 0 -Exactly
+    Should -Invoke Install-WindowsUpdate -Times 0 -Exactly
+  }
+
+  It "runs the later steps after 3010" {
+    $script:upgradeExit = 3010
+    Invoke-DotfilesUpdate
+    Should -Invoke Install-WindowsUpdate -Times 1 -Exactly
+    $script:RebootRequired | Should -BeTrue
   }
 }
 
@@ -1430,6 +1821,27 @@ Describe "Set-CursorConfig" {
   }
 }
 
+Describe "ai-config dependency of the link steps" {
+  BeforeEach {
+    New-ConfigFixture
+    Remove-Item -LiteralPath $script:aiConfigPath -Recurse -Force
+    Mock New-SafeLink { }
+    Mock New-Item { throw 'New-Item must not run' }
+  }
+
+  It "Set-ClaudeConfig refuses and creates nothing when ai-config is missing" {
+    { Set-ClaudeConfig } | Should -Throw "ai-config missing at $script:aiConfigPath"
+    Should -Invoke New-Item -Times 0 -Exactly
+    Should -Invoke New-SafeLink -Times 0 -Exactly
+  }
+
+  It "Set-CursorConfig refuses and creates nothing when ai-config is missing" {
+    { Set-CursorConfig } | Should -Throw "ai-config missing at $script:aiConfigPath"
+    Should -Invoke New-Item -Times 0 -Exactly
+    Should -Invoke New-SafeLink -Times 0 -Exactly
+  }
+}
+
 Describe "link paths passed to New-SafeLink" {
   BeforeEach {
     New-ConfigFixture
@@ -1470,21 +1882,51 @@ Describe "link paths passed to New-SafeLink" {
 
 Describe "Set-NpmGlobalPackages" {
   BeforeEach {
-    Mock npm           { } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq '-g' -and $args[2] -eq "firecrawl-cli@$FirecrawlCliVersion" }
+    $script:npmInstalled = '{}'
+    $script:npmInstallExit = 0
+    # npm ls prints the installed tree (or {} with exit 1 when absent); install sets the exit code.
+    Mock npm { $global:LASTEXITCODE = 0; $script:npmInstalled } -ParameterFilter { $args[0] -eq 'ls' }
+    Mock npm { $global:LASTEXITCODE = $script:npmInstallExit } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq '-g' -and $args[2] -eq "firecrawl-cli@$FirecrawlCliVersion" }
     Mock Write-Output  { }
     Mock Write-Warning { }
+    Mock Get-Command { [PSCustomObject]@{ Name = 'node' } } -ParameterFilter { $Name -eq 'node' }
   }
 
   It "installs firecrawl-cli pinned to `$FirecrawlCliVersion when node is available" {
-    Mock Get-Command {
-      [PSCustomObject]@{ Name = 'node' }
-    } -ParameterFilter { $Name -eq 'node' }
     $FirecrawlCliVersion | Should -Match '^\d+\.\d+\.\d+$'
     Set-NpmGlobalPackages
     Should -Invoke npm -ParameterFilter {
       $args.Count -eq 3 -and $args[0] -eq 'install' -and $args[1] -eq '-g' -and $args[2] -eq "firecrawl-cli@$FirecrawlCliVersion"
     } -Times 1 -Exactly
-    Should -Invoke npm -ParameterFilter { $args -contains 'firecrawl-cli' } -Times 0 -Exactly
+    Should -Invoke npm -ParameterFilter { $args[0] -eq 'install' -and $args -contains 'firecrawl-cli' } -Times 0 -Exactly
+  }
+
+  It "skips the install when the pinned version is already installed" {
+    $script:npmInstalled = '{"dependencies":{"firecrawl-cli":{"version":"' + $FirecrawlCliVersion + '"}}}'
+    Set-NpmGlobalPackages
+    Should -Invoke npm -ParameterFilter { $args[0] -eq 'install' } -Times 0 -Exactly
+  }
+
+  It "installs when a different version is installed" {
+    $script:npmInstalled = '{"dependencies":{"firecrawl-cli":{"version":"0.0.1"}}}'
+    Set-NpmGlobalPackages
+    Should -Invoke npm -ParameterFilter { $args[0] -eq 'install' } -Times 1 -Exactly
+  }
+
+  It "installs when the listing is not JSON" {
+    $script:npmInstalled = 'npm ERR! something'
+    Set-NpmGlobalPackages
+    Should -Invoke npm -ParameterFilter { $args[0] -eq 'install' } -Times 1 -Exactly
+  }
+
+  It "fails the step when npm install exits non-zero" {
+    $script:npmInstallExit = 1
+    { Set-NpmGlobalPackages } | Should -Throw '*npm install failed*1*'
+  }
+
+  It "does not fail on a stale non-zero exit code when the install succeeds" {
+    $global:LASTEXITCODE = 5
+    { Set-NpmGlobalPackages } | Should -Not -Throw
   }
 
   It "never reaches a real npm.ps1 or git executable first on PATH, whatever mock matched" {
@@ -1535,61 +1977,279 @@ Describe "Set-NpmGlobalPackages" {
 Describe "Invoke-Main" {
   BeforeEach {
     $script:calls = @()
+    $script:out = [System.Collections.Generic.List[string]]::new()
     Mock Invoke-DotfilesSetup  { $script:calls += 'setup' }
     Mock Invoke-DotfilesUpdate { $script:calls += 'update' }
+    Mock Write-Information { $script:out.Add("$MessageData") }
   }
 
-  It "runs setup then update when both switches are given on Windows" {
-    Invoke-Main -Setup -Update -OnWindows $true
-    $script:calls | Should -Be @('setup', 'update')
+  Context "checks" {
+    It "refuses Windows PowerShell with the bootstrap message" {
+      Invoke-Main -Setup -Edition 'Desktop' -IsElevated $true -OnWindows $true | Should -Be 1
+      $script:out | Should -Be @('setup_windows.ps1 needs PowerShell 7; on a new machine run bootstrap.ps1')
+      $script:calls | Should -BeNullOrEmpty
+    }
+    It "refuses a non-elevated Windows session" {
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $false -OnWindows $true | Should -Be 1
+      $script:out | Should -Be @('setup_windows.ps1 must run as Administrator')
+      $script:calls | Should -BeNullOrEmpty
+    }
+    It "does not check elevation off Windows" {
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $false -OnWindows $false | Should -Be 0
+      $script:out | Should -BeNullOrEmpty
+    }
+    It "checks the edition before elevation" {
+      Invoke-Main -Setup -Edition 'Desktop' -IsElevated $false -OnWindows $true | Should -Be 1
+      $script:out | Should -Be @('setup_windows.ps1 needs PowerShell 7; on a new machine run bootstrap.ps1')
+    }
+    It "checks elevation before the switches" {
+      Invoke-Main -Edition 'Core' -IsElevated $false -OnWindows $true | Should -Be 1
+      $script:out | Should -Be @('setup_windows.ps1 must run as Administrator')
+    }
   }
 
-  It "runs only setup for -Setup" {
-    Invoke-Main -Setup -OnWindows $true
-    $script:calls | Should -Be @('setup')
+  Context "switch rules" {
+    It "refuses <name> with the usage line" -ForEach @(
+      @{ name = 'no switch';           a = @{} }
+      @{ name = '-Setup -Update';      a = @{ Setup = $true; Update = $true } }
+      @{ name = '-Enforce alone';      a = @{ Enforce = $true } }
+      @{ name = '-Reboot alone';       a = @{ Reboot = $true } }
+      @{ name = '-Update -Enforce';    a = @{ Update = $true; Enforce = $true } }
+      @{ name = '-Setup -Reboot';      a = @{ Setup = $true; Reboot = $true } }
+      @{ name = '-Setup -Update -Enforce -Reboot'; a = @{ Setup = $true; Update = $true; Enforce = $true; Reboot = $true } }
+    ) {
+      $args2 = $a
+      Invoke-Main @args2 -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 1
+      $script:out | Should -Be @('usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]')
+      $script:calls | Should -BeNullOrEmpty
+    }
+    It "accepts <name>" -ForEach @(
+      @{ name = '-Setup';          a = @{ Setup = $true };                    want = @('setup') }
+      @{ name = '-Setup -Enforce'; a = @{ Setup = $true; Enforce = $true };   want = @('setup') }
+      @{ name = '-Update';         a = @{ Update = $true };                   want = @('update') }
+      @{ name = '-Update -Reboot'; a = @{ Update = $true; Reboot = $true };   want = @('update') }
+    ) {
+      $args2 = $a
+      Invoke-Main @args2 -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 0
+      $script:calls | Should -Be $want
+      $script:out | Should -BeNullOrEmpty
+    }
+    It "validates the switches off Windows too" {
+      Invoke-Main -Setup -Update -Edition 'Core' -IsElevated $true -OnWindows $false | Should -Be 1
+      $script:out | Should -Be @('usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]')
+    }
+    It "runs nothing off Windows with valid switches" {
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $false | Should -Be 0
+      $script:calls | Should -BeNullOrEmpty
+    }
+    It "defaults -OnWindows to the host platform" {
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true | Should -Be 0
+      if ($IsWindows) { $script:calls | Should -Be @('setup') } else { $script:calls | Should -BeNullOrEmpty }
+    }
   }
 
-  It "runs only update for -Update" {
-    Invoke-Main -Update -OnWindows $true
-    $script:calls | Should -Be @('update')
-  }
-
-  It "runs nothing without a switch" {
-    Invoke-Main -OnWindows $true
-    $script:calls | Should -BeNullOrEmpty
-  }
-
-  It "defaults -OnWindows to the host platform" {
-    Invoke-Main -Setup -Update
-    if ($IsWindows) {
-      $script:calls | Should -Be @('setup', 'update')
-    } else {
+  Context "elevation" {
+    It "Test-IsElevated is true off Windows" -Skip:$IsWindows {
+      Test-IsElevated | Should -BeTrue
+    }
+    It "Invoke-Main uses Test-IsElevated by default and refuses when it is false" {
+      Mock Test-IsElevated { $false }
+      Invoke-Main -Setup -Edition 'Core' -OnWindows $true | Should -Be 1
+      $script:out | Should -Be @('setup_windows.ps1 must run as Administrator')
       $script:calls | Should -BeNullOrEmpty
     }
   }
 
-  It "runs nothing off Windows even with both switches" {
-    Invoke-Main -Setup -Update -OnWindows $false
-    $script:calls | Should -BeNullOrEmpty
+  Context "failure summary and exit code" {
+    It "returns 1 and prints the summary when a step failed" {
+      Mock Invoke-DotfilesSetup { Invoke-Step -Name 'one' -Action { throw 'boom' }; Invoke-Step -Name 'two' -Action { throw 'bang' } }
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 1
+      $script:out | Should -Be @('failed: one: boom', 'failed: two: bang', '2 step(s) failed: one, two')
+    }
+    It "prints reboot required from finally even when the run throws" {
+      Mock Invoke-DotfilesUpdate { $script:RebootRequired = $true; throw 'escaped' }
+      { Invoke-Main -Update -Edition 'Core' -IsElevated $true -OnWindows $true } | Should -Throw '*escaped*'
+      $script:out | Should -Contain 'reboot required'
+    }
+    It "resets all four run-state variables at the start of each run" {
+      $script:FailedSteps.Add('stale')
+      $script:SkippedSteps.Add('stale')
+      $script:RebootRequired = $true
+      $script:RestartInProgress = $true
+      Mock Invoke-DotfilesUpdate { }
+      Invoke-Main -Update -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 0
+      $script:FailedSteps.Count | Should -Be 0
+      $script:SkippedSteps.Count | Should -Be 0
+      $script:RebootRequired | Should -BeFalse
+      $script:RestartInProgress | Should -BeFalse
+      $script:out | Should -Not -Contain 'reboot required'
+    }
+    It "prints reboot required: restart in progress, and not the short line, after a 1641" {
+      Mock Invoke-DotfilesSetup { $script:RebootRequired = $true; $script:RestartInProgress = $true }
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 1
+      $script:out | Should -Contain 'reboot required: restart in progress'
+      $script:out | Should -Not -Contain 'reboot required'
+    }
+    It "returns 1 and names every later step as not run when the package step hits 1641 in -setup" {
+      Mock Invoke-DotfilesSetup { & $global:RealInvokeDotfilesSetup @PesterBoundParameters }
+      Mock Test-SetupMarker { $false }
+      Mock Set-MachineSetting { }
+      Mock Write-SetupMarker { }
+      Mock Install-ChocolateyPackage { $script:RebootRequired = $true; $script:RestartInProgress = $true }
+      Mock Update-SessionPath { }
+      Mock Set-ExplorerOption { }
+      Mock Set-UserExecutionPolicy { }
+      Mock Install-WSL { }
+      Mock New-DirectoryStructure { }
+      Mock Set-GitConfigLink { }
+      Mock Install-AiConfig { }
+      Mock Set-ClaudeConfig { }
+      Mock Set-CursorConfig { }
+      Mock Set-PowerShellProfile { }
+      Mock Set-NpmGlobalPackages { }
+      Mock Out-Host { }
+      Invoke-Main -Setup -Enforce -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 1
+      $i = $script:out.IndexOf('reboot required: restart in progress')
+      $i | Should -BeGreaterOrEqual 0
+      $script:out[$i + 1] | Should -Be ('11 step(s) not run: Update-SessionPath, Set-ExplorerOption, Set-UserExecutionPolicy, Install-WSL, ' +
+        'New-DirectoryStructure, Set-GitConfigLink, Install-AiConfig, Set-ClaudeConfig, Set-CursorConfig, Set-PowerShellProfile, Set-NpmGlobalPackages')
+    }
+    It "returns 1 and names every later step as not run when choco upgrade hits 1641 in -update" {
+      Mock Invoke-DotfilesUpdate { & $global:RealInvokeDotfilesUpdate @PesterBoundParameters }
+      Mock choco { $global:LASTEXITCODE = 0 } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--limit-output' }
+      Mock choco { $global:LASTEXITCODE = 1641 } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' }
+      Mock Update-PowerShellModule { }
+      Mock Install-AiConfig { }
+      Mock Set-PowerShellProfile { }
+      Mock Set-NpmGlobalPackages { }
+      Mock Install-WindowsUpdate { }
+      Mock Write-Output { }
+      Mock Out-Host { }
+      Invoke-Main -Update -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 1
+      $i = $script:out.IndexOf('reboot required: restart in progress')
+      $i | Should -BeGreaterOrEqual 0
+      $script:out[$i + 1] | Should -Be '5 step(s) not run: Update-PowerShellModule, Install-AiConfig, Set-PowerShellProfile, Set-NpmGlobalPackages, Install-WindowsUpdate'
+      Should -Invoke Install-WindowsUpdate -Times 0 -Exactly
+    }
+    It "does not carry a restart in progress into the next run" {
+      Mock Invoke-DotfilesSetup { $script:RestartInProgress = $true }
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true | Out-Null
+      Mock Invoke-DotfilesSetup { }
+      $script:out.Clear()
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 0
+      $script:out | Should -BeNullOrEmpty
+    }
+    It "does not carry failures from one run into the next" {
+      Mock Invoke-DotfilesSetup { Invoke-Step -Name 'one' -Action { throw 'boom' } }
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 1
+      Mock Invoke-DotfilesSetup { }
+      $script:out.Clear()
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 0
+      $script:out | Should -BeNullOrEmpty
+    }
+    It "returns a bare integer even when a step writes output" {
+      Mock Invoke-DotfilesSetup { Write-Output 'chatty' }
+      Mock Out-Host { }
+      $r = @(Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true)
+      $r.Count | Should -Be 1
+      $r[0] | Should -Be 0
+    }
   }
 
-  # This does not prove the dot-source guard: with no switch Invoke-Main runs nothing whether
-  # or not the guard is there. The guard becomes testable once Invoke-Main returns an exit code.
-  It "exits 0 with no output when run with no switch" {
-    # A child process with a TestDrive home: with no switch, Invoke-Main runs and does nothing.
-    $home2 = Join-Path $TestDrive 'guard-home'
-    $null = New-Item -ItemType Directory -Path $home2
-    $script2 = Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath 'setup_windows.ps1'
-    $saved = @{ HOME = $env:HOME; USERPROFILE = $env:USERPROFILE; APPDATA = $env:APPDATA }
-    try {
-      $env:HOME = $home2; $env:USERPROFILE = $home2; $env:APPDATA = $home2
-      $out = & pwsh -NoProfile -File $script2 2>&1
-      $code = $LASTEXITCODE
-    } finally {
-      foreach ($k in $saved.Keys) { Set-Item -LiteralPath "Env:$k" -Value $saved[$k] }
+  Context "the script as a process" {
+    BeforeAll {
+      $script:scriptPath = Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath 'setup_windows.ps1'
+      function script:Invoke-ChildPwsh {
+        param([string[]]$PwshArgs)
+        $home2 = Join-Path $TestDrive 'guard-home'
+        $null = New-Item -ItemType Directory -Path $home2 -Force
+        $saved = @{ HOME = $env:HOME; USERPROFILE = $env:USERPROFILE; APPDATA = $env:APPDATA }
+        try {
+          $env:HOME = $home2; $env:USERPROFILE = $home2; $env:APPDATA = $home2
+          $out = & pwsh -NoProfile @PwshArgs 2>&1
+          [pscustomobject]@{ Code = $LASTEXITCODE; Out = @($out) }
+        } finally {
+          foreach ($k in $saved.Keys) { Set-Item -LiteralPath "Env:$k" -Value $saved[$k] }
+        }
+      }
     }
-    $code | Should -Be 0
-    @($out).Count | Should -Be 0
+    It "-Enforce alone prints the usage line and exits 1 before any step (the guard maps switches by name)" {
+      $r = Invoke-ChildPwsh -PwshArgs @('-File', $script:scriptPath, '-Enforce')
+      $r.Code | Should -Be 1
+      $r.Out | Should -Be @('usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]')
+    }
+    It "with no switch prints the usage line and exits 1" {
+      $r = Invoke-ChildPwsh -PwshArgs @('-File', $script:scriptPath)
+      $r.Code | Should -Be 1
+      $r.Out | Should -Be @('usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]')
+    }
+    # Windows CI would run the real setup here (N5); off Windows the same call stops at the platform check.
+    It "-Setup reaches Invoke-Main through the guard: exits 0 and prints nothing off Windows" -Skip:$IsWindows {
+      $r = Invoke-ChildPwsh -PwshArgs @('-File', $script:scriptPath, '-Setup')
+      $r.Code | Should -Be 0
+      $r.Out.Count | Should -Be 0
+    }
+    # The next three are -Skip:$IsWindows: on Windows a guard mapping regression would run a real
+    # -setup or -update (N5); off Windows the same call stops at the platform check.
+    It "-Update -Enforce prints the usage line and exits 1 (guard passes both switches)" -Skip:$IsWindows {
+      $r = Invoke-ChildPwsh -PwshArgs @('-File', $script:scriptPath, '-Update', '-Enforce')
+      $r.Code | Should -Be 1
+      $r.Out | Should -Be @('usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]')
+    }
+    It "-Setup -Reboot prints the usage line and exits 1 (guard passes both switches)" -Skip:$IsWindows {
+      $r = Invoke-ChildPwsh -PwshArgs @('-File', $script:scriptPath, '-Setup', '-Reboot')
+      $r.Code | Should -Be 1
+      $r.Out | Should -Be @('usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]')
+    }
+    It "-Update reaches Invoke-Main through the guard: exits 0 and prints nothing off Windows" -Skip:$IsWindows {
+      $r = Invoke-ChildPwsh -PwshArgs @('-File', $script:scriptPath, '-Update')
+      $r.Code | Should -Be 0
+      $r.Out.Count | Should -Be 0
+    }
+    It "dot-sourcing runs nothing, even with a switch that would be refused" {
+      $r = Invoke-ChildPwsh -PwshArgs @('-Command', ". '$($script:scriptPath)' -Enforce; exit 0")
+      $r.Code | Should -Be 0
+      $r.Out.Count | Should -Be 0
+    }
+  }
+}
+
+Describe "Invoke-Step" {
+  BeforeEach {
+    $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
+    $script:out = [System.Collections.Generic.List[string]]::new()
+    Mock Write-Information { $script:out.Add("$MessageData") }
+  }
+
+  It "runs the action and records nothing on success" {
+    $script:ran = $false
+    Invoke-Step -Name 'ok' -Action { $script:ran = $true }
+    $script:ran | Should -BeTrue
+    $script:FailedSteps.Count | Should -Be 0
+  }
+  It "prints failed: name: message, records the step and does not throw" {
+    { Invoke-Step -Name 'bad' -Action { throw 'it broke' } } | Should -Not -Throw
+    $script:out | Should -Be @('failed: bad: it broke')
+    $script:FailedSteps | Should -Be @('bad')
+  }
+  It "turns a non-terminating error from a script function into a failed step" {
+    function Write-NonTerminating { Write-Error 'soft failure' }
+    Invoke-Step -Name 'soft' -Action { Write-NonTerminating; $script:after = 'ran' }
+    $script:FailedSteps | Should -Be @('soft')
+    $script:out | Should -Be @('failed: soft: soft failure')
+  }
+  It "reports a script-module function's non-terminating error when called with -ErrorAction Stop" {
+    $null = New-Module -Name WcModuleFake -ScriptBlock { function Get-WcFake { [CmdletBinding()] param() Write-Error 'module failure' } }
+    try {
+      Invoke-Step -Name 'mod' -Action { Get-WcFake -ErrorAction Stop }
+    } finally { Remove-Item -Path function:Get-WcFake }
+    $script:FailedSteps | Should -Be @('mod')
+    $script:out | Should -Be @('failed: mod: module failure')
+  }
+  It "keeps its Stop preference local" {
+    $before = $ErrorActionPreference
+    Invoke-Step -Name 'x' -Action { }
+    $ErrorActionPreference | Should -Be $before
   }
 }
 
@@ -1623,6 +2283,31 @@ Describe "Update-PowerShellModule" {
     try { & $real } finally { Pop-Location }
     Get-Content -LiteralPath $marker | Should -Be 'fixture ran'
     Should -Invoke Get-UpdateModulesScriptPath -Times 1 -Exactly
+  }
+
+  It "ignores a stale `$LASTEXITCODE from an earlier native command (R22)" {
+    $fixture = Join-Path $TestDrive 'updater-quiet.ps1'
+    Set-Content -LiteralPath $fixture -Value '$null = 1'
+    Mock Get-UpdateModulesScriptPath { $fixture }.GetNewClosure()
+    $real = $global:RealUpdatePowerShellModule
+    $global:LASTEXITCODE = 3010
+    try { { & $real } | Should -Not -Throw } finally { $global:LASTEXITCODE = 0 }
+  }
+
+  It "throws when the updater script exits non-zero (R22)" {
+    $fixture = Join-Path $TestDrive 'updater-fails.ps1'
+    Set-Content -LiteralPath $fixture -Value 'exit 2'
+    Mock Get-UpdateModulesScriptPath { $fixture }.GetNewClosure()
+    $real = $global:RealUpdatePowerShellModule
+    { & $real } | Should -Throw -ExpectedMessage '*2*'
+  }
+
+  It "passes when the updater script exits 0 (R22)" {
+    $fixture = Join-Path $TestDrive 'updater-ok.ps1'
+    Set-Content -LiteralPath $fixture -Value 'exit 0'
+    Mock Get-UpdateModulesScriptPath { $fixture }.GetNewClosure()
+    $real = $global:RealUpdatePowerShellModule
+    { & $real } | Should -Not -Throw
   }
 }
 
@@ -1740,30 +2425,174 @@ Describe "Set-PowerShellProfile" {
   }
 }
 
+Describe "Set-ExplorerOption" {
+  BeforeEach {
+    $script:RegistryRootOverride = 'HKCU:\Test\CurrentVersion'
+    $script:out = [System.Collections.Generic.List[string]]::new()
+    Mock Write-Information { $script:out.Add("$MessageData") }
+    Mock Test-Path { $true }
+    Mock New-Item { throw "unmocked call: New-Item $args" }
+    Mock Set-ItemProperty { }
+  }
+  AfterEach { $script:RegistryRootOverride = $null }
+
+  It "writes <name>=<value> under <key>" -ForEach @(
+    @{ key = 'Explorer\Advanced';     name = 'Hidden';          value = 1 }
+    @{ key = 'Explorer\Advanced';     name = 'HideFileExt';     value = 0 }
+    @{ key = 'Explorer\Advanced';     name = 'ShowSuperHidden'; value = 1 }
+    @{ key = 'Explorer\CabinetState'; name = 'FullPath';        value = 1 }
+  ) {
+    Set-ExplorerOption
+    $expectedPath = "HKCU:\Test\CurrentVersion\$key"
+    $settingName = $name
+    $settingValue = $value
+    Should -Invoke Set-ItemProperty -Times 1 -Exactly -ParameterFilter {
+      $Path -eq $expectedPath -and $Name -eq $settingName -and $Value -eq $settingValue
+    }
+  }
+  It "passes -ErrorAction Stop on every write" {
+    Set-ExplorerOption
+    Should -Invoke Set-ItemProperty -Times 4 -Exactly -ParameterFilter { $ErrorAction -eq 'Stop' }
+  }
+  It "creates an absent key before writing" {
+    Mock Test-Path { $false }
+    Mock New-Item { }
+    Set-ExplorerOption
+    Should -Invoke New-Item -Times 2 -Exactly -ParameterFilter { $Force -and $ErrorAction -eq 'Stop' }
+  }
+  It "creates nothing when the keys exist" {
+    Set-ExplorerOption
+    Should -Invoke New-Item -Times 0 -Exactly
+  }
+  It "prints the restart note" {
+    Set-ExplorerOption
+    $script:out | Should -Contain 'note: Explorer settings apply after Explorer restarts or you sign in again'
+  }
+  It "fails when a write fails" {
+    Mock Set-ItemProperty { throw 'denied' }
+    { Set-ExplorerOption } | Should -Throw '*denied*'
+  }
+}
+
+Describe "Set-UserExecutionPolicy" {
+  BeforeEach {
+    $script:out = [System.Collections.Generic.List[string]]::new()
+    Mock Write-Information { $script:out.Add("$MessageData") }
+    Mock Get-ExecutionPolicy { 'Restricted' }
+    Mock Set-ExecutionPolicy { }
+  }
+  It "skips when the policy is already Unrestricted" {
+    Mock Get-ExecutionPolicy { 'Unrestricted' }
+    Set-UserExecutionPolicy
+    Should -Invoke Set-ExecutionPolicy -Times 0 -Exactly
+  }
+  It "reads the CurrentUser scope" {
+    Set-UserExecutionPolicy
+    Should -Invoke Get-ExecutionPolicy -Times 1 -Exactly -ParameterFilter { $Scope -eq 'CurrentUser' }
+  }
+  It "sets Unrestricted for CurrentUser with -Force" {
+    Set-UserExecutionPolicy
+    Should -Invoke Set-ExecutionPolicy -Times 1 -Exactly -ParameterFilter {
+      $ExecutionPolicy -eq 'Unrestricted' -and $Scope -eq 'CurrentUser' -and $Force
+    }
+  }
+  It "prints a note and does not fail on an ExecutionPolicyOverride error" {
+    Mock Set-ExecutionPolicy {
+      $ex = [System.Security.SecurityException]::new('overridden')
+      throw [System.Management.Automation.ErrorRecord]::new($ex, 'ExecutionPolicyOverride,Microsoft.PowerShell.Commands.SetExecutionPolicyCommand',
+        [System.Management.Automation.ErrorCategory]::PermissionDenied, 'Unrestricted')
+    }
+    { Set-UserExecutionPolicy } | Should -Not -Throw
+    $script:out | Should -Contain 'note: execution policy overridden by a higher scope'
+  }
+  It "still fails on any other error" {
+    Mock Set-ExecutionPolicy {
+      $ex = [System.UnauthorizedAccessException]::new('access denied')
+      throw [System.Management.Automation.ErrorRecord]::new($ex, 'SomethingElse',
+        [System.Management.Automation.ErrorCategory]::PermissionDenied, 'Unrestricted')
+    }
+    { Set-UserExecutionPolicy } | Should -Throw '*access denied*'
+    $script:out | Should -Not -Contain 'note: execution policy overridden by a higher scope'
+  }
+}
+
+Describe "Update-SessionPath" {
+  BeforeEach {
+    $script:savedPath = $env:Path
+    $script:savedModulePath = $env:PSModulePath
+    $env:Path = 'old'
+    $env:PSModulePath = 'modules-before'
+    Mock Get-EnvironmentPath { if ($Scope -eq 'Machine') { 'C:\machine' } else { 'C:\user' } }
+  }
+  AfterEach {
+    $env:Path = $script:savedPath
+    $env:PSModulePath = $script:savedModulePath
+  }
+  It "sets Path to machine plus user" {
+    Update-SessionPath
+    $env:Path | Should -Be 'C:\machine;C:\user'
+  }
+  It "drops empty entries and duplicates, so no empty element puts the current directory on Path" {
+    Mock Get-EnvironmentPath { if ($Scope -eq 'Machine') { 'C:\machine;;C:\shared;' } else { '' } }
+    Update-SessionPath
+    $env:Path | Should -Be 'C:\machine;C:\shared'
+  }
+  It "keeps the first of two duplicate entries across machine and user" {
+    Mock Get-EnvironmentPath { if ($Scope -eq 'Machine') { 'C:\machine;C:\shared' } else { 'C:\shared;C:\user' } }
+    Update-SessionPath
+    $env:Path | Should -Be 'C:\machine;C:\shared;C:\user'
+  }
+  It "leaves PSModulePath untouched" {
+    Update-SessionPath
+    $env:PSModulePath | Should -Be 'modules-before'
+    Should -Invoke Get-EnvironmentPath -Times 0 -Exactly -ParameterFilter { $Name -eq 'PSModulePath' }
+  }
+}
+
 Describe "setup and update order and failure paths" {
   Context "Invoke-DotfilesSetup call order" {
-    It "calls its 12 steps in source order" {
+    It "calls its 13 steps in source order" {
       $script:order = [System.Collections.Generic.List[string]]::new()
-      foreach ($name in @('Set-WindowsOption', 'Install-ChocolateyPackage', 'Enable-RequiredWindowsOptionalFeature',
-          'Install-WSL', 'New-DirectoryStructure', 'Copy-GitConfig', 'Install-AiConfig', 'Set-ClaudeConfig',
+      foreach ($name in @('Set-MachineSetting', 'Install-ChocolateyPackage', 'Update-SessionPath',
+          'Set-ExplorerOption', 'Set-UserExecutionPolicy', 'Install-WSL', 'New-DirectoryStructure', 'Set-GitConfigLink', 'Install-AiConfig', 'Set-ClaudeConfig',
           'Set-CursorConfig', 'Set-PowerShellProfile', 'Set-NpmGlobalPackages')) {
         $sb = [scriptblock]::Create("`$script:order.Add('$name')")
         Mock $name $sb
       }
-      Mock Set-ExecutionPolicy { $script:order.Add('Set-ExecutionPolicy') }
+      Mock Test-SetupMarker { $false }
+      Mock Write-SetupMarker { }
 
       Invoke-DotfilesSetup
 
-      $script:order -join ',' | Should -Be ('Set-WindowsOption,Install-ChocolateyPackage,Enable-RequiredWindowsOptionalFeature,' +
-        'Install-WSL,Set-ExecutionPolicy,New-DirectoryStructure,Copy-GitConfig,Install-AiConfig,Set-ClaudeConfig,' +
+      $script:order -join ',' | Should -Be ('Set-MachineSetting,Install-ChocolateyPackage,Update-SessionPath,' +
+        'Set-ExplorerOption,Set-UserExecutionPolicy,Install-WSL,New-DirectoryStructure,Set-GitConfigLink,Install-AiConfig,Set-ClaudeConfig,' +
         'Set-CursorConfig,Set-PowerShellProfile,Set-NpmGlobalPackages')
+    }
+  }
+
+  Context "Invoke-DotfilesSetup after a restart in progress" {
+    It "runs no step after the package step reports 1641" {
+      $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
+      $script:RestartInProgress = $false
+      $script:order = [System.Collections.Generic.List[string]]::new()
+      foreach ($name in @('Set-MachineSetting', 'Write-SetupMarker', 'Update-SessionPath', 'Set-ExplorerOption',
+          'Set-UserExecutionPolicy', 'Install-WSL', 'New-DirectoryStructure', 'Set-GitConfigLink', 'Install-AiConfig', 'Set-ClaudeConfig', 'Set-CursorConfig',
+          'Set-PowerShellProfile', 'Set-NpmGlobalPackages')) {
+        $sb = [scriptblock]::Create("`$script:order.Add('$name')")
+        Mock $name $sb
+      }
+      Mock Install-ChocolateyPackage { $script:order.Add('choco'); $script:RestartInProgress = $true }
+      Invoke-DotfilesSetup -Enforce
+      $script:order -join ',' | Should -Be 'Set-MachineSetting,Write-SetupMarker,choco'
+      $script:RestartInProgress = $false
     }
   }
 
   Context "Invoke-DotfilesUpdate" {
     BeforeEach {
       $script:order = [System.Collections.Generic.List[string]]::new()
-      Mock choco { $script:order.Add('choco') }
+      Mock choco { $global:LASTEXITCODE = 0 } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--limit-output' }
+      Mock choco { $global:LASTEXITCODE = 0; $script:order.Add('choco') } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' }
       Mock Update-PowerShellModule { $script:order.Add('modules') }
       Mock Install-AiConfig { $script:order.Add('ai-config') }
       Mock Set-PowerShellProfile { $script:order.Add('profile') }
@@ -1777,33 +2606,15 @@ Describe "setup and update order and failure paths" {
       $script:order -join ',' | Should -Be 'choco,modules,ai-config,profile,npm,windows-update'
     }
 
-    It "keeps the original exception type and message from the module update" {
-      Mock Update-PowerShellModule { throw [System.IO.IOException]::new('module io boom') }
-      $caught = $null
-      try { Invoke-DotfilesUpdate } catch { $caught = $_ }
-      $caught.Exception | Should -BeOfType ([System.IO.IOException])
-      $caught.Exception.Message | Should -Be 'module io boom'
-    }
-
-    It "rethrows the module update error with its message and runs no later step" {
-      Mock Update-PowerShellModule { $script:order.Add('modules'); throw 'module update boom' }
-      { Invoke-DotfilesUpdate } | Should -Throw -ExpectedMessage 'module update boom'
-      $script:order -join ',' | Should -Be 'choco,modules'
-      Should -Invoke Install-AiConfig -Times 0 -Exactly
-      Should -Invoke Set-PowerShellProfile -Times 0 -Exactly
-      Should -Invoke Set-NpmGlobalPackages -Times 0 -Exactly
-      Should -Invoke Install-WindowsUpdate -Times 0 -Exactly
-    }
-  }
-
-  Context "Enable-RequiredWindowsOptionalFeature on an edition without the feature" {
-    It "neither enables the absent feature nor throws" {
-      Mock Write-Output { }
-      Mock Get-WindowsOptionalFeature { $null }
-      Mock Enable-WindowsOptionalFeature { }
-      { Enable-RequiredWindowsOptionalFeature } | Should -Not -Throw
-      Should -Invoke Get-WindowsOptionalFeature -Times 2 -Exactly
-      Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
+    It "records the module update failure with its message and still runs the later steps" {
+      $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
+      $script:out = [System.Collections.Generic.List[string]]::new()
+      Mock Write-Information { $script:out.Add("$MessageData") }
+      Mock Update-PowerShellModule { $script:order.Add('modules'); throw [System.IO.IOException]::new('module update boom') }
+      { Invoke-DotfilesUpdate } | Should -Not -Throw
+      $script:order -join ',' | Should -Be 'choco,modules,ai-config,profile,npm,windows-update'
+      $script:FailedSteps | Should -Be @('Update-PowerShellModule')
+      $script:out | Should -Contain 'failed: Update-PowerShellModule: module update boom'
     }
   }
 

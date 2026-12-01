@@ -479,6 +479,32 @@ jobs:
         working-directory: powershell
         run: pwsh -NoProfile -File ./run-tests.ps1
 
+      # Real Windows PowerShell 5.1 (R25): the compatibility lint does not flag
+      # $IsWindows, so only a 5.1 run guards that class. Import the pinned Pester
+      # explicitly: the inbox Pester 3.4 would otherwise load.
+      - name: bootstrap.ps1 tests under Windows PowerShell 5.1
+        shell: powershell
+        working-directory: powershell
+        run: |
+          $env:PSModulePath = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell\Modules') + ';' + $env:PSModulePath
+          $pins = Import-PowerShellDataFile ..\powershell_module_pins.psd1
+          Import-Module Pester -RequiredVersion $pins.Test.Pester -ErrorAction Stop
+          $result = Invoke-Pester -Path tests/bootstrap.Tests.ps1 -PassThru
+          if ($result.FailedCount -gt 0) { throw "$($result.FailedCount) bootstrap test(s) failed under Windows PowerShell 5.1" }
+          if ($result.PassedCount -eq 0) { throw 'no bootstrap test ran under Windows PowerShell 5.1' }
+          exit 0
+
+      - name: setup_windows.ps1 refuses Windows PowerShell 5.1
+        shell: powershell
+        working-directory: powershell
+        run: |
+          $output = powershell -NoProfile -File .\setup_windows.ps1 -setup 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $output
+          if ($code -ne 1) { throw "expected exit 1, got $code" }
+          if ($output -notlike '*setup_windows.ps1 needs PowerShell 7; on a new machine run bootstrap.ps1*') { throw 'refusal message missing' }
+          exit 0
+
   secret-scan:
     runs-on: ubuntu-latest
     timeout-minutes: 10 # p90 8s, floor, measured 2026-08-27

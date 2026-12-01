@@ -29,9 +29,49 @@ BeforeAll {
   # Only to get Get-ModulePin; the guard stops it installing anything.
   . (Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath '..', 'install_powershell_modules.ps1')
   $script:updateScript = Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath '..', 'update_powershell_modules.ps1'
+  # Run a module script in a child pwsh whose HOME, USERPROFILE, PSModulePath and Documents sit
+  # on a fixture. Install-Module and Get-Module are replaced by functions defined in the child
+  # BEFORE the script runs, so the child can never reach PSGallery or the real module store.
+  # -FailNames lists the modules whose fake install throws. Bounded by a timeout; an overrun
+  # child is killed by PID (only the one started here).
+  function global:Invoke-ModuleScriptChild {
+    param([string]$Script, [string]$FixtureRoot, [string[]]$FailNames = @(), [int]$TimeoutSeconds = 90)
+    $fxHome = Join-Path $FixtureRoot 'home'
+    $fxModules = Join-Path $FixtureRoot 'modules'
+    $fxDocs = Join-Path $FixtureRoot 'documents'
+    $null = New-Item -ItemType Directory -Path $fxHome, $fxModules, $fxDocs -Force
+    $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
+    $failList = ($FailNames | ForEach-Object { & $q $_ }) -join ','
+    $fake = 'function Install-Module { [CmdletBinding()] param($Name, $RequiredVersion, $Repository, $Scope, [switch]$Force, [switch]$AcceptLicense) if (@(' + $failList + ') -contains $Name) { throw "fake failure for $Name" } }; ' +
+      'function Get-Module { [CmdletBinding()] param($Name, [switch]$ListAvailable) }; ' +
+      'function Update-Module { throw "unmocked call: Update-Module" }; function Set-PSRepository { throw "unmocked call: Set-PSRepository" }; ' +
+      'function Save-Module { throw "unmocked call: Save-Module" }; function Install-PSResource { throw "unmocked call: Install-PSResource" }; '
+    $command = $fake + '$env:PSModulePath = ' + (& $q $fxModules) + '; & ' + (& $q $Script) + '; exit $LASTEXITCODE'
+    $psi = [System.Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh'))
+    foreach ($a in @('-NoProfile', '-NonInteractive', '-Command', $command)) { $psi.ArgumentList.Add($a) }
+    $psi.WorkingDirectory = $fxHome
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.RedirectStandardInput = $true
+    $psi.Environment['HOME'] = $fxHome
+    $psi.Environment['USERPROFILE'] = $fxHome
+    $psi.Environment['DOTFILES_PS_DOCUMENTS'] = $fxDocs
+    $psi.Environment['PSModulePath'] = $fxModules
+    foreach ($xdg in @('XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME')) {
+      $psi.Environment[$xdg] = Join-Path $fxHome $xdg
+    }
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $proc.StandardInput.Close()
+    $stdout = $proc.StandardOutput.ReadToEndAsync()
+    $stderr = $proc.StandardError.ReadToEndAsync()
+    $timedOut = -not $proc.WaitForExit($TimeoutSeconds * 1000)
+    if ($timedOut) { $proc.Kill($true); $proc.WaitForExit() }
+    [PSCustomObject]@{ ExitCode = $proc.ExitCode; TimedOut = $timedOut; Output = ($stdout.Result + $stderr.Result) }
+  }
 }
 
 AfterAll {
+  Remove-Item -LiteralPath 'function:Invoke-ModuleScriptChild' -ErrorAction SilentlyContinue
   if ($null -ne $script:savedEnv) {
     foreach ($name in $script:savedEnv.Keys) {
       if ($null -eq $script:savedEnv[$name]) {
@@ -76,5 +116,19 @@ Describe "update_powershell_modules.ps1" {
   It "never changes PSGallery trust" {
     & $script:updateScript
     Should -Invoke Set-PSRepository -Times 0
+  }
+}
+
+Describe "update_powershell_modules.ps1 exit codes (R22)" {
+  It "exits 0 when every module installs" {
+    $r = Invoke-ModuleScriptChild -Script $script:updateScript -FixtureRoot (Join-Path $TestDrive 'child-ok')
+    $r.TimedOut | Should -BeFalse
+    $r.ExitCode | Should -Be 0
+  }
+  It "exits 1 and names the failed module when one install fails" {
+    $r = Invoke-ModuleScriptChild -Script $script:updateScript -FixtureRoot (Join-Path $TestDrive 'child-fail') -FailNames 'posh-git'
+    $r.TimedOut | Should -BeFalse
+    $r.ExitCode | Should -Be 1
+    $r.Output | Should -Match 'failed to install module\(s\): posh-git'
   }
 }

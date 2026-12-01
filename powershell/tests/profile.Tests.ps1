@@ -151,6 +151,32 @@ Describe "profile.ps1 loaded whole" {
     Should -Invoke Invoke-Expression -Exactly -Times 0
   }
 
+  It "-OnUnix `$<Value> writes nothing to the error stream for a missing tool" -ForEach @(
+    @{ Value = $true;  Names = @('starship', 'zoxide') }
+    @{ Value = $false; Names = @('starship.exe', 'zoxide.exe') }
+  ) {
+    $global:PsrNotInstalled = $Names
+    # A real Get-Command writes a non-terminating error for a missing name unless told not to.
+    Mock Get-Command {
+      if ($global:PsrNotInstalled -contains $Name) {
+        if ($PSBoundParameters['ErrorAction'] -ne 'SilentlyContinue') { Write-Error "not found: $Name" }
+        return $null
+      }
+      [PSCustomObject]@{ Name = $Name }
+    }
+    $errs = @(. $script:profilePath -OnUnix $Value 2>&1 | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })
+    $errs.Count | Should -Be 0
+  }
+
+  It "skips the PSFzf options and the Tab handler when PSFzf is not loaded" {
+    $global:PsrHide = @('PSFzf')
+    Mock Get-Module { if ($Name -eq 'PSFzf') { return $null } }
+    . $script:profilePath -OnUnix $true
+    Should -Invoke Set-PsFzfOption -Exactly -Times 0
+    Should -Invoke Set-PSReadLineKeyHandler -Exactly -Times 0 -ParameterFilter { $Key -eq 'Tab' }
+    Should -Invoke Set-PSReadLineKeyHandler -Exactly -Times 1 -ParameterFilter { $Key -eq 'UpArrow' }
+  }
+
   It "sets the PSReadLine and PSFzf options" {
     . $script:profilePath -OnUnix $true
     Should -Invoke Set-PSReadLineKeyHandler -Exactly -Times 1 -ParameterFilter { $Key -eq 'UpArrow' -and $Function -eq 'HistorySearchBackward' }
@@ -162,13 +188,13 @@ Describe "profile.ps1 loaded whole" {
 
   It "imports the Unix module list on load with -OnUnix `$true" {
     . $script:profilePath -OnUnix $true
-    Should -Invoke Get-Module -Exactly -Times 1
+    Should -Invoke Get-Module -Exactly -Times 1 -ParameterFilter { $ListAvailable }
     $global:PsrImports.Name | Sort-Object | Should -Be ($script:unixModules | Sort-Object)
   }
 
   It "imports the Windows module list on load with -OnUnix `$false" {
     . $script:profilePath -OnUnix $false
-    Should -Invoke Get-Module -Exactly -Times 1
+    Should -Invoke Get-Module -Exactly -Times 1 -ParameterFilter { $ListAvailable }
     $global:PsrImports.Name | Sort-Object | Should -Be ($script:windowsModules | Sort-Object)
   }
 
@@ -308,11 +334,11 @@ Describe "Import-PinnedModule" {
   }
 
   It "scans the installed modules once per call" {
-    Should -Invoke Get-Module -Exactly -Times 1   # the profile's own load
+    Should -Invoke Get-Module -Exactly -Times 1 -ParameterFilter { $ListAvailable }   # the profile's own load
     Import-PinnedModule -PinFile $script:realPinFile -OnUnix $true
-    Should -Invoke Get-Module -Exactly -Times 2
+    Should -Invoke Get-Module -Exactly -Times 2 -ParameterFilter { $ListAvailable }
     Import-PinnedModule -PinFile $script:realPinFile -OnUnix $false
-    Should -Invoke Get-Module -Exactly -Times 3
+    Should -Invoke Get-Module -Exactly -Times 3 -ParameterFilter { $ListAvailable }
   }
 
   It "never imports without -RequiredVersion" {

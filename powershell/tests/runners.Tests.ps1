@@ -33,6 +33,8 @@ BeforeAll {
     $null = New-Item -ItemType Directory -Path $emptyHome, $emptyModules -Force
     if (-not $AnalyzerVersion) { $AnalyzerVersion = $script:pins['PSScriptAnalyzer'] }
     if ($StubAnalyzer) {
+      # The default stub reports the one finding the compatibility canary must yield.
+      if (-not $PSBoundParameters.ContainsKey('AnalyzerBody')) { $AnalyzerBody = 'if ($Path -like ''*compat-canary.ps1'') { [PSCustomObject]@{ RuleName = ''PSUseCompatibleSyntax'' } }' }
       # A PSScriptAnalyzer that loads and finds nothing, so the runner reaches the Pester check.
       $stubDir = Join-Path $emptyModules 'PSScriptAnalyzer'
       $null = New-Item -ItemType Directory -Path $stubDir -Force
@@ -211,10 +213,11 @@ Describe "run-lint.ps1 resolves its inputs against its own directory" {
     $assign = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$ProductionTargets' }, $true)
     $assign | Should -Not -BeNullOrEmpty
     $strings = @($assign.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
-    $strings | Should -HaveCount 8
+    $strings | Should -HaveCount 9
     $strings | Should -Contain './install-test-modules.ps1'
     $strings | Should -Contain './setup_windows.ps1'
     $strings | Should -Contain './runner-common.ps1'
+    $strings | Should -Contain './bootstrap.ps1'
   }
 
   It "<runner> exits 1 naming the path when a lint input is missing" -ForEach @(
@@ -237,6 +240,39 @@ Describe "run-lint.ps1 resolves its inputs against its own directory" {
     $r.TimedOut | Should -BeFalse
     $r.ExitCode | Should -Be 1
     $r.Output | Should -Match 'lint input missing: .*profile\.ps1'
+  }
+
+  It "<runner> exits 1 unless the canary yields one PSUseCompatibleSyntax finding (<count> findings: <got>)" -ForEach @(
+    @{ runner = 'run-lint.ps1'; count = 0; got = 'none'; body = '' }
+    @{ runner = 'run-lint.ps1'; count = 2; got = 'PSUseCompatibleSyntax, PSUseCompatibleSyntax'; body = 'if ($Path -like ''*compat-canary.ps1'') { 1..2 | ForEach-Object { [PSCustomObject]@{ RuleName = ''PSUseCompatibleSyntax'' } } }' }
+    @{ runner = 'run-lint.ps1'; count = 1; got = 'PSAvoidUsingWriteHost'; body = 'if ($Path -like ''*compat-canary.ps1'') { [PSCustomObject]@{ RuleName = ''PSAvoidUsingWriteHost'' } }' }
+    @{ runner = 'run-tests.ps1'; count = 0; got = 'none'; body = '' }
+  ) {
+    $content = "@{ Test = @{ 'PSScriptAnalyzer' = '$($script:pins['PSScriptAnalyzer'])' } }"
+    $r = Invoke-RunnerWithoutModule -Runner $runner -FixtureRoot (Join-Path $TestDrive "canary-$runner-$count-$($got.Length)") -StubAnalyzer -AnalyzerBody $body -PinFileContent $content
+    $r.TimedOut | Should -BeFalse
+    $r.ExitCode | Should -Be 1
+    $r.Output | Should -Match ([regex]::Escape("compatibility canary expected one PSUseCompatibleSyntax finding, got: $got"))
+  }
+
+  It "<runner> exits 1 naming the glob when no test file matches tests/*.Tests.ps1" -ForEach @(
+    @{ runner = 'run-lint.ps1' }
+    @{ runner = 'run-tests.ps1' }
+  ) {
+    # Mirror the repo layout in TestDrive with no *.Tests.ps1 file; the real tests stay.
+    $mirror = Join-Path $TestDrive "noglob-$runner"
+    $mirrorPs = Join-Path $mirror 'powershell'
+    $null = New-Item -ItemType Directory -Path (Join-Path $mirrorPs 'tests') -Force
+    Copy-Item -Path (Join-Path $script:powershellDir '*.ps1'), (Join-Path $script:powershellDir '*.psd1') -Destination $mirrorPs
+    Copy-Item -LiteralPath (Join-Path -Path $script:powershellDir -ChildPath 'tests' -AdditionalChildPath 'compat-canary.ps1') -Destination (Join-Path $mirrorPs 'tests')
+    foreach ($f in 'install_powershell_modules.ps1', 'update_powershell_modules.ps1', 'profile.ps1') {
+      Copy-Item -LiteralPath (Join-Path -Path $script:powershellDir -ChildPath '..' -AdditionalChildPath $f) -Destination $mirror
+    }
+    $content = "@{ Test = @{ 'PSScriptAnalyzer' = '$($script:pins['PSScriptAnalyzer'])' } }"
+    $r = Invoke-RunnerWithoutModule -Runner $runner -RunnerDir $mirrorPs -FixtureRoot (Join-Path $TestDrive "noglob-fx-$runner") -StubAnalyzer -PinFileContent $content
+    $r.TimedOut | Should -BeFalse
+    $r.ExitCode | Should -Be 1
+    $r.Output | Should -Match ([regex]::Escape('lint input missing: ./tests/*.Tests.ps1'))
   }
 
   It "<runner> exits 1 when the analyzer records an error" -ForEach @(

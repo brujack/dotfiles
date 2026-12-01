@@ -9,23 +9,24 @@ Whether to do an initial setup
 .PARAMETER -update
 Whether to update installed chocolatey, windows packages and powershell modules
 
+.PARAMETER -Enforce
+With -setup only: apply the machine settings even when the marker shows they were applied before.
+
+.PARAMETER -Reboot
+With -update only: restart immediately when Windows Update needs it; otherwise the restart is reported at the end.
+
 #>
 
 param(
   [Switch]$setup,
-  [Switch]$update
+  [Switch]$update,
+  [Switch]$Enforce,
+  [Switch]$Reboot
 )
 
 # Copy of FIRECRAWL_CLI_VER in lib/constants.sh (this script cannot source it);
 # tests/scripts/windows_npm_pins.bats fails if the two differ.
 $FirecrawlCliVersion = '1.26.3'
-
-# SHA256 of https://boxstarter.org/bootstrapper.ps1, verified by the operator
-# 2026-11-26 (20190 bytes, Last-Modified 2026-11-20). The URL is unversioned, so
-# any upstream change fails closed until this pin is refreshed by hand after
-# reading the new file. The bootstrapper itself still pipes chocolatey.org/install.ps1
-# to Invoke-Expression unverified; that is out of scope here.
-$BoxstarterBootstrapperSha256 = '24bb07429d03f98657b33fa2bc53b146283b759ffb92f81d9ce65c3c90d6ac76'
 
 # Single source of the home directory; tests set $script:DotfilesHomeOverride so no
 # test resolves to the real profile.
@@ -140,9 +141,17 @@ function Install-AiConfig {
   }
 }
 
+function Assert-AiConfigPresent {
+  $aiConfigDir = Get-AiConfigPath
+  if (-Not (Test-Path -LiteralPath $aiConfigDir -PathType Container)) {
+    throw "ai-config missing at $aiConfigDir"
+  }
+}
+
 function Set-ClaudeConfig {
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it creates missing directories and links into the home directory through New-SafeLink')]
   param()
+  Assert-AiConfigPresent
   $aiClaude  = (Join-Path (Get-AiConfigPath) '.claude')
   $claudeDir = Join-Path (Get-DotfilesHome) '.claude'
 
@@ -162,6 +171,7 @@ function Set-ClaudeConfig {
 function Set-CursorConfig {
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it creates missing directories and links into the home and Cursor user directories through New-SafeLink')]
   param()
+  Assert-AiConfigPresent
   $aiCursor      = (Join-Path (Get-AiConfigPath) '.cursor')
   $cursorDir     = Join-Path (Get-DotfilesHome) '.cursor'
   $cursorUserDir = Join-DotfilesPath $env:APPDATA 'Cursor', 'User'
@@ -219,54 +229,120 @@ function Set-PowerShellProfile {
 function Set-NpmGlobalPackages {
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it only installs one pinned npm global')]
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification='Named for the npm globals it manages, a list that can grow')]
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPositionalParameters', '', Justification = 'On Windows npm resolves to npm.ps1, so the analyzer reads npm subcommands and flags as positional PowerShell parameters; they are npm arguments')]
   [CmdletBinding()]
   param()
   if (-Not (Get-Command node -ErrorAction SilentlyContinue)) {
     Write-Warning "node not found in PATH - skipping npm global package install"
     return
   }
+  # npm ls exits 1 when the package is absent, so only the parsed version decides.
+  $global:LASTEXITCODE = 0
+  $listing = npm ls -g --depth=0 --json firecrawl-cli
+  $installed = $null
+  try { $installed = ($listing | Out-String | ConvertFrom-Json -ErrorAction Stop).dependencies.'firecrawl-cli'.version } catch { $installed = $null }
+  if ($installed -eq $FirecrawlCliVersion) {
+    Write-Output "firecrawl-cli $FirecrawlCliVersion already installed"
+    return
+  }
   Write-Output "Installing npm global packages"
+  $global:LASTEXITCODE = 0
   npm install -g "firecrawl-cli@$FirecrawlCliVersion"
+  if ($LASTEXITCODE -ne 0) { throw "npm install failed with exit code $LASTEXITCODE" }
+}
+
+function Get-ChocoPackageListPath {
+  Join-Path -Path $PSScriptRoot -ChildPath 'choco_packages.psd1'
 }
 
 function Get-ChocoPackageList {
-  (Import-PowerShellDataFile -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'choco_packages.psd1')).Packages
+  $path = Get-ChocoPackageListPath
+  try {
+    (Import-PowerShellDataFile -LiteralPath $path -ErrorAction Stop).Packages
+  }
+  catch {
+    throw "choco_packages.psd1 not found at $path"
+  }
+}
+
+# Names (lower case) of the installed Chocolatey packages, from one `choco list --limit-output`
+# whose lines are `name|version`.
+function Get-ChocoInstalledName {
+  $global:LASTEXITCODE = 0
+  $lines = choco list --limit-output
+  if ($LASTEXITCODE -ne 0) { throw "choco list failed: exit $LASTEXITCODE" }
+  @($lines | ForEach-Object { ([string]$_ -split '\|')[0].Trim().ToLower() } | Where-Object { $_ })
+}
+
+# Chocolatey owns powershell-core when it is installed; pinning stops `choco upgrade all` from
+# replacing the pwsh that is running this script.
+function Add-PowerShellCorePin {
+  param([string[]]$InstalledName)
+  if ($InstalledName -notcontains 'powershell-core') { return }
+  $global:LASTEXITCODE = 0
+  choco pin add -n powershell-core
+  if ($LASTEXITCODE -ne 0) { throw "choco pin add -n powershell-core failed: exit $LASTEXITCODE" }
 }
 
 function Install-ChocolateyPackage {
-  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingInvokeExpression', '', Justification = 'The Chocolatey bootstrapper is a script; its hash-verified text is executed in memory by design')]
-  param()
   if (-Not (Get-Command "choco.exe" -ErrorAction SilentlyContinue)) {
-    Set-ExecutionPolicy Bypass -Scope Process -Force
-    [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
-    $bootstrapperUrl = 'https://boxstarter.org/bootstrapper.ps1'
-    # Hash and execute the same in-memory bytes: no file between check and use.
-    $bootstrapperBytes = (New-Object System.Net.WebClient).DownloadData($bootstrapperUrl)
-    $hasher = [Security.Cryptography.SHA256]::Create()
-    try {
-      $actualHash = [BitConverter]::ToString($hasher.ComputeHash($bootstrapperBytes)).Replace('-', '')
-    } finally {
-      $hasher.Dispose()
-    }
-    if ($actualHash -ne $BoxstarterBootstrapperSha256) {
-      throw "Boxstarter bootstrapper SHA256 mismatch: expected $BoxstarterBootstrapperSha256, got $actualHash. Read the new bootstrapper, then refresh `$BoxstarterBootstrapperSha256 in setup_windows.ps1. Not executed."
-    }
-    $bootstrapperText = [Text.Encoding]::UTF8.GetString($bootstrapperBytes).TrimStart([char]0xFEFF)
-    Invoke-Expression $bootstrapperText
-    Get-Boxstarter -Force
+    throw 'Chocolatey not found; run bootstrap.ps1'
+  }
+  $global:LASTEXITCODE = 0
+  $version = [string](choco --version | Select-Object -First 1)
+  $major = 0
+  if (-Not [int]::TryParse(($version.Trim() -split '\.')[0], [ref]$major) -or $major -lt 2) {
+    throw "Chocolatey 2 or later is required (found $version)"
   }
 
+  $installed = Get-ChocoInstalledName
+  Add-PowerShellCorePin -InstalledName $installed
+  $failed = [System.Collections.Generic.List[string]]::new()
   foreach ($package in Get-ChocoPackageList) {
-    $result = choco list --local-only | Where-Object { ($_ -split ' ')[0].ToLower() -eq $package.ToLower() }
-    if ($null -eq $result) {
-      choco install $package -y
-      Write-Output "Installed $package"
+    if ($installed -contains $package.ToLower()) { continue }
+    $global:LASTEXITCODE = 0
+    choco install $package -y
+    $code = $LASTEXITCODE
+    $outcome = Get-ChocoExitOutcome -Code $code
+    if ($outcome -eq 'ok' -or $outcome -eq 'reboot') {
+      Write-Information "Installed $package" -InformationAction Continue
+    }
+    elseif ($outcome -eq 'restart') {
+      Write-Information "Installed $package; restart in progress" -InformationAction Continue
+      break
     }
     else {
-      Write-Output "$package already installed"
+      Write-Information "Failed to install ${package}: exit $code" -InformationAction Continue
+      $failed.Add($package)
     }
   }
+  if ($failed.Count -gt 0) { throw "$($failed.Count) package(s) failed to install: $($failed -join ', ')" }
+}
 
+# One place for Chocolatey's exit-code triage: 0 is ok, 3010 needs a reboot, 1641 started a restart,
+# anything else failed. bootstrap.ps1 keeps its own copy because it must run standalone on 5.1,
+# so change both together.
+function Get-ChocoExitOutcome {
+  param([Parameter(Mandatory)][int]$Code)
+  if ($Code -eq 0) { return 'ok' }
+  if ($Code -eq 3010) { $script:RebootRequired = $true; return 'reboot' }
+  if ($Code -eq 1641) {
+    $script:RebootRequired = $true
+    $script:RestartInProgress = $true
+    return 'restart'
+  }
+  'failed'
+}
+
+# -update: same pin and exit codes as the install step; 1641 ends the run, any other code fails the step.
+function Invoke-ChocolateyUpgrade {
+  Add-PowerShellCorePin -InstalledName (Get-ChocoInstalledName)
+  $global:LASTEXITCODE = 0
+  choco upgrade all -y
+  $code = $LASTEXITCODE
+  if ((Get-ChocoExitOutcome -Code $code) -eq 'failed') {
+    throw "choco upgrade all failed: exit $code"
+  }
 }
 
 function Get-UpdateSearcher  { New-Object -ComObject Microsoft.Update.Searcher  }
@@ -274,6 +350,7 @@ function Get-UpdateSession   { New-Object -ComObject Microsoft.Update.Session   
 function Get-UpdateInstaller { New-Object -ComObject Microsoft.Update.Installer  }
 
 function Install-WindowsUpdate {
+  param([switch]$Reboot)
   $Criteria = "IsInstalled=0"
 
   $Searcher = Get-UpdateSearcher
@@ -293,31 +370,131 @@ function Install-WindowsUpdate {
     $Result = $Installer.Install()
   }
 
-  If ($Result.rebootRequired) { shutdown.exe /t 0 /r }
-}
-
-function Enable-RequiredWindowsOptionalFeature {
-  # enable hyper-v and sandbox containers
-  $RequiredWindowsOptionalFeatures = @(
-    "Microsoft-Hyper-V"
-    "Containers-DisposableClientVM"
-  )
-  $RequiredWindowsOptionalFeaturesResults = foreach ($feature in $RequiredWindowsOptionalFeatures) {Get-WindowsOptionalFeature -Online -FeatureName $feature | Where-Object {$_.State -eq "Disabled"}}
-
-  if ($RequiredWindowsOptionalFeaturesResults) {
-    foreach ($feature in $RequiredWindowsOptionalFeaturesResults) {
-      Enable-WindowsOptionalFeature -Online -FeatureName $feature.FeatureName
-      Write-Output "Enabled feature $($feature.FeatureName)"
-    }
+  # A restart is only ever forced with -Reboot; otherwise it is collected for the final report.
+  if ($Result.rebootRequired) {
+    if ($Reboot) { shutdown.exe /t 0 /r } else { $script:RebootRequired = $true }
   }
 }
 
-function Set-WindowsOption {
-  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning script with no dry-run mode; it applies a fixed set of Windows settings')]
+# The marker records that the machine settings were applied once. It is the SetupApplied value under
+# HKLM:\SOFTWARE\dotfiles, not a file under ProgramData: ProgramData lets a standard user create
+# folders, so they could pre-create a junction there and redirect the elevated write (CWE-59), while
+# only administrators can write HKLM\SOFTWARE. The seam keeps tests off the real registry.
+function Get-MarkerKey {
+  if ($script:MarkerKeyOverride) { return $script:MarkerKeyOverride }
+  'HKLM:\SOFTWARE\dotfiles'
+}
+
+function Test-SetupMarker {
+  $null -ne (Get-ItemProperty -Path (Get-MarkerKey) -Name 'SetupApplied' -ErrorAction SilentlyContinue).SetupApplied
+}
+
+function Write-SetupMarker {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it writes one registry value')]
   param()
-  Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -value 0
-  Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
-  Set-WindowsExplorerOptions -EnableShowHiddenFilesFoldersDrives -EnableShowProtectedOSFiles -EnableShowFileExtensions -EnableShowFullPathInTitleBar
+  $key = Get-MarkerKey
+  if (-Not (Test-Path -LiteralPath $key)) { $null = New-Item -Path $key -Force -ErrorAction Stop }
+  Set-ItemProperty -Path $key -Name 'SetupApplied' -Value ([DateTime]::UtcNow.ToString('yyyy-MM-dd')) -ErrorAction Stop
+}
+
+# Firewall profiles off, RDP on, Hyper-V and Sandbox features on. Reads every setting first (a read
+# failure fails the step); without -Apply it only reports drift. The caller decides apply or drift.
+function Set-MachineSetting {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning script with no dry-run mode; it applies a fixed set of Windows settings')]
+  [CmdletBinding()]
+  param([switch]$Apply)
+  $rdpPath = 'HKLM:\System\CurrentControlSet\Control\Terminal Server'
+  $featureNames = @('Microsoft-Hyper-V', 'Containers-DisposableClientVM')
+
+  $firewallOn = @(Get-NetFirewallProfile -Profile Domain, Public, Private -ErrorAction Stop |
+      Where-Object { "$($_.Enabled)" -eq 'True' } | ForEach-Object { "$($_.Name)" })
+  $rdpDisabled = (Get-ItemProperty -Path $rdpPath -Name 'fDenyTSConnections' -ErrorAction Stop).fDenyTSConnections -ne 0
+  $notEnabled = [System.Collections.Generic.List[string]]::new()
+  # One list call: asking DISM for a feature the edition lacks (Home has no Hyper-V) is an error,
+  # so a missing one must be absent from the list, not a failed query.
+  $allFeatures = @(Get-WindowsOptionalFeature -Online -ErrorAction Stop)
+  foreach ($name in $featureNames) {
+    $feature = $allFeatures | Where-Object { $_.FeatureName -eq $name } | Select-Object -First 1
+    if ($null -eq $feature) {
+      Write-Information "note: $name not available on this edition" -InformationAction Continue
+    } elseif ("$($feature.State)" -notin @('Enabled', 'EnablePending')) {
+      $notEnabled.Add($name)
+    }
+  }
+
+  if (-Not $Apply) {
+    foreach ($profileName in $firewallOn) { Write-Information "drift: firewall $profileName enabled" -InformationAction Continue }
+    if ($rdpDisabled) { Write-Information 'drift: rdp disabled' -InformationAction Continue }
+    foreach ($name in $notEnabled) { Write-Information "drift: feature $name not enabled" -InformationAction Continue }
+    if ($firewallOn.Count -gt 0 -or $rdpDisabled -or $notEnabled.Count -gt 0) {
+      Write-Information 'run setup_windows.ps1 -setup -Enforce to apply' -InformationAction Continue
+    }
+    return
+  }
+
+  if ($firewallOn.Count -gt 0) { Set-NetFirewallProfile -Profile $firewallOn -Enabled False -ErrorAction Stop }
+  if ($rdpDisabled) { Set-ItemProperty -Path $rdpPath -Name 'fDenyTSConnections' -Value 0 -ErrorAction Stop }
+  foreach ($name in $notEnabled) {
+    # The result is captured, not emitted, so feature output never prints after a later failed: line; only RestartNeeded is read.
+    $result = Enable-WindowsOptionalFeature -Online -FeatureName $name -All -NoRestart -ErrorAction Stop
+    if ($result.RestartNeeded) { $script:RebootRequired = $true }
+    Write-Information "Enabled feature $name" -InformationAction Continue
+  }
+}
+
+# Thin wrapper over the .NET call so tests need no Windows environment.
+function Get-EnvironmentPath {
+  param([Parameter(Mandatory)][string]$Scope)
+  [Environment]::GetEnvironmentVariable('Path', $Scope)
+}
+
+# A package install updates the machine and user Path; this session still holds the old one.
+# PSModulePath is deliberately left alone.
+function Update-SessionPath {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Only sets the current session Path variable')]
+  param()
+  # Empty entries are dropped: an empty Path element can make Windows search the current directory.
+  $entries = @((Get-EnvironmentPath -Scope 'Machine') -split ';') + @((Get-EnvironmentPath -Scope 'User') -split ';')
+  $env:Path = @($entries | Where-Object { $_ -and $_.Trim() } | Select-Object -Unique) -join ';'
+}
+
+# Explorer shows hidden and system files, file extensions and the full path. Writes HKCU directly
+# (no Boxstarter); the registry root is a seam so tests never touch the real registry.
+function Set-ExplorerOption {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning script with no dry-run mode; it writes four fixed Explorer values')]
+  [CmdletBinding()]
+  param()
+  $root = if ($script:RegistryRootOverride) { $script:RegistryRootOverride } else { 'HKCU:\Software\Microsoft\Windows\CurrentVersion' }
+  $settings = @(
+    @{ Key = 'Explorer\Advanced';     Name = 'Hidden';          Value = 1 }
+    @{ Key = 'Explorer\Advanced';     Name = 'HideFileExt';     Value = 0 }
+    @{ Key = 'Explorer\Advanced';     Name = 'ShowSuperHidden'; Value = 1 }
+    @{ Key = 'Explorer\CabinetState'; Name = 'FullPath';        Value = 1 }
+  )
+  foreach ($key in ($settings.Key | Select-Object -Unique)) {
+    $path = "$root\$key"
+    if (-Not (Test-Path -LiteralPath $path)) { $null = New-Item -Path $path -Force -ErrorAction Stop }
+  }
+  foreach ($setting in $settings) {
+    Set-ItemProperty -Path "$root\$($setting.Key)" -Name $setting.Name -Value $setting.Value -ErrorAction Stop
+  }
+  Write-Information 'note: Explorer settings apply after Explorer restarts or you sign in again' -InformationAction Continue
+}
+
+# A Group Policy or machine-scope policy outranks CurrentUser; that is a note, not a failure.
+function Set-UserExecutionPolicy {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning script with no dry-run mode; it sets one policy')]
+  [CmdletBinding()]
+  param()
+  if ((Get-ExecutionPolicy -Scope CurrentUser) -eq 'Unrestricted') { return }
+  try {
+    Set-ExecutionPolicy Unrestricted -Scope CurrentUser -Force -ErrorAction Stop
+  }
+  catch {
+    if ($_.FullyQualifiedErrorId -like 'ExecutionPolicyOverride*') {
+      Write-Information 'note: execution policy overridden by a higher scope' -InformationAction Continue
+    } else { throw }
+  }
 }
 
 function Install-WSL {
@@ -329,6 +506,11 @@ function Install-WSL {
   $env:WSL_UTF8 = '1'
   try {
     $WSLStatus = (wsl --status | Out-String) -replace "`0", ''
+    if ($WSLStatus -notmatch 'Default Version: 2') {
+      # Inside the WSL_UTF8 window; the NUL strip covers an older wsl.exe that ignores it.
+      wsl --install | ForEach-Object { $_ -replace "`0", '' }
+      $script:RebootRequired = $true
+    }
   }
   finally {
     if ($hadWslUtf8) {
@@ -337,9 +519,6 @@ function Install-WSL {
     else {
       Remove-Item -LiteralPath 'Env:WSL_UTF8' -ErrorAction SilentlyContinue
     }
-  }
-  if ($WSLStatus -notmatch 'Default Version: 2') {
-    wsl --install
   }
 }
 
@@ -360,34 +539,64 @@ function New-DirectoryStructure {
   }
 }
 
-function Copy-GitConfig {
-  $GitConfigSource = (Join-Path (Get-DotfilesRepoPath) '.gitconfig_windows')
-  $GitConfigDest = Join-Path (Get-DotfilesHome) '.gitconfig'
-  if (Test-Path -Path $GitConfigSource -PathType Leaf) {
-    try {
-      $null = Remove-Item -LiteralPath $GitConfigDest -Force -ErrorAction SilentlyContinue
-      $null = Copy-Item -Path $GitConfigSource -Destination $GitConfigDest -ErrorAction Stop
-      Write-Output "copied $GitConfigDest"
-    }
-    catch {
-      throw
-    }
+function Set-GitConfigLink {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it links through New-SafeLink, which backs up a regular file')]
+  param()
+  $source = Join-Path (Get-DotfilesRepoPath) '.gitconfig_windows'
+  if (-Not (Test-Path -LiteralPath $source -PathType Leaf)) {
+    throw ".gitconfig_windows not found at $source"
+  }
+  New-SafeLink -Target $source -Link (Join-Path (Get-DotfilesHome) '.gitconfig')
+}
+
+# Per-run state: failed steps, whether a reboot is needed, whether a restart is in progress and the
+# steps skipped because of it; Invoke-Main resets all four at the start of each run.
+$script:FailedSteps = [System.Collections.Generic.List[string]]::new()
+$script:RebootRequired = $false
+$script:RestartInProgress = $false
+$script:SkippedSteps = [System.Collections.Generic.List[string]]::new()
+
+# Runs one step. The Stop preference is local to this function: it reaches script functions
+# the step calls but not CDXML or script module functions, which need -ErrorAction Stop.
+function Invoke-Step {
+  param(
+    [Parameter(Mandatory)][string]$Name,
+    [Parameter(Mandatory)][scriptblock]$Action
+  )
+  # Chocolatey exit 1641 started a restart: no later step runs.
+  if ($script:RestartInProgress) { $script:SkippedSteps.Add($Name); return }
+  $ErrorActionPreference = 'Stop'
+  try {
+    & $Action
+  }
+  catch {
+    Write-Information "failed: ${Name}: $($_.Exception.Message)" -InformationAction Continue
+    $script:FailedSteps.Add($Name)
   }
 }
 
 function Invoke-DotfilesSetup {
-  Set-WindowsOption
-  Install-ChocolateyPackage
-  Enable-RequiredWindowsOptionalFeature
-  Install-WSL
-  Set-ExecutionPolicy Unrestricted -Scope CurrentUser
-  New-DirectoryStructure
-  Copy-GitConfig
-  Install-AiConfig
-  Set-ClaudeConfig
-  Set-CursorConfig
-  Set-PowerShellProfile
-  Set-NpmGlobalPackages
+  param([switch]$Enforce)
+  # Decided once here and passed down: drift mode (marker present, no -Enforce) changes nothing, so
+  # the marker is only rewritten when the settings were applied; and never when the step failed.
+  $applying = $Enforce -or -Not (Test-SetupMarker)
+  $failedBefore = $script:FailedSteps.Count
+  Invoke-Step -Name 'Set-MachineSetting' -Action { Set-MachineSetting -Apply:$applying }
+  if ($applying -and $script:FailedSteps.Count -eq $failedBefore) {
+    Invoke-Step -Name 'Write-SetupMarker' -Action { Write-SetupMarker }
+  }
+  Invoke-Step -Name 'Install-ChocolateyPackage' -Action { Install-ChocolateyPackage }
+  Invoke-Step -Name 'Update-SessionPath' -Action { Update-SessionPath }
+  Invoke-Step -Name 'Set-ExplorerOption' -Action { Set-ExplorerOption }
+  Invoke-Step -Name 'Set-UserExecutionPolicy' -Action { Set-UserExecutionPolicy }
+  Invoke-Step -Name 'Install-WSL' -Action { Install-WSL }
+  Invoke-Step -Name 'New-DirectoryStructure' -Action { New-DirectoryStructure }
+  Invoke-Step -Name 'Set-GitConfigLink' -Action { Set-GitConfigLink }
+  Invoke-Step -Name 'Install-AiConfig' -Action { Install-AiConfig }
+  Invoke-Step -Name 'Set-ClaudeConfig' -Action { Set-ClaudeConfig }
+  Invoke-Step -Name 'Set-CursorConfig' -Action { Set-CursorConfig }
+  Invoke-Step -Name 'Set-PowerShellProfile' -Action { Set-PowerShellProfile }
+  Invoke-Step -Name 'Set-NpmGlobalPackages' -Action { Set-NpmGlobalPackages }
 }
 
 # The updater sits at the repo root, one above this directory; a function so a test checks
@@ -400,43 +609,96 @@ function Get-UpdateModulesScriptPath {
 function Update-PowerShellModule {
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Wrapper that only runs the updater script; that script owns the changes and the setup script has no dry-run mode')]
   param()
+  # A stale code from an earlier native command must not fail this step.
+  $global:LASTEXITCODE = 0
   & (Get-UpdateModulesScriptPath)
+  if ($LASTEXITCODE -ne 0) {
+    throw "update_powershell_modules.ps1 exited with code $LASTEXITCODE"
+  }
 }
 
 function Invoke-DotfilesUpdate {
-  Write-Output "Updating chocolatey packages"
-  choco upgrade all -y
-
-  try {
+  param([switch]$Reboot)
+  # Read here, not inside the step block, where the analyzer cannot see the use.
+  $restartNow = [bool]$Reboot
+  Invoke-Step -Name 'choco upgrade' -Action {
+    Write-Output "Updating chocolatey packages"
+    Invoke-ChocolateyUpgrade
+  }
+  Invoke-Step -Name 'Update-PowerShellModule' -Action {
     Write-Output "Updating powershell modules"
     Update-PowerShellModule
   }
-  catch {
-    throw
+  Invoke-Step -Name 'Install-AiConfig' -Action { Install-AiConfig }
+  # The profile is a convenience: a failure (no symlink right, locked file) is only a warning,
+  # unlike -setup where it is a failed step.
+  Invoke-Step -Name 'Set-PowerShellProfile' -Action {
+    try { Set-PowerShellProfile }
+    catch { Write-Warning "PowerShell profile not linked: $($_.Exception.Message)" }
   }
-
-  Install-AiConfig
-  # The profile is a convenience: a failure (no symlink right, locked file) must not stop npm
-  # and Windows Update, unlike -setup where it fails hard.
-  try { Set-PowerShellProfile }
-  catch { Write-Warning "PowerShell profile not linked: $($_.Exception.Message)" }
-  Set-NpmGlobalPackages
-
-  Write-Output "Installing Windows Updates"
-  Install-WindowsUpdate
+  Invoke-Step -Name 'Set-NpmGlobalPackages' -Action { Set-NpmGlobalPackages }
+  Invoke-Step -Name 'Install-WindowsUpdate' -Action {
+    Write-Output "Installing Windows Updates"
+    Install-WindowsUpdate -Reboot:$restartNow
+  }
 }
 
+# Seam: tests pass -IsElevated; off Windows there is no Administrator role to check.
+function Test-IsElevated {
+  if (-Not $IsWindows) { return $true }
+  ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+# Returns the exit code; never calls exit (the guard line below does).
 function Invoke-Main {
   param(
     [switch]$Setup,
     [switch]$Update,
+    [switch]$Enforce,
+    [switch]$Reboot,
+    [string]$Edition = $PSVersionTable.PSEdition,
+    [bool]$IsElevated = (Test-IsElevated),
     [bool]$OnWindows = [bool]$IsWindows
   )
-  if ($OnWindows) {
-    if ($Setup)  { Invoke-DotfilesSetup }
-    if ($Update) { Invoke-DotfilesUpdate }
+  if ($Edition -eq 'Desktop') {
+    Write-Information 'setup_windows.ps1 needs PowerShell 7; on a new machine run bootstrap.ps1' -InformationAction Continue
+    return 1
   }
+  if ($OnWindows -and -Not $IsElevated) {
+    Write-Information 'setup_windows.ps1 must run as Administrator' -InformationAction Continue
+    return 1
+  }
+  if (($Setup -eq $Update) -or ($Enforce -and -Not $Setup) -or ($Reboot -and -Not $Update)) {
+    Write-Information 'usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]' -InformationAction Continue
+    return 1
+  }
+  if (-Not $OnWindows) { return 0 }
+
+  $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
+  $script:RebootRequired = $false
+  $script:RestartInProgress = $false
+  $script:SkippedSteps = [System.Collections.Generic.List[string]]::new()
+  try {
+    # Out-Host: step output is shown, not returned as part of the exit code.
+    if ($Setup)  { Invoke-DotfilesSetup -Enforce:$Enforce | Out-Host }
+    if ($Update) { Invoke-DotfilesUpdate -Reboot:$Reboot | Out-Host }
+  }
+  finally {
+    if ($script:RestartInProgress) {
+      Write-Information 'reboot required: restart in progress' -InformationAction Continue
+      if ($script:SkippedSteps.Count -gt 0) {
+        Write-Information "$($script:SkippedSteps.Count) step(s) not run: $($script:SkippedSteps -join ', ')" -InformationAction Continue
+      }
+    }
+    elseif ($script:RebootRequired) { Write-Information 'reboot required' -InformationAction Continue }
+    if ($script:FailedSteps.Count -gt 0) {
+      Write-Information "$($script:FailedSteps.Count) step(s) failed: $($script:FailedSteps -join ', ')" -InformationAction Continue
+    }
+  }
+  # A restart cut the run short, so it is not a complete success.
+  if ($script:FailedSteps.Count -gt 0 -or $script:RestartInProgress) { return 1 }
+  return 0
 }
 
 # Dot-sourcing (the tests do) defines the functions and runs nothing.
-if ($MyInvocation.InvocationName -ne '.') { Invoke-Main -Setup:$setup -Update:$update }
+if ($MyInvocation.InvocationName -ne '.') { exit (Invoke-Main @PSBoundParameters) }

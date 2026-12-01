@@ -55,17 +55,26 @@ function Initialize-Runner {
 
 # Lint targets. The production list sits next to the test list so both runners lint the same
 # files; relative paths resolve against this directory (Initialize-Runner sets the location).
-$ProductionTargets = @('./run-lint.ps1', './run-tests.ps1', './runner-common.ps1', './install-test-modules.ps1', './setup_windows.ps1', '../install_powershell_modules.ps1', '../update_powershell_modules.ps1', '../profile.ps1')
+$ProductionTargets = @('./run-lint.ps1', './run-tests.ps1', './runner-common.ps1', './install-test-modules.ps1', './setup_windows.ps1', '../install_powershell_modules.ps1', '../update_powershell_modules.ps1', '../profile.ps1', './bootstrap.ps1')
 
 # Fail closed: -ErrorAction Stop does not terminate Invoke-ScriptAnalyzer, so a missing
 # settings file or target would print an error and still exit 0. Check every path up
 # front, analyse each file in its own call (-Path takes one string) and treat any error
 # the analyzer records as a failure.
 function Invoke-Lint {
-    $TestTargets = @(Get-ChildItem -Path './tests/*.Tests.ps1' | ForEach-Object { './tests/' + $_.Name })
+    $TestTargets = @(Get-ChildItem -Path './tests/*.Tests.ps1' -ErrorAction SilentlyContinue | ForEach-Object { './tests/' + $_.Name })
+    # An empty glob would lint no test file and pass; fail closed instead.
+    if ($TestTargets.Count -eq 0) { Invoke-RunnerFailure 'lint input missing: ./tests/*.Tests.ps1' }
     $jobs = @(
         @{ Settings = './PSScriptAnalyzerSettings.psd1'; Targets = $ProductionTargets }
         @{ Settings = './PSScriptAnalyzerSettings.Tests.psd1'; Targets = $TestTargets }
+        # Windows PowerShell 5.1 pass: bootstrap.ps1 must be clean; setup_windows.ps1 and tests/bootstrap.Tests.ps1 (run by the 5.1 CI step) only have to parse.
+        @{ Settings = './PSScriptAnalyzerSettings.Compat51.psd1'; Targets = @('./bootstrap.ps1') }
+        @{ Settings = './PSScriptAnalyzerSettings.Syntax51.psd1'; Targets = @('./setup_windows.ps1', './tests/bootstrap.Tests.ps1') }
+        # The canary holds one 7-only construct and must yield exactly one PSUseCompatibleSyntax
+        # finding under each 5.1 settings file: proof both files are live and that no other rule fires.
+        @{ Settings = './PSScriptAnalyzerSettings.Compat51.psd1'; Targets = @('./tests/compat-canary.ps1'); ExpectedRule = 'PSUseCompatibleSyntax' }
+        @{ Settings = './PSScriptAnalyzerSettings.Syntax51.psd1'; Targets = @('./tests/compat-canary.ps1'); ExpectedRule = 'PSUseCompatibleSyntax' }
     )
     foreach ($job in $jobs) {
         foreach ($path in @($job.Settings) + $job.Targets) {
@@ -76,8 +85,17 @@ function Invoke-Lint {
     foreach ($job in $jobs) {
         foreach ($file in $job.Targets) {
             $analyzerErrors = $null
-            $findings += @(Invoke-ScriptAnalyzer -Path $file -Settings $job.Settings -ErrorVariable analyzerErrors -ErrorAction SilentlyContinue)
+            $result = @(Invoke-ScriptAnalyzer -Path $file -Settings $job.Settings -ErrorVariable analyzerErrors -ErrorAction SilentlyContinue)
             if ($analyzerErrors) { Invoke-RunnerFailure "PSScriptAnalyzer failed on ${file}: $($analyzerErrors -join '; ')" }
+            if ($job.ContainsKey('ExpectedRule')) {
+                if ($result.Count -ne 1 -or $result[0].RuleName -ne $job.ExpectedRule) {
+                    $got = if ($result.Count) { ($result | ForEach-Object { $_.RuleName }) -join ', ' } else { 'none' }
+                    $result | Format-Table -AutoSize | Out-String | ForEach-Object { $Host.UI.WriteErrorLine($_) }
+                    Invoke-RunnerFailure "compatibility canary expected one $($job.ExpectedRule) finding, got: $got"
+                }
+            } else {
+                $findings += $result
+            }
         }
     }
     if ($findings.Count -gt 0) { $findings | Format-Table -AutoSize; exit 1 }
