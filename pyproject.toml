@@ -86,7 +86,7 @@ test-lint = [
   "pytest-xdist",
   "pre-commit",
   "radon",
-  "ruff==0.17.4",
+  "ruff==0.17.5",
   "zizmor==1.32.0",  # workflow security core (ai-config 3B); exact pin, never Renovate-automerged
   "vulture",
 ]
@@ -127,7 +127,7 @@ test-lint = [
 # No CI job uses it as a verdict on pushed workflows. It costs no package beyond
 # itself: no dependencies in uv.lock (2026-11-28).
 ci-test = [
-  "ruff==0.17.4",
+  "ruff==0.17.5",
   "zizmor==1.32.0",  # workflow security core (ai-config 3B); exact pin, never Renovate-automerged
   "pytest",
   "pytest-cov",                    # pulls coverage transitively
