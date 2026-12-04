@@ -639,6 +639,12 @@ run_setup_or_developer() {
   # toolchain or one broken crate must not cost pyenv/ansible/ruby/rust.
   install_cargo_tools || log_warn "cargo tools incomplete — see above"
 
+  # Same degrade-not-abort shape: a failed elan download must not cost the
+  # steps below. Gated like run_update's elan section, on the devtools profile.
+  if [[ -n ${HAS_DEVTOOLS:-} ]]; then
+    install_elan_pinned || log_warn "elan install failed; skipping"
+  fi
+
   # Advisory, like install_renovate_held_agent/install_ledger_drift_agent above
   # in run_setup_user: a wget hiccup or a missing gpg on a fresh machine must
   # not abort setup_or_developer before setup_vim_plugins and
@@ -1549,6 +1555,32 @@ run_update() {
     fi
   else
     _update_skip "pinned-uv" "flag not set"
+  fi
+
+  # ── elan ───────────────────────────────────────────────────────────────────
+  # Full runs only, like pinned-uv: the Lean toolchain manager is refreshed
+  # with everything else, never by a narrow flag such as --brew-only.
+  if [[ ${_run_all} -eq 1 ]]; then
+    local _elan_os="${_OVERRIDE_PLATFORM:-$(uname -s)}"
+    if [[ -z ${HAS_DEVTOOLS:-} ]]; then
+      _update_skip "elan" "HAS_DEVTOOLS not set"
+    elif ! _elan_pinned_asset "${_elan_os}" "${_UNAME_M}" > /dev/null; then
+      _update_skip "elan" "no pinned elan for ${_elan_os} ${_UNAME_M}"
+    else
+      _update_record_start "elan"
+      # Test seam, same BATS gate as the pinned-uv installer seam: honoured
+      # only under bats, so a production environment variable can never swap
+      # the installer.
+      local _elan_installer="install_elan_pinned"
+      if [[ -n ${BATS_TEST_TMPDIR:-} && -n ${_ELAN_PINNED_INSTALLER:-} ]]; then
+        _elan_installer="${_ELAN_PINNED_INSTALLER}"
+      fi
+      "${_elan_installer}" 2>&1 | tee "${_DOTFILES_RUN_TMPDIR}/err_elan"
+      local _elan_rc="${PIPESTATUS[0]}"
+      _update_record_end "elan" "${_elan_rc}"
+    fi
+  else
+    _update_skip "elan" "flag not set"
   fi
 
   # ── gems ──────────────────────────────────────────────────────────────────

@@ -17,6 +17,10 @@ setup() {
   _ELAN_BIN="${HOME}/.elan/bin/elan"
 }
 
+teardown() {
+  assert_no_real_root_paths || return 1
+}
+
 # _install_fixture_setup: builds the archive (one elan-init stub), sets
 # _ELAN_PINNED_SHA256 and puts the logging curl shim on PATH. Sets _CURL_LOG.
 _install_fixture_setup() {
@@ -251,12 +255,12 @@ _elan_caller_env() {
   mkdir -p "${PERSONAL_GITREPOS}/${DOTFILES}"
   export TMPDIR="${BATS_TEST_TMPDIR}"
   export DRY_RUN=1
+  export MACOS=1
+  unset LINUX UBUNTU
 }
 
 _elan_full_run() {
   _elan_caller_env
-  export MACOS=1
-  unset LINUX UBUNTU
   unset UPDATE_BREW UPDATE_PIP UPDATE_GEMS UPDATE_MAS UPDATE_CLAUDE UPDATE_PKGS
   export UPDATE_LOG_PATH="${BATS_TEST_TMPDIR}/update.log"
 }

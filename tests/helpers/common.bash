@@ -69,6 +69,11 @@ load_mocks() {
   # (tdd.md E2). Tests of the production path empty BATS_TEST_TMPDIR for the
   # call and stub the function.
   export _UV_PINNED_INSTALLER="${REPO_ROOT}/tests/stubs/uv-pinned-install-stub"
+  # run_update's elan section runs install_elan_pinned on any HAS_DEVTOOLS
+  # profile, so without this default a full run_update test would download
+  # elan for real on a dev box (tdd.md E2). Tests of the production path empty
+  # BATS_TEST_TMPDIR for the call and stub the function.
+  export _ELAN_PINNED_INSTALLER="${REPO_ROOT}/tests/stubs/elan-pinned-install-stub"
   # update_rust looks for Homebrew's keg-only rustup ahead of PATH, and the
   # real kegs exist on provisioned machines (/opt/homebrew on a mac,
   # /home/linuxbrew on claude), so without this default an update_rust test
