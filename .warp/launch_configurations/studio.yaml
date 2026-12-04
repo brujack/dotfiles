@@ -20,6 +20,11 @@ windows:
           cwd: /Users/bruce
           commands:
             - exec: ssh -t workstation
+      - title: update-claude
+        layout:
+          cwd: /Users/bruce
+          commands:
+            - exec: ssh -t claude
       # ansible-local only opens the playbook directory: `make update-vms` /
       # `make update-hosts` stay hand-run.
       - title: ansible-local
@@ -33,11 +38,6 @@ windows:
           cwd: /Users/bruce
           commands:
             - exec: ssh -t ratna
-      - title: update-claude
-        layout:
-          cwd: /Users/bruce
-          commands:
-            - exec: ssh -t claude
       - title: etch-cli
         layout:
           cwd: /Users/bruce
