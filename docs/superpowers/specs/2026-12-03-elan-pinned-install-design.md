@@ -266,6 +266,10 @@ status --porcelain` empty, and a new interactive shell resolving `lake` to
   platforms.
 - **N5.** No change to `-t doctor`, `-t check-versions` or `setup_windows.ps1`.
 
+## Amendments
+
+- V4 -> `ai-config/docs/knowledge/dotfiles-test-seams.md` § `pinned uv seam` gains a paragraph on elan's bats-only `_ELAN_PINNED_URL`, `_ELAN_PINNED_SHA256` and `_ELAN_PINNED_INSTALLER` and its per-call staging directory, reached through `CLAUDE.md`'s existing pointer to that section; no new `CLAUDE.md` line. — `CLAUDE.md` is at 84973 of its 85000-byte ceiling and R14's pin-line fix uses 26 of the 27 bytes left.
+
 ## Multi-Lens Review
 
 Reviewed at commit: `2c79c206e520db35da9ac3ea0ce0a13dd0e22ee5` (Step 7 self-review commit, before
