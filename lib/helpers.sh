@@ -609,6 +609,60 @@ _install_uv_pinned_for() {
   _install_pinned_release_binary uv "${UV_VER}" "${_url}" "${_sha}" targz "$(_uv_pinned_version_regex)" "${_dir}"
 }
 
+# install_elan_pinned
+# Installs elan ELAN_VER, sha256-verified, into ~/.elan/bin. The tarball's
+# elan-init is staged into a per-call mktemp -d directory through
+# _install_pinned_release_binary, so the file executed is always the one this
+# call downloaded and verified (a reused copy accepted on its --version string
+# alone can never reach the run). --no-modify-path stops elan-init appending to
+# ~/.zprofile, a symlink into the dotfiles tree; --default-toolchain none
+# fetches no Lean toolchain. ELAN_HOME is unset for the run: elan honours it,
+# and an exported one would install outside ~/.elan, which the re-read checks. Does not gate on HAS_DEVTOOLS: callers do.
+# _ELAN_PINNED_URL/_ELAN_PINNED_SHA256 are honoured only under bats.
+# rc 0 installed, already current, or no pin for this platform; 1 failure.
+install_elan_pinned() {
+  local _os="${_OVERRIDE_PLATFORM:-$(uname -s)}" _stem _sha
+  # read fails on EOF, which is what an unpinned platform's empty stdout gives.
+  if ! read -r _stem _sha < <(_elan_pinned_asset "${_os}" "${_UNAME_M}"); then
+    log_warn "no pinned elan for ${_os} ${_UNAME_M}; skipping"
+    return 0
+  fi
+
+  local _re="^elan ${ELAN_VER//./\\.}( |\$)"
+  local _elan="${HOME}/.elan/bin/elan"
+  if [[ -x "${_elan}" ]] && "${_elan}" --version 2>&1 | grep -qE "${_re}"; then
+    printf 'elan %s already installed\n' "${ELAN_VER}"
+    return 0
+  fi
+
+  local _url="https://github.com/leanprover/elan/releases/download/v${ELAN_VER}/elan-${_stem}.tar.gz"
+  if [[ -n ${BATS_TEST_TMPDIR:-} ]]; then
+    _url="${_ELAN_PINNED_URL:-${_url}}"
+    _sha="${_ELAN_PINNED_SHA256:-${_sha}}"
+  fi
+
+  local _stage
+  _stage="$(mktemp -d "${_RELEASE_TMP_ROOT:-${TMPDIR:-/tmp}}/elan-init.XXXXXXXX")" || return 1
+  if ! _install_pinned_release_binary elan-init "${ELAN_VER}" "${_url}" "${_sha}" targz \
+    "^elan-init ${ELAN_VER//./\\.}( |\$)" "${_stage}" > /dev/null; then
+    rm -rf "${_stage}"
+    return 1
+  fi
+
+  if ! (cd "${_stage}" && env -u ELAN_HOME ./elan-init -y --no-modify-path --default-toolchain none < /dev/null); then
+    log_error "elan-init failed"
+    rm -rf "${_stage}"
+    return 1
+  fi
+  rm -rf "${_stage}"
+
+  if [[ ! -x "${_elan}" ]] || ! "${_elan}" --version 2>&1 | grep -qE "${_re}"; then
+    log_error "elan: ~/.elan/bin/elan does not report elan ${ELAN_VER} after install"
+    return 1
+  fi
+  printf 'elan %s installed\n' "${ELAN_VER}"
+}
+
 # Which shell the ACCOUNT is set to, not which shell is currently running.
 # `${SHELL}` is the invoking shell's environment variable, so a provision run
 # started from zsh reads "already zsh" while the passwd entry still says
@@ -2675,6 +2729,18 @@ _uv_pinned_asset() {
   case "${1}/${2}" in
     Linux/x86_64) printf '%s %s\n' "uv-x86_64-unknown-linux-gnu" "${UV_SHA256_LINUX_AMD64}" ;;
     Darwin/arm64) printf '%s %s\n' "uv-aarch64-apple-darwin" "${UV_SHA256_DARWIN_ARM64}" ;;
+    *) return 1 ;;
+  esac
+}
+
+# _elan_pinned_asset <uname -s> <uname -m>
+# Prints "<release asset stem> <sha256>" for the pinned elan on that platform.
+# rc 1, nothing on stdout, for a platform with no pin (only Linux x86_64 and
+# Darwin arm64 are pinned).
+_elan_pinned_asset() {
+  case "${1}/${2}" in
+    Linux/x86_64) printf '%s %s\n' "x86_64-unknown-linux-gnu" "${ELAN_SHA256_LINUX_AMD64}" ;;
+    Darwin/arm64) printf '%s %s\n' "aarch64-apple-darwin" "${ELAN_SHA256_DARWIN_ARM64}" ;;
     *) return 1 ;;
   esac
 }

@@ -153,6 +153,15 @@ UV_SHA256_LINUX_AMD64="1468ebd5a5541121837c5a2817b9972ba6090fa6caa3d142620850a47
 UV_SHA256_DARWIN_ARM64="a9c1b29002cf3c83f07fa9cd8a887a3be0107d90e23189721221e7257db8e3d6"
 # read by scripts/refresh-sha256-pins.sh and tests/scripts/refresh_sha256_pins.bats
 UV_SHA256_FOR_VER="0.13.0"
+# elan (Lean toolchain manager) is pinned like uv: Linux x86_64 and macOS arm64 only.
+# read by lib/helpers.sh:install_elan_pinned and scripts/refresh-sha256-pins.sh
+ELAN_VER="4.4.0"
+# read by lib/helpers.sh:_elan_pinned_asset and scripts/refresh-sha256-pins.sh
+ELAN_SHA256_LINUX_AMD64="0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2"
+# read by lib/helpers.sh:_elan_pinned_asset and scripts/refresh-sha256-pins.sh
+ELAN_SHA256_DARWIN_ARM64="27af24edeace839730e8c9119783f12d5f694327d4771605021ca09db1ab0a87"
+# read by scripts/refresh-sha256-pins.sh
+ELAN_SHA256_FOR_VER="4.4.0"
 # read by lib/linux_ubuntu.sh:_install_ubuntu_tflint and lib/macos.sh:_install_macos_tflint,
 # which also build the anchored skip-check version regex from this same value (^TFLint version <ver>$)
 TFLINT_VER="0.64.0"

@@ -134,6 +134,12 @@ if [[ -d ${HOME}/.cargo/bin ]]; then
   path+=("${HOME}/.cargo/bin")
 fi
 
+# elan (Lean toolchain manager) installs lake, lean and elan here. Appended, as
+# for ~/.cargo/bin, so it shadows nothing already resolved.
+if [[ -d ${HOME}/.elan/bin ]]; then
+  path+=("${HOME}/.elan/bin")
+fi
+
 # brew's rustup formula ships ONLY `rustup` in its main bin dir; cargo, rustc,
 # rustfmt and rust-analyzer live in $(brew --prefix rustup)/bin, which its own
 # caveat tells you to add to PATH. It never creates ~/.cargo/bin, so the guard

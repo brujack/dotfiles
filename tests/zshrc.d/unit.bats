@@ -599,6 +599,51 @@ EOF
   [ "$(printf '%s\n' "$output" | tail -1)" = "HAS_LOCAL_BIN" ]
 }
 
+# elan installs to ~/.elan/bin (lake, lean, elan). Appended like ~/.cargo/bin so
+# it never shadows an existing resolution.
+@test "6_path.zsh appends ~/.elan/bin after existing entries when the dir exists" {
+  local _fake_home
+  _fake_home="$(mktemp -d)"
+  mkdir -p "${_fake_home}/.elan/bin"
+
+  run zsh -c "
+    export PATH='${_SYS_PATH_SBIN}'
+    unset LINUX
+    export MACOS=1
+    export HOME='${_fake_home}'
+    export _OVERRIDE_GNUBIN_ARM='/nonexistent/gnubin-arm'
+    export _OVERRIDE_GNUBIN_INTEL='/nonexistent/gnubin-intel'
+    source '${ZSHRC_D}/6_path.zsh' 2>/dev/null
+    _elan_idx=\${path[(i)${_fake_home}/.elan/bin]}
+    _sys_idx=\${path[(i)/usr/bin]}
+    printf '%s\n' \"\${path[(r)${_fake_home}/.elan/bin]}\"
+    if (( _elan_idx > _sys_idx )); then printf 'AFTER\n'; else printf 'BEFORE\n'; fi
+  "
+  rm -rf "${_fake_home}"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | head -1)" = "${_fake_home}/.elan/bin" ]
+  [ "$(printf '%s\n' "$output" | tail -1)" = "AFTER" ]
+}
+
+@test "6_path.zsh adds no .elan entry when ~/.elan/bin is absent" {
+  local _fake_home
+  _fake_home="$(mktemp -d)"
+
+  run zsh -c "
+    export PATH='${_SYS_PATH_SBIN}'
+    unset LINUX
+    export MACOS=1
+    export HOME='${_fake_home}'
+    export _OVERRIDE_GNUBIN_ARM='/nonexistent/gnubin-arm'
+    export _OVERRIDE_GNUBIN_INTEL='/nonexistent/gnubin-intel'
+    source '${ZSHRC_D}/6_path.zsh' 2>/dev/null
+    printf '%s\n' \"\${path[(r)*.elan*]}\"
+  "
+  rm -rf "${_fake_home}"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
 # ~/.local/bin is where `ledger init` links the state-ledger CLI on every
 # machine, macOS included. The entry used to sit inside the LINUX arm, so a
 # mac shell could not resolve `ledger`. LINUX is unset here on purpose: this
