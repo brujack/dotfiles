@@ -21,15 +21,16 @@ teardown() {
   assert_no_real_root_paths || return 1
 }
 
-# _install_fixture_setup: builds the archive (one elan-init stub), sets
+# _install_fixture_setup: builds the archive (one elan-init stub reporting and
+# installing ELAN_VER, so export a different ELAN_VER first to test the follow), sets
 # _ELAN_PINNED_SHA256 and puts the logging curl shim on PATH. Sets _CURL_LOG.
 _install_fixture_setup() {
-  local _payload="${BATS_TEST_TMPDIR}/payload" _tar="${BATS_TEST_TMPDIR}/elan-fixture.tar.gz"
+  local _v="${ELAN_VER}" _payload="${BATS_TEST_TMPDIR}/payload" _tar="${BATS_TEST_TMPDIR}/elan-fixture.tar.gz"
   mkdir -p "${_payload}"
   cat > "${_payload}/elan-init" << STUB
 #!/usr/bin/env bash
 if [[ "\${1:-}" == "--version" ]]; then
-  printf 'elan-init 4.4.0 (stub)\n'
+  printf 'elan-init ${_v} (stub)\n'
   exit 0
 fi
 printf '%s' "\$*" > "${_ARGV_FILE}"
@@ -41,7 +42,7 @@ case "\${_mode}" in
 esac
 _home="\${ELAN_HOME:-\${HOME}/.elan}"
 mkdir -p "\${_home}/bin"
-printf '#!/usr/bin/env bash\nprintf "elan 4.4.0 (stub)\\\\n"\n' > "\${_home}/bin/elan"
+printf '#!/usr/bin/env bash\nprintf "elan ${_v} (stub)\\\\n"\n' > "\${_home}/bin/elan"
 chmod +x "\${_home}/bin/elan"
 STUB
   chmod +x "${_payload}/elan-init"
@@ -380,4 +381,33 @@ _elan_installer_calls() {
   run run_setup_or_developer
   [ "$status" -eq 0 ]
   [[ "$output" == *"elan install failed; skipping"* ]]
+}
+
+@test "install_elan_pinned: the skip check follows ELAN_VER" {
+  _install_fixture_setup
+  export ELAN_VER=9.8.7
+  _make_installed_elan "elan 9.8.7 (stub)"
+  _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_elan_pinned
+  [[ "${output}" == *"elan 9.8.7 already installed"* ]]
+  [[ ! -s "${_CURL_LOG}" ]]
+}
+
+@test "install_elan_pinned: an installed elan 4.4.0 is not current when ELAN_VER is 9.8.7" {
+  export ELAN_VER=9.8.7
+  _install_fixture_setup
+  _make_installed_elan "elan 4.4.0 (stub)"
+  _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_elan_pinned
+  [[ -s "${_CURL_LOG}" ]]
+  run "${_ELAN_BIN}" --version
+  [[ "${output}" == "elan 9.8.7 (stub)" ]]
+}
+
+@test "install_elan_pinned: the URL and the post-install re-read follow ELAN_VER" {
+  export ELAN_VER=9.8.7
+  _install_fixture_setup
+  unset _ELAN_PINNED_URL
+  _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_elan_pinned
+  grep -qF "/download/v9.8.7/elan-x86_64-unknown-linux-gnu.tar.gz" "${_CURL_LOG}"
+  run "${_ELAN_BIN}" --version
+  [[ "${output}" == "elan 9.8.7 (stub)" ]]
 }
