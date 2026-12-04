@@ -233,8 +233,31 @@ _make_installed_elan() {
 @test "install_elan_pinned: an uncreatable staging directory returns 1 with no download" {
   _install_fixture_setup
   export _RELEASE_TMP_ROOT="${BATS_TEST_TMPDIR}/missing"
+  # Stub the helper so only install_elan_pinned's own mktemp can fail here.
+  _install_pinned_release_binary() { touch "${BATS_TEST_TMPDIR}/helper.called"; return 0; }
   _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -1 install_elan_pinned
   [[ ! -s "${_CURL_LOG}" ]]
+  [[ ! -e "${BATS_TEST_TMPDIR}/helper.called" ]]
+}
+
+@test "install_elan_pinned: a stale elan left in place after a clean elan-init exit returns 1" {
+  _install_fixture_setup
+  _make_installed_elan "elan 4.3.0 (x)"
+  printf 'nobin' > "${_MODE_FILE}"
+  _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -1 install_elan_pinned
+  [[ "${output}" == *"elan: ~/.elan/bin/elan does not report elan 4.4.0 after install"* ]]
+}
+
+@test "install_elan_pinned: the default staging root is TMPDIR and is left empty of elan-init dirs" {
+  _install_fixture_setup
+  unset _RELEASE_TMP_ROOT
+  export TMPDIR="${BATS_TEST_TMPDIR}/tmpd"
+  mkdir -p "${TMPDIR}"
+  _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_elan_pinned
+  [[ -s "${_CURL_LOG}" ]]
+  run "${_ELAN_BIN}" --version
+  [[ "${output}" == "elan 4.4.0 (stub)" ]]
+  [[ -z "$(find "${TMPDIR}" -maxdepth 1 -name 'elan-init.*')" ]]
 }
 
 # ── callers: run_update elan section and run_setup_or_developer ──────────────
