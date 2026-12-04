@@ -73,6 +73,11 @@ windows:
           cwd: /Users/bruce
           commands:
             - exec: ssh -t claude .local/bin/repo-session math
+      - title: math-proofs
+        layout:
+          cwd: /Users/bruce
+          commands:
+            - exec: ssh -t claude .local/bin/repo-session math-proofs
       - title: ansible
         layout:
           cwd: /Users/bruce

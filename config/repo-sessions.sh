@@ -5,6 +5,6 @@
 # read it with `read -ra`, which stops at the first newline.
 # shellcheck disable=SC2034 # REPO_SESSIONS is read by bin/repo-session run_all and lib/repo_sessions.sh, which source this file in a subshell
 declare -A REPO_SESSIONS=(
-  [claude]="etch-cli etch-config dotfiles ai-config ai-devops math"
+  [claude]="etch-cli etch-config dotfiles ai-config ai-devops math math-proofs"
   [workstation]="terraform_ansible/ansible"
 )
