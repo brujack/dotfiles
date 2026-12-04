@@ -98,26 +98,27 @@ unverified download.
      `log_warn "no pinned elan for <os> <machine>; skipping"`, return 0.
   2. If `${HOME}/.elan/bin/elan --version` matches `^elan 4\.4\.0( |$)` (built from
      `ELAN_VER`, dots escaped), print `elan 4.4.0 already installed`, return 0. No download.
-  3. Remove `${HOME}/.local/share/dotfiles/pinned/elan-${ELAN_VER}/elan-init` if present
-     (`rm -f`; failure: `log_error "elan: cannot remove the staged elan-init"`, return 1), so
-     the helper's reuse path (a staged copy accepted on its `--version` string alone) can never
-     choose the file step 4 executes. Then stage `elan-init` with
-     `_install_pinned_release_binary elan-init "${ELAN_VER}" <url>
-<sha256> targz '^elan-init 4\.4\.0( |$)'
-"${HOME}/.local/share/dotfiles/pinned/elan-${ELAN_VER}"`. That helper refuses a bad pin,
-     downloads over https only, verifies the sha256 before extraction and installs atomically.
-     The cost is one download per real install; step 2 already skips when elan is current.
-     Failure: return 1.
-  4. Run the staged file: `elan-init -y --no-modify-path --default-toolchain none </dev/null`.
-     Non-zero: `log_error "elan-init failed"`, return 1.
+  3. Create a per-call staging directory,
+     `mktemp -d "${_RELEASE_TMP_ROOT:-${TMPDIR:-/tmp}}/elan-init.XXXXXXXX"` (failure: return 1),
+     and stage `elan-init` into it with `_install_pinned_release_binary elan-init "${ELAN_VER}"
+     <url> <sha256> targz '^elan-init 4\.4\.0( |$)' "<staging dir>"`. That helper refuses a bad
+     pin, downloads over https only and verifies the sha256 before extraction. Because the
+     directory is new, the helper's reuse path (a copy accepted on its `--version` string alone)
+     can never supply the file step 4 executes, and every real install is one fresh download;
+     step 2 already skips when elan is current. Failure: remove the staging directory, return 1.
+  4. Run the staged file from the staging directory: `elan-init -y --no-modify-path --default-toolchain none </dev/null`.
+     Non-zero: `log_error "elan-init failed"`, return 1. The staging directory is removed
+     with `rm -rf` before every return from step 3 on, explicit cleanup rather than a trap
+     (`scripts/check-lib-exit-traps.sh` ratchets `trap ... EXIT` in `lib/`).
   5. Re-read `${HOME}/.elan/bin/elan --version`; if it does not match the step-2 pattern,
      `log_error "elan: ~/.elan/bin/elan does not report elan 4.4.0 after install"`, return 1.
 - URL: `https://github.com/leanprover/elan/releases/download/v${ELAN_VER}/elan-<stem>.tar.gz`
   (stems `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`).
 - Seams, all honoured only when `BATS_TEST_TMPDIR` is non-empty (the `_UV_PINNED_*`
   precedent): `_ELAN_PINNED_URL`, `_ELAN_PINNED_SHA256`. No seam replaces the executed
-  binary, and step 3's removal means the file run in step 4 is always the one this call
-  downloaded and verified. Tests run under the suite's
+  binary, and the per-call staging directory means the file run in step 4 is always the one
+  this call downloaded and verified. `_RELEASE_TMP_ROOT` (the helper's existing seam) places
+  the staging directory in tests, since BSD `mktemp -d` ignores `TMPDIR`. Tests run under the suite's
   fake `HOME`, so `~/.elan` and the staging directory are already isolated.
 
 `install_elan_pinned` does not gate on `HAS_DEVTOOLS`; its callers do (the `install_uv_pinned`
@@ -154,6 +155,10 @@ moved with them, and `elan` added to the usage line, the tool `case` and the all
 - The Lean toolchain itself (v4.36.0 for math-proofs) is downloaded by elan on first use from
   `lean-toolchain`. dotfiles does not pin or verify it; that is elan's job and math-proofs' pin.
 - `-t doctor` and `-t check-versions` gain no elan check.
+- Pinning is enforced in both directions: if the operator runs `elan self update`, the next full
+  `-t update` sees a version other than 4.4.0 and reinstalls 4.4.0 over it. That is intended.
+  Whether `elan-init` downgrades cleanly over a newer elan is unmeasured; step 5's re-read turns
+  a failed downgrade into a logged rc 1 rather than a silent pass.
 - Native Windows (`setup_windows.ps1`) is out of scope. The Windows box's WSL2 (`cruncher`)
   does get elan through the `devtools` gate; see Problem.
 
@@ -183,9 +188,10 @@ are listed in R12.
 - **R5.** `install_elan_pinned` downloads
   `https://github.com/leanprover/elan/releases/download/v4.4.0/elan-<stem>.tar.gz` and stages
   `elan-init` only through `_install_pinned_release_binary` with kind `targz`, version regex
-  `^elan-init 4\.4\.0( |$)` and directory `${HOME}/.local/share/dotfiles/pinned/elan-4.4.0`.
-- **R6.** On a sha256 mismatch `install_elan_pinned` returns 1, runs no `elan-init`, and leaves
-  `${HOME}/.local/share/dotfiles/pinned/elan-4.4.0/elan-init` absent.
+  `^elan-init 4\.4\.0( |$)` and, as the directory, a new `mktemp -d` directory created by
+  this call under `${_RELEASE_TMP_ROOT:-${TMPDIR:-/tmp}}` with the prefix `elan-init.`.
+- **R6.** On a sha256 mismatch `install_elan_pinned` returns 1, runs no `elan-init`, and leaves no
+  `elan-init.*` directory under `_RELEASE_TMP_ROOT`.
 - **R7.** `install_elan_pinned` runs the staged `elan-init` with exactly the arguments
   `-y --no-modify-path --default-toolchain none` and stdin from `/dev/null`.
 - **R8.** When `elan-init` exits non-zero, `install_elan_pinned` logs `elan-init failed` and
@@ -208,7 +214,8 @@ are listed in R12.
 - **R12.** bats tests cover: R2's three outcomes; R3; R4 with an installed `elan 4.4.0` and both
   near-miss versions; a fresh install that ends with `${HOME}/.elan/bin/elan --version` printing
   `elan 4.4.0 (stub)` and the stub's recorded argv equal to
-  `-y --no-modify-path --default-toolchain none`; R6 with a wrong digest; both R8 failure
+  `-y --no-modify-path --default-toolchain none`; R7's stdin half, by calling the installer
+  with a non-empty here-string on stdin and asserting the stub's captured stdin is empty; R6 with a wrong digest; both R8 failure
   branches (non-zero `elan-init`; `elan-init` exiting 0 but writing no `elan`); R9 with
   `BATS_TEST_TMPDIR` emptied; R10's two `HAS_DEVTOOLS` states; and each R11 branch.
 - **R13.** `.config/.zshrc.d/6_path.zsh` appends `${HOME}/.elan/bin` to `path` only when that
@@ -217,12 +224,17 @@ are listed in R12.
 - **R14.** `scripts/refresh-sha256-pins.sh` accepts `elan`, refreshes `ELAN_SHA256_LINUX_AMD64`
   and `ELAN_SHA256_DARWIN_ARM64` from the two release assets built from `ELAN_VER`, moves
   `ELAN_SHA256_FOR_VER` with them, and includes `elan` in its no-argument all-tools run;
-  `tests/scripts/refresh_sha256_pins.bats` covers the `elan` arm.
-- **R15.** Before staging, `install_elan_pinned` removes
-  `${HOME}/.local/share/dotfiles/pinned/elan-4.4.0/elan-init`; when that removal fails it logs
-  `elan: cannot remove the staged elan-init` and returns 1 without a download. A pre-existing
-  staged `elan-init` that reports `elan-init 4.4.0` is never executed: a test plants one that
-  records a distinct marker and asserts a curl call was made and the marker was not written.
+  `tests/scripts/refresh_sha256_pins.bats` covers the `elan` arm. The script's header comment
+  (line 2) and `CLAUDE.md`'s "Release asset pins" line both list `uv` and `elan` among the
+  refreshed tools.
+- **R15.** The `elan-init` that `install_elan_pinned` executes is always inside a staging
+  directory created by that call, which is removed (`rm -rf`) before every return after its
+  creation, on success and on every failure branch; `install_elan_pinned` writes nothing under
+  `${HOME}/.local/share/dotfiles/pinned/`. A test plants an executable
+  `${HOME}/.local/share/dotfiles/pinned/elan-4.4.0/elan-init` that reports `elan-init 4.4.0`
+  and writes a marker file when run, and asserts a curl call was made and the marker was not
+  written; a test asserts no `elan-init.*` directory remains under `_RELEASE_TMP_ROOT` after a
+  successful install and after an `elan-init` failure.
 - **V1.** After merge, `./setup_env.sh -t developer` (or `-t update`) on `claude` leaves
   `~/.elan/bin/elan --version` reporting `elan 4.4.0`, `git -C ~/git-repos/personal/dotfiles
 status --porcelain` empty, and a new interactive shell resolving `lake` to
@@ -286,3 +298,21 @@ Disposition:
 ### Adversarial Spec Review (comparison/judge designs only)
 
 N/A — spec has no comparison/evaluator/ambiguous-criteria trigger.
+
+## External Review
+
+### Round 1 (reviewed at `c6a3268c1f198931cda3e3e34888ec51c11e9403`)
+
+Report: [round1.md](2026-12-03-elan-pinned-install-design.external-review/round1.md)
+
+#### Author response
+
+| finding | disposition | evidence | reviewer verdict | operator (Step 9) |
+| ------- | ----------- | -------- | ---------------- | ----------------- |
+| F1.1 | Fixed | Design 2 step 3 now stages into a per-call `mktemp -d` directory under `${_RELEASE_TMP_ROOT:-${TMPDIR:-/tmp}}`, removed before every return; the persistent `pinned/elan-<ver>` directory and the "cannot remove" branch are gone. R5, R6 and R15 rewritten; R15 keeps the planted-copy test and adds the no-leftover-directory test. | unjudged | |
+| F1.2 | Fixed | R12 now covers R7's stdin half: installer called with a non-empty here-string, stub's captured stdin asserted empty. | unjudged | |
+| F1.3 | Declined to run | The run writes a throwaway `HOME` and an extracted binary on the Studio, outside this session's scratchpad, which the skill forbids for a reviewer-requested command. V3 checks the Studio's dotfiles tree is clean after merge; the operator can authorise the pre-plan run here. | unjudged | |
+| F1.4 | Fixed | Design 6 (Not handled) states the downgrade of a self-updated elan as intended, and that an unmeasured failed downgrade surfaces through step 5's re-read as rc 1. | unjudged | |
+| F1.5 | Fixed | R14 now requires the refresh script's header comment (line 2) and `CLAUDE.md`'s "Release asset pins" line to list `uv` and `elan`. | unjudged | |
+
+Stopped: reviewer recommended stopping in round 1
