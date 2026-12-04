@@ -9,6 +9,13 @@ dotfiles to install elan, pinned and checksum-verified at the version math-proof
 (elan 4.4.0), on the development machines: `claude`, the 7950X (`workstation`) and the Mac
 Studio. The operator chose Linux and macOS in one change (2026-12-03).
 
+The gate is `HAS_DEVTOOLS`, as for the pinned uv, so the install reaches every host whose profile
+carries `devtools`: `laptop`, `studio`, `reception`, `ratna` (macOS arm64), `workstation`,
+`claude` (Linux x86_64) and `cruncher` (WSL2, Linux x86_64) — seven hosts, not three. That is
+deliberate: elan with `--default-toolchain none` is one ~5 MB download and a set of proxies, no
+Lean toolchain is fetched until a project asks for one, and a narrower capability would still
+include the two work Macs (`mac_workstation`), so it buys almost nothing.
+
 elan is the Lean toolchain manager (a rustup fork). It installs `~/.elan/bin/{elan,lake,lean,...}`
 proxies; each project's `lean-toolchain` file picks the Lean version, which elan downloads on
 first use (math-proofs pins `leanprover/lean4:v4.36.0`).
@@ -58,6 +65,20 @@ first use (math-proofs pins `leanprover/lean4:v4.36.0`).
    `scripts/refresh-sha256-pins.sh`) already pins exactly Linux x86_64 and Darwin arm64 and
    stages a verified tarball member with `_install_pinned_release_binary`. `devtools` and
    `rust` are carried by the same profiles in `config/profiles.sh`.
+8. **No automatic self-update.** elan v4.4.0 source (`git clone --depth 1 --branch v4.4.0`):
+   `src/elan/install.rs:68` calls `check_self_update()` during a toolchain download only to
+   emit a `NewVersionAvailable` notice; the download-and-replace path
+   (`src/elan-cli/self_update.rs:1255`) is reached only from `elan self update`. So `lake` or
+   `lean` use, including the first toolchain fetch, leaves elan at the pin.
+9. **Snapshot reach.** The newest `~/.claude/shell-snapshots/snapshot-zsh-*.sh` on `claude`
+   defines `prox-1`, an alias that exists only in `.config/.zshrc.d/4_aliases.zsh`, so Claude
+   Code builds a new session's snapshot by sourcing the interactive config; a `path+=` in
+   `6_path.zsh` is therefore re-run for every new session, whatever `PATH` the tmux pane
+   inherited. Population: one snapshot on `claude`.
+10. **No competing elan elsewhere.** `ssh studio` and `ssh workstation`, each
+   `zsh -i -c 'whence -a elan lake lean elan-init; brew list --formula | grep -x elan-init;
+   ls -d ~/.elan'`: no output on either. Appending `~/.elan/bin` therefore cannot lose to an
+   earlier copy on the three development machines.
 
 ## Design
 
@@ -77,12 +98,16 @@ unverified download.
      `log_warn "no pinned elan for <os> <machine>; skipping"`, return 0.
   2. If `${HOME}/.elan/bin/elan --version` matches `^elan 4\.4\.0( |$)` (built from
      `ELAN_VER`, dots escaped), print `elan 4.4.0 already installed`, return 0. No download.
-  3. Stage `elan-init` with `_install_pinned_release_binary elan-init "${ELAN_VER}" <url>
+  3. Remove `${HOME}/.local/share/dotfiles/pinned/elan-${ELAN_VER}/elan-init` if present
+     (`rm -f`; failure: `log_error "elan: cannot remove the staged elan-init"`, return 1), so
+     the helper's reuse path (a staged copy accepted on its `--version` string alone) can never
+     choose the file step 4 executes. Then stage `elan-init` with
+     `_install_pinned_release_binary elan-init "${ELAN_VER}" <url>
 <sha256> targz '^elan-init 4\.4\.0( |$)'
 "${HOME}/.local/share/dotfiles/pinned/elan-${ELAN_VER}"`. That helper refuses a bad pin,
-     downloads over https only, verifies the sha256 before extraction and installs atomically;
-     a staged copy already reporting the pinned version is reused without a download. Failure:
-     return 1.
+     downloads over https only, verifies the sha256 before extraction and installs atomically.
+     The cost is one download per real install; step 2 already skips when elan is current.
+     Failure: return 1.
   4. Run the staged file: `elan-init -y --no-modify-path --default-toolchain none </dev/null`.
      Non-zero: `log_error "elan-init failed"`, return 1.
   5. Re-read `${HOME}/.elan/bin/elan --version`; if it does not match the step-2 pattern,
@@ -91,7 +116,8 @@ unverified download.
   (stems `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`).
 - Seams, all honoured only when `BATS_TEST_TMPDIR` is non-empty (the `_UV_PINNED_*`
   precedent): `_ELAN_PINNED_URL`, `_ELAN_PINNED_SHA256`. No seam replaces the executed
-  binary: the file run in step 4 is always the one step 3 verified. Tests run under the suite's
+  binary, and step 3's removal means the file run in step 4 is always the one this call
+  downloaded and verified. Tests run under the suite's
   fake `HOME`, so `~/.elan` and the staging directory are already isolated.
 
 `install_elan_pinned` does not gate on `HAS_DEVTOOLS`; its callers do (the `install_uv_pinned`
@@ -128,7 +154,8 @@ moved with them, and `elan` added to the usage line, the tool `case` and the all
 - The Lean toolchain itself (v4.36.0 for math-proofs) is downloaded by elan on first use from
   `lean-toolchain`. dotfiles does not pin or verify it; that is elan's job and math-proofs' pin.
 - `-t doctor` and `-t check-versions` gain no elan check.
-- Windows (`setup_windows.ps1`) is out of scope: the Windows box does not carry math-proofs.
+- Native Windows (`setup_windows.ps1`) is out of scope. The Windows box's WSL2 (`cruncher`)
+  does get elan through the `devtools` gate; see Problem.
 
 ### Tests
 
@@ -191,6 +218,11 @@ are listed in R12.
   and `ELAN_SHA256_DARWIN_ARM64` from the two release assets built from `ELAN_VER`, moves
   `ELAN_SHA256_FOR_VER` with them, and includes `elan` in its no-argument all-tools run;
   `tests/scripts/refresh_sha256_pins.bats` covers the `elan` arm.
+- **R15.** Before staging, `install_elan_pinned` removes
+  `${HOME}/.local/share/dotfiles/pinned/elan-4.4.0/elan-init`; when that removal fails it logs
+  `elan: cannot remove the staged elan-init` and returns 1 without a download. A pre-existing
+  staged `elan-init` that reports `elan-init 4.4.0` is never executed: a test plants one that
+  records a distinct marker and asserts a curl call was made and the marker was not written.
 - **V1.** After merge, `./setup_env.sh -t developer` (or `-t update`) on `claude` leaves
   `~/.elan/bin/elan --version` reporting `elan 4.4.0`, `git -C ~/git-repos/personal/dotfiles
 status --porcelain` empty, and a new interactive shell resolving `lake` to
@@ -198,7 +230,9 @@ status --porcelain` empty, and a new interactive shell resolving `lake` to
 - **V2.** On `claude`, the `math` session's math-proofs pre-push (`make test`, i.e.
   `lake build --wfail`) runs past the missing-`lake` check from a restarted session.
 - **V3.** After merge, the same run on `workstation` and the Studio leaves
-  `~/.elan/bin/elan --version` reporting `elan 4.4.0` and the dotfiles tree clean.
+  `~/.elan/bin/elan --version` reporting `elan 4.4.0` and the dotfiles tree clean. This covers
+  three of the seven hosts the `devtools` gate reaches; the other four (`laptop`, `reception`,
+  `ratna`, `cruncher`) are verified only by their next `-t update` summary showing `elan` OK.
 - **V4.** `ai-config/docs/knowledge/dotfiles-test-seams.md` gains an entry for
   `_ELAN_PINNED_URL`, `_ELAN_PINNED_SHA256` and `_ELAN_PINNED_INSTALLER`, with a one-line
   pointer in dotfiles `CLAUDE.md`'s Test Seams list.
@@ -210,3 +244,45 @@ status --porcelain` empty, and a new interactive shell resolving `lake` to
 - **N4.** No elan pin for Linux arm64 or Intel macOS, and no unverified download on those
   platforms.
 - **N5.** No change to `-t doctor`, `-t check-versions` or `setup_windows.ps1`.
+
+## Multi-Lens Review
+
+Reviewed at commit: `2c79c206e520db35da9ac3ea0ce0a13dd0e22ee5` (Step 7 self-review commit, before
+Step 8 dispatch). The round-1 revision (Measurements 8–10, the seven-host reach paragraph,
+installer step 3's removal, R15, the V3 population) was made in response to the findings below.
+
+### Goal-Fit
+
+Finding: Worth building as specified; no load-bearing flaw. Minor: the `HAS_DEVTOOLS` gate
+reaches seven hosts (`laptop`, `studio`, `reception`, `ratna`, `workstation`, `claude`,
+`cruncher`), not the three development machines the Problem names, and `cruncher` (WSL2, Linux
+x86_64) contradicts the "Windows out of scope" wording. Fix: say so in the design.
+Assumption: elan does not self-update during toolchain installs, or the pin would be fought on
+every `-t update`. Checked: elan v4.4.0 `src/elan/install.rs:68` only emits a notice;
+replacement is reached only from `elan self update` (Measurement 8). Refuted as a risk.
+Disposition:
+
+### Ergonomics
+
+Finding: No blocking ergonomic issue. Same reach finding as Goal-Fit: the next full `-t update`
+installs elan on four more hosts than the Problem says; V3 verifies three of seven. Wording and V3
+population fix, not a design change.
+Assumption: a restarted Claude session picks up `~/.elan/bin`, which needs the snapshot to be
+built by sourcing the interactive config rather than from the inherited pane `PATH`. Checked: the
+newest snapshot defines `prox-1`, which exists only in `4_aliases.zsh` (Measurement 9). Confirmed.
+Disposition:
+
+### Risk
+
+Finding: No blocking risk; one untested trust path. `_install_pinned_release_binary` reuses a
+staged `elan-init` whose `--version` matches the regex, with no digest check, and step 4 then
+executes it, so the claim "the file run in step 4 is always the one step 3 verified" held only on
+a fresh download, and no R12 case exercised the reuse path. Fix: remove the staged `elan-init`
+before staging (one download per real install) and test that a planted staged copy is never run.
+Assumption: no other `elan`/`lake`/`lean` precedes `~/.elan/bin` on `workstation` or the Studio,
+or the appended entry would lose. Checked over `ssh`: none on either (Measurement 10). Confirmed.
+Disposition:
+
+### Adversarial Spec Review (comparison/judge designs only)
+
+N/A — spec has no comparison/evaluator/ambiguous-criteria trigger.
