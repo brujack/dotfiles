@@ -619,3 +619,56 @@ _shim_fail() {
   [ "$status" -eq 2 ]
   [[ "$output" == *"kind|yq|shellcheck|gitleaks|uv"* ]]
 }
+
+@test "elan: both release-asset digests and _FOR_VER are written to the right variables" {
+  sed -i.bak -e 's/^ELAN_VER=.*/ELAN_VER="4.4.0"/' -e 's/^ELAN_SHA256_FOR_VER=.*/ELAN_SHA256_FOR_VER=""/' "${C}"
+  _release_json elan-x86_64-unknown-linux-gnu.tar.gz "sha256:${DA}" elan-aarch64-apple-darwin.tar.gz "sha256:${DB}"
+  _listen
+  run "${SCRIPT}" --constants "${C}" elan
+  [ "$status" -eq 0 ]
+  [ "$(_val ELAN_SHA256_LINUX_AMD64)" = "${DA}" ]
+  [ "$(_val ELAN_SHA256_DARWIN_ARM64)" = "${DB}" ]
+  [ "$(_val ELAN_SHA256_FOR_VER)" = "4.4.0" ]
+  [[ "$output" == *"querying https://github.com/leanprover/elan/releases/download/v4.4.0/elan-x86_64-unknown-linux-gnu.tar.gz"* ]]
+  [[ "$output" == *"querying https://github.com/leanprover/elan/releases/download/v4.4.0/elan-aarch64-apple-darwin.tar.gz"* ]]
+  [ "$(<"${HTTP_LISTENER_PATHS}")" = "/repos/leanprover/elan/releases/tags/v4.4.0" ]
+}
+
+@test "elan: a refresh writes no Linux arm64 pin" {
+  sed -i.bak -e 's/^ELAN_VER=.*/ELAN_VER="4.4.0"/' -e 's/^ELAN_SHA256_FOR_VER=.*/ELAN_SHA256_FOR_VER=""/' "${C}"
+  _release_json elan-x86_64-unknown-linux-gnu.tar.gz "sha256:${DA}" elan-aarch64-apple-darwin.tar.gz "sha256:${DB}"
+  _listen
+  run "${SCRIPT}" --constants "${C}" elan
+  [ "$status" -eq 0 ]
+  run ! grep -q 'ELAN_SHA256_LINUX_ARM64' "${C}"
+}
+
+@test "elan: a changed digest at an unchanged version is refused and writes nothing" {
+  sed -i.bak -e 's/^ELAN_VER=.*/ELAN_VER="4.4.0"/' -e 's/^ELAN_SHA256_FOR_VER=.*/ELAN_SHA256_FOR_VER="4.4.0"/' \
+    -e "s/^ELAN_SHA256_DARWIN_ARM64=.*/ELAN_SHA256_DARWIN_ARM64=\"${OLD}\"/" "${C}"
+  _snapshot
+  _release_json elan-x86_64-unknown-linux-gnu.tar.gz "sha256:$(_val ELAN_SHA256_LINUX_AMD64)" elan-aarch64-apple-darwin.tar.gz "sha256:${DB}"
+  _listen
+  run "${SCRIPT}" --constants "${C}" elan
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"elan: darwin-arm64 asset changed at unchanged version 4.4.0: pin ${OLD}, API ${DB}"* ]]
+  _unchanged
+}
+
+@test "default selects a stale elan when the other tools are current" {
+  sed -i.bak -E -e 's/^(KIND|YQ|SHELLCHECK|GITLEAKS|UV)_SHA256_FOR_VER=.*/\1_SHA256_FOR_VER="1.2.3"/' \
+    -e 's/^(KIND|YQ|SHELLCHECK|GITLEAKS|UV)_VER=.*/\1_VER="1.2.3"/' \
+    -e 's/^ELAN_VER=.*/ELAN_VER="4.4.0"/' -e 's/^ELAN_SHA256_FOR_VER=.*/ELAN_SHA256_FOR_VER=""/' "${C}"
+  _release_json elan-x86_64-unknown-linux-gnu.tar.gz "sha256:${DA}" elan-aarch64-apple-darwin.tar.gz "sha256:${DB}"
+  _listen
+  run "${SCRIPT}" --constants "${C}"
+  [ "$status" -eq 0 ]
+  [ "$(<"${HTTP_LISTENER_PATHS}")" = "/repos/leanprover/elan/releases/tags/v4.4.0" ]
+  [ "$(_val ELAN_SHA256_FOR_VER)" = "4.4.0" ]
+}
+
+@test "elan is accepted as a tool and named in the usage line" {
+  run "${SCRIPT}" --constants "${C}" --bogus
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"kind|yq|shellcheck|gitleaks|uv|elan"* ]]
+}
