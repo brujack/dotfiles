@@ -323,6 +323,24 @@ _elan_installer_calls() {
   [ "$(_elan_installer_calls)" -eq 0 ]
 }
 
+@test "run_update: elan ignores _ELAN_PINNED_INSTALLER outside bats" {
+  _elan_full_run
+  export HAS_DEVTOOLS=1
+  export _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64
+  local _fn_marker="${BATS_TEST_TMPDIR}/real-installer.ran"
+  # shellcheck disable=SC2329 # invoked by run_update's elan section
+  install_elan_pinned() { touch "${_fn_marker}"; }
+  local _saved="${BATS_TEST_TMPDIR}"
+  # Emptying BATS_TEST_TMPDIR disables EVERY bats-gated seam for this run, not
+  # only the elan one. Safe only because _elan_full_run mocks the rest of
+  # run_update; if a section this run reaches gains a bats-gated seam, stub it.
+  # The exit status is irrelevant here: only which installer ran is asserted.
+  BATS_TEST_TMPDIR="" run_update || true
+  BATS_TEST_TMPDIR="${_saved}"
+  [ -e "${_fn_marker}" ]
+  [ "$(_elan_installer_calls)" -eq 0 ]
+}
+
 @test "run_setup_or_developer calls install_elan_pinned when HAS_DEVTOOLS is set" {
   _elan_caller_env
   export HAS_DEVTOOLS=1
@@ -331,6 +349,7 @@ _elan_installer_calls() {
   local _marker="${BATS_TEST_TMPDIR}/elan.ran"
   install_elan_pinned() { touch "${_marker}"; return 0; }
   run run_setup_or_developer
+  [ "$status" -eq 0 ]
   [ -f "${_marker}" ]
 }
 
@@ -341,7 +360,14 @@ _elan_installer_calls() {
   install_cargo_tools() { return 0; }
   local _marker="${BATS_TEST_TMPDIR}/elan.ran"
   install_elan_pinned() { touch "${_marker}"; return 0; }
+  # setup_vim_plugins runs after the elan block in run_setup_or_developer, so
+  # its marker proves the gate was reached and skipped, not that setup returned early.
+  local _after_marker="${BATS_TEST_TMPDIR}/after-elan.ran"
+  # shellcheck disable=SC2329 # invoked by run_setup_or_developer
+  setup_vim_plugins() { touch "${_after_marker}"; return 0; }
   run run_setup_or_developer
+  [ "$status" -eq 0 ]
+  [ -e "${_after_marker}" ]
   [ ! -e "${_marker}" ]
 }
 
