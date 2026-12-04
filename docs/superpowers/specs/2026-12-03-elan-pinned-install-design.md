@@ -1,5 +1,7 @@
 # Install a pinned elan on the development machines
 
+
+- **Approved:** 2026-12-04, operator: "Yes" (spec, suggested dispositions, and the Studio run for F1.3)
 ## Problem
 
 The operator created `brujack/math-proofs` (Lean 4 + Mathlib proofs, sibling of `math`). Its
@@ -79,6 +81,13 @@ first use (math-proofs pins `leanprover/lean4:v4.36.0`).
    `zsh -i -c 'whence -a elan lake lean elan-init; brew list --formula | grep -x elan-init;
    ls -d ~/.elan'`: no output on either. Appending `~/.elan/bin` therefore cannot lose to an
    earlier copy on the three development machines.
+11. **macOS elan-init (2026-12-04, Studio, arm64).** The verified
+   `elan-aarch64-apple-darwin.tar.gz` (`shasum -a 256 -c`: OK) extracted to `elan-init` only;
+   `env -i HOME=<tmp> PATH=/usr/bin:/bin SHELL=/bin/zsh elan-init -y --no-modify-path
+   --default-toolchain none` exited 0, left `.zshrc`, `.zprofile`, `.zshenv`, `.bashrc`,
+   `.bash_profile` and `.profile` byte-unchanged, printed no error or signature line, and
+   `~/.elan/bin/elan --version` reported `elan 4.4.0 (3cc76985a 2026-11-18)`. The temp
+   directory was removed afterwards. Population: one throwaway `HOME` on the Studio.
 
 ## Design
 
@@ -272,7 +281,7 @@ x86_64) contradicts the "Windows out of scope" wording. Fix: say so in the desig
 Assumption: elan does not self-update during toolchain installs, or the pin would be fought on
 every `-t update`. Checked: elan v4.4.0 `src/elan/install.rs:68` only emits a notice;
 replacement is reached only from `elan self update` (Measurement 8). Refuted as a risk.
-Disposition:
+Disposition: Addressed — operator "Yes" (2026-12-04): seven-host reach stated in Problem.
 
 ### Ergonomics
 
@@ -282,7 +291,7 @@ population fix, not a design change.
 Assumption: a restarted Claude session picks up `~/.elan/bin`, which needs the snapshot to be
 built by sourcing the interactive config rather than from the inherited pane `PATH`. Checked: the
 newest snapshot defines `prox-1`, which exists only in `4_aliases.zsh` (Measurement 9). Confirmed.
-Disposition:
+Disposition: Addressed — operator "Yes" (2026-12-04): reach stated; V3 population names three of seven.
 
 ### Risk
 
@@ -293,7 +302,7 @@ a fresh download, and no R12 case exercised the reuse path. Fix: remove the stag
 before staging (one download per real install) and test that a planted staged copy is never run.
 Assumption: no other `elan`/`lake`/`lean` precedes `~/.elan/bin` on `workstation` or the Studio,
 or the appended entry would lose. Checked over `ssh`: none on either (Measurement 10). Confirmed.
-Disposition:
+Disposition: Addressed — operator "Yes" (2026-12-04): per-call staging directory (R15, revised after external F1.1).
 
 ### Adversarial Spec Review (comparison/judge designs only)
 
@@ -309,10 +318,10 @@ Report: [round1.md](2026-12-03-elan-pinned-install-design.external-review/round1
 
 | finding | disposition | evidence | reviewer verdict | operator (Step 9) |
 | ------- | ----------- | -------- | ---------------- | ----------------- |
-| F1.1 | Fixed | Design 2 step 3 now stages into a per-call `mktemp -d` directory under `${_RELEASE_TMP_ROOT:-${TMPDIR:-/tmp}}`, removed before every return; the persistent `pinned/elan-<ver>` directory and the "cannot remove" branch are gone. R5, R6 and R15 rewritten; R15 keeps the planted-copy test and adds the no-leftover-directory test. | unjudged | |
-| F1.2 | Fixed | R12 now covers R7's stdin half: installer called with a non-empty here-string, stub's captured stdin asserted empty. | unjudged | |
-| F1.3 | Declined to run | The run writes a throwaway `HOME` and an extracted binary on the Studio, outside this session's scratchpad, which the skill forbids for a reviewer-requested command. V3 checks the Studio's dotfiles tree is clean after merge; the operator can authorise the pre-plan run here. | unjudged | |
-| F1.4 | Fixed | Design 6 (Not handled) states the downgrade of a self-updated elan as intended, and that an unmeasured failed downgrade surfaces through step 5's re-read as rc 1. | unjudged | |
-| F1.5 | Fixed | R14 now requires the refresh script's header comment (line 2) and `CLAUDE.md`'s "Release asset pins" line to list `uv` and `elan`. | unjudged | |
+| F1.1 | Fixed | Design 2 step 3 now stages into a per-call `mktemp -d` directory under `${_RELEASE_TMP_ROOT:-${TMPDIR:-/tmp}}`, removed before every return; the persistent `pinned/elan-<ver>` directory and the "cannot remove" branch are gone. R5, R6 and R15 rewritten; R15 keeps the planted-copy test and adds the no-leftover-directory test. | unjudged | accepted — "Yes" |
+| F1.2 | Fixed | R12 now covers R7's stdin half: installer called with a non-empty here-string, stub's captured stdin asserted empty. | unjudged | accepted — "Yes" |
+| F1.3 | Measured | Operator authorised the run (2026-12-04). Studio, macOS arm64: verified darwin tarball, `elan-init -y --no-modify-path --default-toolchain none` in a throwaway `HOME`, rc 0, all six rc files unchanged, `elan 4.4.0 (3cc76985a 2026-11-18)`; Measurement 11. | unjudged | run authorised — "Yes" |
+| F1.4 | Fixed | Design 6 (Not handled) states the downgrade of a self-updated elan as intended, and that an unmeasured failed downgrade surfaces through step 5's re-read as rc 1. | unjudged | accepted — "Yes" |
+| F1.5 | Fixed | R14 now requires the refresh script's header comment (line 2) and `CLAUDE.md`'s "Release asset pins" line to list `uv` and `elan`. | unjudged | accepted — "Yes" |
 
 Stopped: reviewer recommended stopping in round 1
