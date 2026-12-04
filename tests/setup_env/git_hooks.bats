@@ -695,7 +695,7 @@ setup() {
 
   run _git_hooks_gap_repos
   [ "$status" -eq 0 ]
-  [[ "$output" != *"math"* ]]
+  [ -z "$(command grep -E '^math(:|$)' <<< "${output}")" ]
   [[ "$output" == *"ai-devops"* ]]
 }
 
@@ -746,7 +746,7 @@ setup() {
 
   run _git_hooks_gap_repos
   [ "$status" -eq 0 ]
-  [[ "$output" != *"math"* ]]
+  [ -z "$(command grep -E '^math(:|$)' <<< "${output}")" ]
 }
 
 @test "_git_hooks_gap_repos excludes an expected-repo name that is a partial clone (mutation guard for the rev-parse check)" {
