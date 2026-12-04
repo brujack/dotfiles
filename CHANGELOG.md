@@ -3,116 +3,110 @@
 
 ## Bug Fixes
 
-- drop unused gitleaks path allowlists (#480)
+- install tflint as the pinned release binary (#508)
 
-- load Google Cloud creds per command (#481)
-
-- account for every cloned repo in the hook config (#482)
-
-- put pyenv shims on PATH without activation (#485)
-
-- gate sudo seams on BATS_TEST_TMPDIR (#489)
-
-- harden Windows PowerShell setup (#490)
-
-- honour checksum and root-path seams only under bats (#491)
-
-- honour root-path and install seams only under bats (#492)
-
-- install pinned globals through Homebrew npm, never the system npm (#493)
-
-- honour verifier and trust-anchor seams only under bats (#495)
+- drop oh-my-zsh git plugin in agent shells (#513)
 
 
 
 ## Documentation
 
-- doctor checks for installed hooks and ggshield auth
+- rex install implementation plan
 
-- revise doctor hook checks after Step 8 round 1
+- mark rex install done; backlog gitleaks test gaps and doctor prefix
 
-- revise doctor hook checks after Step 8 round 2
+- note zizmor beside ruff in automerge exclusions
 
-- doctor hook checks external review round 1
+- brew bundle fails on tflint on macOS
 
-- approve doctor hook and ggshield checks design
+- PowerShell tests that run on Windows and check real effects
 
-- doctor hook and ggshield checks
+- PowerShell testing revised after Step 8 round 1
 
-- mark doctor hook/ggshield plan done, update audit rows
+- PowerShell testing revised after Step 8 round 2
 
-- doctor check for hooks that drift from HEAD
+- PowerShell testing revised after Step 8 round 3
 
-- revise hook drift spec after round-1 lenses
+- move PowerShell rows to their P3 groups
 
-- scope hook drift check to symlinks after round 2
+- 2026-11-28-powershell-real-testing-design external review round 1
 
-- make hook drift requirements self-contained
+- approve PowerShell real-testing spec
 
-- 2026-11-22-doctor-hook-drift-design external review round 1
+- PowerShell real testing implementation plan
 
-- approve hook drift spec
+- PowerShell real testing plan row
 
-- doctor hook drift check
+- zizmor not on PATH in some sessions
 
-- mark doctor hook drift plan done
+- PowerShell real testing done (dotfiles#509), Backlog follow-ups
 
-- record jscpd version drift across boxes
+- close zizmor PATH row, stale session env
 
-- doctor jscpd version check
+- world-class pass over the PowerShell scripts
 
-- retire doctor jscpd check after Step 8
+- PowerShell world-class pass revised after Step 8 round 1
 
-- perf_event_paranoid ceiling design
+- PowerShell world-class pass revised after Step 8 round 2
 
-- perf spec notes CLAUDE.md byte ceiling
+- PowerShell world-class pass revised after Step 8 round 3
 
-- perf spec multi-lens review round 1
+- PowerShell world-class pass revised after Step 8 round 4
 
-- perf spec persists exactly 2 after lens round 1
+- 2026-11-29-powershell-worldclass-design external review round 1
 
-- perf spec round 2 revisions
+- approve PowerShell world-class pass
 
-- 2026-11-25-perf-event-paranoid-ceiling-design external review round 1
+- amend R12 to enable Microsoft Update for pwsh (V6)
 
-- approve perf_event_paranoid ceiling spec
+- PowerShell world-class pass PR 1 plan
 
-- perf_event_paranoid ceiling plan
+- PowerShell world-class PR 1 done (dotfiles#510)
 
-- mark perf ceiling done and list it in doctor
+- PowerShell layout after world-class PR 1
 
-- note JSCPD_VER bump needs ai-config (#487)
+- PR 2 carry-overs from dotfiles#510
 
-- add manifest link drift and dir mode race
+- PowerShell world-class pass PR 2 plan
 
-- add link-helper recurse, PSGallery trust, sudo seam
+- move R29 and R30 amendments under Amendments
 
-- list the PowerShell pin table, note Boxstarter drift gap
+- PowerShell world-class PR 2 done (dotfiles#514)
 
-- close security audit F1 and F3/F4/F7/F12 rows
+- requirements_ci.bats swap control depends on one marker's text
 
-- describe the push gates and what skipping hooks skips
+- pinned elan install on the development machines
 
-- extend the real-root-path guard beyond workflows.bats
+- elan round-1 lens revisions and review record
+
+- 2026-12-03-elan-pinned-install-design external review round 1
+
+- approve elan pinned install; record Studio measurement
+
+- pinned elan install plan; amend V4
+
+- pinned elan install done (dotfiles#517)
 
 
 
 ## Features
 
-- check installed hooks and ggshield authentication (#479)
+- install Superlogical Rex on devtools hosts (#506)
 
-- flag symlinked hooks that drift from the default branch (#483)
+- PowerShell tests run on Windows and check real effects (#509)
 
-- warn on .gitguardian config that sets ggshield ignore rules (#484)
+- world-class pass PR 2: bootstrap, failure reporting, Chocolatey trust (#514)
 
-- hold perf_event_paranoid at 2 on devtools hosts (#486)
+- add a math-proofs repo session on claude (#515)
 
-- run the push-time gates through ai-config's stub (#488)
+- expect the git hook set in math-proofs (#516)
+
+- pinned, verified elan install on dev machines (#517)
 
 
 
-## Testing
+## Refactoring
 
-- keep workflows e2e tests off real /etc paths (#494)
+- world-class pass PR 1, lint and restructure with no behaviour change (#510)
 
 
