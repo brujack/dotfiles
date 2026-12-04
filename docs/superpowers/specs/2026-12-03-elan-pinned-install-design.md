@@ -329,3 +329,26 @@ Report: [round1.md](2026-12-03-elan-pinned-install-design.external-review/round1
 | F1.5 | Fixed | R14 now requires the refresh script's header comment (line 2) and `CLAUDE.md`'s "Release asset pins" line to list `uv` and `elan`. | unjudged | accepted — "Yes" |
 
 Stopped: reviewer recommended stopping in round 1
+
+## Spec alignment (2026-12-04)
+
+- spec: docs/superpowers/specs/2026-12-03-elan-pinned-install-design.md
+- anchor: d2e21e032cf03a84f2f64dc71553590f41947a1a
+- in scope: R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11, R12, R13, R14, R15
+- out of scope: none
+
+### Findings
+
+| ID | Reviewer | Verdict | Reason | Amendment |
+| --- | --- | --- | --- | --- |
+
+### Reviewed
+
+- none
+
+### Verifications
+
+- V1: no evidence recorded
+- V2: no evidence recorded
+- V3: no evidence recorded
+- V4: ai-config d500ad3c on master: docs/knowledge/dotfiles-test-seams.md, under ## pinned uv seam, documents _ELAN_PINNED_URL, _ELAN_PINNED_SHA256, _ELAN_PINNED_INSTALLER and the per-call staging directory (amended V4).
