@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Refresh the sha256 pins of kind, yq, shellcheck, gitleaks and uv in lib/constants.sh from the
+# Refresh the sha256 pins of kind, yq, shellcheck, gitleaks, uv and elan in lib/constants.sh from the
 # digest field of the GitHub releases API, so no release asset is downloaded.
 #
 # Usage: refresh-sha256-pins.sh [--constants <file>] [--accept-changed] [tool...]
@@ -24,7 +24,7 @@ _cleanup_tmp() {
 }
 
 _usage() {
-  printf "usage: %s [--constants <file>] [--accept-changed] [kind|yq|shellcheck|gitleaks|uv ...]\n" "$(basename "$0")" >&2
+  printf "usage: %s [--constants <file>] [--accept-changed] [kind|yq|shellcheck|gitleaks|uv|elan ...]\n" "$(basename "$0")" >&2
 }
 
 # Print the API's digest for asset <name> from release JSON file <body>, or nothing.
@@ -44,13 +44,19 @@ except Exception:
 
 # _pin_slots <tool> -- print one "label|PIN_VARIABLE|asset-url" line per pin of <tool>.
 # kind, yq, shellcheck and gitleaks pin an amd64/arm64 pair and take both from the
-# lib/linux_ubuntu.sh helpers. uv pins two release assets (Linux x86_64, macOS arm64)
+# lib/linux_ubuntu.sh helpers. uv and elan pin two release assets each (Linux x86_64, macOS arm64)
 # and has no such pair, so its mapping lives here, not in _release_asset_sha's arch table.
 _pin_slots() {
   local _tool="$1" _arch _url _var
   if [[ "${_tool}" == uv ]]; then
     printf 'linux-amd64|UV_SHA256_LINUX_AMD64|https://github.com/astral-sh/uv/releases/download/%s/uv-x86_64-unknown-linux-gnu.tar.gz\n' "${UV_VER}"
     printf 'darwin-arm64|UV_SHA256_DARWIN_ARM64|https://github.com/astral-sh/uv/releases/download/%s/uv-aarch64-apple-darwin.tar.gz\n' "${UV_VER}"
+    return 0
+  fi
+  # elan's release tags carry a "v" prefix (v4.4.0), unlike uv's; its Linux arm64 asset is not pinned.
+  if [[ "${_tool}" == elan ]]; then
+    printf 'linux-amd64|ELAN_SHA256_LINUX_AMD64|https://github.com/leanprover/elan/releases/download/v%s/elan-x86_64-unknown-linux-gnu.tar.gz\n' "${ELAN_VER}"
+    printf 'darwin-arm64|ELAN_SHA256_DARWIN_ARM64|https://github.com/leanprover/elan/releases/download/v%s/elan-aarch64-apple-darwin.tar.gz\n' "${ELAN_VER}"
     return 0
   fi
   for _arch in amd64 arm64; do
@@ -255,7 +261,7 @@ main() {
         _ACCEPT_CHANGED=1
         shift
         ;;
-      kind | yq | shellcheck | gitleaks | uv)
+      kind | yq | shellcheck | gitleaks | uv | elan)
         case " ${_tools[*]:-} " in
           *" $1 "*) ;;
           *) _tools+=("$1") ;;
@@ -295,7 +301,7 @@ main() {
   source "${_REPO_ROOT}/lib/linux_ubuntu.sh" || return 1
 
   if [[ "${#_tools[@]}" -eq 0 ]]; then
-    for _tool in kind yq shellcheck gitleaks uv; do
+    for _tool in kind yq shellcheck gitleaks uv elan; do
       _up="${_tool^^}"
       _for_var="${_up}_SHA256_FOR_VER"
       _ver_var="${_up}_VER"
