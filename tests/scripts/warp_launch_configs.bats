@@ -53,10 +53,10 @@ expected_pairs() {
 @test "each config's session tabs equal the (host, dir) pairs of repo-sessions.sh" {
   local c expected actual
   expected="$(expected_pairs | LC_ALL=C sort)"
-  [ "$(printf '%s\n' "${expected}" | wc -l)" -eq 7 ]
+  [ "$(printf '%s\n' "${expected}" | wc -l)" -eq 8 ]
   for c in "${CONFIGS[@]}"; do
     actual="$(tab_pairs "${WARP_DIR}/${c}.yaml" | LC_ALL=C sort)"
-    [ "$(printf '%s\n' "${actual}" | wc -l)" -eq 7 ]
+    [ "$(printf '%s\n' "${actual}" | wc -l)" -eq 8 ]
     [ "${actual}" = "${expected}" ]
   done
 }
@@ -207,7 +207,7 @@ scratch|/Users/bruce|"
 
 @test "studio tab order: local work beside its host, codex beside ai-config, scratch last" {
   python3 -c 'import yaml' 2>/dev/null || skip "PyYAML not installed"
-  [ "$(tab_rows "${WARP_DIR}/studio.yaml" | cut -d'|' -f1 | paste -sd' ' -)" = "update-studio update-laptop update-workstation ansible-local ratna update-claude etch-cli etch-config dotfiles ai-config codex-ai-config ai-devops math ansible scratch scratch" ]
+  [ "$(tab_rows "${WARP_DIR}/studio.yaml" | cut -d'|' -f1 | paste -sd' ' -)" = "update-studio update-laptop update-workstation ansible-local ratna update-claude etch-cli etch-config dotfiles ai-config codex-ai-config ai-devops math math-proofs ansible scratch scratch" ]
 }
 
 # Print every exec line of the named tab in a config, one per line.

@@ -239,7 +239,7 @@ tmux_calls() { wc -l < "${TMUX_LOG}" | tr -d ' '; }
 @test "tracked list maps claude and workstation per R10" {
   run bash -c 'source "$1"; printf "%s|%s" "${REPO_SESSIONS[claude]}" "${REPO_SESSIONS[workstation]}"' _ "${REPO_ROOT}/config/repo-sessions.sh"
   [ "${status}" -eq 0 ]
-  [ "${output}" = "etch-cli etch-config dotfiles ai-config ai-devops math|terraform_ansible/ansible" ]
+  [ "${output}" = "etch-cli etch-config dotfiles ai-config ai-devops math math-proofs|terraform_ansible/ansible" ]
 }
 
 @test "dot components and dotted or colon names exit 2 without calling tmux" {
