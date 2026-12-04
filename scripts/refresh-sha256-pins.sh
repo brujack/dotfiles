@@ -45,7 +45,7 @@ except Exception:
 # _pin_slots <tool> -- print one "label|PIN_VARIABLE|asset-url" line per pin of <tool>.
 # kind, yq, shellcheck and gitleaks pin an amd64/arm64 pair and take both from the
 # lib/linux_ubuntu.sh helpers. uv and elan pin two release assets each (Linux x86_64, macOS arm64)
-# and has no such pair, so its mapping lives here, not in _release_asset_sha's arch table.
+# and have no such pair, so their mapping lives here, not in _release_asset_sha's arch table.
 _pin_slots() {
   local _tool="$1" _arch _url _var
   if [[ "${_tool}" == uv ]]; then
