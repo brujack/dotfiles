@@ -34,6 +34,7 @@ if [[ "\${1:-}" == "--version" ]]; then
   exit 0
 fi
 printf '%s' "\$*" > "${_ARGV_FILE}"
+printf '%s' "\$PWD" > "${BATS_TEST_TMPDIR}/elan-init.pwd"
 cat > "${_STDIN_FILE}"
 _mode="\$(cat "${_MODE_FILE}" 2>/dev/null)"
 case "\${_mode}" in
@@ -257,6 +258,8 @@ _make_installed_elan() {
   [[ -s "${_CURL_LOG}" ]]
   run "${_ELAN_BIN}" --version
   [[ "${output}" == "elan 4.4.0 (stub)" ]]
+  # elan-init ran from a staging dir under TMPDIR, not the real /tmp
+  [[ "$(cat "${BATS_TEST_TMPDIR}/elan-init.pwd")" == "${TMPDIR}/elan-init."* ]]
   [[ -z "$(find "${TMPDIR}" -maxdepth 1 -name 'elan-init.*')" ]]
 }
 
