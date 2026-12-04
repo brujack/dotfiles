@@ -231,3 +231,123 @@ _make_installed_elan() {
   _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -1 install_elan_pinned
   [[ ! -s "${_CURL_LOG}" ]]
 }
+
+# ── callers: run_update elan section and run_setup_or_developer ──────────────
+
+# A full run (no flag). The installer is load_mocks' elan-pinned-install-stub,
+# driven by MOCK_ELAN_PINNED_INSTALL_EXIT and recorded in MOCK_CALLS_FILE.
+# load_mocks runs here, after setup()'s HOME redirect, so it cannot see the
+# operator's real HOME; the remaining redirects mirror tests/setup_env/workflows.bats.
+_elan_caller_env() {
+  load_mocks
+  export MOCK_CALLS_FILE="${BATS_TEST_TMPDIR}/mock_calls"
+  : > "${MOCK_CALLS_FILE}"
+  unset HAS_AWS HAS_RUST PYENV_ROOT
+  export _OVERRIDE_PYENV_ROOT="${BATS_TEST_TMPDIR}/pyenv"
+  export HOME="${BATS_TEST_TMPDIR}"
+  export PERSONAL_GITREPOS="${BATS_TEST_TMPDIR}/git-repos/personal"
+  export DOTFILES="dotfiles"
+  export BREWFILE_LOC="${BATS_TEST_TMPDIR}/brew"
+  mkdir -p "${PERSONAL_GITREPOS}/${DOTFILES}"
+  export TMPDIR="${BATS_TEST_TMPDIR}"
+  export DRY_RUN=1
+}
+
+_elan_full_run() {
+  _elan_caller_env
+  export MACOS=1
+  unset LINUX UBUNTU
+  unset UPDATE_BREW UPDATE_PIP UPDATE_GEMS UPDATE_MAS UPDATE_CLAUDE UPDATE_PKGS
+  export UPDATE_LOG_PATH="${BATS_TEST_TMPDIR}/update.log"
+}
+
+_elan_installer_calls() {
+  grep -c '^elan-pinned-install$' "${MOCK_CALLS_FILE}" || true
+}
+
+@test "run_update: elan skips without HAS_DEVTOOLS" {
+  _elan_full_run
+  unset HAS_DEVTOOLS
+  run_update || true
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/status_elan")" = "SKIP" ]
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/result_elan")" = "HAS_DEVTOOLS not set" ]
+  [ "$(_elan_installer_calls)" -eq 0 ]
+}
+
+@test "run_update: elan skips on a platform with no pin" {
+  _elan_full_run
+  export HAS_DEVTOOLS=1
+  export _OVERRIDE_PLATFORM=Linux _UNAME_M=aarch64
+  run_update || true
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/status_elan")" = "SKIP" ]
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/result_elan")" = "no pinned elan for Linux aarch64" ]
+  [ "$(_elan_installer_calls)" -eq 0 ]
+}
+
+@test "run_update: elan records OK when the installer returns 0" {
+  _elan_full_run
+  export HAS_DEVTOOLS=1
+  export _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64
+  export MOCK_ELAN_PINNED_INSTALL_EXIT=0
+  run_update || true
+  [ "$(_elan_installer_calls)" -eq 1 ]
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/status_elan")" = "OK" ]
+}
+
+@test "run_update: elan records FAIL and run_update exits 1 when the installer returns 1" {
+  _elan_full_run
+  export HAS_DEVTOOLS=1
+  export _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64
+  export MOCK_ELAN_PINNED_INSTALL_EXIT=1
+  export MOCK_ELAN_PINNED_INSTALL_STDERR="elan-fail-marker"
+  local _rc=0
+  run_update || _rc=$?
+  [ "$(_elan_installer_calls)" -eq 1 ]
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/status_elan")" = "FAIL" ]
+  [ "${_rc}" -eq 1 ]
+  grep -qF "elan-fail-marker" "${_DOTFILES_RUN_TMPDIR}/err_elan"
+}
+
+@test "run_update: a narrowed run records elan SKIP flag not set" {
+  _elan_full_run
+  export HAS_DEVTOOLS=1
+  export _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64
+  export UPDATE_BREW=1
+  run_update || true
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/status_elan")" = "SKIP" ]
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/result_elan")" = "flag not set" ]
+  [ "$(_elan_installer_calls)" -eq 0 ]
+}
+
+@test "run_setup_or_developer calls install_elan_pinned when HAS_DEVTOOLS is set" {
+  _elan_caller_env
+  export HAS_DEVTOOLS=1
+  install_macos_packages() { return 0; }
+  install_cargo_tools() { return 0; }
+  local _marker="${BATS_TEST_TMPDIR}/elan.ran"
+  install_elan_pinned() { touch "${_marker}"; return 0; }
+  run run_setup_or_developer
+  [ -f "${_marker}" ]
+}
+
+@test "run_setup_or_developer does not call install_elan_pinned without HAS_DEVTOOLS" {
+  _elan_caller_env
+  unset HAS_DEVTOOLS
+  install_macos_packages() { return 0; }
+  install_cargo_tools() { return 0; }
+  local _marker="${BATS_TEST_TMPDIR}/elan.ran"
+  install_elan_pinned() { touch "${_marker}"; return 0; }
+  run run_setup_or_developer
+  [ ! -e "${_marker}" ]
+}
+
+@test "run_setup_or_developer survives a failing install_elan_pinned" {
+  _elan_caller_env
+  export HAS_DEVTOOLS=1
+  install_macos_packages() { return 0; }
+  install_cargo_tools() { return 0; }
+  install_elan_pinned() { return 1; }
+  run run_setup_or_developer
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"elan install failed; skipping"* ]]
+}
