@@ -35,9 +35,10 @@ case "\${_mode}" in
   fail) exit 3 ;;
   nobin) exit 0 ;;
 esac
-mkdir -p "\${HOME}/.elan/bin"
-printf '#!/usr/bin/env bash\nprintf "elan 4.4.0 (stub)\\\\n"\n' > "\${HOME}/.elan/bin/elan"
-chmod +x "\${HOME}/.elan/bin/elan"
+_home="\${ELAN_HOME:-\${HOME}/.elan}"
+mkdir -p "\${_home}/bin"
+printf '#!/usr/bin/env bash\nprintf "elan 4.4.0 (stub)\\\\n"\n' > "\${_home}/bin/elan"
+chmod +x "\${_home}/bin/elan"
 STUB
   chmod +x "${_payload}/elan-init"
   (cd "${_payload}" && tar -czf "${_tar}" elan-init)
@@ -162,7 +163,7 @@ _make_installed_elan() {
   export _ELAN_PINNED_SHA256="0000000000000000000000000000000000000000000000000000000000000000"
   _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -1 install_elan_pinned
   [[ ! -e "${_ARGV_FILE}" ]]
-  [[ -z "$(find "${_RELEASE_TMP_ROOT}" -maxdepth 1 -name 'elan-init.*')" ]]
+  [[ -z "$(ls -A "${_RELEASE_TMP_ROOT}")" ]]
 }
 
 @test "install_elan_pinned: a non-zero elan-init returns 1 with 'elan-init failed'" {
@@ -170,7 +171,7 @@ _make_installed_elan() {
   printf 'fail' > "${_MODE_FILE}"
   _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -1 install_elan_pinned
   [[ "${output}" == *"elan-init failed"* ]]
-  [[ -z "$(find "${_RELEASE_TMP_ROOT}" -maxdepth 1 -name 'elan-init.*')" ]]
+  [[ -z "$(ls -A "${_RELEASE_TMP_ROOT}")" ]]
 }
 
 @test "install_elan_pinned: elan-init exiting 0 without writing elan returns 1" {
@@ -183,7 +184,7 @@ _make_installed_elan() {
 @test "install_elan_pinned: no elan-init staging directory is left after a successful install" {
   _install_fixture_setup
   _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_elan_pinned
-  [[ -z "$(find "${_RELEASE_TMP_ROOT}" -maxdepth 1 -name 'elan-init.*')" ]]
+  [[ -z "$(ls -A "${_RELEASE_TMP_ROOT}")" ]]
 }
 
 @test "install_elan_pinned: a planted copy under pinned/ is never executed" {
@@ -213,4 +214,20 @@ _make_installed_elan() {
   _ELAN_PINNED_URL="https://example.invalid/override.tar.gz" \
     _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_elan_pinned
   grep -qF "https://example.invalid/override.tar.gz" "${_CURL_LOG}"
+}
+
+@test "install_elan_pinned: an exported ELAN_HOME does not move the install" {
+  _install_fixture_setup
+  export ELAN_HOME="${BATS_TEST_TMPDIR}/elsewhere"
+  _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_elan_pinned
+  run "${_ELAN_BIN}" --version
+  [[ "${output}" == "elan 4.4.0 (stub)" ]]
+  [[ ! -e "${ELAN_HOME}" ]]
+}
+
+@test "install_elan_pinned: an uncreatable staging directory returns 1 with no download" {
+  _install_fixture_setup
+  export _RELEASE_TMP_ROOT="${BATS_TEST_TMPDIR}/missing"
+  _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -1 install_elan_pinned
+  [[ ! -s "${_CURL_LOG}" ]]
 }

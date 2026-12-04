@@ -616,7 +616,8 @@ _install_uv_pinned_for() {
 # call downloaded and verified (a reused copy accepted on its --version string
 # alone can never reach the run). --no-modify-path stops elan-init appending to
 # ~/.zprofile, a symlink into the dotfiles tree; --default-toolchain none
-# fetches no Lean toolchain. Does not gate on HAS_DEVTOOLS: callers do.
+# fetches no Lean toolchain. ELAN_HOME is unset for the run: elan honours it,
+# and an exported one would install outside ~/.elan, which the re-read checks. Does not gate on HAS_DEVTOOLS: callers do.
 # _ELAN_PINNED_URL/_ELAN_PINNED_SHA256 are honoured only under bats.
 # rc 0 installed, already current, or no pin for this platform; 1 failure.
 install_elan_pinned() {
@@ -643,12 +644,12 @@ install_elan_pinned() {
   local _stage
   _stage="$(mktemp -d "${_RELEASE_TMP_ROOT:-${TMPDIR:-/tmp}}/elan-init.XXXXXXXX")" || return 1
   if ! _install_pinned_release_binary elan-init "${ELAN_VER}" "${_url}" "${_sha}" targz \
-    "^elan-init ${ELAN_VER//./\\.}( |\$)" "${_stage}"; then
+    "^elan-init ${ELAN_VER//./\\.}( |\$)" "${_stage}" > /dev/null; then
     rm -rf "${_stage}"
     return 1
   fi
 
-  if ! (cd "${_stage}" && ./elan-init -y --no-modify-path --default-toolchain none < /dev/null); then
+  if ! (cd "${_stage}" && env -u ELAN_HOME ./elan-init -y --no-modify-path --default-toolchain none < /dev/null); then
     log_error "elan-init failed"
     rm -rf "${_stage}"
     return 1
