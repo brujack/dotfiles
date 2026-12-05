@@ -2692,6 +2692,38 @@ install_pyenv_rehash_hook() {
   install -m 0644 "${_src}" "${_dst}" || return 1
 }
 
+# Makes the ansible venv pyenv's global version. Without ${PYENV_ROOT}/version,
+# a shell that has no PYENV_VERSION (a git hook from a session not started by
+# an interactive zsh, cron, `ssh host cmd`) resolves pyenv's "system": the first
+# non-shim python3 on PATH. On claude and workstation that became linuxbrew's
+# python@3.15 on 2026-10-28, which has no PyYAML, so ai-config's pre-commit
+# failed there. Interactive shells already activate ansible (7_final.zsh); this
+# makes every other shell agree. An existing different global is the
+# operator's choice and is never overwritten.
+ensure_pyenv_global_ansible() {
+  local _root="${_OVERRIDE_PYENV_ROOT:-${PYENV_ROOT:-${HOME}/.pyenv}}"
+  local _file="${_root}/version"
+
+  [[ -d "${_root}/versions/ansible" ]] || return 0
+
+  if [[ -d "${_file}" ]]; then
+    log_error "pyenv global version path is a directory: ${_file}"
+    return 1
+  fi
+
+  if [[ -f "${_file}" ]]; then
+    local _current
+    _current="$(tr -s '[:space:]' ' ' < "${_file}")"
+    _current="${_current# }"; _current="${_current% }"
+    [[ "${_current}" == "ansible" ]] && return 0
+    log_warn "pyenv global is '${_current}', not ansible: python3 outside an interactive shell will not have the ansible venv's packages; to change it run: pyenv global ansible"
+    return 0
+  fi
+
+  printf 'ansible\n' > "${_file}" || return 1
+  log_info "pyenv global set to ansible (${_file})"
+}
+
 setup_credential_directories() {
   log_info "Creating ${HOME}/.aws"
   if mkdir -p "${HOME}"/.aws; then

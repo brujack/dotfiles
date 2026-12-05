@@ -993,6 +993,37 @@ _clone_fails_for() {
   refute_grep '^pyenv virtualenv ' "${MOCK_CALLS_FILE}"
 }
 
+# ensure_pyenv_global_ansible wiring. It runs on every pass, not only when the
+# venv is created, because the hosts that need the version file are the
+# already-provisioned ones. A failure warns and must not mask pyenv rehash's rc.
+
+@test "setup_ansible: sets the pyenv global when the ansible venv is already correct" {
+  export LINUX=1; unset MACOS
+  export HAS_DEVTOOLS=1
+  mkdir -p "${HOME}/.pyenv/versions/${PYTHON_VER}/envs/ansible"
+  _epp_fixture_python
+  ln -sfn "${HOME}/.pyenv/versions/${PYTHON_VER}/envs/ansible" \
+    "${HOME}/.pyenv/versions/ansible"
+  ensure_pyenv_global_ansible() { printf 'pyenv-global\n' >> "${MOCK_CALLS_FILE}"; }
+  run setup_ansible
+  [ "${status}" -eq 0 ]
+  grep -q '^pyenv-global$' "${MOCK_CALLS_FILE}"
+}
+
+@test "setup_ansible: a failed pyenv global warns and setup continues" {
+  export LINUX=1; unset MACOS
+  export HAS_DEVTOOLS=1
+  mkdir -p "${HOME}/.pyenv/versions/${PYTHON_VER}/envs/ansible"
+  _epp_fixture_python
+  ln -sfn "${HOME}/.pyenv/versions/${PYTHON_VER}/envs/ansible" \
+    "${HOME}/.pyenv/versions/ansible"
+  ensure_pyenv_global_ansible() { return 1; }
+  run setup_ansible
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"pyenv global not set"* ]]
+  grep -q '^pyenv rehash$' "${MOCK_CALLS_FILE}"
+}
+
 @test "setup_ansible: skips the hook and rehash when pyenv is unresolvable" {
   export LINUX=1; unset MACOS
   export HAS_DEVTOOLS=1
