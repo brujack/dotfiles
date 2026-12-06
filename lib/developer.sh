@@ -663,6 +663,10 @@ setup_ansible() {
   # always propagated it, and a rehash that fails is exactly the condition this
   # function exists to keep working -- but it is a behaviour change on a path
   # that was previously silent, not a side effect of the guard.
+  #
+  # The pyenv global runs here, before the rehash block, so its warning never
+  # replaces pyenv rehash's rc as this function's return value.
+  ensure_pyenv_global_ansible || log_warn "pyenv global not set to ansible — see above"
   if quiet_which pyenv; then
     install_pyenv_rehash_hook || log_warn "pyenv rehash hook not installed — see above"
     pyenv rehash

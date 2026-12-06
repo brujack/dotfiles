@@ -9,6 +9,13 @@ setup() {
   export MOCK_ID_U=1000
   export HOME="${BATS_TEST_TMPDIR}/home"
   mkdir -p "${HOME}/software_downloads"
+  # setup_ansible's always-run block resolves the pyenv root as
+  # _OVERRIDE_PYENV_ROOT, then PYENV_ROOT, then HOME. A developer shell exports
+  # the real PYENV_ROOT, so without this every skip-path test would write the
+  # operator's real ~/.pyenv/version and pyenv.d/. Tests that need the root
+  # under the fixture HOME unset the override themselves (_epp_setup does).
+  unset PYENV_ROOT
+  export _OVERRIDE_PYENV_ROOT="${BATS_TEST_TMPDIR}/pyenv-root"
   # load_setup_env above sources lib/constants.sh BEFORE this HOME override, so
   # GITREPOS="${HOME}/git-repos" is already bound to the REAL home. update_aws_cli
   # ends with `cd "${PERSONAL_GITREPOS}/${DOTFILES}"`, so without these exports the
@@ -991,6 +998,52 @@ _clone_fails_for() {
   # Positive control for the premise: if the create path had run, this test
   # would pass for the old reason and prove nothing about the skip path.
   refute_grep '^pyenv virtualenv ' "${MOCK_CALLS_FILE}"
+}
+
+# ensure_pyenv_global_ansible wiring. It runs on every pass, not only when the
+# venv is created, because the hosts that need the version file are the
+# already-provisioned ones. A failure warns and must not mask pyenv rehash's rc.
+
+@test "setup_ansible: sets the pyenv global when the ansible venv is already correct" {
+  export LINUX=1; unset MACOS
+  export HAS_DEVTOOLS=1
+  mkdir -p "${HOME}/.pyenv/versions/${PYTHON_VER}/envs/ansible"
+  _epp_fixture_python
+  ln -sfn "${HOME}/.pyenv/versions/${PYTHON_VER}/envs/ansible" \
+    "${HOME}/.pyenv/versions/ansible"
+  ensure_pyenv_global_ansible() { printf 'pyenv-global\n' >> "${MOCK_CALLS_FILE}"; }
+  run setup_ansible
+  [ "${status}" -eq 0 ]
+  grep -q '^pyenv-global$' "${MOCK_CALLS_FILE}"
+}
+
+@test "setup_ansible: writes the pyenv global under the fixture HOME, end to end" {
+  export LINUX=1; unset MACOS
+  export HAS_DEVTOOLS=1
+  # The real function, not a stub: root resolves to the fixture HOME because
+  # both the override and PYENV_ROOT are unset here.
+  unset _OVERRIDE_PYENV_ROOT PYENV_ROOT
+  mkdir -p "${HOME}/.pyenv/versions/${PYTHON_VER}/envs/ansible"
+  _epp_fixture_python
+  ln -sfn "${HOME}/.pyenv/versions/${PYTHON_VER}/envs/ansible" \
+    "${HOME}/.pyenv/versions/ansible"
+  run setup_ansible
+  [ "${status}" -eq 0 ]
+  [ "$(cat "${HOME}/.pyenv/version")" = "ansible" ]
+}
+
+@test "setup_ansible: a failed pyenv global warns and setup continues" {
+  export LINUX=1; unset MACOS
+  export HAS_DEVTOOLS=1
+  mkdir -p "${HOME}/.pyenv/versions/${PYTHON_VER}/envs/ansible"
+  _epp_fixture_python
+  ln -sfn "${HOME}/.pyenv/versions/${PYTHON_VER}/envs/ansible" \
+    "${HOME}/.pyenv/versions/ansible"
+  ensure_pyenv_global_ansible() { return 1; }
+  run setup_ansible
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"pyenv global not set"* ]]
+  grep -q '^pyenv rehash$' "${MOCK_CALLS_FILE}"
 }
 
 @test "setup_ansible: skips the hook and rehash when pyenv is unresolvable" {
