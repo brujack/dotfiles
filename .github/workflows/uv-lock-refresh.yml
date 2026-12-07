@@ -18,7 +18,10 @@ on:
     - cron: "0 6 * * 1"
   workflow_dispatch:
 
-# The repo's default workflow permission is write, so this line is load-bearing.
+# The repo's default workflow token is read since 2026-11-28 (ai-config workflow-
+# security spec), and the repo setting that lets Actions create PRs was
+# re-enabled on 2026-12-07 because the PR steps below need it. Declaring permissions here
+# keeps this workflow least-privilege whatever that repo default becomes.
 permissions:
   contents: read
 
