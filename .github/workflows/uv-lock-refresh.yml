@@ -19,8 +19,8 @@ on:
   workflow_dispatch:
 
 # The repo's default workflow token is read since 2026-11-28 (ai-config workflow-
-# security spec), and Actions may create PRs (can_approve_pull_request_reviews,
-# re-enabled 2026-12-07; the PR steps below need it). Declaring permissions here
+# security spec), and the repo setting that lets Actions create PRs was
+# re-enabled on 2026-12-07 because the PR steps below need it. Declaring permissions here
 # keeps this workflow least-privilege whatever that repo default becomes.
 permissions:
   contents: read
