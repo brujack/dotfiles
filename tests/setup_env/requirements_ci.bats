@@ -551,7 +551,13 @@ case "${_g}" in
 esac
 '
   if [[ -n "${_drift}" ]]; then
-    _body+="sed \"s/os_name == 'nt' and sys_platform != 'linux' /os_name == 'nt' /\" \"${REPO_ROOT}/\${_f}\""
+    # Drift = the first pinned version gains a trailing 0. Every rendering pins
+    # at least one package, so this always changes the output. The earlier sed
+    # keyed on one pywinpty marker string; a relock that rewrote that marker
+    # (Renovate, 2026-12-07) made it a no-op, so the drifting stub matched and
+    # the swap control failed while its sibling passed vacuously.
+    # awk, not GNU sed's 0,/re/ address: the macOS shards run BSD sed.
+    _body+="awk '!d && /==[0-9]/ { sub(/==[0-9][^ ]*/, \"&0\"); d = 1 } 1' \"${REPO_ROOT}/\${_f}\""
   else
     _body+="cat \"${REPO_ROOT}/\${_f}\""
   fi
