@@ -376,13 +376,47 @@ EOF
   python3 - "${REPO_ROOT}/renovate.json" <<'PY'
 import json, sys
 rules = json.load(open(sys.argv[1]))["packageRules"]
-armed = [r for r in rules if "automerge-ok" in r.get("addLabels", [])]
+armed = [r for r in rules if "automerge-ok" in r.get("labels", [])]
 if len(armed) != 2:
-    sys.exit(f"expected 2 rules adding automerge-ok, found {len(armed)}")
+    sys.exit(f"expected 2 rules labelling automerge-ok, found {len(armed)}")
 for r in armed:
     for pkg in ("ruff", "zizmor"):
         if f"!{pkg}" not in r.get("matchPackageNames", []):
             sys.exit(f"automerge-ok rule does not exclude {pkg}: {r}")
+PY
+}
+
+@test "renovate.json holds vulnerability PRs out of automerge" {
+  # Vulnerability PRs (dotfiles#462 tornado, #522 filelock) inherited
+  # automerge-ok from the minor/patch rule's mergeable addLabels; only the
+  # gate's uv.lock-only hold stopped them, so one touching pyproject.toml would
+  # have merged unreviewed. Automerging rules now REPLACE labels, so a
+  # vulnerabilityAlerts block that sets its own labels drops automerge-ok.
+  # Spec: ai-config docs/superpowers/specs/2026-12-07-renovate-vulnerability-hold-design.md (R8).
+  python3 - "${REPO_ROOT}/renovate.json" <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+top = cfg.get("labels")
+if not isinstance(top, list) or not top:
+    sys.exit(f"top-level labels missing or empty: {top!r}")
+for r in cfg["packageRules"]:
+    if "automerge-ok" in r.get("addLabels", []):
+        sys.exit(f"rule adds automerge-ok via mergeable addLabels: {r}")
+    if r.get("automerge") is True and r.get("labels") != top + ["automerge-ok"]:
+        sys.exit(f"automerging rule labels {r.get('labels')!r} != {top + ['automerge-ok']!r}")
+va = cfg.get("vulnerabilityAlerts")
+if not isinstance(va, dict):
+    sys.exit("vulnerabilityAlerts block missing")
+if "addLabels" in va:
+    sys.exit("vulnerabilityAlerts has addLabels")
+if "labels" not in va:
+    sys.exit("vulnerabilityAlerts lacks labels")
+if va["labels"] != top:
+    sys.exit(f"vulnerabilityAlerts labels {va['labels']!r} != top-level {top!r}")
+if va.get("automerge") is not False:
+    sys.exit(f"vulnerabilityAlerts automerge is {va.get('automerge')!r}, not false")
+if cfg.get("osvVulnerabilityAlerts") is not True:
+    sys.exit("osvVulnerabilityAlerts is not true")
 PY
 }
 
