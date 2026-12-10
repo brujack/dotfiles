@@ -71,7 +71,7 @@ detect_env() {
   # aborting the shell over a degraded lookup is worse than the problem;
   # this file is sourced only by setup_env.sh, which provisions the machine
   # and should refuse rather than provision it with no identity table.
-  # Read cross-file, which the linter cannot see. This list names EVERY read site -- add one when a site is added, remove one when removed, and treat an omission as seriously as a stale entry: a list that stops naming a live reader reads as "nothing uses these" and is how the variables get deleted. Sites: .config/.zshrc.d/2_functions.zsh, 5_general.zsh (gcloud completion arms at :131/:135 only -- its keychain block reads none of these), 7_final.zsh, .zprofile.
+  # Read cross-file, which the linter cannot see. This list names EVERY read site -- add one when a site is added, remove one when removed, and treat an omission as seriously as a stale entry: a list that stops naming a live reader reads as "nothing uses these" and is how the variables get deleted. Sites: .config/.zshrc.d/2_functions.zsh, 5_general.zsh (the RATNA and LAPTOP/STUDIO arms of its gcloud completion block only -- its keychain block reads none of these), 7_final.zsh, .zprofile.
   local legacy
   legacy="${PROFILE_LEGACY[${hn}]:-}"
   [[ -n ${legacy} ]] && readonly "${legacy}=1"
