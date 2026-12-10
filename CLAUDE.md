@@ -87,7 +87,7 @@ See `~/.claude/standards/shell.md` for the full shell coding standards. Dotfiles
 
 ### Platform Detection Pattern
 
-Shape of an OS branch, as at `lib/detect_env.sh:80` and `.config/.zshrc.d/5_general.zsh:77`. `setup_env.sh` has no such branch; the two-arm form below is illustrative, not copied from any file:
+Shape of an OS branch, as in `detect_env()` (`MACOS`) and `5_general.zsh` (`PSHOME`). `setup_env.sh` has no such branch; the two-arm form below is illustrative, not copied from any file:
 
 ```bash
 if [[ -n ${MACOS} ]]; then ...
