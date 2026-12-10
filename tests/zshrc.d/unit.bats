@@ -1689,8 +1689,10 @@ _lacks_word() { ! _has_word "$@"; }
 
 # ── 5_general.zsh MATH_PROOFS_WORKER_URL ─────────────────────────────────────
 # math-proofs' scripts/worker_client.py defaults to http://127.0.0.1:8082, which
-# is wrong everywhere but workstation; http://workstation:8082 resolves on every
-# host, workstation included (127.0.1.1, worker bound to 0.0.0.0).
+# is wrong everywhere but workstation. The default is the fully qualified name:
+# a bare "workstation" goes through whatever search domain the current network
+# hands out, so off-LAN it could resolve to a stranger's host; the FQDN has no
+# public record and fails closed there (measured 2026-12-10).
 
 @test "5_general.zsh exports MATH_PROOFS_WORKER_URL as the workstation worker when unset" {
   run zsh -c "
@@ -1700,8 +1702,8 @@ _lacks_word() { ! _has_word "$@"; }
     zsh -c 'printf \"%s\n\" \"\${MATH_PROOFS_WORKER_URL:-not-exported}\"'
   "
   [ "$status" -eq 0 ]
-  [ "$(printf '%s\n' "$output" | tail -2 | head -1)" = "http://workstation:8082" ]
-  [ "$(printf '%s\n' "$output" | tail -1)" = "http://workstation:8082" ]
+  [ "$(printf '%s\n' "$output" | tail -2 | head -1)" = "http://workstation.home.conecrazy.ca:8082" ]
+  [ "$(printf '%s\n' "$output" | tail -1)" = "http://workstation.home.conecrazy.ca:8082" ]
 }
 
 @test "5_general.zsh keeps an operator-set MATH_PROOFS_WORKER_URL" {
