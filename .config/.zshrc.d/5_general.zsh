@@ -62,6 +62,11 @@ fi
 # export ANSIBLEUSER so that we run as the correct user
 export ANSIBLEUSER="ubuntu"
 
+# math-proofs' worker client defaults to http://127.0.0.1:8082, but the Lean
+# worker runs only on workstation; the name resolves on every host, workstation
+# included, so no host branch is needed. An operator-set value wins.
+export MATH_PROOFS_WORKER_URL="${MATH_PROOFS_WORKER_URL:-http://workstation:8082}"
+
 # setting PSHOME for powershell use
 if [[ ${MACOS} ]]; then
   export PSHOME="/usr/local/microsoft/powershell/7/"

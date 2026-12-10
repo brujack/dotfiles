@@ -1686,3 +1686,37 @@ _lacks_word() { ! _has_word "$@"; }
   _omz_plugins UBUNTU ""
   _has_word "${line}" git
 }
+
+# ── 5_general.zsh MATH_PROOFS_WORKER_URL ─────────────────────────────────────
+# math-proofs' scripts/worker_client.py defaults to http://127.0.0.1:8082, which
+# is wrong everywhere but workstation; http://workstation:8082 resolves on every
+# host, workstation included (127.0.1.1, worker bound to 0.0.0.0).
+
+@test "5_general.zsh exports MATH_PROOFS_WORKER_URL as the workstation worker when unset" {
+  run zsh -c "
+    unset MATH_PROOFS_WORKER_URL
+    source '${ZSHRC_D}/5_general.zsh' 2>/dev/null
+    printf '%s\n' \"\${MATH_PROOFS_WORKER_URL:-unset}\"
+    zsh -c 'printf \"%s\n\" \"\${MATH_PROOFS_WORKER_URL:-not-exported}\"'
+  "
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | tail -2 | head -1)" = "http://workstation:8082" ]
+  [ "$(printf '%s\n' "$output" | tail -1)" = "http://workstation:8082" ]
+}
+
+@test "5_general.zsh keeps an operator-set MATH_PROOFS_WORKER_URL" {
+  run zsh -c "
+    export MATH_PROOFS_WORKER_URL=http://127.0.0.1:9999
+    source '${ZSHRC_D}/5_general.zsh' 2>/dev/null
+    printf '%s\n' \"\${MATH_PROOFS_WORKER_URL}\"
+  "
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | tail -1)" = "http://127.0.0.1:9999" ]
+}
+
+@test "MATH_PROOFS_WORKER_URL is never named under .github/" {
+  run env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE \
+    git -C "${REPO_ROOT}" grep -n -e MATH_PROOFS_WORKER_URL -- .github
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+}
