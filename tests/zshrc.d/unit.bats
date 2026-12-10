@@ -1716,6 +1716,18 @@ _lacks_word() { ! _has_word "$@"; }
   [ "$(printf '%s\n' "$output" | tail -1)" = "http://127.0.0.1:9999" ]
 }
 
+@test "5_general.zsh replaces an empty MATH_PROOFS_WORKER_URL with the default" {
+  # ${VAR:-default}, not ${VAR-default}: an empty URL can only break the client,
+  # so empty is treated as unset rather than honoured.
+  run zsh -c "
+    export MATH_PROOFS_WORKER_URL=
+    source '${ZSHRC_D}/5_general.zsh' 2>/dev/null
+    printf '%s\n' \"\${MATH_PROOFS_WORKER_URL}\"
+  "
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | tail -1)" = "http://workstation.home.conecrazy.ca:8082" ]
+}
+
 @test "MATH_PROOFS_WORKER_URL is never named under .github/" {
   run env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE \
     git -C "${REPO_ROOT}" grep -n -e MATH_PROOFS_WORKER_URL -- .github
