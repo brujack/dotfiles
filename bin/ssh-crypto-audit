@@ -59,6 +59,10 @@ audit_host() {
 # field is empty. Lines are anchored on ^debugN: and values are validated;
 # the first occurrence of each field is taken.
 #
+# authenticated=1 only when exactly one `Authenticated to ... using "publickey".`
+# line is present in a one-hop log; the runner needs it to call a connection
+# completed.
+#
 # CR line endings are normal for this client (71 CR bytes in a fresh 10.2
 # log), so CR is stripped. A failed negotiation prints "(no match)" as its
 # algorithm; that is reported as empty.
@@ -138,6 +142,7 @@ audit_parse() {
       printf "hostkey_state=%s\n", state
       printf "accepted_type=%s\n", clean(type, "^[A-Za-z0-9-]+$")
       printf "accepted_fp=%s\n", (length(fp) == 50) ? clean(fp, "^SHA256:[A-Za-z0-9+/]+$") : ""
+      printf "authenticated=%d\n", (versions == 1 && nauth == 1) ? 1 : 0
       printf "offered_hostkeys=%s\n", clean(offered, "^[A-Za-z0-9@._+,-]+$")
     }
   ' "${file}"
@@ -240,29 +245,39 @@ T_PORT=()
 T_USER=()
 T_PURPOSE=()
 T_CHECKS=()
+T_LINE=()
 
 audit_targets_file() {
   printf '%s\n' "${_AUDIT_TARGETS:-${_AUDIT_SELF_DIR}/../config/ssh-audit-targets}"
 }
 
-# audit_checks_valid <checks>: "refused" alone, or a comma list of known columns.
-audit_checks_valid() {
-  local checks="$1" tok
-  [[ "${checks}" == "refused" ]] && return 0
-  [[ -n "${checks}" && "${checks}" != *,,* && "${checks}" != ,* && "${checks}" != *, ]] || return 1
-  local IFS=,
-  for tok in ${checks}; do
-    case "${tok}" in
-      kex | hostkey | userkey | refusal) ;;
+# audit_list_valid <csv> <word...>: a non-empty comma list, no empty element,
+# every element one of the words. Splits with read -a, so nothing globs.
+audit_list_valid() {
+  local csv="$1" tok toks
+  shift
+  case "${csv}" in
+    '' | ,* | *, | *,,*) return 1 ;;
+  esac
+  IFS=, read -r -a toks <<< "${csv}"
+  for tok in "${toks[@]}"; do
+    case " $* " in
+      *" ${tok} "*) ;;
       *) return 1 ;;
     esac
   done
 }
 
+# audit_checks_valid <checks>: "refused" alone, or a comma list of known columns.
+audit_checks_valid() {
+  [[ "$1" == "refused" ]] && return 0
+  audit_list_valid "$1" kex hostkey userkey refusal
+}
+
 # audit_load_targets <file>: fill the T_* arrays; exit status 2 and a message
 # naming the line on any malformed line, so a typo never shrinks the audit.
 audit_load_targets() {
-  local file="$1" line label name port user purpose checks extra n=0
+  local file="$1" line label name port user purpose checks extra n=0 k
   [[ -r "${file}" ]] || {
     printf 'ssh-crypto-audit: cannot read target file %s\n' "${file}" >&2
     return 2
@@ -278,12 +293,20 @@ audit_load_targets() {
       || [[ ! "${name}" =~ ^[A-Za-z0-9._:][A-Za-z0-9._:-]*$ ]] \
       || [[ ! "${user}" =~ ^[A-Za-z0-9._][A-Za-z0-9._-]*$ ]] \
       || [[ ! "${port}" =~ ^[0-9]{1,5}$ ]] \
+      || [[ "$((10#${port}))" -lt 1 || "$((10#${port}))" -gt 65535 ]] \
       || [[ "${purpose}" != "github" && "${purpose}" != "fleet" ]] \
       || ! audit_checks_valid "${checks}"; then
       printf 'ssh-crypto-audit: %s:%d: malformed target line: %s\n' "${file}" "${n}" "${line}" >&2
       return 2
     fi
+    for ((k = 0; k < ${#T_LABEL[@]}; k++)); do
+      if [[ "${T_LABEL[k]}" == "${label}" ]]; then
+        printf 'ssh-crypto-audit: %s: duplicate label %s on lines %d and %d\n' "${file}" "${label}" "${T_LINE[k]}" "${n}" >&2
+        return 2
+      fi
+    done
     T_LABEL+=("${label}")
+    T_LINE+=("${n}")
     T_NAME+=("${name}")
     T_PORT+=("${port}")
     T_USER+=("${user}")
@@ -302,6 +325,7 @@ audit_ssh_run() {
   "${_SSH_BIN:-ssh}" -vvv -E "${log}" \
     -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
     -o UpdateHostKeys=no -o ControlMaster=no -o ControlPath=none \
+    -o ServerAliveInterval=5 -o ServerAliveCountMax=2 \
     "$@" -p "${T_PORT[i]}" -- "${T_USER[i]}@${T_NAME[i]}" exit \
     < /dev/null > /dev/null 2>&1
   _AUDIT_RC=$?
@@ -319,18 +343,20 @@ audit_log_negotiated() {
     END { exit !found }'
 }
 
-# audit_completed <ssh rc>: ssh reserves status 255 for its own errors, so any
-# other status is the remote command's and needs a genuine key exchange, host
-# key verification, authentication and session (GitHub exits 1 for `exit`).
-# A remote command that itself exits 255 reads as not completed: fail closed.
+# audit_completed <ssh rc> <authenticated 0|1>: ssh reserves 255 for its own
+# errors and a timeout or signal kill gives 124 or more, so 0-123 is the remote
+# command's own status; GitHub exits 1 for `exit`. That alone is forgeable (a
+# server can print log lines then disconnect), so it also needs exactly one
+# genuine "Authenticated to" line. A remote command that itself exits 124 or
+# more reads as not completed: fail closed.
 audit_completed() {
-  [[ "$1" -ne 255 ]]
+  [[ "$1" -le 123 && "$2" -eq 1 ]]
 }
 
-# audit_gate <value> <ssh rc>: a PASS read from a connection that did not
-# complete is unmeasured (a forged log can end early).
+# audit_gate <value> <completed 0|1>: a PASS read from a connection that did
+# not complete is unmeasured (a forged log can end early).
 audit_gate() {
-  if [[ "$1" == "PASS" ]] && ! audit_completed "$2"; then
+  if [[ "$1" == "PASS" && "$2" -ne 1 ]]; then
     printf '%s\n' "UNMEASURED"
   else
     printf '%s\n' "$1"
@@ -339,7 +365,7 @@ audit_gate() {
 
 # audit_refusal <index> <tmpdir> <gate 0|1>: three connections each offering one
 # classical key exchange. FAIL stands whatever the gate; PASS needs gate 1 (the
-# main connection exited 0 with a verified host key).
+# main connection completed with a verified host key).
 audit_refusal() {
   local i="$1" tmp="$2" gate="$3" alg n=0 refused=0 negotiated=0 log
   for alg in curve25519-sha256 ecdh-sha2-nistp256 diffie-hellman-group14-sha256; do
@@ -373,7 +399,8 @@ audit_ping() {
 }
 
 # audit_refused <index> <tmpdir>: a "refused" target must answer a connection
-# with Connection refused while the host still answers a ping.
+# with Connection refused while the host still answers a ping. The ping is
+# IPv4-only on Darwin, so a refused IPv6 literal there reads unmeasured.
 audit_refused() {
   local i="$1" log="$2/refused-$1.log"
   : > "${log}"
@@ -390,12 +417,13 @@ audit_refused() {
 # audit_wanted <index> <column-filter>: the columns to evaluate for a target,
 # its own list intersected with --check (empty filter keeps all).
 audit_wanted() {
-  local i="$1" filter="$2" tok out="" IFS=,
+  local i="$1" filter="$2" tok toks out=""
   if [[ "${T_CHECKS[i]}" == "refused" ]]; then
     tok=refused
     if [[ -z "${filter}" || ",${filter}," == *",${tok},"* ]]; then out="${tok}"; fi
   else
-    for tok in ${T_CHECKS[i]}; do
+    IFS=, read -r -a toks <<< "${T_CHECKS[i]}"
+    for tok in "${toks[@]}"; do
       if [[ -z "${filter}" || ",${filter}," == *",${tok},"* ]]; then out="${out:+${out},}${tok}"; fi
     done
   fi
@@ -407,7 +435,7 @@ audit_wanted() {
 # that was not requested.
 audit_eval_target() {
   local i="$1" tmp="$2" wanted="$3" log parsed rc
-  local kex="" hk_alg="" state="" fp="" ver="" gate=0
+  local kex="" hk_alg="" state="" fp="" ver="" gate=0 auth done_ok=0
   local c_kex="n/a" c_hk="n/a" c_uk="n/a" c_ref="n/a"
   if [[ "${wanted}" == "refused" ]]; then
     c_ref="$(audit_refused "${i}" "${tmp}")"
@@ -425,34 +453,42 @@ audit_eval_target() {
   fp="$(printf '%s\n' "${parsed}" | sed -n 's/^accepted_fp=//p')"
   ver="$(printf '%s\n' "${parsed}" | sed -n 's/^server_version=//p')"
   [[ -n "${ver}" ]] || ver="-"
-  audit_completed "${rc}" && [[ "${state}" == "verified" ]] && gate=1
+  auth="$(printf '%s\n' "${parsed}" | sed -n 's/^authenticated=//p')"
+  audit_completed "${rc}" "${auth:-0}" && done_ok=1
+  [[ "${done_ok}" -eq 1 && "${state}" == "verified" ]] && gate=1
   case ",${wanted}," in
-    *,kex,*) c_kex="$(audit_gate "$(audit_kex "${kex}")" "${rc}")" ;;
+    *,kex,*) c_kex="$(audit_gate "$(audit_kex "${kex}")" "${done_ok}")" ;;
   esac
   case ",${wanted}," in
-    *,hostkey,*) c_hk="$(audit_gate "$(audit_hostkey "${hk_alg}" "${state}")" "${rc}")" ;;
+    *,hostkey,*) c_hk="$(audit_gate "$(audit_hostkey "${hk_alg}" "${state}")" "${done_ok}")" ;;
   esac
   case ",${wanted}," in
-    *,userkey,*) c_uk="$(audit_gate "$(audit_userkey "${fp}" "${kex}" "${T_PURPOSE[i]}" "${state}")" "${rc}")" ;;
+    *,userkey,*) c_uk="$(audit_gate "$(audit_userkey "${fp}" "${kex}" "${T_PURPOSE[i]}" "${state}")" "${done_ok}")" ;;
   esac
   case ",${wanted}," in
     *,refusal,*) c_ref="$(audit_refusal "${i}" "${tmp}" "${gate}")" ;;
+  esac
+  # R6: a target with no kex line, or a refusal check whose main connection did
+  # not complete with a verified key, is unmeasured whatever its columns show.
+  if [[ -z "${kex}" ]]; then : > "${tmp}/force-${i}"; fi
+  case ",${wanted}," in
+    *,refusal,*) [[ "${gate}" -eq 1 ]] || : > "${tmp}/force-${i}" ;;
   esac
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${T_LABEL[i]}" "${T_NAME[i]}" "${c_kex}" "${c_hk}" "${c_uk}" "${c_ref}" "${ver}"
 }
 
 # audit_row_flags <row>: sets _AUDIT_UNMEASURED / _AUDIT_FAILED from the four
-# verdict columns. A target with no kex line leaves every requested column at
-# "-" or UNMEASURED, so it always lands in exit 2.
+# verdict columns by allow-list: PASS and n/a are fine, FAIL MISMATCH UNKNOWN
+# NONE are failures, anything else (-, UNMEASURED, a surprise) is unmeasured.
 audit_row_flags() {
-  local row="$1" col idx=0
-  local IFS=$'\t'
-  for col in ${row}; do
-    idx=$((idx + 1))
-    [[ "${idx}" -ge 3 && "${idx}" -le 6 ]] || continue
+  local cols col idx
+  IFS=$'\t' read -r -a cols <<< "$1"
+  for idx in 2 3 4 5; do
+    col="${cols[idx]:-}"
     case "${col}" in
-      "-" | UNMEASURED) _AUDIT_UNMEASURED=1 ;;
+      PASS | n/a) ;;
       FAIL | MISMATCH | UNKNOWN | NONE) _AUDIT_FAILED=1 ;;
+      *) _AUDIT_UNMEASURED=1 ;;
     esac
   done
 }
@@ -469,9 +505,9 @@ audit_print_row() {
 # audit_run_targets <tmpdir> <only> <check> <tsv>: the runner proper; returns
 # the exit status the whole command should use.
 audit_run_targets() {
-  local tmp="$1" only="$2" check="$3" tsv="$4" i n=${#T_LABEL[@]} tok wanted row evaluated=0
-  local IFS=,
-  for tok in ${only}; do
+  local tmp="$1" only="$2" check="$3" tsv="$4" i n=${#T_LABEL[@]} tok toks wanted row evaluated=0
+  IFS=, read -r -a toks <<< "${only}"
+  for tok in "${toks[@]}"; do
     local found=0 j
     for ((j = 0; j < n; j++)); do
       [[ "${T_LABEL[j]}" == "${tok}" ]] && found=1
@@ -481,7 +517,6 @@ audit_run_targets() {
       return 2
     }
   done
-  IFS=$' \t\n'
   printf 'client: %s\n' "$("${_SSH_BIN:-ssh}" -V 2>&1)"
   _AUDIT_UNMEASURED=0
   _AUDIT_FAILED=0
@@ -493,6 +528,7 @@ audit_run_targets() {
     row="$(audit_eval_target "${i}" "${tmp}" "${wanted}")"
     audit_print_row "${tsv}" "${row}"
     audit_row_flags "${row}"
+    [[ ! -e "${tmp}/force-${i}" ]] || _AUDIT_UNMEASURED=1
   done
   if [[ "${evaluated}" -eq 0 ]]; then
     printf 'ssh-crypto-audit: no checks to run\n' >&2
@@ -504,7 +540,7 @@ audit_run_targets() {
 }
 
 main() {
-  local targets="" only="" check="" tsv=0 tmp
+  local targets="" only="" check="" tsv=0 tmp only_set=0 check_set=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --targets | --only | --check)
@@ -514,8 +550,14 @@ main() {
         }
         case "$1" in
           --targets) targets="$2" ;;
-          --only) only="$2" ;;
-          --check) check="$2" ;;
+          --only)
+            only="$2"
+            only_set=1
+            ;;
+          --check)
+            check="$2"
+            check_set=1
+            ;;
         esac
         shift 2
         ;;
@@ -533,6 +575,15 @@ main() {
         ;;
     esac
   done
+  if [[ "${check_set}" -eq 1 ]] && ! audit_list_valid "${check}" kex hostkey userkey refusal refused; then
+    printf 'ssh-crypto-audit: bad --check value: %s\n' "${check}" >&2
+    return 2
+  fi
+  # Shape check only (no empty element); unknown labels are rejected against the file later.
+  if [[ "${only_set}" -eq 1 ]] && ! audit_list_valid "${only}" "${only//,/ }"; then
+    printf 'ssh-crypto-audit: bad --only value: %s\n' "${only}" >&2
+    return 2
+  fi
   audit_self_check || {
     printf 'ssh-crypto-audit: self-check failed\n' >&2
     return 2
@@ -541,6 +592,9 @@ main() {
   (
     tmp="$(mktemp -d "${TMPDIR:-/tmp}/ssh-audit.XXXXXX")" || exit 2
     trap 'rm -rf -- "${tmp}"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     audit_run_targets "${tmp}" "${only}" "${check}" "${tsv}"
     exit $?
   )

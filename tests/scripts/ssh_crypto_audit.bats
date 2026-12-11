@@ -551,6 +551,10 @@ if [ "$1" = "-V" ]; then
   echo "OpenSSH_mock" >&2
   exit 0
 fi
+if IFS= read -r -t 0.2 _leak; then
+  : > "${MOCK_ARGV_FILE}.stdin-leak"
+fi
+[ -n "${MOCK_SLEEP:-}" ] && sleep "${MOCK_SLEEP}"
 log=""
 kexarg=""
 prev=""
@@ -695,6 +699,172 @@ _one_target() {
   [[ "${output}" == *"KEX=PASS HOSTKEY=PASS USERKEY=PASS REFUSES=PASS"* ]]
 }
 
+@test "runner unmeasured when ssh exits 124 with a PASS-shaped log" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_MAIN_RC=124
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey,userkey'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"KEX=UNMEASURED HOSTKEY=UNMEASURED USERKEY=UNMEASURED"* ]]
+}
+
+@test "runner status 123 with an Authenticated line still completes" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_MAIN_RC=123
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey,userkey'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 0 ]
+}
+
+@test "runner status 1 without an Authenticated line is not completed" {
+  _runner_setup
+  _pass_fixture
+  command grep -v '^Authenticated to ' "${MOCK_MAIN_FIXTURE}" > "${BATS_TEST_TMPDIR}/noauth.txt"
+  export MOCK_MAIN_FIXTURE="${BATS_TEST_TMPDIR}/noauth.txt"
+  export MOCK_MAIN_RC=1
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"KEX=UNMEASURED HOSTKEY=UNMEASURED"* ]]
+}
+
+@test "runner status 0 with a repeated Authenticated line is not completed" {
+  _runner_setup
+  _pass_fixture
+  { cat "${MOCK_MAIN_FIXTURE}"; command grep '^Authenticated to ' "${MOCK_MAIN_FIXTURE}"; } > "${BATS_TEST_TMPDIR}/twoauth.txt"
+  export MOCK_MAIN_FIXTURE="${BATS_TEST_TMPDIR}/twoauth.txt"
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+}
+
+@test "runner refusal FAIL with an uncompleted main connection still exits 2" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_MAIN_RC=255
+  export MOCK_PROBE_FIXTURE="${FIX}/classical.txt"
+  export MOCK_PROBE_RC=0
+  _one_target 'h1 192.0.2.1 22 bruce fleet refusal'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"REFUSES=FAIL"* ]]
+}
+
+@test "runner refusal FAIL with an unknown main host key exits 2" {
+  _runner_setup
+  export MOCK_MAIN_FIXTURE="${FIX}/sntrup-unknown-host.txt"
+  export MOCK_PROBE_FIXTURE="${FIX}/classical.txt"
+  export MOCK_PROBE_RC=0
+  _one_target 'h1 192.0.2.1 22 bruce fleet refusal'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"REFUSES=FAIL"* ]]
+}
+
+@test "runner refusal FAIL with no kex line in the main log exits 2" {
+  _runner_setup
+  export MOCK_MAIN_FIXTURE="${FIX}/refused-kex.txt"
+  export MOCK_PROBE_FIXTURE="${FIX}/classical.txt"
+  export MOCK_PROBE_RC=0
+  _one_target 'h1 192.0.2.1 22 bruce fleet refusal'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+}
+
+@test "runner check rejects unknown, empty and malformed tokens" {
+  _runner_setup
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex'
+  for bad in 'kex,hostkeys' '' 'kex,' ',kex' 'kex,,hostkey'; do
+    run main --targets "${TARGETS}" --check "${bad}"
+    [ "${status}" -eq 2 ]
+  done
+}
+
+@test "runner only rejects an empty value" {
+  _runner_setup
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex'
+  run main --targets "${TARGETS}" --only ""
+  [ "${status}" -eq 2 ]
+}
+
+@test "runner refusal probe that exits 1 with the refusal line is not a PASS" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_PROBE_RC=1
+  _one_target 'h1 192.0.2.1 22 bruce fleet refusal'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+}
+
+@test "row flags treat an unexpected column value as unmeasured" {
+  _AUDIT_UNMEASURED=0
+  _AUDIT_FAILED=0
+  audit_row_flags $'h\tn\tPASS\tn/a\tWEIRD\tPASS\t-'
+  [ "${_AUDIT_UNMEASURED}" -eq 1 ]
+  [ "${_AUDIT_FAILED}" -eq 0 ]
+}
+
+@test "runner passes keepalive options to every connection" {
+  _runner_setup
+  _pass_fixture
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex,refusal'
+  run main --targets "${TARGETS}"
+  [ "$(command grep -c -- '-o ServerAliveInterval=5 -o ServerAliveCountMax=2' "${MOCK_ARGV_FILE}")" -eq 4 ]
+}
+
+@test "runner gives ssh no stdin" {
+  _runner_setup
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex'
+  run main --targets "${TARGETS}" <<< "leaked"
+  [ ! -e "${MOCK_ARGV_FILE}.stdin-leak" ]
+}
+
+@test "runner rejects duplicate labels naming both lines" {
+  _runner_setup
+  printf 'h1 192.0.2.1 22 bruce fleet kex\n\nh1 192.0.2.2 22 bruce fleet kex\n' > "${TARGETS}"
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"lines 1 and 3"* ]]
+}
+
+@test "runner HUP leaves no temp directory" {
+  _runner_setup
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex'
+  export MOCK_SLEEP=1
+  _SSH_BIN="${_SSH_BIN}" _PING_BIN="${_PING_BIN}" _AUDIT_UNAME=Linux \
+    "${AUDIT}" --targets "${TARGETS}" > /dev/null 2>&1 < /dev/null &
+  local pid=$! n=0
+  while [ "${n}" -lt 50 ] && ! command grep -q -- '-vvv' "${MOCK_ARGV_FILE}"; do
+    sleep 0.1
+    n=$((n + 1))
+  done
+  pkill -HUP -P "${pid}"
+  wait "${pid}" || true
+  [ -z "$(ls -A "${TMPDIR}")" ]
+}
+
+@test "parse authenticated is 1 only for one Authenticated line" {
+  run audit_parse "${FIX}/rsa-hostkey.txt"
+  [[ "${output}" == *$'authenticated=1\n'* ]]
+  run audit_parse "${FIX}/sntrup-unknown-host.txt"
+  [[ "${output}" == *$'authenticated=0\n'* ]]
+  { cat "${FIX}/rsa-hostkey.txt"; command grep '^Authenticated to ' "${FIX}/rsa-hostkey.txt"; } > "${BATS_TEST_TMPDIR}/two.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/two.txt"
+  [[ "${output}" == *$'authenticated=0\n'* ]]
+}
+
+@test "refused-port fixture holds Connection refused for audit_refused" {
+  _runner_setup
+  _one_target 'syn 192.0.2.9 22 bruce fleet refused'
+  audit_load_targets "${TARGETS}"
+  _refused_log
+  mkdir -p "${BATS_TEST_TMPDIR}/rt"
+  run audit_refused 0 "${BATS_TEST_TMPDIR}/rt"
+  [ "${output}" = "PASS" ]
+}
+
 @test "runner unmeasured when no kex line" {
   _runner_setup
   export MOCK_MAIN_FIXTURE="${FIX}/refused-kex.txt"
@@ -709,13 +879,13 @@ _one_target() {
   _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey,userkey'
   run main --targets "${TARGETS}"
   [ "${status}" -eq 2 ]
-  [[ "${output}" == *"KEX=PASS HOSTKEY=UNKNOWN USERKEY=-"* ]]
+  [[ "${output}" == *"KEX=UNMEASURED HOSTKEY=UNKNOWN USERKEY=-"* ]]
 }
 
 @test "runner mismatch exits 1" {
   _runner_setup
   export MOCK_MAIN_FIXTURE="${FIX}/mismatch.txt"
-  _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey'
+  _one_target 'h1 192.0.2.1 22 bruce fleet hostkey'
   run main --targets "${TARGETS}"
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"HOSTKEY=MISMATCH"* ]]
@@ -799,8 +969,7 @@ _one_target() {
 }
 
 _refused_log() {
-  printf 'debug1: connect to address 192.0.2.9 port 22: Connection refused\nssh: connect to host 192.0.2.9 port 22: Connection refused\n' > "${BATS_TEST_TMPDIR}/refused.txt"
-  export MOCK_MAIN_FIXTURE="${BATS_TEST_TMPDIR}/refused.txt"
+  export MOCK_MAIN_FIXTURE="${FIX}/refused-port.txt"
   export MOCK_MAIN_RC=255
 }
 
@@ -889,7 +1058,7 @@ _refused_log() {
 
 @test "runner rejects an unknown column, a bad purpose and an option-like host" {
   _runner_setup
-  for line in 'h1 192.0.2.1 22 bruce fleet kex,bogus' 'h1 192.0.2.1 22 bruce other kex' 'h1 -oProxyCommand=x 22 bruce fleet kex' 'h1 192.0.2.1 22 bruce fleet kex extra'; do
+  for line in 'h1 192.0.2.1 22 -oProxyCommand=x fleet kex' 'h1 192.0.2.1 0 bruce fleet kex' 'h1 192.0.2.1 65536 bruce fleet kex' 'h1 192.0.2.1 99999 bruce fleet kex' 'h1 192.0.2.1 22 bruce fleet kex,bogus' 'h1 192.0.2.1 22 bruce other kex' 'h1 -oProxyCommand=x 22 bruce fleet kex' 'h1 192.0.2.1 22 bruce fleet kex extra'; do
     _one_target "${line}"
     run main --targets "${TARGETS}"
     [ "${status}" -eq 2 ]

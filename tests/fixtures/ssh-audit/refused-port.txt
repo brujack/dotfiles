@@ -1,0 +1,46 @@
+# ssh -vvv -E <log> -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -p <closed loopback port> user@127.0.0.1 exit | client OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026 | captured 2026-12-11 | ssh -E log (closed port, nothing listening)
+debug1: OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
+debug3: Running on Linux 7.0.0-43-generic #43-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:25:25 UTC 2026 x86_64
+debug3: Started with: ssh -vvv -E /tmp/claude-1000/s/741780263509/scratchpad/rp.txt -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ControlMaster=no -o ControlPath=none -p 57363 -- user@127.0.0.1 exit
+debug1: Reading configuration data /home/bruce/.ssh/config
+debug2: checking match for 'host claude exec "[ \\"$(uname -s)\\" = Darwin ] && test -x $HOME/.local/bin/home-lan-probe && ! $HOME/.local/bin/home-lan-probe 192.168.51.17 SHA256:ng/HWNyh2AZ1gm9iMy1Vd59+VFq8Sx00SJ6Uh3a7qfY"' host 127.0.0.1 originally 127.0.0.1
+debug3: /home/bruce/.ssh/config line 52: not matched 'host "127.0.0.1"' 
+debug3: /home/bruce/.ssh/config line 52: skipped exec "[ "$(uname -s)" = Darwin ] && test -x $HOME/.local/bin/home-lan-probe && ! $HOME/.local/bin/home-lan"
+debug2: match not found
+debug2: checking match for 'host workstation exec "[ \\"$(uname -s)\\" = Darwin ] && test -x $HOME/.local/bin/home-lan-probe && ! $HOME/.local/bin/home-lan-probe 192.168.51.12 SHA256:ZVFVKdcncNrEMmWrb/4gDdgn6NP0lgpQm1vxyFe1y/o"' host 127.0.0.1 originally 127.0.0.1
+debug3: /home/bruce/.ssh/config line 54: not matched 'host "127.0.0.1"' 
+debug3: /home/bruce/.ssh/config line 54: skipped exec "[ "$(uname -s)" = Darwin ] && test -x $HOME/.local/bin/home-lan-probe && ! $HOME/.local/bin/home-lan"
+debug2: match not found
+debug2: checking match for 'host claude exec "[ \\"$(uname -s)\\" = Darwin ]"' host 127.0.0.1 originally 127.0.0.1
+debug3: /home/bruce/.ssh/config line 56: not matched 'host "127.0.0.1"' 
+debug3: /home/bruce/.ssh/config line 56: skipped exec "[ "$(uname -s)" = Darwin ]"
+debug2: match not found
+debug2: checking match for 'host workstation exec "[ \\"$(uname -s)\\" = Darwin ]"' host 127.0.0.1 originally 127.0.0.1
+debug3: /home/bruce/.ssh/config line 64: not matched 'host "127.0.0.1"' 
+debug3: /home/bruce/.ssh/config line 64: skipped exec "[ "$(uname -s)" = Darwin ]"
+debug2: match not found
+debug2: checking match for 'host workstation.home.conecrazy.ca exec "[ \\"$(uname -s)\\" = Darwin ]"' host 127.0.0.1 originally 127.0.0.1
+debug3: /home/bruce/.ssh/config line 73: not matched 'host "127.0.0.1"' 
+debug3: /home/bruce/.ssh/config line 73: skipped exec "[ "$(uname -s)" = Darwin ]"
+debug2: match not found
+debug1: Reading configuration data /etc/ssh/ssh_config
+debug3: /etc/ssh/ssh_config line 19: Including file /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf depth 0
+debug1: Reading configuration data /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf
+debug3: /etc/ssh/ssh_config line 19: Including file /etc/ssh/ssh_config.d/50-rex.conf depth 0
+debug1: Reading configuration data /etc/ssh/ssh_config.d/50-rex.conf
+debug2: checking match for 'exec "/bin/sh -c '[ x$TERM = xxterm-rex ] && [ ! -f ~/.config/rex/ssh_config ]'"' host 127.0.0.1 originally 127.0.0.1
+debug1: Executing command: '/bin/sh -c '[ x$TERM = xxterm-rex ] && [ ! -f ~/.config/rex/ssh_config ]''
+debug3: command returned status 1
+debug3: /etc/ssh/ssh_config.d/50-rex.conf line 10: not matched 'exec "/bin/sh -c '[ x$TERM = xxterm-rex ] && [ ! -f ~/.config/rex/ssh_config ]'"' 
+debug2: match not found
+debug1: /etc/ssh/ssh_config line 21: Applying options for *
+debug2: resolve_canonicalize: hostname 127.0.0.1 is address
+debug3: expanded UserKnownHostsFile '~/.ssh/known_hosts' -> '/home/bruce/.ssh/known_hosts'
+debug3: expanded UserKnownHostsFile '~/.ssh/known_hosts2' -> '/home/bruce/.ssh/known_hosts2'
+debug3: channel_clear_timeouts: clearing
+debug3: ssh_connect_direct: entering
+debug1: Connecting to 127.0.0.1 [127.0.0.1] port 57363.
+debug3: set_sock_tos: set socket 4 IP_TOS 0xb8
+debug2: fd 4 setting O_NONBLOCK
+debug1: connect to address 127.0.0.1 port 57363: Connection refused
+ssh: connect to host 127.0.0.1 port 57363: Connection refused
