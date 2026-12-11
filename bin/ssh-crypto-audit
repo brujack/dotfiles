@@ -251,21 +251,27 @@ audit_targets_file() {
   printf '%s\n' "${_AUDIT_TARGETS:-${_AUDIT_SELF_DIR}/../config/ssh-audit-targets}"
 }
 
-# audit_list_valid <csv> <word...>: a non-empty comma list, no empty element,
-# every element one of the words. Splits with read -a, so nothing globs.
+# audit_list_valid <csv> <word...>: a non-empty comma list of lowercase words
+# (the whole string is matched, so a space or newline never slips through),
+# every element exactly one of the words.
 audit_list_valid() {
-  local csv="$1" tok toks
+  local csv="$1" tok toks word ok
   shift
-  case "${csv}" in
-    '' | ,* | *, | *,,*) return 1 ;;
-  esac
+  [[ "${csv}" =~ ^[a-z]+(,[a-z]+)*$ ]] || return 1
   IFS=, read -r -a toks <<< "${csv}"
   for tok in "${toks[@]}"; do
-    case " $* " in
-      *" ${tok} "*) ;;
-      *) return 1 ;;
-    esac
+    ok=0
+    for word in "$@"; do
+      [[ "${tok}" == "${word}" ]] && ok=1
+    done
+    [[ "${ok}" -eq 1 ]] || return 1
   done
+}
+
+# audit_only_valid <csv>: shape check for --only (label charset, no empty
+# element); unknown labels are rejected against the target file later.
+audit_only_valid() {
+  [[ "$1" =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$ ]]
 }
 
 # audit_checks_valid <checks>: "refused" alone, or a comma list of known columns.
@@ -470,6 +476,7 @@ audit_eval_target() {
   esac
   # R6: a target with no kex line, or a refusal check whose main connection did
   # not complete with a verified key, is unmeasured whatever its columns show.
+  # belt-and-braces: a missing kex line already leaves every requested column at - or UNMEASURED.
   if [[ -z "${kex}" ]]; then : > "${tmp}/force-${i}"; fi
   case ",${wanted}," in
     *,refusal,*) [[ "${gate}" -eq 1 ]] || : > "${tmp}/force-${i}" ;;
@@ -579,8 +586,7 @@ main() {
     printf 'ssh-crypto-audit: bad --check value: %s\n' "${check}" >&2
     return 2
   fi
-  # Shape check only (no empty element); unknown labels are rejected against the file later.
-  if [[ "${only_set}" -eq 1 ]] && ! audit_list_valid "${only}" "${only//,/ }"; then
+  if [[ "${only_set}" -eq 1 ]] && ! audit_only_valid "${only}"; then
     printf 'ssh-crypto-audit: bad --only value: %s\n' "${only}" >&2
     return 2
   fi

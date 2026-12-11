@@ -782,6 +782,24 @@ _one_target() {
   done
 }
 
+@test "runner check rejects a space or newline inside the list" {
+  _runner_setup
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey,userkey'
+  run main --targets "${TARGETS}" --check "kex hostkey,userkey"
+  [ "${status}" -eq 2 ]
+  run main --targets "${TARGETS}" --check $'userkey,kex\nhostkey'
+  [ "${status}" -eq 2 ]
+}
+
+@test "runner only rejects a space or newline in a label list" {
+  _runner_setup
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex'
+  run main --targets "${TARGETS}" --only "h1 h1"
+  [ "${status}" -eq 2 ]
+  run main --targets "${TARGETS}" --only $'h1\nh1'
+  [ "${status}" -eq 2 ]
+}
+
 @test "runner only rejects an empty value" {
   _runner_setup
   _one_target 'h1 192.0.2.1 22 bruce fleet kex'
@@ -841,7 +859,9 @@ _one_target() {
     n=$((n + 1))
   done
   pkill -HUP -P "${pid}"
-  wait "${pid}" || true
+  local rc=0
+  wait "${pid}" || rc=$?
+  [ "${rc}" -eq 129 ]
   [ -z "$(ls -A "${TMPDIR}")" ]
 }
 
