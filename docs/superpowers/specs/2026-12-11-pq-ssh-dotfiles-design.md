@@ -254,16 +254,24 @@ For each sshd machine M, with the audit between steps:
 2. From a client whose `known_hosts` already trusts M (workstation for infrastructure hosts,
    the Studio for pfSense and TrueNAS):
    `ssh -o HostKeyAlgorithms=ssh-ed25519 M cat /etc/ssh/ssh_host_rsa_key.pub`; that line,
-   keyed by every name clients use for M, goes into the tracked `.ssh/known_hosts_fleet`
+   keyed by every name and every IP any client uses for M (ansible reaches bind-master and
+   bind-slave by IP, 192.168.51.40 and .41, so their lines carry `name,fqdn,ip`), goes into
+   the tracked `.ssh/known_hosts_fleet`
    (which replaces `.ssh/known_hosts_home`). Where the appliance's shell cannot print the key,
    the operator reads the RSA fingerprint in its UI and it must equal `ssh-keyscan -t rsa`
    before the line is committed. GitHub's RSA host key must match both
    `api.github.com/meta` (`ssh_keys`) and the key fetched over the current ed25519-verified
    connection.
-3. `.ssh/config` adds `~/.ssh/known_hosts_fleet` to `UserKnownHostsFile` and pins
+3. `.ssh/config` sets `UserKnownHostsFile ~/.ssh/known_hosts ~/.ssh/known_hosts_fleet` for
+   all hosts, in that order: ssh writes newly accepted keys (ansible's `accept-new`) to the
+   first file, so the tracked file is never written. The option replaces the default list,
+   so both files are named. Overriding it also turns off OpenSSH's default `UpdateHostKeys`
+   (ssh_config(5)); that is intended, because `known_hosts_fleet` is the authoritative source
+   of RSA host keys and no client learns one any other way. dotfiles owns this setting; the
+   ansible controller picks it up from `~/.ssh/config`, because ansible's `ssh_args` override
+   only the options they name (agreed with terraform_ansible 2026-12-11). Then it pins
    `HostKeyAlgorithms rsa-sha2-512,rsa-sha2-256` for M. `bin/home-lan-probe` switches to
-   `ssh-keyscan -t rsa` and the RSA fingerprints in the same commit. The ansible controller
-   reads the same file (terraform_ansible's change).
+   `ssh-keyscan -t rsa` and the RSA fingerprints in the same commit.
 4. M stops offering ed25519 (`-t ssh-harden --stage pin`, terraform_ansible, or the UI).
 5. M's ed25519 lines leave `known_hosts_fleet`. A global client `HostKeyAlgorithms` pin goes in
    once every target passes.
@@ -328,6 +336,8 @@ Bats, under the suite isolation rules in `CLAUDE.md`; nothing touches the real `
 - **R22.** `[PR5]` `.ssh/known_hosts_fleet` replaces `.ssh/known_hosts_home`, and no tracked file other than dated specs and plans names `known_hosts_home` (`.ssh/config`'s `UserKnownHostsFile` lines and `lib/repo_sessions.sh` included).
 - **R23.** `[PR5]` `bin/home-lan-probe` scans with `ssh-keyscan -t rsa`, and the fingerprints in `.ssh/config`'s `home-lan-probe` `Match` lines are the RSA host keys of claude and workstation.
 - **R24.** `[PR5]` `.ssh/config` pins `HostKeyAlgorithms rsa-sha2-512,rsa-sha2-256` for a host only when that host's RSA key is in `known_hosts_fleet`.
+- **R25.** `[PR5]` Every `UserKnownHostsFile` setting in `.ssh/config` is `~/.ssh/known_hosts ~/.ssh/known_hosts_fleet`, the personal file first, and one applies to all hosts.
+- **R26.** `[PR5]` Every `known_hosts_fleet` line for a host lists each name and IP clients use for it, and the lines for bind-master and bind-slave include 192.168.51.40 and 192.168.51.41.
 - **V1.** Baseline: the audit runs from claude, workstation, studio and the laptop over the full target list; each output is pasted in PR1's body.
 - **V2.** Before R14 merges, the audit shows `KEX PASS` for every target from every client that has run it, ratna included.
 - **V3.** After `-t ssh-keys` on a machine and the key's registration, the audit shows `USERKEY PASS` for github.com from that machine.
