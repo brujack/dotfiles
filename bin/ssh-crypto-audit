@@ -7,38 +7,91 @@
 # after sourcing): _AUDIT_REGISTRY_DIR [<repo>/keys/ssh], _AUDIT_HOST [hostname -s
 # minus a trailing -1], _AUDIT_SELFCHECK_FILE [the embedded classical transcript].
 
-_AUDIT_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# _audit_script_dir prints this script's directory with any symlink followed
+# (readlink without -f, which stock macOS lacks) and CDPATH ignored.
+_audit_script_dir() {
+  local src="${BASH_SOURCE[0]}" dir link
+  while [[ -L "${src}" ]]; do
+    dir="$(CDPATH='' cd -- "$(dirname -- "${src}")" && pwd)" || return 1
+    link="$(readlink "${src}")" || return 1
+    case "${link}" in
+      /*) src="${link}" ;;
+      *) src="${dir}/${link}" ;;
+    esac
+  done
+  CDPATH='' cd -- "$(dirname -- "${src}")" && pwd
+}
 
-# audit_parse <file>: one key=value per line, empty values allowed. Reads the
-# first occurrence of each field; a negotiation that failed prints "(no match)"
-# as its algorithm, which is reported as an empty kex. Real transcripts carry CR
-# line endings on debug lines, so every line is stripped of them first.
+_AUDIT_SELF_DIR="$(_audit_script_dir)"
+
+audit_registry_dir() {
+  printf '%s\n' "${_AUDIT_REGISTRY_DIR:-${_AUDIT_SELF_DIR}/../keys/ssh}"
+}
+
+audit_host() {
+  if [[ -n "${_AUDIT_HOST:-}" ]]; then
+    printf '%s\n' "${_AUDIT_HOST}"
+  else
+    hostname -s | sed 's/-1$//'
+  fi
+}
+
+# audit_parse <file>: one key=value per line, empty values allowed.
+#
+# Only the client's own debug lines are read (anchored on ^debugN:), and only
+# the LAST hop: the transcript is split at each "Remote protocol version" line,
+# so a ProxyJump's earlier hops cannot stand in for the target. When ssh ran N
+# child ssh processes as proxies but fewer than N+1 hops appeared, the target
+# was never reached and every field is empty.
+# A failed negotiation prints "(no match)" as its algorithm; that is reported
+# as empty. Real transcripts carry CR line endings on debug lines.
+# hostkey_state: verified (OpenSSH's positive "is known and matches" line),
+# unknown, mismatch, failed (any other verification failure or a revoked key),
+# unverified (no verdict line read).
 audit_parse() {
   local file="$1"
   [[ -r "${file}" ]] || return 1
   awk '
+    function clean(v, re) { return (v ~ re) ? v : "" }
+    function reset() { kex = ""; hk = ""; ver = ""; fp = ""; type = ""; offered = ""
+                       after_peer = 0; unknown = 0; changed = 0; failed = 0; verified = 0 }
     { gsub(/\r/, "") }
-    /kex: algorithm: / && !kex_seen { kex = $0; sub(/.*kex: algorithm: /, "", kex); if (kex == "(no match)") kex = ""; kex_seen = 1 }
-    /kex: host key algorithm: / && !hk_seen { hk = $0; sub(/.*kex: host key algorithm: /, "", hk); if (hk == "(no match)") hk = ""; hk_seen = 1 }
-    /remote software version / && !ver_seen { ver = $0; sub(/.*remote software version /, "", ver); ver_seen = 1 }
-    /No .* host key is known/ { unknown = 1 }
+    /^debug[0-9]+: Executing proxy command: exec ssh / { proxies++ }
+    /^debug[0-9]+: Remote protocol version/ {
+      hops++; reset()
+      ver = $0; sub(/.*remote software version /, "", ver)
+      next
+    }
+    hops == 0 { next }
+    /^debug[0-9]+: kex: algorithm: / && kex == "" { v = $0; sub(/.*kex: algorithm: /, "", v); kex = v }
+    /^debug[0-9]+: kex: host key algorithm: / && hk == "" { v = $0; sub(/.*kex: host key algorithm: /, "", v); hk = v }
+    /^debug[0-9]+: peer server KEXINIT proposal/ { after_peer = 1 }
+    /^debug[0-9]+: host key algorithms: / && after_peer { v = $0; sub(/.*host key algorithms: /, "", v); offered = v; after_peer = 0 }
+    /^No .* host key is known/ { unknown = 1 }
     /REMOTE HOST IDENTIFICATION HAS CHANGED/ { changed = 1 }
-    /Host key verification failed/ { failed = 1 }
-    /Server accepts key: / && !acc_seen {
-      for (i = 1; i <= NF; i++) {
-        if ($i ~ /^SHA256:/ && i >= 2) { fp = $i; type = $(i - 1); acc_seen = 1; break }
+    /^Host key verification failed\./ { failed = 1 }
+    /REVOKED HOST KEY/ { failed = 1 }
+    /^debug[0-9]+: Host .* is known and matches the [A-Za-z0-9-]+ host key\.$/ { verified = 1 }
+    /^debug[0-9]+: Server accepts key: / && fp == "" {
+      for (i = 2; i <= NF; i++) {
+        if ($i ~ /^SHA256:/) { fp = $i; type = $(i - 1); break }
       }
     }
     END {
-      state = "ok"
-      if (failed && unknown) state = "unknown"
+      if (hops < proxies + 1) reset()
+      state = "unverified"
+      if (verified) state = "verified"
+      if (failed) state = "failed"
+      if (unknown) state = "unknown"
       if (changed) state = "mismatch"
-      printf "kex=%s\n", kex
-      printf "hostkey_alg=%s\n", hk
+      if (hk == "") state = "unverified"
+      printf "kex=%s\n", clean(kex, "^[A-Za-z0-9@._+-]+$")
+      printf "hostkey_alg=%s\n", clean(hk, "^[A-Za-z0-9@._+-]+$")
       printf "server_version=%s\n", ver
       printf "hostkey_state=%s\n", state
-      printf "accepted_type=%s\n", type
-      printf "accepted_fp=%s\n", fp
+      printf "accepted_type=%s\n", clean(type, "^[A-Za-z0-9-]+$")
+      printf "accepted_fp=%s\n", (length(fp) == 50) ? clean(fp, "^SHA256:[A-Za-z0-9+/]+$") : ""
+      printf "offered_hostkeys=%s\n", clean(offered, "^[A-Za-z0-9@._+,-]+$")
     }
   ' "${file}"
 }
@@ -52,24 +105,38 @@ audit_kex() {
   esac
 }
 
-# audit_hostkey <alg> <state>: the host-key state outranks the algorithm.
+# audit_hostkey <alg> <state>: no algorithm means no negotiation (-); a state
+# other than the five parse emits is unmeasured, never a pass.
 audit_hostkey() {
-  case "$2" in
-    unknown) printf '%s\n' "UNKNOWN"; return 0 ;;
-    mismatch) printf '%s\n' "MISMATCH"; return 0 ;;
-  esac
-  case "$1" in
-    rsa-sha2-512 | rsa-sha2-256) printf '%s\n' "PASS" ;;
-    *) printf '%s\n' "FAIL" ;;
+  local alg="$1" state="$2"
+  if [[ -z "${alg}" || "${alg}" == "(no match)" ]]; then
+    printf '%s\n' "-"
+    return 0
+  fi
+  case "${state}" in
+    unknown) printf '%s\n' "UNKNOWN" ;;
+    mismatch) printf '%s\n' "MISMATCH" ;;
+    failed) printf '%s\n' "FAIL" ;;
+    verified)
+      case "${alg}" in
+        rsa-sha2-512 | rsa-sha2-256) printf '%s\n' "PASS" ;;
+        *) printf '%s\n' "FAIL" ;;
+      esac
+      ;;
+    *) printf '%s\n' "UNMEASURED" ;;
   esac
 }
 
-# audit_userkey <accepted_fp> <kex> <purpose>: identity check against this
-# host's registry key for the purpose; the transcript carries no key size.
+# audit_userkey <accepted_fp> <kex> <purpose> <hostkey_state>: identity check
+# against this host's registry key for the purpose; the transcript carries no
+# key size. Authentication is only attempted after the host key verified, so
+# any other state prints - rather than NONE.
 audit_userkey() {
-  local fp="$1" kex="$2" purpose="$3" dir host reg want
-  dir="${_AUDIT_REGISTRY_DIR:-${_AUDIT_SELF_DIR}/../keys/ssh}"
-  host="${_AUDIT_HOST:-$(hostname -s | sed 's/-1$//')}"
+  local fp="$1" kex="$2" purpose="$3" state="${4:-}" reg want
+  if [[ "${state}" != "verified" ]]; then
+    printf '%s\n' "-"
+    return 0
+  fi
   if [[ -z "${fp}" ]]; then
     if [[ -n "${kex}" ]]; then
       printf '%s\n' "NONE"
@@ -78,7 +145,7 @@ audit_userkey() {
     fi
     return 0
   fi
-  reg="${dir}/${host}.${purpose}.pub"
+  reg="$(audit_registry_dir)/$(audit_host).${purpose}.pub"
   # An unreadable or malformed registry file leaves want empty, which never equals a fingerprint.
   want="$(ssh-keygen -lf "${reg}" 2> /dev/null | awk 'NR == 1 {print $2}')"
   if [[ -n "${want}" && "${want}" == "${fp}" ]]; then
@@ -88,11 +155,13 @@ audit_userkey() {
   fi
 }
 
-# Verbatim lines from a captured classical negotiation (tests/fixtures/ssh-audit/classical.txt).
+# Verbatim lines from tests/fixtures/ssh-audit/classical.txt (lines 31, 66, 67, 79).
 _audit_selfcheck_text() {
   cat << 'TRANSCRIPT'
+debug1: Remote protocol version 2.0, remote software version OpenSSH_10.2p1 Ubuntu-2ubuntu3.8
 debug1: kex: algorithm: curve25519-sha256
 debug1: kex: host key algorithm: ssh-ed25519
+debug1: Host '[127.0.0.1]:59841' is known and matches the ED25519 host key.
 TRANSCRIPT
 }
 
