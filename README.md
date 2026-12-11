@@ -296,6 +296,34 @@ Each repo under active work has a tmux session running `claude --remote-control`
 
 Design: `docs/superpowers/specs/2026-11-19-repo-session-management-design.md`.
 
+### ssh crypto audit
+
+`bin/ssh-crypto-audit` reports, per ssh target, whether the connection negotiated a post-quantum key exchange, whether the host key is RSA, whether this machine's user key is the one registered for it, and whether the server refuses classical key exchanges. It is read-only: it never writes `known_hosts` and never calls `sudo`.
+
+Targets come from `config/ssh-audit-targets` (git-ignored, one per site; copy `config/ssh-audit-targets.example`). One target per line, six fields: `<label> <name> <port> <user> <purpose> <checks>`. `purpose` is `github` or `fleet`; `checks` is a comma list of `kex,hostkey,userkey,refusal`, or the single word `refused` (the connection must fail with "Connection refused" while the host still answers one ping). A malformed line or duplicate label exits 2.
+
+```bash
+bin/ssh-crypto-audit [--targets FILE] [--only LABEL[,LABEL...]] [--check COL[,COL...]] [--tsv]
+```
+
+- `--targets FILE` reads that file instead of `config/ssh-audit-targets`.
+- `--only` limits the run to the named labels; an unknown label exits 2.
+- `--check` limits the columns to `kex`, `hostkey`, `userkey`, `refusal` or `refused`, intersected with each target's own list.
+- `--tsv` prints tab-separated rows (`label name kex hostkey userkey refuses server_version`) instead of `label name KEX=.. HOSTKEY=.. USERKEY=.. REFUSES=.. version`.
+
+Columns: `KEX` is `PASS` for a post-quantum hybrid (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`), `FAIL` for any other algorithm. `HOSTKEY` is `PASS` for an RSA host key (`rsa-sha2-512`, `rsa-sha2-256`) whose key verified against `known_hosts`, `FAIL` for another algorithm or a failed check, `UNKNOWN` when the key is not held, `MISMATCH` when it changed. `USERKEY` is `PASS` when the accepted key's fingerprint matches this machine's registry key (`keys/ssh/<host>.<purpose>.pub`), `FAIL` when it differs, `NONE` when no key was accepted. `REFUSES` is `PASS` when three single-classical-algorithm connections are all refused, `FAIL` when any negotiates; for a `refused` target it is `PASS` on "Connection refused" plus a ping answer. `-` means not negotiated, `n/a` means not requested, `UNMEASURED` means no trustworthy reading.
+
+Exit codes: `0` every requested column passed, `1` at least one failed, `2` something was unmeasured or the invocation was bad; `2` wins over `1`.
+
+The audit reads only ssh's own `-E` debug log. A `PASS` needs a completed connection (ssh status 0-123 and exactly one `Authenticated to` line), so a target that does not accept this machine's key reads unmeasured.
+
+Known limits:
+
+- A server that genuinely completes authentication can still claim which user key it accepted; `USERKEY` trusts a verified, authenticated server.
+- Host certificates read as unmeasured.
+- A rekey during the session reads as unmeasured.
+- A `refused` IPv6 literal on macOS reads unmeasured (the ping there is IPv4-only).
+
 ### Re-running after shell change
 
 After switching to zsh, run setup again from the new shell:
