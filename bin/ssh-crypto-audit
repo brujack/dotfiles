@@ -39,16 +39,27 @@ audit_host() {
 # audit_parse <file>: one key=value per line, empty values allowed.
 #
 # <file> is the ssh client's own debug log, written with `-E <logfile>`, not
-# its stderr: a server's userauth banner and an implicit ProxyJump child's
-# debug output go to stderr only, so neither can reach the log (measured on
-# OpenSSH 10.2p1). The log must hold exactly one "Remote protocol version"
-# line, the target's; zero or several means the transcript is not one hop and
-# every field is empty (unmeasured). Lines are anchored on ^debugN: and values
-# are validated, and the first occurrence of each field wins.
+# its stderr. Three server-controlled channels can put text into that log:
+#   1. the userauth banner: printed to stderr only, never in the -E log
+#      (measured on OpenSSH 10.2p1);
+#   2. SSH2_MSG_DEBUG ("debug1: Remote: ..."): written raw, so embedded
+#      newlines forge whole lines;
+#   3. the KEXINIT name-lists ("debug2: KEX algorithms: ..."): same, raw.
+# Channels 2 and 3 can only add a SECOND copy of a verdict line, because the
+# client still writes its own genuine one, so each of kex, host key
+# algorithm, the verified line and "Authenticated to" must occur at most once;
+# a repeat makes every field empty and the state unverified (unmeasured).
+# A forge that closes the connection before the genuine lines leaves a count
+# of one: only the runner's rule, PASS requires ssh to have exited 0, closes
+# that, by design (see the runner).
+# The log must also hold exactly one "Remote protocol version" line, the
+# target's; zero or several means the transcript is not one hop and every
+# field is empty. Lines are anchored on ^debugN: and values are validated;
+# the first occurrence of each field is taken.
 #
-# Client debug lines carry CR line endings on some builds, so CR is stripped.
-# A failed negotiation prints "(no match)" as its algorithm; that is reported
-# as empty.
+# CR line endings are normal for this client (71 CR bytes in a fresh 10.2
+# log), so CR is stripped. A failed negotiation prints "(no match)" as its
+# algorithm; that is reported as empty.
 #
 # hostkey_state:
 #   verified   OpenSSH's positive "Host '..' is known and matches the X host
@@ -57,8 +68,9 @@ audit_host() {
 #   unknown    "No X host key is known for ..." (strict checking, key not held)
 #   mismatch   "REMOTE HOST IDENTIFICATION HAS CHANGED"
 #   failed     any other "Host key verification failed." or a REVOKED HOST KEY
-#   unverified no verdict line, or no host-key algorithm negotiated
-# Fail-closed markers beat the verified line wherever they appear.
+#   unverified no verdict line, or the log is unmeasured
+# Fail-closed markers beat the verified line wherever they appear and survive a
+# repeated-verdict reset, since a forge can only make them worse.
 audit_parse() {
   local file="$1"
   [[ -r "${file}" ]] || return 1
@@ -72,15 +84,18 @@ audit_parse() {
       next
     }
     !seen { next }
+    /^debug[0-9]+: kex: algorithm: / { nkex++ }
     /^debug[0-9]+: kex: algorithm: / && kex == "" { v = $0; sub(/.*kex: algorithm: /, "", v); kex = v }
+    /^debug[0-9]+: kex: host key algorithm: / { nhk++ }
     /^debug[0-9]+: kex: host key algorithm: / && hk == "" { v = $0; sub(/.*kex: host key algorithm: /, "", v); hk = v }
     /^debug[0-9]+: peer server KEXINIT proposal/ { after_peer = 1 }
     /^debug[0-9]+: host key algorithms: / && after_peer && offered == "" { v = $0; sub(/.*host key algorithms: /, "", v); offered = v; after_peer = 0 }
     /^No .* host key is known/ { unknown = 1 }
     /REMOTE HOST IDENTIFICATION HAS CHANGED/ { changed = 1 }
     /^Host key verification failed\./ { failed = 1 }
+    # belt-and-braces: a revoked key also ends in "Host key verification failed.", but the banner text is the only revoked-specific line
     /REVOKED HOST KEY/ { failed = 1 }
-    /^debug[0-9]+: Host .* is known and matches the [A-Za-z0-9-]+ host key\.$/ { verified = 1 }
+    /^debug[0-9]+: Host .* is known and matches the [A-Za-z0-9-]+ host key\.$/ { verified++ }
     # The key that authenticated is the last one the server accepted before the
     # "Authenticated to" line: an earlier accepted key may fail at signing.
     /^debug[0-9]+: Server accepts key: / {
@@ -88,17 +103,22 @@ audit_parse() {
         if ($i ~ /^SHA256:/) { cur_fp = $i; cur_type = $(i - 1); break }
       }
     }
+    /^Authenticated to .* using "publickey"\.$/ { nauth++ }
     /^Authenticated to .* using "publickey"\.$/ && fp == "" { fp = cur_fp; type = cur_type }
     END {
-      if (versions != 1) { kex = ""; hk = ""; ver = ""; fp = ""; type = ""; offered = ""
-                           unknown = 0; changed = 0; failed = 0; verified = 0 }
+      if (versions != 1) {
+        # Not one hop: nothing is measured, and no marker from a doubtful log is kept.
+        kex = ""; hk = ""; ver = ""; fp = ""; type = ""; offered = ""
+        unknown = 0; changed = 0; failed = 0; verified = 0
+      } else if (nkex > 1 || nhk > 1 || verified > 1 || nauth > 1) {
+        # A repeated verdict line is a forgery signal: unmeasured, but fail markers stay.
+        kex = ""; hk = ""; fp = ""; type = ""; offered = ""; verified = 0
+      }
       state = "unverified"
       if (verified) state = "verified"
       if (failed) state = "failed"
       if (unknown) state = "unknown"
       if (changed) state = "mismatch"
-      # Without a negotiated host-key algorithm no verdict can be meaningful.
-      if (hk == "") state = "unverified"
       printf "kex=%s\n", clean(kex, "^[A-Za-z0-9@._+-]+$")
       printf "hostkey_alg=%s\n", clean(hk, "^[A-Za-z0-9@._+-]+$")
       printf "server_version=%s\n", clean(ver, "^[ -~]*$")
@@ -169,13 +189,13 @@ audit_userkey() {
   fi
 }
 
-# Verbatim lines (version, kex, host key, verdict) from tests/fixtures/ssh-audit/classical.txt.
+# Verbatim lines (version, kex, host key, verdict) from the current tests/fixtures/ssh-audit/classical.txt.
 _audit_selfcheck_text() {
   cat << 'TRANSCRIPT'
 debug1: Remote protocol version 2.0, remote software version OpenSSH_10.2p1 Ubuntu-2ubuntu3.8
 debug1: kex: algorithm: curve25519-sha256
 debug1: kex: host key algorithm: ssh-ed25519
-debug1: Host '[127.0.0.1]:59841' is known and matches the ED25519 host key.
+debug1: Host '[127.0.0.1]:36121' is known and matches the ED25519 host key.
 TRANSCRIPT
 }
 

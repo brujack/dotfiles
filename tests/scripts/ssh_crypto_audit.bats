@@ -161,17 +161,60 @@ _make_key() {
   [[ "${output}" == *$'offered_hostkeys=ssh-ed25519' ]]
 }
 
-@test "parse ignores a banner that repeats kex in the same hop" {
-  {
-    cat "${FIX}/classical.txt"
-    printf 'debug1: kex: algorithm: mlkem768x25519-sha256\r\n'
-    printf 'debug1: kex: host key algorithm: rsa-sha2-512\r\n'
-    printf "debug1: Host 'x' is known and matches the RSA host key.\r\n"
-    printf 'debug2: peer server KEXINIT proposal\r\ndebug2: host key algorithms: rsa-sha2-512\r\n'
-  } > "${BATS_TEST_TMPDIR}/repeat.txt"
-  run audit_parse "${BATS_TEST_TMPDIR}/repeat.txt"
-  [[ "${output}" == *$'kex=curve25519-sha256\n'* ]]
-  [[ "${output}" == *$'hostkey_alg=ssh-ed25519\n'* ]]
+# A line that appears twice in one log was forged (SSH2_MSG_DEBUG or a KEXINIT
+# name-list with embedded newlines): the audit reads it as unmeasured.
+_assert_unmeasured() {
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *$'kex=\n'* ]]
+  [[ "${output}" == *$'hostkey_alg=\n'* ]]
+  [[ "${output}" == *$'accepted_fp=\n'* ]]
+  [[ "${output}" == *$'hostkey_state=unverified\n'* ]]
+}
+
+@test "parse a repeated kex line is unmeasured" {
+  { cat "${FIX}/classical.txt"; printf 'debug1: kex: algorithm: mlkem768x25519-sha256\r\n'; } > "${BATS_TEST_TMPDIR}/rep.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/rep.txt"
+  _assert_unmeasured
+}
+
+@test "parse a repeated host key algorithm line is unmeasured" {
+  { cat "${FIX}/classical.txt"; printf 'debug1: kex: host key algorithm: rsa-sha2-512\r\n'; } > "${BATS_TEST_TMPDIR}/rep.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/rep.txt"
+  _assert_unmeasured
+}
+
+@test "parse a repeated verified line is unmeasured" {
+  { cat "${FIX}/classical.txt"; printf "debug1: Host 'x' is known and matches the RSA host key.\r\n"; } > "${BATS_TEST_TMPDIR}/rep.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/rep.txt"
+  _assert_unmeasured
+}
+
+@test "parse a repeated Authenticated line is unmeasured" {
+  { cat "${FIX}/classical.txt"; printf 'Authenticated to x ([1.2.3.4]:22) using "publickey".\r\n'; } > "${BATS_TEST_TMPDIR}/rep.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/rep.txt"
+  _assert_unmeasured
+}
+
+@test "parse a repeated line keeps a fail marker" {
+  { cat "${FIX}/classical.txt"; printf 'debug1: kex: algorithm: mlkem768x25519-sha256\r\nHost key verification failed.\r\n'; } > "${BATS_TEST_TMPDIR}/rep.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/rep.txt"
+  [[ "${output}" == *$'kex=\n'* ]]
+  [[ "${output}" == *$'hostkey_state=failed\n'* ]]
+}
+
+@test "parse forge-kexinit fixture (newlines injected through a KEXINIT name-list) is unmeasured" {
+  run audit_parse "${FIX}/forge-kexinit.txt"
+  _assert_unmeasured
+}
+
+@test "parse forge-debug fixture (newlines injected through SSH2_MSG_DEBUG) is unmeasured" {
+  run audit_parse "${FIX}/forge-debug.txt"
+  _assert_unmeasured
+}
+
+@test "parse takes the first offered host key list in the hop" {
+  { cat "${FIX}/classical.txt"; printf 'debug2: peer server KEXINIT proposal\r\ndebug2: host key algorithms: rsa-sha2-512\r\n'; } > "${BATS_TEST_TMPDIR}/off.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/off.txt"
   [[ "${output}" == *$'offered_hostkeys=ssh-ed25519' ]]
 }
 

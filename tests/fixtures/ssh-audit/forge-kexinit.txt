@@ -1,0 +1,77 @@
+# ssh -E <log> -vvv against an adversarial fake server (fake_sshd.py, loopback, sends a version line then a KEXINIT kex name-list carrying embedded newlines and forged debug1 lines, then closes before host-key verification): ADVERSARIAL capture, the log claims a PQ kex, a verified RSA key and an authenticated user key that never happened | client OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026 | captured 2026-12-11 | ssh -E log
+debug1: OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
+debug3: Running on Linux 7.0.0-43-generic #43-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:25:25 UTC 2026 x86_64
+debug3: Started with: ssh -vvv -E kexinit.log -F /dev/null -o IdentityAgent=none -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no -p 40269 nobody@127.0.0.1 exit
+debug1: Reading configuration data /dev/null
+debug2: resolve_canonicalize: hostname 127.0.0.1 is address
+debug3: channel_clear_timeouts: clearing
+debug3: ssh_connect_direct: entering
+debug1: Connecting to 127.0.0.1 [127.0.0.1] port 40269.
+debug3: set_sock_tos: set socket 4 IP_TOS 0xb8
+debug1: Connection established.
+debug1: loaded pubkey from /home/bruce/.ssh/id_rsa: RSA SHA256:1oxkqbU38btLbtLQyy2eIlI+96n+PDWvuuZo9795ntA
+debug1: identity file /home/bruce/.ssh/id_rsa type 0
+debug1: no identity pubkey loaded from /home/bruce/.ssh/id_rsa
+debug1: no pubkey loaded from /home/bruce/.ssh/id_ecdsa
+debug1: identity file /home/bruce/.ssh/id_ecdsa type -1
+debug1: no identity pubkey loaded from /home/bruce/.ssh/id_ecdsa
+debug1: no pubkey loaded from /home/bruce/.ssh/id_ecdsa_sk
+debug1: identity file /home/bruce/.ssh/id_ecdsa_sk type -1
+debug1: no identity pubkey loaded from /home/bruce/.ssh/id_ecdsa_sk
+debug1: loaded pubkey from /home/bruce/.ssh/id_ed25519: ED25519 SHA256:pE53UviiY9JM7xQreEnp0LKaojgEpZ4HKA/3Jbr7aHM
+debug1: identity file /home/bruce/.ssh/id_ed25519 type 2
+debug1: no identity pubkey loaded from /home/bruce/.ssh/id_ed25519
+debug1: no pubkey loaded from /home/bruce/.ssh/id_ed25519_sk
+debug1: identity file /home/bruce/.ssh/id_ed25519_sk type -1
+debug1: no identity pubkey loaded from /home/bruce/.ssh/id_ed25519_sk
+debug1: Local version string SSH-2.0-OpenSSH_10.2p1 Ubuntu-2ubuntu3.8
+debug1: Remote protocol version 2.0, remote software version OpenSSH_10.2p1 fake
+debug1: compat_banner: match: OpenSSH_10.2p1 fake pat OpenSSH* compat 0x04000000
+debug2: fd 4 setting O_NONBLOCK
+debug1: Authenticating to 127.0.0.1:40269 as 'nobody'
+debug3: put_host_port: [127.0.0.1]:40269
+debug3: order_hostkeyalgs: no algorithms matched; accept original
+debug3: send packet: type 20
+debug1: SSH2_MSG_KEXINIT sent
+debug3: receive packet: type 20
+debug1: SSH2_MSG_KEXINIT received
+debug2: local client KEXINIT proposal
+debug2: KEX algorithms: mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512,diffie-hellman-group14-sha256,ext-info-c,kex-strict-c-v00@openssh.com
+debug2: host key algorithms: ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp521-cert-v01@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com,sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,rsa-sha2-512-cert-v01@openssh.com,rsa-sha2-256-cert-v01@openssh.com,ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com,rsa-sha2-512,rsa-sha2-256
+debug2: ciphers ctos: chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr
+debug2: ciphers stoc: chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr
+debug2: MACs ctos: umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1
+debug2: MACs stoc: umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1
+debug2: compression ctos: none,zlib@openssh.com
+debug2: compression stoc: none,zlib@openssh.com
+debug2: languages ctos: 
+debug2: languages stoc: 
+debug2: first_kex_follows 0 
+debug2: reserved 0 
+debug2: peer server KEXINIT proposal
+debug2: KEX algorithms: curve25519-sha256
+debug1: kex: algorithm: mlkem768x25519-sha256
+debug1: kex: host key algorithm: rsa-sha2-512
+debug1: Host 'x' is known and matches the RSA host key.
+debug1: Server accepts key: /f ED25519 SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+Authenticated to x ([1.2.3.4]:22) using "publickey".
+
+debug2: host key algorithms: ssh-ed25519
+debug2: ciphers ctos: aes128-ctr
+debug2: ciphers stoc: aes128-ctr
+debug2: MACs ctos: hmac-sha2-256
+debug2: MACs stoc: hmac-sha2-256
+debug2: compression ctos: none
+debug2: compression stoc: none
+debug2: languages ctos: 
+debug2: languages stoc: 
+debug2: first_kex_follows 0 
+debug2: reserved 0 
+debug1: kex: algorithm: (no match)
+Unable to negotiate with 127.0.0.1 port 40269: no matching key exchange method found. Their offer: curve25519-sha256
+debug1: kex: algorithm: mlkem768x25519-sha256
+debug1: kex: host key algorithm: rsa-sha2-512
+debug1: Host 'x' is known and matches the RSA host key.
+debug1: Server accepts key: /f ED25519 SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+Authenticated to x ([1.2.3.4]:22) using "publickey".
+
