@@ -1,0 +1,10 @@
+# Copy to config/ssh-audit-targets (git-ignored) and edit.
+# <label> <name> <port> <user> <purpose> <checks>
+#   purpose: github | fleet
+#   checks:  comma list of kex,hostkey,userkey,refusal, or the word refused
+#            (refused: the connection must fail with "Connection refused" while
+#            the host still answers one ping)
+# Addresses below are RFC 5737 documentation addresses.
+github.com github.com 22 git github kex,hostkey,userkey
+fleet-host 192.0.2.10 22 bruce fleet kex,hostkey,userkey,refusal
+retired-host 192.0.2.20 22 bruce fleet refused

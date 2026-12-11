@@ -529,7 +529,401 @@ _assert_unmeasured() {
 }
 
 @test "executing the script runs main, sourcing does not" {
-  run "${AUDIT}"
+  run "${AUDIT}" --help
   [ "${status}" -eq 0 ]
   [[ "${output}" == *usage* ]]
+}
+
+# ---- runner -----------------------------------------------------------------
+# A stub at _SSH_BIN records argv, writes a chosen fixture to the path after -E,
+# optionally prints to stderr, and exits with a chosen code. Probe connections
+# (those with -o KexAlgorithms=) read MOCK_FIX_CURVE / MOCK_FIX_ECDH /
+# MOCK_FIX_DH, falling back to MOCK_PROBE_FIXTURE, and exit MOCK_PROBE_RC.
+
+_runner_setup() {
+  export MOCK_ARGV_FILE="${BATS_TEST_TMPDIR}/argv"
+  export PING_ARGV_FILE="${BATS_TEST_TMPDIR}/ping-argv"
+  : > "${MOCK_ARGV_FILE}"
+  cat > "${BATS_TEST_TMPDIR}/ssh-stub" << 'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${MOCK_ARGV_FILE}"
+if [ "$1" = "-V" ]; then
+  echo "OpenSSH_mock" >&2
+  exit 0
+fi
+log=""
+kexarg=""
+prev=""
+for a in "$@"; do
+  [ "${prev}" = "-E" ] && log="${a}"
+  case "${a}" in KexAlgorithms=*) kexarg="${a#KexAlgorithms=}" ;; esac
+  prev="${a}"
+done
+if [ -n "${kexarg}" ]; then
+  case "${kexarg}" in
+    curve25519-sha256) fx="${MOCK_FIX_CURVE:-${MOCK_PROBE_FIXTURE}}" ;;
+    ecdh-sha2-nistp256) fx="${MOCK_FIX_ECDH:-${MOCK_PROBE_FIXTURE}}" ;;
+    *) fx="${MOCK_FIX_DH:-${MOCK_PROBE_FIXTURE}}" ;;
+  esac
+  rc="${MOCK_PROBE_RC:-255}"
+else
+  fx="${MOCK_MAIN_FIXTURE}"
+  rc="${MOCK_MAIN_RC:-0}"
+fi
+[ -n "${log}" ] && cat "${fx}" > "${log}"
+[ -n "${MOCK_STDERR:-}" ] && printf '%s\n' "${MOCK_STDERR}" >&2
+exit "${rc}"
+STUB
+  cat > "${BATS_TEST_TMPDIR}/ping-stub" << 'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${PING_ARGV_FILE}"
+exit "${MOCK_PING_RC:-0}"
+STUB
+  chmod +x "${BATS_TEST_TMPDIR}/ssh-stub" "${BATS_TEST_TMPDIR}/ping-stub"
+  _SSH_BIN="${BATS_TEST_TMPDIR}/ssh-stub"
+  _PING_BIN="${BATS_TEST_TMPDIR}/ping-stub"
+  _AUDIT_UNAME=Linux
+  export MOCK_PROBE_FIXTURE="${FIX}/refused-kex.txt"
+  export MOCK_MAIN_FIXTURE="${FIX}/classical.txt"
+  export TMPDIR="${BATS_TEST_TMPDIR}/tmp"
+  mkdir -p "${TMPDIR}"
+  TARGETS="${BATS_TEST_TMPDIR}/targets"
+}
+
+# _pass_fixture builds an all-PASS main transcript from the real rsa log: its
+# accepted key is rewritten to a throwaway registry key's fingerprint.
+_pass_fixture() {
+  local fp
+  _make_key reg
+  cp "${BATS_TEST_TMPDIR}/reg.pub" "${_AUDIT_REGISTRY_DIR}/testhost.fleet.pub"
+  fp="$(_fp_of "${BATS_TEST_TMPDIR}/reg.pub")"
+  sed "s|SHA256:UB8wxE/geH/R1DjtJvrEAbqAPEwvX8C45icxs2BB2v0|${fp}|g" "${FIX}/rsa-hostkey.txt" > "${BATS_TEST_TMPDIR}/pass.txt"
+  export MOCK_MAIN_FIXTURE="${BATS_TEST_TMPDIR}/pass.txt"
+}
+
+_one_target() {
+  printf '%s\n' "$1" > "${TARGETS}"
+}
+
+@test "runner prints client version first" {
+  _runner_setup
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex'
+  run main --targets "${TARGETS}"
+  [ "${lines[0]}" = "client: OpenSSH_mock" ]
+}
+
+@test "runner passes BatchMode StrictHostKeyChecking UpdateHostKeys" {
+  _runner_setup
+  _one_target 'h1 192.0.2.1 2222 bruce fleet kex'
+  run main --targets "${TARGETS}"
+  argv="$(command grep -v '^-V$' "${MOCK_ARGV_FILE}")"
+  [[ "${argv}" == *"-vvv -E "* ]]
+  [[ "${argv}" == *"-o BatchMode=yes"* ]]
+  [[ "${argv}" == *"-o StrictHostKeyChecking=yes"* ]]
+  [[ "${argv}" == *"-o UpdateHostKeys=no"* ]]
+  [[ "${argv}" == *"-o ControlMaster=no"* ]]
+  [[ "${argv}" == *"-o ControlPath=none"* ]]
+  [[ "${argv}" == *"-o ConnectTimeout=5"* ]]
+  [[ "${argv}" == *"-p 2222 -- bruce@192.0.2.1 exit"* ]]
+}
+
+@test "runner never writes known_hosts" {
+  _runner_setup
+  _pass_fixture
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey,userkey,refusal'
+  export HOME="${BATS_TEST_TMPDIR}/home"
+  mkdir -p "${HOME}"
+  run main --targets "${TARGETS}"
+  [ -z "$(find "${HOME}" -type f)" ]
+  ! command grep -q 'UserKnownHostsFile' "${MOCK_ARGV_FILE}"
+}
+
+@test "runner passes -E and never parses stderr" {
+  _runner_setup
+  _pass_fixture
+  MOCK_STDERR="$(cat "${MOCK_MAIN_FIXTURE}")"
+  export MOCK_STDERR
+  export MOCK_MAIN_FIXTURE="${FIX}/classical.txt"
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"KEX=FAIL"* ]]
+}
+
+@test "runner exit 0 all PASS" {
+  _runner_setup
+  _pass_fixture
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey,userkey,refusal'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"h1 192.0.2.1 KEX=PASS HOSTKEY=PASS USERKEY=PASS REFUSES=PASS OpenSSH_10.2p1 Ubuntu-2ubuntu3.8"* ]]
+}
+
+@test "runner exit 1 on FAIL" {
+  _runner_setup
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"KEX=FAIL HOSTKEY=FAIL"* ]]
+}
+
+@test "runner FAIL stands when ssh exits non-zero" {
+  _runner_setup
+  export MOCK_MAIN_RC=255
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 1 ]
+}
+
+@test "runner unmeasured when ssh exits non-zero with a PASS-shaped log" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_MAIN_RC=255
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey,userkey'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"KEX=UNMEASURED HOSTKEY=UNMEASURED USERKEY=UNMEASURED"* ]]
+}
+
+@test "runner unmeasured when no kex line" {
+  _runner_setup
+  export MOCK_MAIN_FIXTURE="${FIX}/refused-kex.txt"
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+}
+
+@test "runner unknown host exits 2 with UNKNOWN shown" {
+  _runner_setup
+  export MOCK_MAIN_FIXTURE="${FIX}/sntrup-unknown-host.txt"
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey,userkey'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"KEX=PASS HOSTKEY=UNKNOWN USERKEY=-"* ]]
+}
+
+@test "runner mismatch exits 1" {
+  _runner_setup
+  export MOCK_MAIN_FIXTURE="${FIX}/mismatch.txt"
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"HOSTKEY=MISMATCH"* ]]
+}
+
+@test "runner userkey FAIL on missing registry file exits 1" {
+  _runner_setup
+  _pass_fixture
+  rm -f "${_AUDIT_REGISTRY_DIR}/testhost.fleet.pub"
+  _one_target 'h1 192.0.2.1 22 bruce fleet userkey'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"USERKEY=FAIL"* ]]
+}
+
+@test "runner userkey uses the purpose from the target line" {
+  _runner_setup
+  _pass_fixture
+  mv "${_AUDIT_REGISTRY_DIR}/testhost.fleet.pub" "${_AUDIT_REGISTRY_DIR}/testhost.github.pub"
+  _one_target 'gh 192.0.2.1 22 git github userkey'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"USERKEY=PASS"* ]]
+}
+
+@test "runner refusal PASS when all three refused" {
+  _runner_setup
+  _pass_fixture
+  _one_target 'h1 192.0.2.1 22 bruce fleet refusal'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"REFUSES=PASS"* ]]
+  for alg in curve25519-sha256 ecdh-sha2-nistp256 diffie-hellman-group14-sha256; do
+    command grep -q -- "-o KexAlgorithms=${alg} " "${MOCK_ARGV_FILE}"
+  done
+}
+
+@test "runner refusal FAIL when one negotiates" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_FIX_ECDH="${FIX}/classical.txt"
+  _one_target 'h1 192.0.2.1 22 bruce fleet refusal'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"REFUSES=FAIL"* ]]
+}
+
+@test "runner refusal unmeasured exits 2" {
+  _runner_setup
+  _pass_fixture
+  printf 'debug1: Connecting to 192.0.2.1\n' > "${BATS_TEST_TMPDIR}/noise.txt"
+  export MOCK_FIX_DH="${BATS_TEST_TMPDIR}/noise.txt"
+  _one_target 'h1 192.0.2.1 22 bruce fleet refusal'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"REFUSES=UNMEASURED"* ]]
+}
+
+@test "runner refusal PASS needs main connection exit 0 and verified" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_MAIN_RC=255
+  _one_target 'h1 192.0.2.1 22 bruce fleet refusal'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"REFUSES=UNMEASURED"* ]]
+  export MOCK_MAIN_RC=0
+  export MOCK_MAIN_FIXTURE="${FIX}/sntrup-unknown-host.txt"
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"REFUSES=UNMEASURED"* ]]
+}
+
+@test "runner refusal probe that exits 0 is not a PASS" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_PROBE_RC=0
+  _one_target 'h1 192.0.2.1 22 bruce fleet refusal'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+}
+
+_refused_log() {
+  printf 'debug1: connect to address 192.0.2.9 port 22: Connection refused\nssh: connect to host 192.0.2.9 port 22: Connection refused\n' > "${BATS_TEST_TMPDIR}/refused.txt"
+  export MOCK_MAIN_FIXTURE="${BATS_TEST_TMPDIR}/refused.txt"
+  export MOCK_MAIN_RC=255
+}
+
+@test "runner refused PASS on Connection refused and ping" {
+  _runner_setup
+  _refused_log
+  _one_target 'syn 192.0.2.9 22 bruce fleet refused'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"syn 192.0.2.9 KEX=n/a HOSTKEY=n/a USERKEY=n/a REFUSES=PASS"* ]]
+  [ "$(cat "${PING_ARGV_FILE}")" = "-c 1 -W 2 192.0.2.9" ]
+}
+
+@test "runner refused timeout exits 2" {
+  _runner_setup
+  printf 'debug1: Connecting to 192.0.2.9 [192.0.2.9] port 22.\nssh: connect to host 192.0.2.9 port 22: Connection timed out\n' > "${BATS_TEST_TMPDIR}/timeout.txt"
+  export MOCK_MAIN_FIXTURE="${BATS_TEST_TMPDIR}/timeout.txt"
+  export MOCK_MAIN_RC=255
+  _one_target 'syn 192.0.2.9 22 bruce fleet refused'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+}
+
+@test "runner refused with an unanswered ping exits 2" {
+  _runner_setup
+  _refused_log
+  export MOCK_PING_RC=1
+  _one_target 'syn 192.0.2.9 22 bruce fleet refused'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+}
+
+@test "runner refused target that accepts a connection FAIL exits 1" {
+  _runner_setup
+  _one_target 'syn 192.0.2.9 22 bruce fleet refused'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 1 ]
+}
+
+@test "runner ping flags Darwin" {
+  _runner_setup
+  _refused_log
+  _AUDIT_UNAME=Darwin
+  _one_target 'syn 192.0.2.9 22 bruce fleet refused'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 0 ]
+  [ "$(cat "${PING_ARGV_FILE}")" = "-c 1 -t 2 192.0.2.9" ]
+}
+
+@test "runner unknown only label exits 2" {
+  _runner_setup
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex'
+  run main --targets "${TARGETS}" --only h1,nosuch
+  [ "${status}" -eq 2 ]
+}
+
+@test "runner only limits the selected targets" {
+  _runner_setup
+  printf 'h1 192.0.2.1 22 bruce fleet kex\nh2 192.0.2.2 22 bruce fleet kex\n' > "${TARGETS}"
+  run main --targets "${TARGETS}" --only h2
+  [[ "${output}" == *"h2 192.0.2.2"* ]]
+  [[ "${output}" != *"h1 192.0.2.1"* ]]
+}
+
+@test "runner check limits the columns" {
+  _runner_setup
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey'
+  run main --targets "${TARGETS}" --check kex
+  [[ "${output}" == *"KEX=FAIL HOSTKEY=n/a"* ]]
+}
+
+@test "runner zero checks exits 2" {
+  _runner_setup
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex'
+  run main --targets "${TARGETS}" --check refusal
+  [ "${status}" -eq 2 ]
+}
+
+@test "runner malformed line exits 2 naming the line" {
+  _runner_setup
+  printf '# comment\n\nh1 192.0.2.1 22 bruce fleet kex\nbroken line\n' > "${TARGETS}"
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *":4:"* ]]
+}
+
+@test "runner rejects an unknown column, a bad purpose and an option-like host" {
+  _runner_setup
+  for line in 'h1 192.0.2.1 22 bruce fleet kex,bogus' 'h1 192.0.2.1 22 bruce other kex' 'h1 -oProxyCommand=x 22 bruce fleet kex' 'h1 192.0.2.1 22 bruce fleet kex extra'; do
+    _one_target "${line}"
+    run main --targets "${TARGETS}"
+    [ "${status}" -eq 2 ]
+  done
+}
+
+@test "runner missing target file exits 2" {
+  _runner_setup
+  run main --targets "${BATS_TEST_TMPDIR}/absent"
+  [ "${status}" -eq 2 ]
+}
+
+@test "runner self-check failure exits 2" {
+  _runner_setup
+  : > "${BATS_TEST_TMPDIR}/empty.txt"
+  _AUDIT_SELFCHECK_FILE="${BATS_TEST_TMPDIR}/empty.txt"
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+}
+
+@test "runner unknown option exits 2" {
+  _runner_setup
+  run main --nonsense
+  [ "${status}" -eq 2 ]
+}
+
+@test "runner tsv has tabs" {
+  _runner_setup
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey'
+  run main --targets "${TARGETS}" --tsv
+  [[ "${lines[1]}" == "h1"$'\t'"192.0.2.1"$'\t'"FAIL"$'\t'"FAIL"$'\t'"n/a"$'\t'"n/a"$'\t'"OpenSSH_10.2p1 Ubuntu-2ubuntu3.8" ]]
+}
+
+@test "runner removes its temp directory" {
+  _runner_setup
+  _pass_fixture
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex,refusal'
+  run main --targets "${TARGETS}"
+  [ -z "$(ls -A "${TMPDIR}")" ]
+}
+
+@test "example target file parses and the live file is ignored" {
+  audit_load_targets "${REPO_ROOT}/config/ssh-audit-targets.example"
+  [ "${#T_LABEL[@]}" -ge 3 ]
+  git -C "${REPO_ROOT}" check-ignore -q config/ssh-audit-targets
 }
