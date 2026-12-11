@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# ssh-crypto-audit: report, per ssh target, the negotiated key exchange, host key
+# and accepted user key, read from a saved `ssh -vvv` transcript. Read-only: it
+# never writes known_hosts and never calls sudo. bash 3.2 compatible.
+#
+# Seams (production default in brackets, resolved at use so a test can set them
+# after sourcing): _AUDIT_REGISTRY_DIR [<repo>/keys/ssh], _AUDIT_HOST [hostname -s
+# minus a trailing -1], _AUDIT_SELFCHECK_FILE [the embedded classical transcript].
+
+_AUDIT_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# audit_parse <file>: one key=value per line, empty values allowed. Reads the
+# first occurrence of each field; a negotiation that failed prints "(no match)"
+# as its algorithm, which is reported as an empty kex. Real transcripts carry CR
+# line endings on debug lines, so every line is stripped of them first.
+audit_parse() {
+  local file="$1"
+  [[ -r "${file}" ]] || return 1
+  awk '
+    { gsub(/\r/, "") }
+    /kex: algorithm: / && !kex_seen { kex = $0; sub(/.*kex: algorithm: /, "", kex); if (kex == "(no match)") kex = ""; kex_seen = 1 }
+    /kex: host key algorithm: / && !hk_seen { hk = $0; sub(/.*kex: host key algorithm: /, "", hk); if (hk == "(no match)") hk = ""; hk_seen = 1 }
+    /remote software version / && !ver_seen { ver = $0; sub(/.*remote software version /, "", ver); ver_seen = 1 }
+    /No .* host key is known/ { unknown = 1 }
+    /REMOTE HOST IDENTIFICATION HAS CHANGED/ { changed = 1 }
+    /Host key verification failed/ { failed = 1 }
+    /Server accepts key: / && !acc_seen {
+      for (i = 1; i <= NF; i++) {
+        if ($i ~ /^SHA256:/ && i >= 2) { fp = $i; type = $(i - 1); acc_seen = 1; break }
+      }
+    }
+    END {
+      state = "ok"
+      if (failed && unknown) state = "unknown"
+      if (changed) state = "mismatch"
+      printf "kex=%s\n", kex
+      printf "hostkey_alg=%s\n", hk
+      printf "server_version=%s\n", ver
+      printf "hostkey_state=%s\n", state
+      printf "accepted_type=%s\n", type
+      printf "accepted_fp=%s\n", fp
+    }
+  ' "${file}"
+}
+
+# audit_kex <alg>: PASS for a post-quantum hybrid, - when nothing negotiated.
+audit_kex() {
+  case "$1" in
+    "") printf '%s\n' "-" ;;
+    mlkem768x25519-sha256 | sntrup761x25519-sha512 | sntrup761x25519-sha512@openssh.com) printf '%s\n' "PASS" ;;
+    *) printf '%s\n' "FAIL" ;;
+  esac
+}
+
+# audit_hostkey <alg> <state>: the host-key state outranks the algorithm.
+audit_hostkey() {
+  case "$2" in
+    unknown) printf '%s\n' "UNKNOWN"; return 0 ;;
+    mismatch) printf '%s\n' "MISMATCH"; return 0 ;;
+  esac
+  case "$1" in
+    rsa-sha2-512 | rsa-sha2-256) printf '%s\n' "PASS" ;;
+    *) printf '%s\n' "FAIL" ;;
+  esac
+}
+
+# audit_userkey <accepted_fp> <kex> <purpose>: identity check against this
+# host's registry key for the purpose; the transcript carries no key size.
+audit_userkey() {
+  local fp="$1" kex="$2" purpose="$3" dir host reg want
+  dir="${_AUDIT_REGISTRY_DIR:-${_AUDIT_SELF_DIR}/../keys/ssh}"
+  host="${_AUDIT_HOST:-$(hostname -s | sed 's/-1$//')}"
+  if [[ -z "${fp}" ]]; then
+    if [[ -n "${kex}" ]]; then
+      printf '%s\n' "NONE"
+    else
+      printf '%s\n' "-"
+    fi
+    return 0
+  fi
+  reg="${dir}/${host}.${purpose}.pub"
+  # An unreadable or malformed registry file leaves want empty, which never equals a fingerprint.
+  want="$(ssh-keygen -lf "${reg}" 2> /dev/null | awk 'NR == 1 {print $2}')"
+  if [[ -n "${want}" && "${want}" == "${fp}" ]]; then
+    printf '%s\n' "PASS"
+  else
+    printf '%s\n' "FAIL"
+  fi
+}
+
+# Verbatim lines from a captured classical negotiation (tests/fixtures/ssh-audit/classical.txt).
+_audit_selfcheck_text() {
+  cat << 'TRANSCRIPT'
+debug1: kex: algorithm: curve25519-sha256
+debug1: kex: host key algorithm: ssh-ed25519
+TRANSCRIPT
+}
+
+# audit_self_check: the parser must call a classical negotiation FAIL on both
+# columns, so a parser that reads nothing cannot report a clean fleet.
+audit_self_check() {
+  local parsed kex hostkey_alg state
+  if [[ -n "${_AUDIT_SELFCHECK_FILE:-}" ]]; then
+    parsed="$(audit_parse "${_AUDIT_SELFCHECK_FILE}")" || return 2
+  else
+    parsed="$(_audit_selfcheck_text | audit_parse /dev/stdin)" || return 2
+  fi
+  kex="$(printf '%s\n' "${parsed}" | sed -n 's/^kex=//p')"
+  hostkey_alg="$(printf '%s\n' "${parsed}" | sed -n 's/^hostkey_alg=//p')"
+  state="$(printf '%s\n' "${parsed}" | sed -n 's/^hostkey_state=//p')"
+  [[ "$(audit_kex "${kex}")" == "FAIL" && "$(audit_hostkey "${hostkey_alg}" "${state}")" == "FAIL" ]] || return 2
+}
+
+usage() {
+  printf 'usage: ssh-crypto-audit (runner options arrive in a later change)\n' >&2
+}
+
+main() {
+  audit_self_check || {
+    printf 'ssh-crypto-audit: self-check failed\n' >&2
+    return 2
+  }
+  usage
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  main "$@"
+  exit $?
+fi
