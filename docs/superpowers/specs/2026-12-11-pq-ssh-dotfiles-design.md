@@ -64,7 +64,10 @@ one client (`claude`); one day.
   them except pfSense and TrueNAS, which only the Studio holds (ed25519 and RSA entries). So
   "host key verification failed" on most baseline lines is "unknown to this client", not an attack.
 - Not measured from `claude`: ratna (macOS 13), the laptop, the three work Macs. Their client
-  OpenSSH decides what they negotiate, so the audit runs from each of them too.
+  OpenSSH decides what they negotiate, so the audit runs from each of them too. The operator
+  states (2026-12-11) that the laptop and the three work Macs run macOS 27.2.1, the Studio's
+  release, whose client measured `OpenSSH_10.5p1`; so ratna is the only client expected below
+  OpenSSH 9.9, to be confirmed by V2's per-client `ssh -V`.
 
 Since the baseline: the operator turned sshd off on both Synologys (2026-12-11; synology-2's
 was kept alive by DSM's rsync service and turned off there). Both now answer ping and refuse
