@@ -721,3 +721,7 @@ Report: [round2.md](2026-12-11-pq-ssh-dotfiles-design.external-review/round2.md)
 | F2.8 | Fixed | Testing: R36 link test with the platform forced to Linux and macOS. | unjudged |  approved as fixed (2026-12-11) |
 
 Stopped: reviewer recommended stopping in round 2
+
+## Amendments
+
+- N5 -> No ECDSA key of any size and no ed25519 key is generated as a user or host key on any machine; throwaway keys created inside a test's or a fixture capture's temporary directory and deleted with it are exempt. — plan-time non-goal check (PR1): fixture capture and tests need disposable ed25519 keys to produce classical transcripts, as tests/scripts/home_lan_probe.bats already does; the non-goal is about keys that authenticate anything
