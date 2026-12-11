@@ -1,7 +1,8 @@
 # Post-quantum ssh and elliptic-curve key rotation: the dotfiles side
 
 - **Date:** 2026-12-11
-- **Status:** Draft
+- **Status:** Approved
+- **Approved:** 2026-12-11
 - **Backlog rows:** "Post-quantum crypto for every ssh and cloudflared link" and "Rotate every ssh user and host key off 256-bit elliptic curves" (both P1, `docs/superpowers/README.md`)
 - **Sibling spec:** terraform_ansible writes its own spec for the infrastructure hosts (phase 3); this spec is the dotfiles part (phases 1, 2, 2w, 3c and the dotfiles half of 5)
 
@@ -582,7 +583,7 @@ the `id_rsa`-only blocks. (4) `--prune` absence failed `setup_user` on every run
 manual steps per machine. V6 and V7 could pass on empty output.
 Assumption: every client reading the shared config runs OpenSSH 9.9 or later; refuted for ratna
 (macOS 13) by construction, unknown for the work Macs.
-Disposition: (pending operator, proposed Addressed) R14/R17 removal list, V2 parse check and
+Disposition: Addressed (operator approved as fixed, 2026-12-11): R14/R17 removal list, V2 parse check and
 `ssh -V`; R27 keychain; R13 scoped; R16 WARN rc 2; section 9 checklist; V6 refused plus ping,
 V7 non-empty.
 
@@ -592,7 +593,7 @@ Finding: (1) Same as Ergonomics (1), plus the same root cause on ratna's and cru
 (2) `HostKey` accumulates across drop-ins, and the exactly-one-hostkey check ran after the reload.
 V2 and V6 pass on nothing.
 Assumption: same as Ergonomics.
-Disposition: (pending operator, proposed Addressed) removal list on servers too (R17, R20 adds
+Disposition: Addressed (operator approved as fixed, 2026-12-11): removal list on servers too (R17, R20 adds
 `sshd -t`); R18 runs `sshd -T` before the reload.
 
 ### Adversarial Spec Review (comparison/judge designs only)
@@ -609,7 +610,7 @@ stayed green; `USERKEY` could not read key size from the transcript. (2) The ssh
 `claude` (socket-activated). (3) macOS sshd is per-connection; `launchctl kickstart -k` is wrong.
 (4) Accept existing RSA-3072 host keys. (5) The version floor is 9.0, not 8.5.
 Assumption: the work Macs run OpenSSH 9.0 or later; settled by the operator (macOS 27.2.1).
-Disposition: (1), (2), (3), (5) proposed Addressed (R29 identity `USERKEY`, R27 keychain per
+Disposition: (1), (2), (3), (5) Addressed (operator approved as fixed, 2026-12-11) (R29 identity `USERKEY`, R27 keychain per
 purpose, R10 `ssh-add -D`, R31 socket gate, R32 no kickstart, section 4 floor). (4) Accepted,
 reason: operator keeps RSA-4096 host keys everywhere (2026-12-11).
 
@@ -617,7 +618,7 @@ Ergonomics — Finding: (1) V2 as a merge gate for the work Macs protects nothin
 (2) The default audit could never exit 0 (GitHub accepts classical exchange; Synologys refuse).
 (3) `USERKEY` size unreadable. (4) keychain warnings for missing keys. (5) gitlab keys are friction.
 Assumption: work Macs at OpenSSH 8.5 or later; settled (macOS 27.2.1).
-Disposition: proposed Addressed (V2 split into a merge gate and an in-person first-pull check;
+Disposition: Addressed (operator approved as fixed, 2026-12-11) (V2 split into a merge gate and an in-person first-pull check;
 per-target checks R8 and `refused` R30; R29; `--ignore-missing` R27; GitLab dropped entirely,
 operator 2026-12-11: unused for years, no code there).
 
@@ -626,7 +627,7 @@ Risk — Finding: (1) Same socket-activation gap; no V checked `authorized_keys`
 and `PubkeyAcceptedAlgorithms rsa-*` in `--stage pin` would refuse it before phase 5 (N4).
 (3) Windows OpenSSH 8.1 lacks the keywords. (4) `REFUSES-CLASSICAL` probed one algorithm.
 Assumption: cruncher's Windows OpenSSH is 9.0 or later; unmeasured, guarded by R33.
-Disposition: proposed Addressed (R31 and V8; `legacy-shared.fleet-ed25519.pub`, R32 `--stage
+Disposition: Addressed (operator approved as fixed, 2026-12-11) (R31 and V8; `legacy-shared.fleet-ed25519.pub`, R32 `--stage
 users`; R33; R5 three probes).
 
 ### Round 3
@@ -638,7 +639,7 @@ Goal-Fit — Finding: worth building. (1) R12 contradicted R31 (the ed25519 lega
 every phase's done-check" overclaimed; the phase table put 2s's host-key checks before 3c.
 (4) Ping flags differ by platform; `systemctl reload` on an inactive socket-activated service.
 Assumption: the weakness does not reach RSA; unsettled, the ML-DSA backlog row is the exit.
-Disposition: proposed Addressed (R12 names all three legacy files; R27 removes legacy keys from
+Disposition: Addressed (operator approved as fixed, 2026-12-11) (R12 names all three legacy files; R27 removes legacy keys from
 the agent on every shell, R10 no longer touches the agent; `--only` R34, phase table reordered;
 R30 ping flags, R35 `try-reload-or-restart`). Assumption: Accepted, reason: no primary source
 names RSA, and every endpoint accepts it today.
@@ -648,7 +649,7 @@ Ergonomics — Finding: (1) `IdentitiesOnly yes` with `~/.ssh/home` as the legac
 (3) Claude Code sessions keep their agent until a new shell. (4) Same R12. (5) Exit code red until
 3c. (6) `USERKEY` with a missing registry file unspecified.
 Assumption: which name the laptop and Studio use for `claude`; moot after (1)'s fix.
-Disposition: proposed Addressed (R13 legacy file `id_rsa`, never `home`; R27; section 2 note on
+Disposition: Addressed (operator approved as fixed, 2026-12-11) (R13 legacy file `id_rsa`, never `home`; R27; section 2 note on
 sessions; R12; R34; R29 missing file is FAIL).
 
 Risk — Finding: (1) The pin's `PasswordAuthentication no` would cut the off-network route: 16
@@ -676,7 +677,7 @@ may be intact on the laptop and is what the ansible root template authorises. (6
 fingerprint check compared a fingerprint with a key line. Findings 2, 3 and 6 are apparatus.
 Assumption: no client depends on `~/.ssh/home`; unmeasured on the laptop, made moot by listing it
 last.
-Disposition: proposed Addressed (R20/R21 key-only cruncher, decision 11 and R35 scoped; R27
+Disposition: Addressed (operator approved as fixed, 2026-12-11) (R20/R21 key-only cruncher, decision 11 and R35 scoped; R27
 `ssh-add -L` check and gitlab removal; R34 zero-check exit 2; R13 `home` last; section 7
 `| ssh-keygen -lf -`). Stopping Step 8 here: the round-4 findings sit mostly in the apparatus,
 and the round-3 and round-4 corrections removed or narrowed mechanism rather than adding it.
@@ -691,15 +692,15 @@ Report: [round1.md](2026-12-11-pq-ssh-dotfiles-design.external-review/round1.md)
 
 | finding | disposition | evidence | reviewer verdict | operator (Step 9) |
 | ------- | ----------- | -------- | ---------------- | ----------------- |
-| F1.1 | Fixed | Section 8 step 3 and R36: `setup_dotfile_symlinks` links `known_hosts_fleet` on Linux and macOS; `UserKnownHostsFile` set outside Darwin-only blocks; `ssh_routing.bats` Darwin-only tests rewritten deliberately; V9 on workstation. | not accepted (R2) | |
-| F1.2 | Fixed | Section 2 and R28: `-t ssh-keys` repairs a mismatched `.pub` from its private key (backup first, public data only); V11 checks `home.pub` is `F2Nay…` and a `F2Nay…`-only login from workstation. | accepted (R2) | |
-| F1.3 | Fixed | Section 8 step 4 and V10: `--only M --check hostkey` PASS from every reachable client of M before the pin. | accepted (R2) | |
-| F1.4 | Fixed | Section 8 step 2: the recorded key must equal `ssh-keyscan -t rsa -p <port> M`; R19 `--stage keys` reloads after regenerating. | accepted (R2) | |
-| F1.5 | Fixed | Testing: keychain block (R27) against a throwaway agent, `.ssh/config` resolution with `ssh -G -F`, `.pub` repair, Pester for R20/R21/R33. | accepted (R2) | |
-| F1.6 | Fixed | Section 4 stray fragment removed; section 3 records one key, two comments, same fingerprint; the `.ssh/config` comment is rewritten with PR2. | accepted (R2) | |
-| F1.7 | Fixed | R26 and section 8 step 2: `known_hosts_fleet` lines are hashed (`ssh-keygen -H`), so neither tracked file lists the network; the target list keeps the same reason. | not accepted (R2) | |
-| F1.8 | Fixed | Section 2 and R27: a Linux machine without `HAS_DEVTOOLS` loads only the `fleet` purpose, as today it loads only `id_rsa`. | accepted (R2) | |
-| F1.9 | Fixed | Section 8 step 1 and section 6: a client holding only M's old RSA key sees `MISMATCH` after `--stage keys`. | accepted (R2) | |
+| F1.1 | Fixed | Section 8 step 3 and R36: `setup_dotfile_symlinks` links `known_hosts_fleet` on Linux and macOS; `UserKnownHostsFile` set outside Darwin-only blocks; `ssh_routing.bats` Darwin-only tests rewritten deliberately; V9 on workstation. | not accepted (R2) |  approved as fixed (2026-12-11) |
+| F1.2 | Fixed | Section 2 and R28: `-t ssh-keys` repairs a mismatched `.pub` from its private key (backup first, public data only); V11 checks `home.pub` is `F2Nay…` and a `F2Nay…`-only login from workstation. | accepted (R2) |  approved as fixed (2026-12-11) |
+| F1.3 | Fixed | Section 8 step 4 and V10: `--only M --check hostkey` PASS from every reachable client of M before the pin. | accepted (R2) |  approved as fixed (2026-12-11) |
+| F1.4 | Fixed | Section 8 step 2: the recorded key must equal `ssh-keyscan -t rsa -p <port> M`; R19 `--stage keys` reloads after regenerating. | accepted (R2) |  approved as fixed (2026-12-11) |
+| F1.5 | Fixed | Testing: keychain block (R27) against a throwaway agent, `.ssh/config` resolution with `ssh -G -F`, `.pub` repair, Pester for R20/R21/R33. | accepted (R2) |  approved as fixed (2026-12-11) |
+| F1.6 | Fixed | Section 4 stray fragment removed; section 3 records one key, two comments, same fingerprint; the `.ssh/config` comment is rewritten with PR2. | accepted (R2) |  approved as fixed (2026-12-11) |
+| F1.7 | Fixed | R26 and section 8 step 2: `known_hosts_fleet` lines are hashed (`ssh-keygen -H`), so neither tracked file lists the network; the target list keeps the same reason. | not accepted (R2) |  approved as fixed (2026-12-11) |
+| F1.8 | Fixed | Section 2 and R27: a Linux machine without `HAS_DEVTOOLS` loads only the `fleet` purpose, as today it loads only `id_rsa`. | accepted (R2) |  approved as fixed (2026-12-11) |
+| F1.9 | Fixed | Section 8 step 1 and section 6: a client holding only M's old RSA key sees `MISMATCH` after `--stage keys`. | accepted (R2) |  approved as fixed (2026-12-11) |
 
 
 ### Round 2 (reviewed at `38d3420c`)
@@ -710,13 +711,13 @@ Report: [round2.md](2026-12-11-pq-ssh-dotfiles-design.external-review/round2.md)
 
 | finding | disposition | evidence | reviewer verdict | operator (Step 9) |
 | ------- | ----------- | -------- | ---------------- | ----------------- |
-| F2.1 | Fixed | PR5 split: PR5a (link, `UserKnownHostsFile`, R22/R25/R26/R36), then V9 `test -r` on every client after `setup_user`, then PR5b (R23/R24 pins); section 8 step 3 and section 9 step 5. | unjudged | |
-| F2.2 | Fixed | Section 8 step 2 and R26: names derived from every `Host`/`HostName`/`HostKeyAlias` literal plus the inventory, `home-secure.conecrazy.ca` for bastion; a test checks each literal; audit target lines per name; V10 covers `home-secure.conecrazy.ca` from a Mac. | unjudged | |
-| F2.3 | Fixed | Operator decision 2026-12-11: plain names. R26 plain text; R18 checks `ssh-keygen -F` per name returns the key; target list stays git-ignored for per-site reasons, rationale rewritten. | unjudged | |
-| F2.4 | Fixed | Section 8 step 2: GitHub's RSA key learned with `UpdateHostKeys=yes` into a temporary `UserKnownHostsFile` copy over the ed25519-verified session, and compared with `api.github.com/meta`. | unjudged | |
-| F2.5 | Fixed | Section 8 step 3 records why the tracked file stays (never-connected clients, work Macs, single reviewed source) and that `UpdateHostKeys` stays off. | unjudged | |
-| F2.6 | Fixed | Section 2: inventory selects private-key files by header and runs `ssh-keygen -y -P ''`; a passphrase key is reported and skipped. | unjudged | |
-| F2.7 | Fixed | R19 covers creating a missing RSA host key. | unjudged | |
-| F2.8 | Fixed | Testing: R36 link test with the platform forced to Linux and macOS. | unjudged | |
+| F2.1 | Fixed | PR5 split: PR5a (link, `UserKnownHostsFile`, R22/R25/R26/R36), then V9 `test -r` on every client after `setup_user`, then PR5b (R23/R24 pins); section 8 step 3 and section 9 step 5. | unjudged |  approved as fixed (2026-12-11) |
+| F2.2 | Fixed | Section 8 step 2 and R26: names derived from every `Host`/`HostName`/`HostKeyAlias` literal plus the inventory, `home-secure.conecrazy.ca` for bastion; a test checks each literal; audit target lines per name; V10 covers `home-secure.conecrazy.ca` from a Mac. | unjudged |  approved as fixed (2026-12-11) |
+| F2.3 | Fixed | Operator decision 2026-12-11: plain names. R26 plain text; R18 checks `ssh-keygen -F` per name returns the key; target list stays git-ignored for per-site reasons, rationale rewritten. | unjudged |  approved as fixed (2026-12-11) |
+| F2.4 | Fixed | Section 8 step 2: GitHub's RSA key learned with `UpdateHostKeys=yes` into a temporary `UserKnownHostsFile` copy over the ed25519-verified session, and compared with `api.github.com/meta`. | unjudged |  approved as fixed (2026-12-11) |
+| F2.5 | Fixed | Section 8 step 3 records why the tracked file stays (never-connected clients, work Macs, single reviewed source) and that `UpdateHostKeys` stays off. | unjudged |  approved as fixed (2026-12-11) |
+| F2.6 | Fixed | Section 2: inventory selects private-key files by header and runs `ssh-keygen -y -P ''`; a passphrase key is reported and skipped. | unjudged |  approved as fixed (2026-12-11) |
+| F2.7 | Fixed | R19 covers creating a missing RSA host key. | unjudged |  approved as fixed (2026-12-11) |
+| F2.8 | Fixed | Testing: R36 link test with the platform forced to Linux and macOS. | unjudged |  approved as fixed (2026-12-11) |
 
 Stopped: reviewer recommended stopping in round 2
