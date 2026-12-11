@@ -39,10 +39,13 @@ audit_host() {
 # audit_parse <file>: one key=value per line, empty values allowed.
 #
 # Only the client's own debug lines are read (anchored on ^debugN:), and only
-# the LAST hop: the transcript is split at each "Remote protocol version" line,
-# so a ProxyJump's earlier hops cannot stand in for the target. When ssh ran N
-# child ssh processes as proxies but fewer than N+1 hops appeared, the target
-# was never reached and every field is empty.
+# the target's hop: the transcript is split at each "Remote protocol version"
+# line, and the hop read is number (proxy ssh commands announced before the
+# first version line) + 1, never "the last", because a server banner is printed
+# raw after its hop's real lines and can fake a later hop. Within the hop the
+# first occurrence of each field wins; a fail-closed marker wins wherever it
+# appears. With fewer hops than that the target was never reached and every
+# field is empty.
 # A failed negotiation prints "(no match)" as its algorithm; that is reported
 # as empty. Real transcripts carry CR line endings on debug lines.
 # hostkey_state: verified (OpenSSH's positive "is known and matches" line),
@@ -56,17 +59,21 @@ audit_parse() {
     function reset() { kex = ""; hk = ""; ver = ""; fp = ""; type = ""; offered = ""
                        after_peer = 0; unknown = 0; changed = 0; failed = 0; verified = 0 }
     { gsub(/\r/, "") }
-    /^debug[0-9]+: Executing proxy command: exec ssh / { proxies++ }
+    /^debug[0-9]+: Executing proxy command: exec ssh / && hops == 0 { proxies++ }
     /^debug[0-9]+: Remote protocol version/ {
-      hops++; reset()
-      ver = $0; sub(/.*remote software version /, "", ver)
+      hops++
+      active = (hops == proxies + 1)
+      if (active) {
+        reset()
+        ver = $0; sub(/.*remote software version /, "", ver)
+      }
       next
     }
-    hops == 0 { next }
+    !active { next }
     /^debug[0-9]+: kex: algorithm: / && kex == "" { v = $0; sub(/.*kex: algorithm: /, "", v); kex = v }
     /^debug[0-9]+: kex: host key algorithm: / && hk == "" { v = $0; sub(/.*kex: host key algorithm: /, "", v); hk = v }
     /^debug[0-9]+: peer server KEXINIT proposal/ { after_peer = 1 }
-    /^debug[0-9]+: host key algorithms: / && after_peer { v = $0; sub(/.*host key algorithms: /, "", v); offered = v; after_peer = 0 }
+    /^debug[0-9]+: host key algorithms: / && after_peer && offered == "" { v = $0; sub(/.*host key algorithms: /, "", v); offered = v; after_peer = 0 }
     /^No .* host key is known/ { unknown = 1 }
     /REMOTE HOST IDENTIFICATION HAS CHANGED/ { changed = 1 }
     /^Host key verification failed\./ { failed = 1 }

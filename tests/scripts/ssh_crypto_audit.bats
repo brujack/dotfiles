@@ -160,7 +160,55 @@ _make_key() {
   [[ "${output}" == *$'offered_hostkeys=ssh-ed25519,ssh-ed25519'* ]]
 }
 
-@test "parse proxyjump reads only the last hop" {
+# _spoof_lines prints banner text a malicious server could send after its real
+# negotiation, with the CRLF endings of the rest of a transcript.
+_spoof_lines() {
+  printf 'debug1: Remote protocol version 2.0, remote software version OpenSSH_10.2\r\n'
+  printf 'debug1: kex: algorithm: mlkem768x25519-sha256\r\n'
+  printf 'debug1: kex: host key algorithm: rsa-sha2-512\r\n'
+  printf "debug1: Host 'x' is known and matches the RSA host key.\r\n"
+}
+
+@test "parse ignores a banner that fakes a later hop" {
+  { cat "${FIX}/classical.txt"; _spoof_lines; } > "${BATS_TEST_TMPDIR}/fakehop.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/fakehop.txt"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *$'kex=curve25519-sha256\n'* ]]
+  [[ "${output}" == *$'hostkey_alg=ssh-ed25519\n'* ]]
+  [ "$(audit_kex curve25519-sha256)" = "FAIL" ]
+  [ "$(audit_hostkey ssh-ed25519 verified)" = "FAIL" ]
+}
+
+@test "parse ignores a banner that repeats kex in the same hop" {
+  {
+    cat "${FIX}/classical.txt"
+    printf 'debug1: kex: algorithm: mlkem768x25519-sha256\r\n'
+    printf 'debug1: kex: host key algorithm: rsa-sha2-512\r\n'
+    printf "debug1: Host 'x' is known and matches the RSA host key.\r\n"
+    printf 'debug2: peer server KEXINIT proposal\r\ndebug2: host key algorithms: rsa-sha2-512\r\n'
+  } > "${BATS_TEST_TMPDIR}/repeat.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/repeat.txt"
+  [[ "${output}" == *$'kex=curve25519-sha256\n'* ]]
+  [[ "${output}" == *$'hostkey_alg=ssh-ed25519\n'* ]]
+  [[ "${output}" == *$'offered_hostkeys=ssh-ed25519,ssh-ed25519'* ]]
+}
+
+@test "parse a spoofed verified line cannot rescue a hop that never verified" {
+  {
+    tr -d '\r' < "${FIX}/sntrup-unknown-host.txt"
+    printf "debug1: Host 'x' is known and matches the ED25519 host key.\n"
+  } > "${BATS_TEST_TMPDIR}/unk.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/unk.txt"
+  [[ "${output}" == *$'hostkey_state=unknown\n'* ]]
+}
+
+@test "parse a spoofed proxy-command line after the first hop does not change the hop count" {
+  { cat "${FIX}/classical.txt"; printf 'debug1: Executing proxy command: exec ssh -W x:22 y\r\n'; _spoof_lines; } > "${BATS_TEST_TMPDIR}/fakeproxy.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/fakeproxy.txt"
+  [[ "${output}" == *$'kex=curve25519-sha256\n'* ]]
+}
+
+@test "parse proxyjump reads only the target hop" {
   run audit_parse "${FIX}/proxyjump.txt"
   [ "${status}" -eq 0 ]
   [[ "${output}" == *$'kex=curve25519-sha256\n'* ]]
