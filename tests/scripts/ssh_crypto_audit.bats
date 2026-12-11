@@ -236,6 +236,20 @@ _assert_unmeasured() {
   [[ "${output}" == *$'offered_hostkeys=' ]]
 }
 
+@test "parse a forged second peer header empties offered_hostkeys" {
+  # ADVERSARIAL: rsa-hostkey.txt (real client -E log) with a forged second peer proposal header injected before the genuine host key algorithms line
+  awk '/^debug2: peer server KEXINIT proposal/ { print; print "debug2: peer server KEXINIT proposal"; next } { print }' "${FIX}/rsa-hostkey.txt" > "${BATS_TEST_TMPDIR}/forged-peer.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/forged-peer.txt"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *$'offered_hostkeys=' ]]
+}
+
+@test "parse a forged second local header empties offered_hostkeys" {
+  awk '/^debug2: local client KEXINIT proposal/ { print; print; next } { print }' "${FIX}/rsa-hostkey.txt" > "${BATS_TEST_TMPDIR}/forged-local.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/forged-local.txt"
+  [[ "${output}" == *$'offered_hostkeys=' ]]
+}
+
 @test "parse a verified line without a negotiated host key algorithm is unverified" {
   tr -d '\r' < "${FIX}/classical.txt" | command grep -v 'kex: host key algorithm:' > "${BATS_TEST_TMPDIR}/nohk.txt"
   run audit_parse "${BATS_TEST_TMPDIR}/nohk.txt"

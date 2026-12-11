@@ -93,8 +93,8 @@ audit_parse() {
     # offered_hostkeys: exactly one "host key algorithms:" line inside the peer
     # server proposal block (peer line up to the next local-proposal or kex
     # line); the client own proposal and later mentions are outside it.
-    /^debug[0-9]+: peer server KEXINIT proposal/ { in_peer = 1 }
-    /^debug[0-9]+: local client KEXINIT proposal/ { in_peer = 0 }
+    /^debug[0-9]+: peer server KEXINIT proposal/ { in_peer = 1; npeer++ }
+    /^debug[0-9]+: local client KEXINIT proposal/ { in_peer = 0; nlocal++ }
     /^debug[0-9]+: kex: algorithm: / { in_peer = 0 }
     /^debug[0-9]+: host key algorithms: / && in_peer { noff++; if (noff == 1) { v = $0; sub(/.*host key algorithms: /, "", v); offered = v } }
     /^No .* host key is known/ { unknown = 1 }
@@ -123,7 +123,8 @@ audit_parse() {
         # A repeated verdict line is a forgery signal: unmeasured, but fail markers stay.
         kex = ""; hk = ""; fp = ""; type = ""; offered = ""; verified = 0
       }
-      if (noff != 1) offered = ""
+      # Server text can forge a block boundary: each header must occur exactly once.
+      if (noff != 1 || npeer != 1 || nlocal != 1) offered = ""
       state = "unverified"
       # verified counts only beside exactly one negotiated host key algorithm;
       # this never overrides the fail markers below.
