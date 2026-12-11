@@ -1102,9 +1102,9 @@ _refused_log() {
   done
 }
 
-@test "runner rejects option-like names by charset" {
+@test "runner rejects an equals sign in the host and user fields by charset" {
   _runner_setup
-  for line in 'h1 192.0.2.1 22 -oProxyCommand=x fleet kex' 'h1 -oProxyCommand=x 22 bruce fleet kex'; do
+  for line in 'h1 192.0.2.1 22 x=y fleet kex' 'h1 a=b 22 bruce fleet kex'; do
     _one_target "${line}"
     run main --targets "${TARGETS}"
     [ "${status}" -eq 2 ]
