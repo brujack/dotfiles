@@ -1,4 +1,4 @@
-# ssh -vvv -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -T git@github.com exit | client OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026 | captured 2026-12-11
+# ssh -vvv -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -T git@github.com exit | client OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026 | captured 2026-12-11 (redacted: 89 "debug3: Ignored env <NAME>" lines removed)
 debug1: OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
 debug3: Running on Linux 7.0.0-43-generic #43-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:25:25 UTC 2026 x86_64
 debug3: Started with: ssh -vvv -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -T git@github.com exit
@@ -189,98 +189,9 @@ debug1: Sending environment.
 debug1: channel 0: setting env COLORTERM = "truecolor"
 debug2: channel 0: request env confirm 0
 debug3: send packet: type 98
-debug3: Ignored env DBUS_SESSION_BUS_ADDRESS
-debug3: Ignored env GPG_AGENT_INFO
-debug3: Ignored env HOME
-debug3: Ignored env INVOCATION_ID
-debug3: Ignored env JOURNAL_STREAM
 debug1: channel 0: setting env LANG = "en_US.UTF-8"
 debug2: channel 0: request env confirm 0
 debug3: send packet: type 98
-debug3: Ignored env LOGNAME
-debug3: Ignored env MANAGERPID
-debug3: Ignored env MANAGERPIDFDID
-debug3: Ignored env MEMORY_PRESSURE_WATCH
-debug3: Ignored env MEMORY_PRESSURE_WRITE
-debug3: Ignored env PATH
-debug3: Ignored env PWD
-debug3: Ignored env QT_ACCESSIBILITY
-debug3: Ignored env SHELL
-debug3: Ignored env SHLVL
-debug3: Ignored env SSH_AUTH_SOCK
-debug3: Ignored env SYSTEMD_EXEC_PID
-debug3: Ignored env TERM
-debug3: Ignored env TERM_PROGRAM
-debug3: Ignored env TERM_PROGRAM_VERSION
-debug3: Ignored env TMUX
-debug3: Ignored env TMUX_PANE
-debug3: Ignored env TMUX_PLUGIN_MANAGER_PATH
-debug3: Ignored env USER
-debug3: Ignored env XDG_DATA_DIRS
-debug3: Ignored env XDG_RUNTIME_DIR
-debug3: Ignored env _
-debug3: Ignored env OLDPWD
-debug3: Ignored env CLAUDE_CODE_PLUGIN_DIRS
-debug3: Ignored env LINUX
-debug3: Ignored env UBUNTU
-debug3: Ignored env PROFILE
-debug3: Ignored env HAS_GUI
-debug3: Ignored env HAS_DEVTOOLS
-debug3: Ignored env HAS_AWS
-debug3: Ignored env HAS_K8S
-debug3: Ignored env HAS_DOCKER
-debug3: Ignored env HAS_RUST
-debug3: Ignored env HAS_SNAP
-debug3: Ignored env HAS_FLATPAK
-debug3: Ignored env WORKSTATION
-debug3: Ignored env ZSH
-debug3: Ignored env UPDATE_ZSH_DAYS
-debug3: Ignored env HISTCONTROL
-debug3: Ignored env HISTIGNORE
-debug3: Ignored env PAGER
-debug3: Ignored env LESS
-debug3: Ignored env LSCOLORS
-debug3: Ignored env LS_COLORS
-debug3: Ignored env HOMEBREW_PREFIX
-debug3: Ignored env HOMEBREW_CELLAR
-debug3: Ignored env HOMEBREW_REPOSITORY
-debug3: Ignored env FPATH
-debug3: Ignored env INFOPATH
-debug3: Ignored env FZF_DEFAULT_COMMAND
-debug3: Ignored env PYENV_ROOT
-debug3: Ignored env PYENV_SHELL
-debug3: Ignored env PYENV_VIRTUALENV_INIT
-debug3: Ignored env EDITOR
-debug3: Ignored env GIT_EDITOR
-debug3: Ignored env ANSIBLEUSER
-debug3: Ignored env PSHOME
-debug3: Ignored env RBENV_SHELL
-debug3: Ignored env AWS_HOME
-debug3: Ignored env ANSIBLE_VAULT_PASSWORD_FILE
-debug3: Ignored env GPG_TTY
-debug3: Ignored env SSH_AGENT_PID
-debug3: Ignored env GOROOT
-debug3: Ignored env GOPATH
-debug3: Ignored env PYENV_VIRTUALENV_DISABLE_PROMPT
-debug3: Ignored env STARSHIP_DISTRO
-debug3: Ignored env STARSHIP_SHELL
-debug3: Ignored env STARSHIP_SESSION_KEY
-debug3: Ignored env NoDefaultCurrentDirectoryInExePath
-debug3: Ignored env COREPACK_ENABLE_AUTO_PIN
-debug3: Ignored env AI_AGENT
-debug3: Ignored env CLAUDE_CODE_ENTRYPOINT
-debug3: Ignored env CLAUDE_CODE_MESSAGING_SOCKET
-debug3: Ignored env CLAUDE_CODE_MESSAGING_TOKEN
-debug3: Ignored env CLAUDE_CODE_BRIDGE_SESSION_ID
-debug3: Ignored env CLAUDE_CODE_EXECPATH
-debug3: Ignored env CLAUDECODE
-debug3: Ignored env CLAUDE_CODE_SESSION_ID
-debug3: Ignored env CLAUDE_CODE_CHILD_SESSION
-debug3: Ignored env CLAUDE_CODE_SESSION_ATTENDED
-debug3: Ignored env CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS
-debug3: Ignored env CLAUDE_PID
-debug3: Ignored env CLAUDE_CODE_CHILD_NOTES_DIR
-debug3: Ignored env CLAUDE_EFFORT
 debug1: Sending command: exit
 debug2: channel 0: request exec confirm 1
 debug3: send packet: type 98
