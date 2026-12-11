@@ -49,6 +49,8 @@ audit_host() {
 # client still writes its own genuine one, so each of kex, host key
 # algorithm, the verified line and "Authenticated to" must occur at most once;
 # a repeat makes every field empty and the state unverified (unmeasured).
+# A rekey writes a genuine second "kex:" line and so reads as unmeasured
+# (acceptable: the audit session is `exit`).
 # A forge that closes the connection before the genuine lines leaves a count
 # of one: only the runner's rule, PASS requires ssh to have exited 0, closes
 # that, by design (see the runner).
@@ -88,8 +90,13 @@ audit_parse() {
     /^debug[0-9]+: kex: algorithm: / && kex == "" { v = $0; sub(/.*kex: algorithm: /, "", v); kex = v }
     /^debug[0-9]+: kex: host key algorithm: / { nhk++ }
     /^debug[0-9]+: kex: host key algorithm: / && hk == "" { v = $0; sub(/.*kex: host key algorithm: /, "", v); hk = v }
-    /^debug[0-9]+: peer server KEXINIT proposal/ { after_peer = 1 }
-    /^debug[0-9]+: host key algorithms: / && after_peer && offered == "" { v = $0; sub(/.*host key algorithms: /, "", v); offered = v; after_peer = 0 }
+    # offered_hostkeys: exactly one "host key algorithms:" line inside the peer
+    # server proposal block (peer line up to the next local-proposal or kex
+    # line); the client own proposal and later mentions are outside it.
+    /^debug[0-9]+: peer server KEXINIT proposal/ { in_peer = 1 }
+    /^debug[0-9]+: local client KEXINIT proposal/ { in_peer = 0 }
+    /^debug[0-9]+: kex: algorithm: / { in_peer = 0 }
+    /^debug[0-9]+: host key algorithms: / && in_peer { noff++; if (noff == 1) { v = $0; sub(/.*host key algorithms: /, "", v); offered = v } }
     /^No .* host key is known/ { unknown = 1 }
     /REMOTE HOST IDENTIFICATION HAS CHANGED/ { changed = 1 }
     /^Host key verification failed\./ { failed = 1 }
@@ -98,6 +105,8 @@ audit_parse() {
     /^debug[0-9]+: Host .* is known and matches the [A-Za-z0-9-]+ host key\.$/ { verified++ }
     # The key that authenticated is the last one the server accepted before the
     # "Authenticated to" line: an earlier accepted key may fail at signing.
+    # A server that genuinely completes authentication can still inject an
+    # accept line: accepted operator limit (documented in the README).
     /^debug[0-9]+: Server accepts key: / {
       for (i = 2; i <= NF; i++) {
         if ($i ~ /^SHA256:/) { cur_fp = $i; cur_type = $(i - 1); break }
@@ -107,15 +116,18 @@ audit_parse() {
     /^Authenticated to .* using "publickey"\.$/ && fp == "" { fp = cur_fp; type = cur_type }
     END {
       if (versions != 1) {
-        # Not one hop: nothing is measured, and no marker from a doubtful log is kept.
-        kex = ""; hk = ""; ver = ""; fp = ""; type = ""; offered = ""
-        unknown = 0; changed = 0; failed = 0; verified = 0
+        # Not one hop: nothing is measured, but fail markers stay (a forged
+        # version line must not hide a mismatch).
+        kex = ""; hk = ""; ver = ""; fp = ""; type = ""; offered = ""; verified = 0
       } else if (nkex > 1 || nhk > 1 || verified > 1 || nauth > 1) {
         # A repeated verdict line is a forgery signal: unmeasured, but fail markers stay.
         kex = ""; hk = ""; fp = ""; type = ""; offered = ""; verified = 0
       }
+      if (noff != 1) offered = ""
       state = "unverified"
-      if (verified) state = "verified"
+      # verified counts only beside exactly one negotiated host key algorithm;
+      # this never overrides the fail markers below.
+      if (verified && nhk == 1) state = "verified"
       if (failed) state = "failed"
       if (unknown) state = "unknown"
       if (changed) state = "mismatch"

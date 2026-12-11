@@ -212,10 +212,41 @@ _assert_unmeasured() {
   _assert_unmeasured
 }
 
-@test "parse takes the first offered host key list in the hop" {
+@test "parse a forged version line cannot hide a host key mismatch" {
+  run audit_parse "${FIX}/forge-version-hides-mismatch.txt"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *$'kex=\n'* ]]
+  [[ "${output}" == *$'hostkey_state=mismatch\n'* ]]
+}
+
+@test "parse a forged host key algorithms line in the peer block empties offered_hostkeys" {
+  run audit_parse "${FIX}/forge-offered.txt"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *$'offered_hostkeys=' ]]
+}
+
+@test "parse reads the single peer-block offered list from a real rsa log" {
+  run audit_parse "${FIX}/rsa-hostkey.txt"
+  [[ "${output}" == *$'offered_hostkeys=rsa-sha2-512,rsa-sha2-256' ]]
+}
+
+@test "parse a second peer proposal block empties offered_hostkeys" {
   { cat "${FIX}/classical.txt"; printf 'debug2: peer server KEXINIT proposal\r\ndebug2: host key algorithms: rsa-sha2-512\r\n'; } > "${BATS_TEST_TMPDIR}/off.txt"
   run audit_parse "${BATS_TEST_TMPDIR}/off.txt"
-  [[ "${output}" == *$'offered_hostkeys=ssh-ed25519' ]]
+  [[ "${output}" == *$'offered_hostkeys=' ]]
+}
+
+@test "parse a verified line without a negotiated host key algorithm is unverified" {
+  tr -d '\r' < "${FIX}/classical.txt" | command grep -v 'kex: host key algorithm:' > "${BATS_TEST_TMPDIR}/nohk.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/nohk.txt"
+  [[ "${output}" == *$'hostkey_state=unverified\n'* ]]
+}
+
+@test "parse a missing host key algorithm line does not hide a fail marker" {
+  tr -d '\r' < "${FIX}/classical.txt" | command grep -v 'kex: host key algorithm:' > "${BATS_TEST_TMPDIR}/nohk2.txt"
+  printf 'Host key verification failed.\n' >> "${BATS_TEST_TMPDIR}/nohk2.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/nohk2.txt"
+  [[ "${output}" == *$'hostkey_state=failed\n'* ]]
 }
 
 @test "parse a spoofed verified line cannot rescue a hop that never verified" {
