@@ -1,28 +1,28 @@
-# ssh -F /dev/null -o IdentityAgent=none -vvv BatchMode StrictHostKeyChecking=yes -p <port> user@127.0.0.1 (throwaway loopback sshd, ed25519 key, known_hosts holds it as @revoked) | client OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026 | captured 2026-12-11 (redacted: "debug3: Ignored env <NAME>" lines removed)
+# ssh -E <log> -vvv BatchMode StrictHostKeyChecking=yes -o KexAlgorithms=curve25519-sha256 user@127.0.0.1 (throwaway loopback sshd, ed25519 key; known_hosts holds it as @revoked) | client OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026 | captured 2026-12-11 | ssh -E log (redacted: "debug3: Ignored env <NAME>" lines removed)
 debug1: OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
 debug3: Running on Linux 7.0.0-43-generic #43-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:25:25 UTC 2026 x86_64
-debug3: Started with: ssh -F /dev/null -o IdentityAgent=none -o IdentitiesOnly=yes -i /tmp/tmp.9fQsKuZJjU/user -o GlobalKnownHostsFile=/dev/null -vvv -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ControlMaster=no -o ControlPath=none -o UserKnownHostsFile=/tmp/tmp.9fQsKuZJjU/khr -o KexAlgorithms=curve25519-sha256 -p 52453 bruce@127.0.0.1 exit
+debug3: Started with: ssh -E /tmp/tmp.GaBdS7Bb2Q/run.log -F /dev/null -o IdentityAgent=none -o IdentitiesOnly=yes -i /tmp/tmp.GaBdS7Bb2Q/user -o GlobalKnownHostsFile=/dev/null -vvv -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ControlMaster=no -o ControlPath=none -o UserKnownHostsFile=/tmp/tmp.GaBdS7Bb2Q/kh_r -o KexAlgorithms=curve25519-sha256 -p 41447 bruce@127.0.0.1 exit
 debug1: Reading configuration data /dev/null
 debug2: resolve_canonicalize: hostname 127.0.0.1 is address
 debug3: channel_clear_timeouts: clearing
 debug3: ssh_connect_direct: entering
-debug1: Connecting to 127.0.0.1 [127.0.0.1] port 52453.
-debug3: set_sock_tos: set socket 3 IP_TOS 0xb8
-debug2: fd 3 setting O_NONBLOCK
-debug1: fd 3 clearing O_NONBLOCK
+debug1: Connecting to 127.0.0.1 [127.0.0.1] port 41447.
+debug3: set_sock_tos: set socket 4 IP_TOS 0xb8
+debug2: fd 4 setting O_NONBLOCK
+debug1: fd 4 clearing O_NONBLOCK
 debug1: Connection established.
 debug3: timeout: 5000 ms remain after connect
-debug1: loaded pubkey from /tmp/tmp.9fQsKuZJjU/user: ED25519 SHA256:+SKGJNzHt07XPOPELGlFrwbkb9GBa+xxwovtd6wQcv4
-debug1: identity file /tmp/tmp.9fQsKuZJjU/user type 2
-debug1: no identity pubkey loaded from /tmp/tmp.9fQsKuZJjU/user
+debug1: loaded pubkey from /tmp/tmp.GaBdS7Bb2Q/user: ED25519 SHA256:UB8wxE/geH/R1DjtJvrEAbqAPEwvX8C45icxs2BB2v0
+debug1: identity file /tmp/tmp.GaBdS7Bb2Q/user type 2
+debug1: no identity pubkey loaded from /tmp/tmp.GaBdS7Bb2Q/user
 debug1: Local version string SSH-2.0-OpenSSH_10.2p1 Ubuntu-2ubuntu3.8
 debug1: Remote protocol version 2.0, remote software version OpenSSH_10.2p1 Ubuntu-2ubuntu3.8
 debug1: compat_banner: match: OpenSSH_10.2p1 Ubuntu-2ubuntu3.8 pat OpenSSH* compat 0x04000000
-debug2: fd 3 setting O_NONBLOCK
-debug1: Authenticating to 127.0.0.1:52453 as 'bruce'
-debug3: put_host_port: [127.0.0.1]:52453
-debug3: record_hostkey: found revoked key type ED25519 in file /tmp/tmp.9fQsKuZJjU/khr:1
-debug3: load_hostkeys_file: loaded 1 keys from [127.0.0.1]:52453
+debug2: fd 4 setting O_NONBLOCK
+debug1: Authenticating to 127.0.0.1:41447 as 'bruce'
+debug3: put_host_port: [127.0.0.1]:41447
+debug3: record_hostkey: found revoked key type ED25519 in file /tmp/tmp.GaBdS7Bb2Q/kh_r:1
+debug3: load_hostkeys_file: loaded 1 keys from [127.0.0.1]:41447
 debug3: order_hostkeyalgs: no algorithms matched; accept original
 debug3: send packet: type 20
 debug1: SSH2_MSG_KEXINIT sent
@@ -63,16 +63,16 @@ debug3: send packet: type 30
 debug1: expecting SSH2_MSG_KEX_ECDH_REPLY
 debug3: receive packet: type 31
 debug1: SSH2_MSG_KEX_ECDH_REPLY received
-debug1: Server host key: ssh-ed25519 SHA256:5hVGYQP1r0W3Qq9MGBVVGPrefp2dvwxfFqJO3T+9HTA
-debug3: put_host_port: [127.0.0.1]:52453
-debug3: put_host_port: [127.0.0.1]:52453
-debug3: record_hostkey: found revoked key type ED25519 in file /tmp/tmp.9fQsKuZJjU/khr:1
-debug3: load_hostkeys_file: loaded 1 keys from [127.0.0.1]:52453
+debug1: Server host key: ssh-ed25519 SHA256:p+Wiw4YIG3aRFahGGGnRLytMRD4MNFxrKW9sUgIoG8k
+debug3: put_host_port: [127.0.0.1]:41447
+debug3: put_host_port: [127.0.0.1]:41447
+debug3: record_hostkey: found revoked key type ED25519 in file /tmp/tmp.GaBdS7Bb2Q/kh_r:1
+debug3: load_hostkeys_file: loaded 1 keys from [127.0.0.1]:41447
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
 @       WARNING: REVOKED HOST KEY DETECTED!               @
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
-The ED25519 host key for [127.0.0.1]:52453 is marked as revoked.
+The ED25519 host key for [127.0.0.1]:41447 is marked as revoked.
 This could mean that a stolen key is being used to
 impersonate this host.
-ED25519 host key for [127.0.0.1]:52453 was revoked and you have requested strict checking.
+ED25519 host key for [127.0.0.1]:41447 was revoked and you have requested strict checking.
 Host key verification failed.

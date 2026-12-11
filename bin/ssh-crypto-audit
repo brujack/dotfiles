@@ -38,38 +38,40 @@ audit_host() {
 
 # audit_parse <file>: one key=value per line, empty values allowed.
 #
-# Only the client's own debug lines are read (anchored on ^debugN:), and only
-# the target's hop: the transcript is split at each "Remote protocol version"
-# line, and the hop read is number (proxy ssh commands announced before the
-# first version line) + 1, never "the last", because a server banner is printed
-# raw after its hop's real lines and can fake a later hop. Within the hop the
-# first occurrence of each field wins; a fail-closed marker wins wherever it
-# appears. With fewer hops than that the target was never reached and every
-# field is empty.
+# <file> is the ssh client's own debug log, written with `-E <logfile>`, not
+# its stderr: a server's userauth banner and an implicit ProxyJump child's
+# debug output go to stderr only, so neither can reach the log (measured on
+# OpenSSH 10.2p1). The log must hold exactly one "Remote protocol version"
+# line, the target's; zero or several means the transcript is not one hop and
+# every field is empty (unmeasured). Lines are anchored on ^debugN: and values
+# are validated, and the first occurrence of each field wins.
+#
+# Client debug lines carry CR line endings on some builds, so CR is stripped.
 # A failed negotiation prints "(no match)" as its algorithm; that is reported
-# as empty. Real transcripts carry CR line endings on debug lines.
-# hostkey_state: verified (OpenSSH's positive "is known and matches" line),
-# unknown, mismatch, failed (any other verification failure or a revoked key),
-# unverified (no verdict line read).
+# as empty.
+#
+# hostkey_state:
+#   verified   OpenSSH's positive "Host '..' is known and matches the X host
+#              key." line. A host certificate prints "host certificate." and
+#              so reads as unverified (fail closed; certificates are out of spec).
+#   unknown    "No X host key is known for ..." (strict checking, key not held)
+#   mismatch   "REMOTE HOST IDENTIFICATION HAS CHANGED"
+#   failed     any other "Host key verification failed." or a REVOKED HOST KEY
+#   unverified no verdict line, or no host-key algorithm negotiated
+# Fail-closed markers beat the verified line wherever they appear.
 audit_parse() {
   local file="$1"
   [[ -r "${file}" ]] || return 1
   awk '
     function clean(v, re) { return (v ~ re) ? v : "" }
-    function reset() { kex = ""; hk = ""; ver = ""; fp = ""; type = ""; offered = ""
-                       after_peer = 0; unknown = 0; changed = 0; failed = 0; verified = 0 }
     { gsub(/\r/, "") }
-    /^debug[0-9]+: Executing proxy command: exec ssh / && hops == 0 { proxies++ }
     /^debug[0-9]+: Remote protocol version/ {
-      hops++
-      active = (hops == proxies + 1)
-      if (active) {
-        reset()
-        ver = $0; sub(/.*remote software version /, "", ver)
-      }
+      versions++
+      if (versions == 1) { ver = $0; sub(/.*remote software version /, "", ver) }
+      seen = 1
       next
     }
-    !active { next }
+    !seen { next }
     /^debug[0-9]+: kex: algorithm: / && kex == "" { v = $0; sub(/.*kex: algorithm: /, "", v); kex = v }
     /^debug[0-9]+: kex: host key algorithm: / && hk == "" { v = $0; sub(/.*kex: host key algorithm: /, "", v); hk = v }
     /^debug[0-9]+: peer server KEXINIT proposal/ { after_peer = 1 }
@@ -79,22 +81,27 @@ audit_parse() {
     /^Host key verification failed\./ { failed = 1 }
     /REVOKED HOST KEY/ { failed = 1 }
     /^debug[0-9]+: Host .* is known and matches the [A-Za-z0-9-]+ host key\.$/ { verified = 1 }
-    /^debug[0-9]+: Server accepts key: / && fp == "" {
+    # The key that authenticated is the last one the server accepted before the
+    # "Authenticated to" line: an earlier accepted key may fail at signing.
+    /^debug[0-9]+: Server accepts key: / {
       for (i = 2; i <= NF; i++) {
-        if ($i ~ /^SHA256:/) { fp = $i; type = $(i - 1); break }
+        if ($i ~ /^SHA256:/) { cur_fp = $i; cur_type = $(i - 1); break }
       }
     }
+    /^Authenticated to .* using "publickey"\.$/ && fp == "" { fp = cur_fp; type = cur_type }
     END {
-      if (hops < proxies + 1) reset()
+      if (versions != 1) { kex = ""; hk = ""; ver = ""; fp = ""; type = ""; offered = ""
+                           unknown = 0; changed = 0; failed = 0; verified = 0 }
       state = "unverified"
       if (verified) state = "verified"
       if (failed) state = "failed"
       if (unknown) state = "unknown"
       if (changed) state = "mismatch"
+      # Without a negotiated host-key algorithm no verdict can be meaningful.
       if (hk == "") state = "unverified"
       printf "kex=%s\n", clean(kex, "^[A-Za-z0-9@._+-]+$")
       printf "hostkey_alg=%s\n", clean(hk, "^[A-Za-z0-9@._+-]+$")
-      printf "server_version=%s\n", ver
+      printf "server_version=%s\n", clean(ver, "^[ -~]*$")
       printf "hostkey_state=%s\n", state
       printf "accepted_type=%s\n", clean(type, "^[A-Za-z0-9-]+$")
       printf "accepted_fp=%s\n", (length(fp) == 50) ? clean(fp, "^SHA256:[A-Za-z0-9+/]+$") : ""
@@ -162,7 +169,7 @@ audit_userkey() {
   fi
 }
 
-# Verbatim lines from tests/fixtures/ssh-audit/classical.txt (lines 31, 66, 67, 79).
+# Verbatim lines (version, kex, host key, verdict) from tests/fixtures/ssh-audit/classical.txt.
 _audit_selfcheck_text() {
   cat << 'TRANSCRIPT'
 debug1: Remote protocol version 2.0, remote software version OpenSSH_10.2p1 Ubuntu-2ubuntu3.8

@@ -116,18 +116,6 @@ _make_key() {
   [ "$(tr -dc '\r' < "${FIX}/mlkem-github-auth.txt" | wc -c)" -gt 0 ]
 }
 
-@test "parse ignores a server banner that spoofs a kex line" {
-  {
-    sed -n 1,40p "${FIX}/classical.txt" | tr -d '\r'
-    printf 'kex: algorithm: mlkem768x25519-sha256\n'
-    printf 'host key algorithm: rsa-sha2-512\n'
-    sed -n '41,$p' "${FIX}/classical.txt" | tr -d '\r'
-  } > "${BATS_TEST_TMPDIR}/spoof.txt"
-  run audit_parse "${BATS_TEST_TMPDIR}/spoof.txt"
-  [[ "${output}" == *$'kex=curve25519-sha256\n'* ]]
-  [ "$(audit_kex curve25519-sha256)" = "FAIL" ]
-}
-
 @test "parse ignores a spoofed kex line before any client protocol-version line" {
   {
     printf 'debug1: kex: algorithm: mlkem768x25519-sha256\n'
@@ -135,6 +123,19 @@ _make_key() {
   } > "${BATS_TEST_TMPDIR}/early.txt"
   run audit_parse "${BATS_TEST_TMPDIR}/early.txt"
   [[ "${output}" == *$'kex=\n'* ]]
+}
+
+@test "parse ignores kex lines that precede the client protocol-version line" {
+  { printf 'debug1: kex: algorithm: mlkem768x25519-sha256\r\n'; cat "${FIX}/classical.txt"; } > "${BATS_TEST_TMPDIR}/pre.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/pre.txt"
+  [[ "${output}" == *$'kex=curve25519-sha256\n'* ]]
+}
+
+@test "parse ignores a raw non-debug line that imitates a kex line" {
+  awk '{ print } /^debug[0-9]+: Remote protocol version/ { printf "kex: algorithm: mlkem768x25519-sha256\r\nkex: host key algorithm: rsa-sha2-512\r\n" }' "${FIX}/classical.txt" > "${BATS_TEST_TMPDIR}/raw.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/raw.txt"
+  [[ "${output}" == *$'kex=curve25519-sha256\n'* ]]
+  [[ "${output}" == *$'hostkey_alg=ssh-ed25519\n'* ]]
 }
 
 @test "parse drops an algorithm with unexpected characters" {
@@ -157,26 +158,7 @@ _make_key() {
 
 @test "parse reads the offered host key algorithms from the peer proposal" {
   run audit_parse "${FIX}/classical.txt"
-  [[ "${output}" == *$'offered_hostkeys=ssh-ed25519,ssh-ed25519'* ]]
-}
-
-# _spoof_lines prints banner text a malicious server could send after its real
-# negotiation, with the CRLF endings of the rest of a transcript.
-_spoof_lines() {
-  printf 'debug1: Remote protocol version 2.0, remote software version OpenSSH_10.2\r\n'
-  printf 'debug1: kex: algorithm: mlkem768x25519-sha256\r\n'
-  printf 'debug1: kex: host key algorithm: rsa-sha2-512\r\n'
-  printf "debug1: Host 'x' is known and matches the RSA host key.\r\n"
-}
-
-@test "parse ignores a banner that fakes a later hop" {
-  { cat "${FIX}/classical.txt"; _spoof_lines; } > "${BATS_TEST_TMPDIR}/fakehop.txt"
-  run audit_parse "${BATS_TEST_TMPDIR}/fakehop.txt"
-  [ "${status}" -eq 0 ]
-  [[ "${output}" == *$'kex=curve25519-sha256\n'* ]]
-  [[ "${output}" == *$'hostkey_alg=ssh-ed25519\n'* ]]
-  [ "$(audit_kex curve25519-sha256)" = "FAIL" ]
-  [ "$(audit_hostkey ssh-ed25519 verified)" = "FAIL" ]
+  [[ "${output}" == *$'offered_hostkeys=ssh-ed25519' ]]
 }
 
 @test "parse ignores a banner that repeats kex in the same hop" {
@@ -190,7 +172,7 @@ _spoof_lines() {
   run audit_parse "${BATS_TEST_TMPDIR}/repeat.txt"
   [[ "${output}" == *$'kex=curve25519-sha256\n'* ]]
   [[ "${output}" == *$'hostkey_alg=ssh-ed25519\n'* ]]
-  [[ "${output}" == *$'offered_hostkeys=ssh-ed25519,ssh-ed25519'* ]]
+  [[ "${output}" == *$'offered_hostkeys=ssh-ed25519' ]]
 }
 
 @test "parse a spoofed verified line cannot rescue a hop that never verified" {
@@ -202,29 +184,74 @@ _spoof_lines() {
   [[ "${output}" == *$'hostkey_state=unknown\n'* ]]
 }
 
-@test "parse a spoofed proxy-command line after the first hop does not change the hop count" {
-  { cat "${FIX}/classical.txt"; printf 'debug1: Executing proxy command: exec ssh -W x:22 y\r\n'; _spoof_lines; } > "${BATS_TEST_TMPDIR}/fakeproxy.txt"
-  run audit_parse "${BATS_TEST_TMPDIR}/fakeproxy.txt"
+# The audit reads the ssh client's own `-E <logfile>` debug log. A server's
+# userauth banner is printed to stderr only, never to that log (measured on
+# OpenSSH 10.2p1), so banner text cannot reach the parser; these tests pin the
+# parser's own defences as well.
+
+@test "parse banner-spoof fixture reads the real classical values" {
+  run audit_parse "${FIX}/banner-spoof.txt"
+  [ "${status}" -eq 0 ]
   [[ "${output}" == *$'kex=curve25519-sha256\n'* ]]
+  [[ "${output}" == *$'hostkey_alg=ssh-ed25519\n'* ]]
+  [[ "${output}" == *$'hostkey_state=verified\n'* ]]
+  [[ "${output}" != *AAAAAAAAAAAAAAAA* ]]
 }
 
-@test "parse proxyjump reads only the target hop" {
+@test "banner-spoof fixture log holds none of the banner text" {
+  [ "$(command grep -c 'AAAAAAAAAAAAAAAAAAAA' "${FIX}/banner-spoof.txt")" -eq 0 ]
+  [ "$(command grep -c '^debug[0-9]*: Remote protocol version' "${FIX}/banner-spoof.txt")" -eq 1 ]
+}
+
+@test "parse two protocol-version lines is unmeasured" {
+  cat "${FIX}/classical.txt" "${FIX}/classical.txt" > "${BATS_TEST_TMPDIR}/twice.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/twice.txt"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *$'kex=\n'* ]]
+  [[ "${output}" == *$'hostkey_alg=\n'* ]]
+  [[ "${output}" == *$'accepted_fp=\n'* ]]
+  [[ "${output}" == *$'hostkey_state=unverified\n'* ]]
+}
+
+@test "parse proxyjump log holds only the target hop" {
+  [ "$(command grep -c '^debug[0-9]*: Remote protocol version' "${FIX}/proxyjump.txt")" -eq 1 ]
   run audit_parse "${FIX}/proxyjump.txt"
   [ "${status}" -eq 0 ]
   [[ "${output}" == *$'kex=curve25519-sha256\n'* ]]
   [[ "${output}" == *$'hostkey_alg=ssh-ed25519\n'* ]]
   [[ "${output}" == *$'hostkey_state=verified\n'* ]]
-  [ "$(audit_kex curve25519-sha256)" = "FAIL" ]
 }
 
-@test "parse proxyjump where the target hop never started is unmeasured" {
-  # keep everything before the second protocol-version line: only the jump host was reached
-  awk '/^debug[0-9]+: Remote protocol version/ { n++ } n < 2' "${FIX}/proxyjump.txt" > "${BATS_TEST_TMPDIR}/jumponly.txt"
-  run audit_parse "${BATS_TEST_TMPDIR}/jumponly.txt"
+@test "parse a verified line followed by a verification failure is failed" {
+  { cat "${FIX}/classical.txt"; printf 'Host key verification failed.\r\n'; } > "${BATS_TEST_TMPDIR}/vf.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/vf.txt"
+  [[ "${output}" == *$'hostkey_state=failed\n'* ]]
+}
+
+@test "parse credits the key that authenticated, not the first one accepted" {
+  run audit_parse "${FIX}/two-accepted-keys.txt"
   [ "${status}" -eq 0 ]
-  [[ "${output}" == *$'kex=\n'* ]]
-  [[ "${output}" == *$'hostkey_alg=\n'* ]]
+  [[ "${output}" == *$'accepted_fp=SHA256:AeaWnYNBk/YbhZvg6SnkK5ZG0tvmg31Mv7T53e21ueM\n'* ]]
+}
+
+@test "parse an accepted key with no Authenticated line gives no key" {
+  tr -d '\r' < "${FIX}/classical.txt" | command grep -v '^Authenticated to' > "${BATS_TEST_TMPDIR}/noauth.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/noauth.txt"
   [[ "${output}" == *$'accepted_fp=\n'* ]]
+  run audit_userkey "" curve25519-sha256 github verified
+  [ "${output}" = "NONE" ]
+}
+
+@test "parse drops a server version with control characters" {
+  tr -d '\r' < "${FIX}/classical.txt" | sed 's/remote software version .*/remote software version A\tB/' > "${BATS_TEST_TMPDIR}/ver.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/ver.txt"
+  [[ "${output}" == *$'server_version=\n'* ]]
+}
+
+@test "parse a host certificate verdict reads as unverified (fail closed)" {
+  tr -d '\r' < "${FIX}/classical.txt" | sed 's/ED25519 host key\./ED25519 host certificate./' > "${BATS_TEST_TMPDIR}/cert.txt"
+  run audit_parse "${BATS_TEST_TMPDIR}/cert.txt"
+  [[ "${output}" == *$'hostkey_state=unverified\n'* ]]
 }
 
 @test "kex PASS mlkem" {
@@ -395,7 +422,7 @@ _spoof_lines() {
   [ "${status}" -eq 0 ]
 }
 
-@test "self-check fails when the transcript negotiates a post-quantum kex and an rsa key" {
+@test "self-check fails on corrupted transcript: a post-quantum kex and an rsa key" {
   printf 'debug1: Remote protocol version 2.0, remote software version X\ndebug1: kex: algorithm: mlkem768x25519-sha256\ndebug1: kex: host key algorithm: rsa-sha2-512\ndebug1: Host %s is known and matches the RSA host key.\n' "'h'" > "${BATS_TEST_TMPDIR}/good.txt"
   _AUDIT_SELFCHECK_FILE="${BATS_TEST_TMPDIR}/good.txt"
   run audit_self_check

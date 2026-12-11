@@ -1,7 +1,7 @@
-# ssh -vvv -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -T git@github.com exit | client OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026 | captured 2026-12-11 (redacted: 89 "debug3: Ignored env <NAME>" lines removed)
+# ssh -E <log> -vvv -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -T git@github.com exit | client OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026 | captured 2026-12-11 | ssh -E log (redacted: "debug3: Ignored env <NAME>" lines removed)
 debug1: OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
 debug3: Running on Linux 7.0.0-43-generic #43-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:25:25 UTC 2026 x86_64
-debug3: Started with: ssh -vvv -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -T git@github.com exit
+debug3: Started with: ssh -E /tmp/tmp.GaBdS7Bb2Q/gh.log -vvv -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -T git@github.com exit
 debug1: Reading configuration data /home/bruce/.ssh/config
 debug1: /home/bruce/.ssh/config line 17: Applying options for github.com
 debug2: checking match for 'host claude exec "[ \\"$(uname -s)\\" = Darwin ] && test -x $HOME/.local/bin/home-lan-probe && ! $HOME/.local/bin/home-lan-probe 192.168.51.17 SHA256:ng/HWNyh2AZ1gm9iMy1Vd59+VFq8Sx00SJ6Uh3a7qfY"' host github.com originally github.com
@@ -41,8 +41,8 @@ debug2: resolving "github.com" port 22
 debug3: resolve_host: lookup github.com:22
 debug3: channel_clear_timeouts: clearing
 debug3: ssh_connect_direct: entering
-debug1: Connecting to github.com [140.82.114.4] port 22.
-debug3: set_sock_tos: set socket 3 IP_TOS 0xb8
+debug1: Connecting to github.com [140.82.114.3] port 22.
+debug3: set_sock_tos: set socket 4 IP_TOS 0xb8
 debug1: Connection established.
 debug1: loaded pubkey from /home/bruce/.ssh/github: ED25519 SHA256:avf/DzMOh3k33nLXf48Y/3IEdDjGlUePd6mwdOTGQqg
 debug1: identity file /home/bruce/.ssh/github type 2
@@ -50,7 +50,7 @@ debug1: no identity pubkey loaded from /home/bruce/.ssh/github
 debug1: Local version string SSH-2.0-OpenSSH_10.2p1 Ubuntu-2ubuntu3.8
 debug1: Remote protocol version 2.0, remote software version 9f29bbba
 debug1: compat_banner: no match: 9f29bbba
-debug2: fd 3 setting O_NONBLOCK
+debug2: fd 4 setting O_NONBLOCK
 debug1: Authenticating to github.com:22 as 'git'
 debug3: record_hostkey: found key type ED25519 in file /home/bruce/.ssh/known_hosts:1
 debug3: record_hostkey: found key type RSA in file /home/bruce/.ssh/known_hosts:2
@@ -167,9 +167,9 @@ debug3: sign_and_send_pubkey: using publickey-hostbound-v00@openssh.com with ED2
 debug3: sign_and_send_pubkey: signing using ssh-ed25519 SHA256:avf/DzMOh3k33nLXf48Y/3IEdDjGlUePd6mwdOTGQqg
 debug3: send packet: type 50
 debug3: receive packet: type 52
-Authenticated to github.com ([140.82.114.4]:22) using "publickey".
-debug2: fd 4 setting O_NONBLOCK
+Authenticated to github.com ([140.82.114.3]:22) using "publickey".
 debug2: fd 5 setting O_NONBLOCK
+debug2: fd 6 setting O_NONBLOCK
 debug1: channel 0: new session [client-session] (inactive timeout: 0)
 debug3: ssh_session2_open: channel_new: 0
 debug2: channel 0: send open
@@ -178,8 +178,8 @@ debug1: Entering interactive session.
 debug1: pledge: network
 debug3: client_repledge: enter
 debug2: client_loop: session QoS is now interactive
-debug2: fd 3 setting TCP_NODELAY
-debug3: set_sock_tos: set socket 3 IP_TOS 0xb8
+debug2: fd 4 setting TCP_NODELAY
+debug3: set_sock_tos: set socket 4 IP_TOS 0xb8
 debug3: receive packet: type 80
 debug1: client_input_global_request: rtype hostkeys-00@openssh.com want_reply 0
 debug3: receive packet: type 91
@@ -199,12 +199,12 @@ debug3: client_repledge: enter
 debug1: pledge: fork
 debug2: channel_input_open_confirmation: channel 0: callback done
 debug2: channel 0: open confirm rwindow 32000 rmax 35000
-debug2: channel 0: read failed rfd 4 maxlen 32000: Broken pipe
+debug2: channel 0: read failed rfd 5 maxlen 32000: Broken pipe
 debug2: channel 0: read failed
-debug2: chan_shutdown_read: channel 0: (i0 o0 sock -1 wfd 4 efd 6 [write])
+debug2: chan_shutdown_read: channel 0: (i0 o0 sock -1 wfd 5 efd 7 [write])
 debug2: channel 0: input open -> drain
 debug2: client_loop: session QoS is now non-interactive
-debug3: set_sock_tos: set socket 3 IP_TOS 0x00
+debug3: set_sock_tos: set socket 4 IP_TOS 0x00
 debug2: channel 0: ibuf empty
 debug2: channel 0: send eof
 debug3: send packet: type 96
@@ -223,15 +223,11 @@ debug2: channel 0: output open -> drain
 debug3: receive packet: type 97
 debug2: channel 0: rcvd close
 debug3: channel 0: will not send data after close
-debug2: channel 0: obuf_empty delayed efd 6/(181)
-Invalid command: exit
-  You appear to be using ssh to clone a git:// URL.
-  Make sure your core.gitProxy config option and the
-  GIT_PROXY_COMMAND environment variable are NOT set.
-debug2: channel 0: written 181 to efd 6
+debug2: channel 0: obuf_empty delayed efd 7/(181)
+debug2: channel 0: written 181 to efd 7
 debug3: channel 0: will not send data after close
 debug2: channel 0: obuf empty
-debug2: chan_shutdown_write: channel 0: (i3 o1 sock -1 wfd 5 efd 6 [write])
+debug2: chan_shutdown_write: channel 0: (i3 o1 sock -1 wfd 6 efd 7 [write])
 debug2: channel 0: output drain -> closed
 debug2: channel 0: almost dead
 debug2: channel 0: gc: notify user
@@ -243,11 +239,11 @@ debug2: channel 0: is dead
 debug2: channel 0: garbage collecting
 debug1: channel 0: free: client-session, nchannels 1
 debug3: channel 0: status: The following connections are open:
-  #0 client-session (t4 [session] r43 nm0 i3/0 o3/0 e[write]/0 fd -1/-1/6 sock -1 cc -1 nc0 io 0x00/0x00 B)
+  #0 client-session (t4 [session] r43 nm0 i3/0 o3/0 e[write]/0 fd -1/-1/7 sock -1 cc -1 nc0 io 0x00/0x00 B)
 
 debug2: client_loop: session QoS is now interactive
-debug3: set_sock_tos: set socket 3 IP_TOS 0xb8
+debug3: set_sock_tos: set socket 4 IP_TOS 0xb8
 debug3: send packet: type 1
 Transferred: sent 3564, received 3848 bytes, in 0.1 seconds
-Bytes per second: sent 29852.6, received 32231.4
+Bytes per second: sent 28200.0, received 30447.2
 debug1: Exit status 1
