@@ -1095,11 +1095,111 @@ _refused_log() {
 
 @test "runner rejects an unknown column, a bad purpose and an option-like host" {
   _runner_setup
-  for line in 'h1 192.0.2.1 22 -oProxyCommand=x fleet kex' 'h1 192.0.2.1 0 bruce fleet kex' 'h1 192.0.2.1 65536 bruce fleet kex' 'h1 192.0.2.1 99999 bruce fleet kex' 'h1 192.0.2.1 22 bruce fleet kex,bogus' 'h1 192.0.2.1 22 bruce other kex' 'h1 -oProxyCommand=x 22 bruce fleet kex' 'h1 192.0.2.1 22 bruce fleet kex extra'; do
+  for line in 'h1 192.0.2.1 0 bruce fleet kex' 'h1 192.0.2.1 65536 bruce fleet kex' 'h1 192.0.2.1 99999 bruce fleet kex' 'h1 192.0.2.1 22 bruce fleet kex,bogus' 'h1 192.0.2.1 22 bruce other kex' 'h1 192.0.2.1 22 bruce fleet kex extra'; do
     _one_target "${line}"
     run main --targets "${TARGETS}"
     [ "${status}" -eq 2 ]
   done
+}
+
+@test "runner rejects option-like names by charset" {
+  _runner_setup
+  for line in 'h1 192.0.2.1 22 -oProxyCommand=x fleet kex' 'h1 -oProxyCommand=x 22 bruce fleet kex'; do
+    _one_target "${line}"
+    run main --targets "${TARGETS}"
+    [ "${status}" -eq 2 ]
+  done
+}
+
+@test "runner rejects a leading dash in the host and user fields" {
+  _runner_setup
+  for line in 'h1 -evil 22 bruce fleet kex' 'h1 192.0.2.1 22 -evil fleet kex'; do
+    _one_target "${line}"
+    run main --targets "${TARGETS}"
+    [ "${status}" -eq 2 ]
+  done
+}
+
+@test "runner reads a last target line with no trailing newline" {
+  _runner_setup
+  printf 'h1 192.0.2.1 22 bruce fleet kex\nh2 192.0.2.2 22 bruce fleet kex' > "${TARGETS}"
+  run main --targets "${TARGETS}"
+  [[ "${output}" == *"h2 192.0.2.2 KEX=FAIL"* ]]
+}
+
+@test "runner reads a CRLF target file" {
+  _runner_setup
+  printf '# comment\r\nh1 192.0.2.1 22 bruce fleet kex\r\n' > "${TARGETS}"
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"h1 192.0.2.1 KEX=FAIL"* ]]
+}
+
+@test "runner refused on an unsupported OS is unmeasured and never pings" {
+  _runner_setup
+  _refused_log
+  _AUDIT_UNAME=FreeBSD
+  _one_target 'syn 192.0.2.9 22 bruce fleet refused'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"REFUSES=UNMEASURED"* ]]
+  [ ! -e "${PING_ARGV_FILE}" ]
+}
+
+@test "runner hostkey-only check on an unknown host key exits 1" {
+  _runner_setup
+  export MOCK_MAIN_FIXTURE="${FIX}/sntrup-unknown-host.txt"
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey,userkey'
+  run main --targets "${TARGETS}" --check hostkey
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"HOSTKEY=UNKNOWN"* ]]
+}
+
+@test "runner userkey NONE when a completed log has no accepted key" {
+  # derived from rsa-hostkey.txt with its Server accepts key lines removed
+  _runner_setup
+  command grep -v 'Server accepts key' "${FIX}/rsa-hostkey.txt" > "${BATS_TEST_TMPDIR}/nokey.txt"
+  export MOCK_MAIN_FIXTURE="${BATS_TEST_TMPDIR}/nokey.txt"
+  _one_target 'h1 192.0.2.1 22 bruce fleet userkey'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"USERKEY=NONE"* ]]
+}
+
+@test "runner option without a value exits 2 and does not hang" {
+  for opt in --targets --only --check; do
+    run timeout 5 "${AUDIT}" "${opt}"
+    [ "${status}" -eq 2 ]
+    [[ "${output}" == *usage* ]]
+  done
+}
+
+@test "self-check heredoc lines each occur once in classical.txt" {
+  local n=0 line
+  while IFS= read -r line; do
+    n=$((n + 1))
+    [ "$(tr -d '\r' < "${FIX}/classical.txt" | command grep -cxF -- "${line}")" -eq 1 ]
+  done < <(_audit_selfcheck_text)
+  [ "${n}" -eq 4 ]
+}
+
+@test "self-check fails on a classical kex with a verified rsa host key" {
+  # derived from classical.txt: host key swapped to rsa-sha2-512 (kex FAIL, hostkey PASS)
+  tr -d '\r' < "${FIX}/classical.txt" \
+    | sed -e 's/^debug1: kex: host key algorithm: ssh-ed25519/debug1: kex: host key algorithm: rsa-sha2-512/' \
+      -e 's/matches the ED25519 host key/matches the RSA host key/' > "${BATS_TEST_TMPDIR}/half-a.txt"
+  _AUDIT_SELFCHECK_FILE="${BATS_TEST_TMPDIR}/half-a.txt"
+  run audit_self_check
+  [ "${status}" -eq 2 ]
+}
+
+@test "self-check fails on a post-quantum kex with a verified ed25519 host key" {
+  # derived from classical.txt: kex swapped to mlkem768x25519-sha256 (kex PASS, hostkey FAIL)
+  tr -d '\r' < "${FIX}/classical.txt" \
+    | sed -e 's/^debug1: kex: algorithm: curve25519-sha256/debug1: kex: algorithm: mlkem768x25519-sha256/' > "${BATS_TEST_TMPDIR}/half-b.txt"
+  _AUDIT_SELFCHECK_FILE="${BATS_TEST_TMPDIR}/half-b.txt"
+  run audit_self_check
+  [ "${status}" -eq 2 ]
 }
 
 @test "runner missing target file exits 2" {
