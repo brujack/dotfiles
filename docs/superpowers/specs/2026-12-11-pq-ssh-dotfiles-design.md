@@ -187,7 +187,8 @@ answering one ping; a timeout or no route is exit 2; the ping flags differ by pl
 `ping -c 1 -W 2` and macOS `ping -c 1 -t 2`). Third-party servers (github.com)
 omit `refusal`, since GitHub accepts a classical exchange (measured 2026-12-11); the Synologys
 are `refused`; a target whose sshd is not built yet (cruncher before phase 2w) is commented
-out. Git-ignored, because dotfiles is public and the list maps the home network;
+out. Git-ignored, because dotfiles is public and the list maps the home network (the same
+reason `known_hosts_fleet` hashes its names);
 `config/ssh-audit-targets.example` is tracked. A site with a different network (the work LAN)
 keeps its own local file.
 
@@ -199,7 +200,12 @@ it runs on stock macOS including ratna. Never calls `sudo`.
 First, an inventory: for every file in `~/.ssh` it prints the private key's real type (from
 `ssh-keygen -y`), whether it opens without a passphrase, and whether the `.pub` beside it
 matches, then `ssh-add -l` (keys the agent holds, forwarded ones included). It changes
-nothing. Then, for each purpose in `github fleet`:
+nothing. Then it repairs any `.pub` that does not match its private key: the old `.pub` is
+moved to `<name>.pub.bak-<UTC>` and rewritten with `ssh-keygen -y -f <name>`. Only public data
+is written (N1 holds). This matters because with `IdentitiesOnly yes` ssh identifies a key file
+by its `.pub` (measured: an ed25519 private key beside an RSA `.pub` is logged as `type 0`, RSA),
+so on `claude` and the Studio `~/.ssh/home` would otherwise offer `id_rsa` twice and never the
+ed25519 `F2Nay…` key it holds. Then, for each purpose in `github fleet`:
 
 1. If `~/.ssh/<purpose>_rsa` exists, report it and skip it; never overwrite. Rotating again
    means deleting it by hand first.
@@ -223,8 +229,10 @@ that key loaded (`ssh-add -d <legacy>.pub` on an absent key prints `agent refuse
 and exits 1, measured on 10.2p1, so it is never run blind). That is idempotent and silent,
 needs no one-time step, and cannot run before the new block is live. The legacy pairs are
 `github` (legacy `~/.ssh/github`) and `fleet` (legacy `~/.ssh/id_rsa`, the RSA-2048 key that
-actually logs in; `~/.ssh/home` is an ed25519 private key beside a copy of `id_rsa.pub`, so it
-cannot serve as a fallback). Claude Code sessions do not re-run keychain; they keep whatever
+logs in to the bruce accounts; `~/.ssh/home`, the ed25519 `F2Nay…` key, is listed last in
+`.ssh/config` once its `.pub` is repaired). On a Linux machine without `HAS_DEVTOOLS`, which loads
+only `id_rsa` today, the block loads only the `fleet` purpose, so no machine gains a key it did
+not hold. Claude Code sessions do not re-run keychain; they keep whatever
 agent they started with, and their ssh falls back to the key files on disk, which have no
 passphrase. The legacy files stay on disk and in `IdentityFile` until phase 5.
 
@@ -233,8 +241,10 @@ passphrase. The legacy files stay on disk and in `IdentityFile` until phase 5.
 Tracked public keys, `<machine>.<purpose>.pub`, one key per file. During the transition it
 also holds the shared keys in use today, all deleted in phase 5:
 `legacy-shared.home.pub` (RSA-2048 `SHA256:1oxk…`, the `id_rsa` key),
-`legacy-shared.fleet-ed25519.pub` (ed25519 `SHA256:F2Nay…`, `bruce@laptop.conecrazy.io`, the
-private `~/.ssh/home` on `claude`, authorised on workstation) and `legacy-shared.github.pub`
+`legacy-shared.fleet-ed25519.pub` (ed25519 `SHA256:F2Nay…`, the private `~/.ssh/home` on
+`claude`; one key with two comments: `bruce@laptop.conecrazy.io` in workstation's
+`authorized_keys` and `bruce@laptop.home.conecrazy.ca` in the ansible templates, same
+fingerprint, measured) and `legacy-shared.github.pub`
 (the ed25519 GitHub key). A test asserts every file parses with `ssh-keygen -l -f` and that no
 file other than the `legacy-shared.*` ones is anything but RSA of at least 4096 bits.
 
@@ -245,12 +255,12 @@ file other than the `legacy-shared.*` ones is anything but RSA of at least 4096 
   claude/workstation `Match` blocks list the new `<purpose>_rsa` first (`fleet_rsa` for every
   block except github.com) and the working legacy file second (`~/.ssh/github` for github.com,
   `~/.ssh/id_rsa` for every other block), and, in the non-github blocks only, `~/.ssh/home`
-  last. On `claude` and the Studio `home`'s `.pub` does not match its private key (measured: a
-  sign attempt ends `private key … contents do not match public`), so `id_rsa` must come first;
-  the laptop created that key and its pair may be intact there, and terraform_ansible's root
-  template authorises it (`F2Nay…`) and not `id_rsa`, so it stays listed last until phase 5.
-  plus `IdentitiesOnly yes`,
-  so the agent stops offering every key (today workstation is offered the GitHub key). The
+  last, plus `IdentitiesOnly yes`, so the agent stops offering every key (today workstation is
+  offered the GitHub key). `home` stays listed until phase 5 because terraform_ansible's root
+  template authorises its key (`F2Nay…`) and not `id_rsa`; `-t ssh-keys` repairs its `.pub`
+  first (section 2), without which it would offer `id_rsa` a second time. The comment above
+  these blocks in `.ssh/config` ("IdentityFile lists id_rsa after home") is rewritten in the
+  same change. The
   `*.amazonaws.com`, `3.*`, `13.*` and `18.*` blocks are left unchanged: the AWS inventory is
   inactive.
 - A global `KexAlgorithms -curve25519-sha256*,ecdh-*,diffie-hellman-*` goes in only after the
@@ -299,7 +309,10 @@ Run deliberately, one machine at a time, with sudo.
 
 - `--stage keys`: if `/etc/ssh/ssh_host_rsa_key` is missing or under 4096 bits, regenerate it
   with `ssh-keygen -t rsa -b 4096 -N "" -f /etc/ssh/ssh_host_rsa_key` (old pair moved aside to
-  `.bak-<UTC>`). Nothing else changes; clients still negotiate ed25519.
+  `.bak-<UTC>`), then reloads as in `--stage pin` so the running listener serves the new key.
+  Nothing else changes; clients that hold an ed25519 or ECDSA key for the host still negotiate
+  it. A client that holds only the host's old RSA key sees a changed key; the audit reports it
+  as `MISMATCH`.
 - `--stage pin`: refuses unless the RSA host key is at least 4096 bits. Writes
   `/etc/ssh/sshd_config.d/10-dotfiles-pq.conf`:
 
@@ -309,9 +322,7 @@ Run deliberately, one machine at a time, with sudo.
   HostKey /etc/ssh/ssh_host_rsa_key
   ```
 
-  It sets nothing about authentication methods (decision 11).
-
-  then runs `sshd -t` and `sshd -T`; if either fails, or `sshd -T` lists any `hostkey` other
+  It sets nothing about authentication methods (decision 11). It then runs `sshd -t` and `sshd -T`; if either fails, or `sshd -T` lists any `hostkey` other
   than `/etc/ssh/ssh_host_rsa_key`, it deletes the drop-in and exits 1 without reloading.
   `HostKey` accumulates across the main file and every drop-in (measured: two `HostKey` lines
   give two `hostkey` entries), so a `HostKey` line elsewhere must be found here, before the
@@ -360,20 +371,27 @@ Run deliberately, one machine at a time, with sudo.
 For each sshd machine M, with the audit between steps:
 
 1. M gets an RSA-4096 host key (`-t ssh-harden --stage keys`, or terraform_ansible, or the
-   appliance UI). Clients notice nothing.
+   appliance UI), served by the running sshd. Clients that hold a non-RSA key for M notice
+   nothing; one that holds only M's old RSA key gets `MISMATCH` until step 3.
 2. From a client whose `known_hosts` already trusts M (workstation for infrastructure hosts,
    the Studio for pfSense and TrueNAS):
    `ssh -o HostKeyAlgorithms=ssh-ed25519 M cat /etc/ssh/ssh_host_rsa_key.pub`; that line,
    keyed by every name and every IP any client uses for M (ansible reaches bind-master and
-   bind-slave by IP, 192.168.51.40 and .41, so their lines carry `name,fqdn,ip`), goes into
-   the tracked `.ssh/known_hosts_fleet`
-   (which replaces `.ssh/known_hosts_home`). Where the appliance's shell cannot print the key,
+   bind-slave by IP, 192.168.51.40 and .41), goes into the tracked `.ssh/known_hosts_fleet`
+   (which replaces `.ssh/known_hosts_home`), once per name and IP, hashed with
+   `ssh-keygen -H` so the public repo does not list the network. The key must also equal the
+   key the running sshd presents, `ssh-keyscan -t rsa -p <port> M`, before the line is
+   committed: the file on disk and the wire can differ until a reload. Where the appliance's shell cannot print the key,
    the operator reads the RSA fingerprint in its UI and it must equal `ssh-keyscan -t rsa`
    before the line is committed. GitHub's RSA host key must match both
    `api.github.com/meta` (`ssh_keys`) and the key fetched over the current ed25519-verified
    connection.
-3. `.ssh/config` sets `UserKnownHostsFile ~/.ssh/known_hosts ~/.ssh/known_hosts_fleet` for
-   all hosts, in that order: ssh writes newly accepted keys (ansible's `accept-new`) to the
+3. `setup_dotfile_symlinks` links `.ssh/known_hosts_fleet` into `~/.ssh` on every client,
+   Linux included (today `known_hosts_home` is linked only by the macOS arm of
+   `lib/repo_sessions.sh`, so workstation, the ansible controller, would never see it).
+   `.ssh/config` sets `UserKnownHostsFile ~/.ssh/known_hosts ~/.ssh/known_hosts_fleet` for
+   all hosts, on every platform, in that order (the Darwin-only `UserKnownHostsFile` tests in
+   `tests/scripts/ssh_routing.bats` are rewritten deliberately): ssh writes newly accepted keys (ansible's `accept-new`) to the
    first file, so the tracked file is never written. The option replaces the default list,
    so both files are named. Overriding it also turns off OpenSSH's default `UpdateHostKeys`
    (ssh_config(5)); that is intended, because `known_hosts_fleet` is the authoritative source
@@ -382,7 +400,10 @@ For each sshd machine M, with the audit between steps:
    only the options they name (agreed with terraform_ansible 2026-12-11). Then it pins
    `HostKeyAlgorithms rsa-sha2-512,rsa-sha2-256` for M. `bin/home-lan-probe` switches to
    `ssh-keyscan -t rsa` and the RSA fingerprints in the same commit.
-4. M stops offering ed25519 (`-t ssh-harden --stage pin`, terraform_ansible, or the UI).
+4. Before M stops offering ed25519, the audit `--only M --check hostkey` shows `HOSTKEY PASS`
+   from every client of M that can reach it now; a client that has not pulled step 3 holds no
+   RSA key for M and would be locked out. Then M stops offering ed25519 (`-t ssh-harden
+   --stage pin`, terraform_ansible, or the UI).
 5. M's ed25519 lines leave `known_hosts_fleet`. A global client `HostKeyAlgorithms` pin goes in
    once every target passes.
 
@@ -435,6 +456,15 @@ Bats, under the suite isolation rules in `CLAUDE.md`; nothing touches the real `
 - `ssh-harden` against a fixture `/etc/ssh` through a seam and a `sudo` shim: a 2048-bit key
   is regenerated, `--stage pin` refuses without a 4096-bit key, an `sshd -t` failure leaves no
   drop-in.
+- The keychain block (R27) in `tests/zshrc.d/unit.bats` against a throwaway `ssh-agent` and
+  fixture keys: loads `<purpose>_rsa` when present and the legacy file otherwise, removes a
+  loaded legacy key, prints nothing and changes nothing on a second shell, and leaves a
+  non-devtools Linux profile with only the `fleet` purpose.
+- `.ssh/config` resolution (R13, R14, R22 to R26) with `ssh -G -F`, in the pattern of
+  `tests/scripts/ssh_routing.bats`, on both platforms' branches.
+- `-t ssh-keys` repairs a mismatched `.pub` (backup made, new `.pub` matches the private key) and
+  leaves a matching one untouched.
+- R20, R21 and R33 in Pester, under the repo's PowerShell test harness.
 
 ## Requirements
 
@@ -456,16 +486,16 @@ Bats, under the suite isolation rules in `CLAUDE.md`; nothing touches the real `
 - **R16.** `[PR3]` The `authorized_keys` step copies the existing file to `authorized_keys.bak-<UTC timestamp>` before writing, prints added and removed keys by fingerprint, refuses to write zero keys, writes nothing when the result is unchanged, and, without `--prune`, writes nothing and returns 2 (reported by `setup_user` as a WARN) when the result would remove any existing key.
 - **R17.** `[PR3]` `-t ssh-harden --stage pin` writes `/etc/ssh/sshd_config.d/10-dotfiles-pq.conf` with exactly the three lines `KexAlgorithms -curve25519-sha256*,ecdh-*,diffie-hellman-*`, `HostKeyAlgorithms rsa-sha2-512,rsa-sha2-256` and `HostKey /etc/ssh/ssh_host_rsa_key`.
 - **R18.** `[PR3]` `--stage pin` refuses when `/etc/ssh/ssh_host_rsa_key` is under 4096 bits or its public key is not in `.ssh/known_hosts_fleet` on `origin/master`, and when `sshd -t` or `sshd -T` fails, or `sshd -T` lists any `hostkey` other than `/etc/ssh/ssh_host_rsa_key`, it deletes the drop-in and does not reload sshd; the reload happens only after both checks pass.
-- **R19.** `[PR3]` `--stage keys` replaces an RSA host key under 4096 bits with a new 4096-bit one, moving the old pair to `.bak-<UTC timestamp>`, and changes nothing else.
+- **R19.** `[PR3]` `--stage keys` replaces an RSA host key under 4096 bits with a new 4096-bit one, moving the old pair to `.bak-<UTC timestamp>`, then reloads sshd as in R35, and changes nothing else.
 - **R20.** `[PR4]` `setup_windows.ps1 -setup` configures Windows OpenSSH Server on port 2222 with only an RSA-4096 host key, the `KexAlgorithms` and `HostKeyAlgorithms` lines of R17, `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, an `administrators_authorized_keys` rendered from the registry, and a firewall rule allowing TCP 2222 from 192.168.51.0/24 only, and checks the config with `sshd -t` before starting the service.
 - **R21.** `[PR4]` cruncher's WSL setup writes `networkingMode=mirrored` to `.wslconfig`, adds a Hyper-V firewall rule allowing TCP 22 from 192.168.51.0/24 only, registers a boot task that starts the distribution, and writes `/etc/ssh/sshd_config.d/20-dotfiles-cruncher.conf` with `PasswordAuthentication no` and `KbdInteractiveAuthentication no`.
 - **R22.** `[PR5]` `.ssh/known_hosts_fleet` replaces `.ssh/known_hosts_home`, and no tracked file other than dated specs and plans names `known_hosts_home` (`.ssh/config`'s `UserKnownHostsFile` lines and `lib/repo_sessions.sh` included).
 - **R23.** `[PR5]` `bin/home-lan-probe` scans with `ssh-keyscan -t rsa`, and the fingerprints in `.ssh/config`'s `home-lan-probe` `Match` lines are the RSA host keys of claude and workstation.
 - **R24.** `[PR5]` `.ssh/config` pins `HostKeyAlgorithms rsa-sha2-512,rsa-sha2-256` for a host only when that host's RSA key is in `known_hosts_fleet`.
 - **R25.** `[PR5]` Every `UserKnownHostsFile` setting in `.ssh/config` is `~/.ssh/known_hosts ~/.ssh/known_hosts_fleet`, the personal file first, and one applies to all hosts.
-- **R26.** `[PR5]` Every `known_hosts_fleet` line for a host lists each name and IP clients use for it, and the lines for bind-master and bind-slave include 192.168.51.40 and 192.168.51.41.
-- **R27.** `[PR2]` On every interactive shell, the keychain block in `.config/.zshrc.d/5_general.zsh` makes one `keychain --eval --ignore-missing` call that loads, per purpose, `github_rsa` or else `~/.ssh/github`, and `fleet_rsa` or else `~/.ssh/id_rsa`, loads no `gitlab` or `home` key, and then runs `ssh-add -d` only on a legacy key (`~/.ssh/github` when `github_rsa` exists, `~/.ssh/id_rsa` when `fleet_rsa` exists, and `~/.ssh/gitlab`) whose public key `ssh-add -L` lists, printing nothing when there is nothing to remove.
-- **R28.** `[PR2]` `-t ssh-keys` prints, before generating anything, each `~/.ssh` private key's real type, whether it opens with an empty passphrase, whether its `.pub` matches it, and the output of `ssh-add -l`, and changes no file while doing so.
+- **R26.** `[PR5]` `known_hosts_fleet` holds one hashed (`ssh-keygen -H`) line per name and IP clients use for a host, including 192.168.51.40 and 192.168.51.41 for bind-master and bind-slave, and `ssh-keygen -F <name> -f .ssh/known_hosts_fleet` finds each.
+- **R27.** `[PR2]` On every interactive shell, the keychain block in `.config/.zshrc.d/5_general.zsh` makes one `keychain --eval --ignore-missing` call that loads, per purpose, `github_rsa` or else `~/.ssh/github`, and `fleet_rsa` or else `~/.ssh/id_rsa` (only the `fleet` purpose on a Linux machine without `HAS_DEVTOOLS`), loads no `gitlab` or `home` key, and then runs `ssh-add -d` only on a legacy key (`~/.ssh/github` when `github_rsa` exists, `~/.ssh/id_rsa` when `fleet_rsa` exists, and `~/.ssh/gitlab`) whose public key `ssh-add -L` lists, printing nothing when there is nothing to remove.
+- **R28.** `[PR2]` `-t ssh-keys` prints, before generating anything, each `~/.ssh` private key's real type, whether it opens with an empty passphrase, whether its `.pub` matches it, and the output of `ssh-add -l`; then, for each `.pub` that does not match, it moves the old one to `.pub.bak-<UTC timestamp>` and writes `ssh-keygen -y` of the private key in its place, and writes no other file during the inventory.
 - **R29.** `[PR1]` The audit's `USERKEY` is PASS only when the accepted key's fingerprint equals that of `keys/ssh/<host>.<purpose>.pub` for the running host and the target's purpose; it is FAIL for any other accepted key, FAIL when that registry file is missing or unreadable, and `NONE` (counted as FAIL) when key exchange completed but no key was accepted.
 - **R30.** `[PR1]` For a target whose checks are `refused`, the audit exits 0 for it only when the connection fails with `Connection refused` and the host answers one ping (`ping -c 1 -W 2` on Linux, `ping -c 1 -t 2` on macOS); a timeout or unreachable host is exit 2.
 - **R31.** `[PR3]` The `authorized_keys` step runs on Linux when `systemctl is-enabled ssh.service` or `systemctl is-enabled ssh.socket` succeeds, renders `keys/ssh/*.fleet.pub` plus every `keys/ssh/legacy-shared.home.pub` and `keys/ssh/legacy-shared.fleet-ed25519.pub` that exists, and the registry holds `legacy-shared.fleet-ed25519.pub` until phase 5.
@@ -473,6 +503,7 @@ Bats, under the suite isolation rules in `CLAUDE.md`; nothing touches the real `
 - **R33.** `[PR4]` `setup_windows.ps1 -setup` refuses to configure Windows OpenSSH Server unless `sshd.exe -V` reports version 9.0 or later.
 - **R34.** `[PR1]` `--only <label>[,<label>…]` limits the audit to the named target lines; the audit exits 2 when a named label is not in the target file or when the selected targets and `--check` columns leave no check to run.
 - **R35.** `[PR3]` Every `ssh-harden` reload on Linux is `systemctl try-reload-or-restart ssh.service`, and no `ssh-harden` stage writes `PasswordAuthentication` or `KbdInteractiveAuthentication` on workstation or claude.
+- **R36.** `[PR5]` `setup_dotfile_symlinks` links `.ssh/known_hosts_fleet` into `~/.ssh` on Linux and macOS, and `.ssh/config` sets `UserKnownHostsFile ~/.ssh/known_hosts ~/.ssh/known_hosts_fleet` outside any Darwin-only `Match` block.
 - **V1.** Baseline: the audit runs from claude, workstation, studio and the laptop over the full target list; each output is pasted in PR1's body.
 - **V2.** Before R14 merges, on every client reachable from here (claude, workstation, studio, laptop, ratna): `ssh -V` is recorded and is 9.0 or later, `ssh -G -F <candidate .ssh/config> github.com` exits 0, and the audit shows `KEX PASS` for every target from that client. Each work Mac repeats the `ssh -V` and `ssh -G` checks in person at its first pull after the merge.
 - **V3.** After `-t ssh-keys` on a machine and the key's registration, the audit shows `USERKEY PASS` for github.com from that machine.
@@ -481,6 +512,9 @@ Bats, under the suite isolation rules in `CLAUDE.md`; nothing touches the real `
 - **V6.** synology-1 and synology-2 answer ping and refuse TCP 22 with `Connection refused`. Met 2026-12-11.
 - **V7.** After phase 5, `gh api users/<login>/keys` returns a non-empty list containing no `ssh-ed25519` key, and `keys/ssh/` holds no `legacy-shared` file.
 - **V8.** After the render on each dotfiles-owned sshd machine, `ssh-keygen -lf ~/.ssh/authorized_keys` there lists the `fleet` fingerprint of every machine in the registry, and the audit shows `USERKEY PASS` for that machine from each client that logs into it.
+- **V9.** On workstation after PR5: `test -r ~/.ssh/known_hosts_fleet` succeeds and `ssh -G <an infrastructure host>` lists both `~/.ssh/known_hosts` and `~/.ssh/known_hosts_fleet` under `userknownhostsfile`.
+- **V10.** Before `--stage pin` (or terraform_ansible's equivalent) on each host M, the audit `--only M --check hostkey` shows `HOSTKEY PASS` from every client of M reachable at that time.
+- **V11.** After PR2 on claude and the Studio, `ssh-keygen -lf ~/.ssh/home.pub` shows `SHA256:F2Nay…` (ED25519), and from workstation a login to one host that authorises only `F2Nay…` still succeeds.
 - **N1.** No private key is copied between machines, committed, or sent anywhere.
 - **N2.** No change disables or loosens host key checking (`StrictHostKeyChecking no`, `accept-new` added, `UserKnownHostsFile /dev/null`).
 - **N3.** No server stops offering its ed25519 host key before its RSA host key is in `known_hosts_fleet` on master.
@@ -619,3 +653,23 @@ Disposition: proposed Addressed (R20/R21 key-only cruncher, decision 11 and R35 
 `ssh-add -L` check and gitlab removal; R34 zero-check exit 2; R13 `home` last; section 7
 `| ssh-keygen -lf -`). Stopping Step 8 here: the round-4 findings sit mostly in the apparatus,
 and the round-3 and round-4 corrections removed or narrowed mechanism rather than adding it.
+
+## External Review
+
+### Round 1 (reviewed at `a58d2a0a`)
+
+Report: [round1.md](2026-12-11-pq-ssh-dotfiles-design.external-review/round1.md)
+
+#### Author response
+
+| finding | disposition | evidence | reviewer verdict | operator (Step 9) |
+| ------- | ----------- | -------- | ---------------- | ----------------- |
+| F1.1 | Fixed | Section 8 step 3 and R36: `setup_dotfile_symlinks` links `known_hosts_fleet` on Linux and macOS; `UserKnownHostsFile` set outside Darwin-only blocks; `ssh_routing.bats` Darwin-only tests rewritten deliberately; V9 on workstation. | unjudged | |
+| F1.2 | Fixed | Section 2 and R28: `-t ssh-keys` repairs a mismatched `.pub` from its private key (backup first, public data only); V11 checks `home.pub` is `F2Nay…` and a `F2Nay…`-only login from workstation. | unjudged | |
+| F1.3 | Fixed | Section 8 step 4 and V10: `--only M --check hostkey` PASS from every reachable client of M before the pin. | unjudged | |
+| F1.4 | Fixed | Section 8 step 2: the recorded key must equal `ssh-keyscan -t rsa -p <port> M`; R19 `--stage keys` reloads after regenerating. | unjudged | |
+| F1.5 | Fixed | Testing: keychain block (R27) against a throwaway agent, `.ssh/config` resolution with `ssh -G -F`, `.pub` repair, Pester for R20/R21/R33. | unjudged | |
+| F1.6 | Fixed | Section 4 stray fragment removed; section 3 records one key, two comments, same fingerprint; the `.ssh/config` comment is rewritten with PR2. | unjudged | |
+| F1.7 | Fixed | R26 and section 8 step 2: `known_hosts_fleet` lines are hashed (`ssh-keygen -H`), so neither tracked file lists the network; the target list keeps the same reason. | unjudged | |
+| F1.8 | Fixed | Section 2 and R27: a Linux machine without `HAS_DEVTOOLS` loads only the `fleet` purpose, as today it loads only `id_rsa`. | unjudged | |
+| F1.9 | Fixed | Section 8 step 1 and section 6: a client holding only M's old RSA key sees `MISMATCH` after `--stage keys`. | unjudged | |
