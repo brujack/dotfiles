@@ -667,7 +667,7 @@ _one_target() {
   [[ "${output}" == *"KEX=FAIL HOSTKEY=FAIL"* ]]
 }
 
-@test "runner FAIL stands when ssh exits non-zero" {
+@test "runner FAIL stands when ssh exits 255" {
   _runner_setup
   export MOCK_MAIN_RC=255
   _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey'
@@ -675,7 +675,7 @@ _one_target() {
   [ "${status}" -eq 1 ]
 }
 
-@test "runner unmeasured when ssh exits non-zero with a PASS-shaped log" {
+@test "runner unmeasured when ssh exits 255 with a PASS-shaped log" {
   _runner_setup
   _pass_fixture
   export MOCK_MAIN_RC=255
@@ -683,6 +683,16 @@ _one_target() {
   run main --targets "${TARGETS}"
   [ "${status}" -eq 2 ]
   [[ "${output}" == *"KEX=UNMEASURED HOSTKEY=UNMEASURED USERKEY=UNMEASURED"* ]]
+}
+
+@test "runner github-style exit 1 still completes" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_MAIN_RC=1
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey,userkey,refusal'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"KEX=PASS HOSTKEY=PASS USERKEY=PASS REFUSES=PASS"* ]]
 }
 
 @test "runner unmeasured when no kex line" {
@@ -764,7 +774,7 @@ _one_target() {
   [[ "${output}" == *"REFUSES=UNMEASURED"* ]]
 }
 
-@test "runner refusal PASS needs main connection exit 0 and verified" {
+@test "runner refusal PASS needs a completed main connection and verified" {
   _runner_setup
   _pass_fixture
   export MOCK_MAIN_RC=255
@@ -779,7 +789,7 @@ _one_target() {
   [[ "${output}" == *"REFUSES=UNMEASURED"* ]]
 }
 
-@test "runner refusal probe that exits 0 is not a PASS" {
+@test "runner refusal probe that completes is not a PASS" {
   _runner_setup
   _pass_fixture
   export MOCK_PROBE_RC=0

@@ -52,7 +52,7 @@ audit_host() {
 # A rekey writes a genuine second "kex:" line and so reads as unmeasured
 # (acceptable: the audit session is `exit`).
 # A forge that closes the connection before the genuine lines leaves a count
-# of one: only the runner's rule, PASS requires ssh to have exited 0, closes
+# of one: only the runner's rule, PASS requires ssh to have completed (status not 255), closes
 # that, by design (see the runner).
 # The log must also hold exactly one "Remote protocol version" line, the
 # target's; zero or several means the transcript is not one hop and every
@@ -319,10 +319,18 @@ audit_log_negotiated() {
     END { exit !found }'
 }
 
-# audit_gate <value> <ssh rc>: the exit-0 rule. A PASS read from a log of a
-# connection that did not exit 0 is unmeasured (a forged log can end early).
+# audit_completed <ssh rc>: ssh reserves status 255 for its own errors, so any
+# other status is the remote command's and needs a genuine key exchange, host
+# key verification, authentication and session (GitHub exits 1 for `exit`).
+# A remote command that itself exits 255 reads as not completed: fail closed.
+audit_completed() {
+  [[ "$1" -ne 255 ]]
+}
+
+# audit_gate <value> <ssh rc>: a PASS read from a connection that did not
+# complete is unmeasured (a forged log can end early).
 audit_gate() {
-  if [[ "$1" == "PASS" && "$2" -ne 0 ]]; then
+  if [[ "$1" == "PASS" ]] && ! audit_completed "$2"; then
     printf '%s\n' "UNMEASURED"
   else
     printf '%s\n' "$1"
@@ -341,7 +349,7 @@ audit_refusal() {
     audit_ssh_run "${i}" "${log}" -o "KexAlgorithms=${alg}"
     if audit_log_negotiated "${log}"; then
       negotiated=1
-    elif [[ "${_AUDIT_RC}" -ne 0 ]] \
+    elif [[ "${_AUDIT_RC}" -eq 255 ]] \
       && audit_log_has "${log}" '^Unable to negotiate with .*no matching key exchange method found'; then
       refused=$((refused + 1))
     fi
@@ -417,7 +425,7 @@ audit_eval_target() {
   fp="$(printf '%s\n' "${parsed}" | sed -n 's/^accepted_fp=//p')"
   ver="$(printf '%s\n' "${parsed}" | sed -n 's/^server_version=//p')"
   [[ -n "${ver}" ]] || ver="-"
-  [[ "${rc}" -eq 0 && "${state}" == "verified" ]] && gate=1
+  audit_completed "${rc}" && [[ "${state}" == "verified" ]] && gate=1
   case ",${wanted}," in
     *,kex,*) c_kex="$(audit_gate "$(audit_kex "${kex}")" "${rc}")" ;;
   esac
