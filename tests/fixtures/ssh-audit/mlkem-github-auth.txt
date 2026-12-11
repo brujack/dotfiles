@@ -1,0 +1,342 @@
+# ssh -vvv -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -T git@github.com exit | client OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026 | captured 2026-12-11
+debug1: OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
+debug3: Running on Linux 7.0.0-43-generic #43-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:25:25 UTC 2026 x86_64
+debug3: Started with: ssh -vvv -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -T git@github.com exit
+debug1: Reading configuration data /home/bruce/.ssh/config
+debug1: /home/bruce/.ssh/config line 17: Applying options for github.com
+debug2: checking match for 'host claude exec "[ \\"$(uname -s)\\" = Darwin ] && test -x $HOME/.local/bin/home-lan-probe && ! $HOME/.local/bin/home-lan-probe 192.168.51.17 SHA256:ng/HWNyh2AZ1gm9iMy1Vd59+VFq8Sx00SJ6Uh3a7qfY"' host github.com originally github.com
+debug3: /home/bruce/.ssh/config line 52: not matched 'host "github.com"' 
+debug3: /home/bruce/.ssh/config line 52: skipped exec "[ "$(uname -s)" = Darwin ] && test -x $HOME/.local/bin/home-lan-probe && ! $HOME/.local/bin/home-lan"
+debug2: match not found
+debug2: checking match for 'host workstation exec "[ \\"$(uname -s)\\" = Darwin ] && test -x $HOME/.local/bin/home-lan-probe && ! $HOME/.local/bin/home-lan-probe 192.168.51.12 SHA256:ZVFVKdcncNrEMmWrb/4gDdgn6NP0lgpQm1vxyFe1y/o"' host github.com originally github.com
+debug3: /home/bruce/.ssh/config line 54: not matched 'host "github.com"' 
+debug3: /home/bruce/.ssh/config line 54: skipped exec "[ "$(uname -s)" = Darwin ] && test -x $HOME/.local/bin/home-lan-probe && ! $HOME/.local/bin/home-lan"
+debug2: match not found
+debug2: checking match for 'host claude exec "[ \\"$(uname -s)\\" = Darwin ]"' host github.com originally github.com
+debug3: /home/bruce/.ssh/config line 56: not matched 'host "github.com"' 
+debug3: /home/bruce/.ssh/config line 56: skipped exec "[ "$(uname -s)" = Darwin ]"
+debug2: match not found
+debug2: checking match for 'host workstation exec "[ \\"$(uname -s)\\" = Darwin ]"' host github.com originally github.com
+debug3: /home/bruce/.ssh/config line 64: not matched 'host "github.com"' 
+debug3: /home/bruce/.ssh/config line 64: skipped exec "[ "$(uname -s)" = Darwin ]"
+debug2: match not found
+debug2: checking match for 'host workstation.home.conecrazy.ca exec "[ \\"$(uname -s)\\" = Darwin ]"' host github.com originally github.com
+debug3: /home/bruce/.ssh/config line 73: not matched 'host "github.com"' 
+debug3: /home/bruce/.ssh/config line 73: skipped exec "[ "$(uname -s)" = Darwin ]"
+debug2: match not found
+debug1: Reading configuration data /etc/ssh/ssh_config
+debug3: /etc/ssh/ssh_config line 19: Including file /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf depth 0
+debug1: Reading configuration data /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf
+debug3: /etc/ssh/ssh_config line 19: Including file /etc/ssh/ssh_config.d/50-rex.conf depth 0
+debug1: Reading configuration data /etc/ssh/ssh_config.d/50-rex.conf
+debug2: checking match for 'exec "/bin/sh -c '[ x$TERM = xxterm-rex ] && [ ! -f ~/.config/rex/ssh_config ]'"' host github.com originally github.com
+debug1: Executing command: '/bin/sh -c '[ x$TERM = xxterm-rex ] && [ ! -f ~/.config/rex/ssh_config ]''
+debug3: command returned status 1
+debug3: /etc/ssh/ssh_config.d/50-rex.conf line 10: not matched 'exec "/bin/sh -c '[ x$TERM = xxterm-rex ] && [ ! -f ~/.config/rex/ssh_config ]'"' 
+debug2: match not found
+debug1: /etc/ssh/ssh_config line 21: Applying options for *
+debug3: expanded UserKnownHostsFile '~/.ssh/known_hosts' -> '/home/bruce/.ssh/known_hosts'
+debug3: expanded UserKnownHostsFile '~/.ssh/known_hosts2' -> '/home/bruce/.ssh/known_hosts2'
+debug2: resolving "github.com" port 22
+debug3: resolve_host: lookup github.com:22
+debug3: channel_clear_timeouts: clearing
+debug3: ssh_connect_direct: entering
+debug1: Connecting to github.com [140.82.114.4] port 22.
+debug3: set_sock_tos: set socket 3 IP_TOS 0xb8
+debug1: Connection established.
+debug1: loaded pubkey from /home/bruce/.ssh/github: ED25519 SHA256:avf/DzMOh3k33nLXf48Y/3IEdDjGlUePd6mwdOTGQqg
+debug1: identity file /home/bruce/.ssh/github type 2
+debug1: no identity pubkey loaded from /home/bruce/.ssh/github
+debug1: Local version string SSH-2.0-OpenSSH_10.2p1 Ubuntu-2ubuntu3.8
+debug1: Remote protocol version 2.0, remote software version 9f29bbba
+debug1: compat_banner: no match: 9f29bbba
+debug2: fd 3 setting O_NONBLOCK
+debug1: Authenticating to github.com:22 as 'git'
+debug3: record_hostkey: found key type ED25519 in file /home/bruce/.ssh/known_hosts:1
+debug3: record_hostkey: found key type RSA in file /home/bruce/.ssh/known_hosts:2
+debug3: record_hostkey: found key type ECDSA in file /home/bruce/.ssh/known_hosts:3
+debug3: load_hostkeys_file: loaded 3 keys from github.com
+debug1: load_hostkeys: fopen /home/bruce/.ssh/known_hosts2: No such file or directory
+debug1: load_hostkeys: fopen /etc/ssh/ssh_known_hosts: No such file or directory
+debug1: load_hostkeys: fopen /etc/ssh/ssh_known_hosts2: No such file or directory
+debug3: order_hostkeyalgs: have matching best-preference key type ssh-ed25519-cert-v01@openssh.com, using HostkeyAlgorithms verbatim
+debug3: send packet: type 20
+debug1: SSH2_MSG_KEXINIT sent
+debug3: receive packet: type 20
+debug1: SSH2_MSG_KEXINIT received
+debug2: local client KEXINIT proposal
+debug2: KEX algorithms: mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512,diffie-hellman-group14-sha256,ext-info-c,kex-strict-c-v00@openssh.com
+debug2: host key algorithms: ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp521-cert-v01@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com,sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,rsa-sha2-512-cert-v01@openssh.com,rsa-sha2-256-cert-v01@openssh.com,ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com,rsa-sha2-512,rsa-sha2-256
+debug2: ciphers ctos: chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr
+debug2: ciphers stoc: chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr
+debug2: MACs ctos: umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1
+debug2: MACs stoc: umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1
+debug2: compression ctos: none,zlib@openssh.com
+debug2: compression stoc: none,zlib@openssh.com
+debug2: languages ctos: 
+debug2: languages stoc: 
+debug2: first_kex_follows 0 
+debug2: reserved 0 
+debug2: peer server KEXINIT proposal
+debug2: KEX algorithms: mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,ecdh-sha2-nistp521,ecdh-sha2-nistp384,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,diffie-hellman-group-exchange-sha256,kex-strict-s-v00@openssh.com
+debug2: host key algorithms: rsa-sha2-512,rsa-sha2-256,ssh-ed25519,ecdsa-sha2-nistp256,ssh-rsa
+debug2: ciphers ctos: chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr
+debug2: ciphers stoc: chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr
+debug2: MACs ctos: hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512,hmac-sha2-256
+debug2: MACs stoc: hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512,hmac-sha2-256
+debug2: compression ctos: none,zlib@openssh.com
+debug2: compression stoc: none,zlib@openssh.com
+debug2: languages ctos: 
+debug2: languages stoc: 
+debug2: first_kex_follows 0 
+debug2: reserved 0 
+debug3: kex_choose_conf: will use strict KEX ordering
+debug1: kex: algorithm: mlkem768x25519-sha256
+debug1: kex: host key algorithm: ssh-ed25519
+debug1: kex: server->client cipher: chacha20-poly1305@openssh.com MAC: <implicit> compression: none
+debug1: kex: client->server cipher: chacha20-poly1305@openssh.com MAC: <implicit> compression: none
+debug3: send packet: type 30
+debug1: expecting SSH2_MSG_KEX_ECDH_REPLY
+debug3: receive packet: type 31
+debug1: SSH2_MSG_KEX_ECDH_REPLY received
+debug1: Server host key: ssh-ed25519 SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU
+debug3: record_hostkey: found key type ED25519 in file /home/bruce/.ssh/known_hosts:1
+debug3: record_hostkey: found key type RSA in file /home/bruce/.ssh/known_hosts:2
+debug3: record_hostkey: found key type ECDSA in file /home/bruce/.ssh/known_hosts:3
+debug3: load_hostkeys_file: loaded 3 keys from github.com
+debug1: load_hostkeys: fopen /home/bruce/.ssh/known_hosts2: No such file or directory
+debug1: load_hostkeys: fopen /etc/ssh/ssh_known_hosts: No such file or directory
+debug1: load_hostkeys: fopen /etc/ssh/ssh_known_hosts2: No such file or directory
+debug1: Host 'github.com' is known and matches the ED25519 host key.
+debug1: Found key in /home/bruce/.ssh/known_hosts:1
+debug3: send packet: type 21
+debug1: ssh_packet_send2_wrapped: resetting send seqnr 3
+debug2: ssh_set_newkeys: mode 1
+debug1: rekey out after 134217728 blocks
+debug1: SSH2_MSG_NEWKEYS sent
+debug1: expecting SSH2_MSG_NEWKEYS
+debug3: receive packet: type 21
+debug1: ssh_packet_read_poll2: resetting read seqnr 3
+debug1: SSH2_MSG_NEWKEYS received
+debug2: ssh_set_newkeys: mode 0
+debug1: rekey in after 134217728 blocks
+debug2: KEX algorithms: mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512,diffie-hellman-group14-sha256,ext-info-c,kex-strict-c-v00@openssh.com
+debug2: host key algorithms: ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp521-cert-v01@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com,sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,rsa-sha2-512-cert-v01@openssh.com,rsa-sha2-256-cert-v01@openssh.com,ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com,rsa-sha2-512,rsa-sha2-256
+debug2: ciphers ctos: chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr
+debug2: ciphers stoc: chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr
+debug2: MACs ctos: umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1
+debug2: MACs stoc: umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1
+debug2: compression ctos: none,zlib@openssh.com
+debug2: compression stoc: none,zlib@openssh.com
+debug2: languages ctos: 
+debug2: languages stoc: 
+debug2: first_kex_follows 0 
+debug2: reserved 0 
+debug3: send packet: type 5
+debug3: receive packet: type 7
+debug1: SSH2_MSG_EXT_INFO received
+debug3: kex_input_ext_info: extension server-sig-algs
+debug1: kex_ext_info_client_parse: server-sig-algs=<ecdsa-sha2-nistp521-cert-v01@openssh.com,ecdsa-sha2-nistp384-cert-v01@openssh.com,rsa-sha2-512-cert-v01@openssh.com,rsa-sha2-256-cert-v01@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com,sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256-cert-v01@openssh.com,ssh-rsa-cert-v01@openssh.com,ecdsa-sha2-nistp521,ecdsa-sha2-nistp384,rsa-sha2-512,rsa-sha2-256,sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com,ssh-ed25519,ecdsa-sha2-nistp256,ssh-rsa>
+debug3: kex_input_ext_info: extension publickey-hostbound@openssh.com
+debug1: kex_ext_info_check_ver: publickey-hostbound@openssh.com=<0>
+debug3: receive packet: type 6
+debug2: service_accept: ssh-userauth
+debug1: SSH2_MSG_SERVICE_ACCEPT received
+debug3: send packet: type 50
+debug3: receive packet: type 51
+debug1: Authentications that can continue: publickey
+debug3: start over, passed a different list publickey
+debug3: preferred gssapi-with-mic,publickey
+debug3: authmethod_lookup publickey
+debug3: remaining preferred: ,publickey
+debug3: authmethod_is_enabled publickey
+debug1: Next authentication method: publickey
+debug3: ssh_get_authentication_socket_path: path '/home/bruce/.ssh/agent/s.Z0UfxmxV0p.agent.Cbx2drulUO'
+debug1: get_agent_identities: bound agent to hostkey
+debug1: get_agent_identities: agent returned 3 keys
+debug1: Will attempt key: /home/bruce/.ssh/github ED25519 SHA256:avf/DzMOh3k33nLXf48Y/3IEdDjGlUePd6mwdOTGQqg explicit agent
+debug1: Will attempt key: /home/bruce/.ssh/id_rsa RSA SHA256:1oxkqbU38btLbtLQyy2eIlI+96n+PDWvuuZo9795ntA agent
+debug1: Will attempt key: bruce@laptop.conecrazy.io ED25519 SHA256:dNJA1IjcrKQiw54VfcY64pkkyD7V9N1OvsIE9VDcnfI agent
+debug2: pubkey_prepare: done
+debug1: Offering public key: /home/bruce/.ssh/github ED25519 SHA256:avf/DzMOh3k33nLXf48Y/3IEdDjGlUePd6mwdOTGQqg explicit agent
+debug3: send packet: type 50
+debug2: we sent a publickey packet, wait for reply
+debug3: receive packet: type 60
+debug1: Server accepts key: /home/bruce/.ssh/github ED25519 SHA256:avf/DzMOh3k33nLXf48Y/3IEdDjGlUePd6mwdOTGQqg explicit agent
+debug3: sign_and_send_pubkey: using publickey-hostbound-v00@openssh.com with ED25519 SHA256:avf/DzMOh3k33nLXf48Y/3IEdDjGlUePd6mwdOTGQqg
+debug3: sign_and_send_pubkey: signing using ssh-ed25519 SHA256:avf/DzMOh3k33nLXf48Y/3IEdDjGlUePd6mwdOTGQqg
+debug3: send packet: type 50
+debug3: receive packet: type 52
+Authenticated to github.com ([140.82.114.4]:22) using "publickey".
+debug2: fd 4 setting O_NONBLOCK
+debug2: fd 5 setting O_NONBLOCK
+debug1: channel 0: new session [client-session] (inactive timeout: 0)
+debug3: ssh_session2_open: channel_new: 0
+debug2: channel 0: send open
+debug3: send packet: type 90
+debug1: Entering interactive session.
+debug1: pledge: network
+debug3: client_repledge: enter
+debug2: client_loop: session QoS is now interactive
+debug2: fd 3 setting TCP_NODELAY
+debug3: set_sock_tos: set socket 3 IP_TOS 0xb8
+debug3: receive packet: type 80
+debug1: client_input_global_request: rtype hostkeys-00@openssh.com want_reply 0
+debug3: receive packet: type 91
+debug2: channel_input_open_confirmation: channel 0: callback start
+debug2: client_session2_setup: id 0
+debug1: Sending environment.
+debug1: channel 0: setting env COLORTERM = "truecolor"
+debug2: channel 0: request env confirm 0
+debug3: send packet: type 98
+debug3: Ignored env DBUS_SESSION_BUS_ADDRESS
+debug3: Ignored env GPG_AGENT_INFO
+debug3: Ignored env HOME
+debug3: Ignored env INVOCATION_ID
+debug3: Ignored env JOURNAL_STREAM
+debug1: channel 0: setting env LANG = "en_US.UTF-8"
+debug2: channel 0: request env confirm 0
+debug3: send packet: type 98
+debug3: Ignored env LOGNAME
+debug3: Ignored env MANAGERPID
+debug3: Ignored env MANAGERPIDFDID
+debug3: Ignored env MEMORY_PRESSURE_WATCH
+debug3: Ignored env MEMORY_PRESSURE_WRITE
+debug3: Ignored env PATH
+debug3: Ignored env PWD
+debug3: Ignored env QT_ACCESSIBILITY
+debug3: Ignored env SHELL
+debug3: Ignored env SHLVL
+debug3: Ignored env SSH_AUTH_SOCK
+debug3: Ignored env SYSTEMD_EXEC_PID
+debug3: Ignored env TERM
+debug3: Ignored env TERM_PROGRAM
+debug3: Ignored env TERM_PROGRAM_VERSION
+debug3: Ignored env TMUX
+debug3: Ignored env TMUX_PANE
+debug3: Ignored env TMUX_PLUGIN_MANAGER_PATH
+debug3: Ignored env USER
+debug3: Ignored env XDG_DATA_DIRS
+debug3: Ignored env XDG_RUNTIME_DIR
+debug3: Ignored env _
+debug3: Ignored env OLDPWD
+debug3: Ignored env CLAUDE_CODE_PLUGIN_DIRS
+debug3: Ignored env LINUX
+debug3: Ignored env UBUNTU
+debug3: Ignored env PROFILE
+debug3: Ignored env HAS_GUI
+debug3: Ignored env HAS_DEVTOOLS
+debug3: Ignored env HAS_AWS
+debug3: Ignored env HAS_K8S
+debug3: Ignored env HAS_DOCKER
+debug3: Ignored env HAS_RUST
+debug3: Ignored env HAS_SNAP
+debug3: Ignored env HAS_FLATPAK
+debug3: Ignored env WORKSTATION
+debug3: Ignored env ZSH
+debug3: Ignored env UPDATE_ZSH_DAYS
+debug3: Ignored env HISTCONTROL
+debug3: Ignored env HISTIGNORE
+debug3: Ignored env PAGER
+debug3: Ignored env LESS
+debug3: Ignored env LSCOLORS
+debug3: Ignored env LS_COLORS
+debug3: Ignored env HOMEBREW_PREFIX
+debug3: Ignored env HOMEBREW_CELLAR
+debug3: Ignored env HOMEBREW_REPOSITORY
+debug3: Ignored env FPATH
+debug3: Ignored env INFOPATH
+debug3: Ignored env FZF_DEFAULT_COMMAND
+debug3: Ignored env PYENV_ROOT
+debug3: Ignored env PYENV_SHELL
+debug3: Ignored env PYENV_VIRTUALENV_INIT
+debug3: Ignored env EDITOR
+debug3: Ignored env GIT_EDITOR
+debug3: Ignored env ANSIBLEUSER
+debug3: Ignored env PSHOME
+debug3: Ignored env RBENV_SHELL
+debug3: Ignored env AWS_HOME
+debug3: Ignored env ANSIBLE_VAULT_PASSWORD_FILE
+debug3: Ignored env GPG_TTY
+debug3: Ignored env SSH_AGENT_PID
+debug3: Ignored env GOROOT
+debug3: Ignored env GOPATH
+debug3: Ignored env PYENV_VIRTUALENV_DISABLE_PROMPT
+debug3: Ignored env STARSHIP_DISTRO
+debug3: Ignored env STARSHIP_SHELL
+debug3: Ignored env STARSHIP_SESSION_KEY
+debug3: Ignored env NoDefaultCurrentDirectoryInExePath
+debug3: Ignored env COREPACK_ENABLE_AUTO_PIN
+debug3: Ignored env AI_AGENT
+debug3: Ignored env CLAUDE_CODE_ENTRYPOINT
+debug3: Ignored env CLAUDE_CODE_MESSAGING_SOCKET
+debug3: Ignored env CLAUDE_CODE_MESSAGING_TOKEN
+debug3: Ignored env CLAUDE_CODE_BRIDGE_SESSION_ID
+debug3: Ignored env CLAUDE_CODE_EXECPATH
+debug3: Ignored env CLAUDECODE
+debug3: Ignored env CLAUDE_CODE_SESSION_ID
+debug3: Ignored env CLAUDE_CODE_CHILD_SESSION
+debug3: Ignored env CLAUDE_CODE_SESSION_ATTENDED
+debug3: Ignored env CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS
+debug3: Ignored env CLAUDE_PID
+debug3: Ignored env CLAUDE_CODE_CHILD_NOTES_DIR
+debug3: Ignored env CLAUDE_EFFORT
+debug1: Sending command: exit
+debug2: channel 0: request exec confirm 1
+debug3: send packet: type 98
+debug3: client_repledge: enter
+debug1: pledge: fork
+debug2: channel_input_open_confirmation: channel 0: callback done
+debug2: channel 0: open confirm rwindow 32000 rmax 35000
+debug2: channel 0: read failed rfd 4 maxlen 32000: Broken pipe
+debug2: channel 0: read failed
+debug2: chan_shutdown_read: channel 0: (i0 o0 sock -1 wfd 4 efd 6 [write])
+debug2: channel 0: input open -> drain
+debug2: client_loop: session QoS is now non-interactive
+debug3: set_sock_tos: set socket 3 IP_TOS 0x00
+debug2: channel 0: ibuf empty
+debug2: channel 0: send eof
+debug3: send packet: type 96
+debug2: channel 0: input drain -> closed
+debug3: receive packet: type 99
+debug2: channel_input_status_confirm: type 99 id 0
+debug2: exec request accepted on channel 0
+debug2: channel 0: rcvd ext data 17
+debug2: channel 0: rcvd ext data 4
+debug2: channel 0: rcvd ext data 160
+debug3: receive packet: type 98
+debug1: client_input_channel_req: channel 0 rtype exit-status reply 0
+debug3: receive packet: type 96
+debug2: channel 0: rcvd eof
+debug2: channel 0: output open -> drain
+debug3: receive packet: type 97
+debug2: channel 0: rcvd close
+debug3: channel 0: will not send data after close
+debug2: channel 0: obuf_empty delayed efd 6/(181)
+Invalid command: exit
+  You appear to be using ssh to clone a git:// URL.
+  Make sure your core.gitProxy config option and the
+  GIT_PROXY_COMMAND environment variable are NOT set.
+debug2: channel 0: written 181 to efd 6
+debug3: channel 0: will not send data after close
+debug2: channel 0: obuf empty
+debug2: chan_shutdown_write: channel 0: (i3 o1 sock -1 wfd 5 efd 6 [write])
+debug2: channel 0: output drain -> closed
+debug2: channel 0: almost dead
+debug2: channel 0: gc: notify user
+debug2: channel 0: gc: user detached
+debug2: channel 0: send_close2
+debug2: channel 0: send close for remote id 43
+debug3: send packet: type 97
+debug2: channel 0: is dead
+debug2: channel 0: garbage collecting
+debug1: channel 0: free: client-session, nchannels 1
+debug3: channel 0: status: The following connections are open:
+  #0 client-session (t4 [session] r43 nm0 i3/0 o3/0 e[write]/0 fd -1/-1/6 sock -1 cc -1 nc0 io 0x00/0x00 B)
+
+debug2: client_loop: session QoS is now interactive
+debug3: set_sock_tos: set socket 3 IP_TOS 0xb8
+debug3: send packet: type 1
+Transferred: sent 3564, received 3848 bytes, in 0.1 seconds
+Bytes per second: sent 29852.6, received 32231.4
+debug1: Exit status 1
