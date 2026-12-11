@@ -1,8 +1,11 @@
 #!/usr/bin/env bats
 
 # bin/ssh-crypto-audit parses a saved `ssh -vvv` transcript and classifies each
-# column. Fixtures under tests/fixtures/ssh-audit/ are transcripts captured from
-# real client runs (their first line names the command, client and date).
+# column. Fixtures under tests/fixtures/ssh-audit/ are client `-E` logs captured
+# from real runs, except the forge-* files: adversarial logs from a fake server
+# (forge-debug, forge-kexinit) or hand-derived from a named capture
+# (forge-offered, forge-version-hides-mismatch). Each fixture's first line says
+# which, with the command or source, client and date.
 
 setup() {
   unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
@@ -891,6 +894,20 @@ _one_target() {
   _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey'
   run main --targets "${TARGETS}"
   [ "${status}" -eq 2 ]
+}
+
+@test "runner no kex line is unmeasured even when only hostkey is requested" {
+  # The hostkey column alone can read PASS on a completed log missing its kex
+  # line; only the force-<i> marker makes the target unmeasured.
+  _runner_setup
+  _pass_fixture
+  grep -v 'kex: algorithm: ' "${MOCK_MAIN_FIXTURE}" > "${BATS_TEST_TMPDIR}/nokex.txt"
+  export MOCK_MAIN_FIXTURE="${BATS_TEST_TMPDIR}/nokex.txt"
+  export MOCK_MAIN_RC=0
+  _one_target 'h1 192.0.2.1 22 bruce fleet hostkey'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"HOSTKEY=PASS"* ]]
 }
 
 @test "runner unknown host exits 2 with UNKNOWN shown" {

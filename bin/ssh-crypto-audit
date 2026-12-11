@@ -5,7 +5,9 @@
 #
 # Seams (production default in brackets, resolved at use so a test can set them
 # after sourcing): _AUDIT_REGISTRY_DIR [<repo>/keys/ssh], _AUDIT_HOST [hostname -s
-# minus a trailing -1], _AUDIT_SELFCHECK_FILE [the embedded classical transcript].
+# minus a trailing -1], _AUDIT_SELFCHECK_FILE [the embedded classical transcript],
+# _AUDIT_TARGETS [<repo>/config/ssh-audit-targets], _AUDIT_UNAME [uname -s],
+# _SSH_BIN [ssh], _PING_BIN [ping].
 
 # _audit_script_dir prints this script's directory with any symlink followed
 # (readlink without -f, which stock macOS lacks) and CDPATH ignored.
@@ -56,8 +58,11 @@ audit_host() {
 # that, by design (see the runner).
 # The log must also hold exactly one "Remote protocol version" line, the
 # target's; zero or several means the transcript is not one hop and every
-# field is empty. Lines are anchored on ^debugN: and values are validated;
-# the first occurrence of each field is taken.
+# field is empty. Value-bearing lines are anchored on ^debugN: and their values
+# validated; the first occurrence of each field is taken. The fail markers and
+# the `Authenticated to` line are not debugN-anchored (OpenSSH prints them
+# without the prefix); a forged marker can only make the verdict worse, and a
+# forged second `Authenticated to` line trips the exactly-once rule.
 #
 # authenticated=1 only when exactly one `Authenticated to ... using "publickey".`
 # line is present in a one-hop log; the runner needs it to call a connection
@@ -75,8 +80,9 @@ audit_host() {
 #   mismatch   "REMOTE HOST IDENTIFICATION HAS CHANGED"
 #   failed     any other "Host key verification failed." or a REVOKED HOST KEY
 #   unverified no verdict line, or the log is unmeasured
-# Fail-closed markers beat the verified line wherever they appear and survive a
-# repeated-verdict reset, since a forge can only make them worse.
+# Fail-closed markers seen after the version line beat the verified line and
+# survive a repeated-verdict reset, since a forge can only make them worse.
+# Lines before the version line are ignored (real ssh prints no marker there).
 audit_parse() {
   local file="$1"
   [[ -r "${file}" ]] || return 1
@@ -476,7 +482,9 @@ audit_eval_target() {
   esac
   # R6: a target with no kex line, or a refusal check whose main connection did
   # not complete with a verified key, is unmeasured whatever its columns show.
-  # belt-and-braces: a missing kex line already leaves every requested column at - or UNMEASURED.
+  # Load-bearing: with no kex line the hostkey column can still read PASS (its
+  # algorithm and verified lines may be present), so when kex is not a requested
+  # column this force file is the only thing that makes the target unmeasured.
   if [[ -z "${kex}" ]]; then : > "${tmp}/force-${i}"; fi
   case ",${wanted}," in
     *,refusal,*) [[ "${gate}" -eq 1 ]] || : > "${tmp}/force-${i}" ;;
