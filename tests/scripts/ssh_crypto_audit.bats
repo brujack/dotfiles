@@ -1333,7 +1333,7 @@ _connections() {
   _one_target 't1 t1.example 22 bruce fleet kex,hostkey,userkey,refusal'
   run main --targets "${TARGETS}"
   [ "${status}" -eq 0 ]
-  want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=cloudflared access ssh --hostname %h' -o HostName=192.0.2.10 -l bruce -p 22 -W '[t1.example]:22' -- jump1.example"
+  want="${_SSH_BIN} ${_HARD_OPTS} -o ProxyJump=none -l bruce -p 22 -W '[t1.example]:22' -- jump1.example"
   [ "$(_connections | wc -l)" -eq 4 ]
   [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 4 ]
   # the config's own ProxyJump is what the override replaces
@@ -1347,9 +1347,9 @@ _connections() {
   _one_target 't2 t2.example 22 bruce fleet kex,refusal'
   run main --targets "${TARGETS}"
   [ "${status}" -eq 0 ]
-  inner="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=cloudflared access ssh --hostname %h' -o HostName=192.0.2.10 -l bruce -p 22 -W '[192.0.2.11]:2200' -- jump1.example"
+  inner="${_SSH_BIN} ${_HARD_OPTS} -o ProxyJump=none -l bruce -p 22 -W '[192.0.2.11]:2200' -- jump1.example"
   inner_q="$(_sq "${inner}")"
-  want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -o HostName=192.0.2.11 -l bruce -p 2200 -W '[t2.example]:22' -- jump2.example"
+  want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -l bruce -p 2200 -W '[t2.example]:22' -- jump2.example"
   [ "$(_connections | wc -l)" -eq 4 ]
   [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 4 ]
 }
@@ -1364,9 +1364,9 @@ _connections() {
   _one_target 't3 t3.example 22 bruce fleet kex'
   run main --targets "${TARGETS}"
   [ "${status}" -eq 0 ]
-  inner="${_SSH_BIN} ${_HARD_OPTS} -o ProxyJump=none -o ProxyCommand=none -o HostName=192.0.2.9 -l bruce -p 22 -W '[192.0.2.10]:22' -- jump0.example"
+  inner="${_SSH_BIN} ${_HARD_OPTS} -o ProxyJump=none -o ProxyCommand=none -l bruce -p 22 -W '[192.0.2.10]:22' -- jump0.example"
   inner_q="$(_sq "${inner}")"
-  want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -o HostName=192.0.2.10 -l bruce -p 22 -W '[t3.example]:22' -- jump1.example"
+  want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -l bruce -p 22 -W '[t3.example]:22' -- jump1.example"
   [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 1 ]
 }
 
@@ -1379,7 +1379,7 @@ _connections() {
   _one_target 't4 t4.example 22 bruce fleet kex'
   run main --targets "${TARGETS}"
   [ "${status}" -eq 0 ]
-  want="${_SSH_BIN} ${_HARD_OPTS} -o ProxyJump=none -o ProxyCommand=none -o HostName=192.0.2.10 -l ops -p 2222 -W '[t4.example]:22' -- jump1.example"
+  want="${_SSH_BIN} ${_HARD_OPTS} -o ProxyJump=none -o ProxyCommand=none -l ops -p 2222 -W '[t4.example]:22' -- jump1.example"
   [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 1 ]
   command grep -qF -- '-G -l ops -p 2222 -- jump1.example' "${MOCK_ARGV_FILE}.g"
 }
@@ -1443,7 +1443,7 @@ _connections() {
   export MOCK_G_DIR="${FIX}/g-onehop"
   _one_target 't1 t1.example 22 bruce fleet refused'
   run main --targets "${TARGETS}"
-  want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=cloudflared access ssh --hostname %h' -o HostName=192.0.2.10 -l bruce -p 22 -W '[t1.example]:22' -- jump1.example"
+  want="${_SSH_BIN} ${_HARD_OPTS} -o ProxyJump=none -l bruce -p 22 -W '[t1.example]:22' -- jump1.example"
   [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 1 ]
 }
 
@@ -1501,7 +1501,8 @@ _connections() {
   run main --targets "${TARGETS}"
   conn="$(_connections)"
   [[ "${conn}" != *ProxyCommand=*ssh-stub* ]]
-  [[ "${conn}" == *"-o HostName=192.0.2.1 -o ProxyJump=none -o ProxyCommand=none"* ]]
+  [[ "${conn}" == *"-o ProxyJump=none -o ProxyCommand=none"* ]]
+  [[ "${conn}" != *"HostName="* ]]
   [[ "${conn}" == *"-o CheckHostIP=no"* ]]
   [[ "${conn}" == *"-o ClearAllForwardings=yes"* ]]
   [[ "${conn}" == *"-o PermitLocalCommand=no"* ]]
@@ -1554,9 +1555,9 @@ CFG
   printf 't2 t2.example 22 bruce fleet kex\n' > "${BATS_TEST_TMPDIR}/targets"
   audit_load_targets "${BATS_TEST_TMPDIR}/targets"
   audit_route_prepare 0
-  inner="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=cloudflared access ssh --hostname %h' -o HostName=192.0.2.10 -l bruce -p 22 -W '[192.0.2.11]:2200' -- jump1.example"
+  inner="${_SSH_BIN} ${_HARD_OPTS} -o ProxyJump=none -l bruce -p 22 -W '[192.0.2.11]:2200' -- jump1.example"
   inner_q="$(_sq "${inner}")"
-  want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -o HostName=192.0.2.11 -l bruce -p 2200 -W '[t2.example]:22' -- jump2.example"
+  want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -l bruce -p 2200 -W '[t2.example]:22' -- jump2.example"
   [ "${_AUDIT_ROUTE}" = "${want}" ]
   [ "${_AUDIT_VIA}" = "jump1.example,jump2.example" ]
 }
@@ -1594,8 +1595,8 @@ HOP
   [[ "${_AUDIT_ROUTE}" != exec* ]]
   /bin/sh -c "exec ${_AUDIT_ROUTE}"
   [ "$(wc -l < "${HOP_LOG}")" -eq 2 ]
-  [ "$(sed -n 1p "${HOP_LOG}")" = "${_HARD_OPTS} -o ProxyCommand=${_SSH_BIN} ${_HARD_OPTS} -o ProxyJump=none -o ProxyCommand=none -o HostName=192.0.2.10 -l bruce -p 22 -W '[192.0.2.11]:2200' -- j1.example -o HostName=192.0.2.11 -l bruce -p 2200 -W [t8.example]:22 -- j2.example" ]
-  [ "$(sed -n 2p "${HOP_LOG}")" = "${_HARD_OPTS} -o ProxyJump=none -o ProxyCommand=none -o HostName=192.0.2.10 -l bruce -p 22 -W [192.0.2.11]:2200 -- j1.example" ]
+  [ "$(sed -n 1p "${HOP_LOG}")" = "${_HARD_OPTS} -o ProxyCommand=${_SSH_BIN} ${_HARD_OPTS} -o ProxyJump=none -o ProxyCommand=none -l bruce -p 22 -W '[192.0.2.11]:2200' -- j1.example -l bruce -p 2200 -W [t8.example]:22 -- j2.example" ]
+  [ "$(sed -n 2p "${HOP_LOG}")" = "${_HARD_OPTS} -o ProxyJump=none -o ProxyCommand=none -l bruce -p 22 -W [192.0.2.11]:2200 -- j1.example" ]
 }
 
 @test "a Match exec that flips the route after -G cannot change the pinned route (real ssh -G on each connection's argv)" {
@@ -1656,7 +1657,7 @@ FLIP
   [ -z "$(_connections)" ]
 }
 
-@test "real ssh: direct routes are pinned and read back, config ProxyCommand kept with %h unexpanded" {
+@test "real ssh: direct routes are pinned and read back, config ProxyCommand left to expand at its own level" {
   command -v ssh > /dev/null || skip "ssh not installed"
   cfg="${BATS_TEST_TMPDIR}/pin.cfg"
   cat > "${cfg}" << 'CFG'
@@ -1672,9 +1673,86 @@ CFG
   printf 'd direct.example 22 bruce fleet kex\nb bast.example 22 bruce fleet kex\n' > "${BATS_TEST_TMPDIR}/targets"
   audit_load_targets "${BATS_TEST_TMPDIR}/targets"
   audit_route_prepare 0
-  [[ " ${_AUDIT_OPTS[*]} " == *" -o HostName=192.0.2.50 -o ProxyJump=none -o ProxyCommand=none "* ]]
+  [[ " ${_AUDIT_OPTS[*]} " == *" -o ProxyJump=none -o ProxyCommand=none "* ]]
   audit_route_prepare 1
-  [[ " ${_AUDIT_OPTS[*]} " == *" -o HostName=192.0.2.51 -o ProxyCommand=cloudflared access ssh --hostname %h "* ]]
+  # the config ProxyCommand stays the config's: it is not copied onto the command line
+  [[ " ${_AUDIT_OPTS[*]} " == *" -o ProxyJump=none "* ]]
+  [[ "${_AUDIT_OPTS[*]}" != *ProxyCommand* ]]
+}
+
+@test "the audit's connection argv leaves Match host blocks applying (HostKeyAlias survives, no HostName pin)" {
+  command -v ssh > /dev/null || skip "ssh not installed"
+  _runner_setup
+  cfg="${BATS_TEST_TMPDIR}/alias.cfg"
+  # shaped like the tracked config's Darwin block: Match host on the alias
+  cat > "${cfg}" << 'CFG'
+Match host claude.example exec "true"
+  HostName 192.0.2.60
+  HostKeyAlias claude-alias
+CFG
+  cat > "${BATS_TEST_TMPDIR}/alias-ssh" << 'WRAP'
+#!/usr/bin/env bash
+real="$(command -v ssh)"
+for a in "$@"; do
+  if [ "${a}" = "-G" ]; then exec "${real}" -F "${ALIAS_CFG}" "$@" 2> /dev/null; fi
+done
+[ "$1" = "-V" ] && { echo "OpenSSH_alias" >&2; exit 0; }
+"${real}" -G -F "${ALIAS_CFG}" "$@" > "${ALIAS_OUT}" 2> /dev/null
+exit 255
+WRAP
+  chmod +x "${BATS_TEST_TMPDIR}/alias-ssh"
+  export ALIAS_CFG="${cfg}" ALIAS_OUT="${BATS_TEST_TMPDIR}/alias-out"
+  _SSH_BIN="${BATS_TEST_TMPDIR}/alias-ssh"
+  _one_target 'c claude.example 22 bruce fleet kex'
+  run main --targets "${TARGETS}"
+  command grep -qx 'hostkeyalias claude-alias' "${ALIAS_OUT}"
+  command grep -qx 'hostname 192.0.2.60' "${ALIAS_OUT}"
+}
+
+@test "a hop's config ProxyCommand is not embedded: its %h expands at the hop, never at the target" {
+  _runner_setup
+  export MOCK_G_DIR="${BATS_TEST_TMPDIR}/g"
+  _g_write "${MOCK_G_DIR}" t9.example 'j1.example,j2.example'
+  _g_write "${MOCK_G_DIR}" j1.example none 192.0.2.10 22
+  printf 'proxycommand cloudflared-stub --hostname %%h\n' >> "${MOCK_G_DIR}/j1.example"
+  _g_write "${MOCK_G_DIR}" j2.example none 192.0.2.11 2200
+  mkdir -p "${BATS_TEST_TMPDIR}/bin"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "${CF_LOG}"\n' > "${BATS_TEST_TMPDIR}/bin/cloudflared-stub"
+  chmod +x "${BATS_TEST_TMPDIR}/bin/cloudflared-stub"
+  # Hop stub: -G goes to the runner stub. A hop with an explicit ProxyCommand
+  # runs it with sh -c "exec ..."; a hop without one runs its own config
+  # ProxyCommand (from the -G fixture) with its own %h, as ssh would.
+  cat > "${BATS_TEST_TMPDIR}/hop-ssh" << 'HOP'
+#!/usr/bin/env bash
+for a in "$@"; do
+  if [ "${a}" = "-G" ]; then exec "${RUNNER_STUB}" "$@"; fi
+done
+export PATH="${HOP_BIN}:${PATH}"
+pc=""; host=""; prev=""
+for a in "$@"; do
+  case "${a}" in ProxyCommand=*) pc="${a#ProxyCommand=}" ;; esac
+  [ "${prev}" = "--" ] && host="${a}"
+  prev="${a}"
+done
+if [ -z "${pc}" ]; then
+  pc="$(sed -n 's/^proxycommand //p' "${MOCK_G_DIR}/${host}")"
+  own="$(sed -n 's/^hostname //p' "${MOCK_G_DIR}/${host}")"
+  pc="${pc//%h/${own}}"
+fi
+[ -z "${pc}" ] || [ "${pc}" = none ] || /bin/sh -c "exec ${pc}"
+exit 0
+HOP
+  chmod +x "${BATS_TEST_TMPDIR}/hop-ssh"
+  export RUNNER_STUB="${_SSH_BIN}" HOP_BIN="${BATS_TEST_TMPDIR}/bin" CF_LOG="${BATS_TEST_TMPDIR}/cf-log"
+  : > "${CF_LOG}"
+  _SSH_BIN="${BATS_TEST_TMPDIR}/hop-ssh"
+  printf 't9 t9.example 22 bruce fleet kex\n' > "${TARGETS}"
+  audit_load_targets "${TARGETS}"
+  audit_route_prepare 0
+  [[ "${_AUDIT_ROUTE}" != *%* ]]
+  # the target's ssh expands %h in the ProxyCommand with the target's hostname
+  /bin/sh -c "exec ${_AUDIT_ROUTE//%h/t9.example}"
+  [ "$(cat "${CF_LOG}")" = "--hostname 192.0.2.10" ]
 }
 
 @test "SIGTERM to the script forwards to the audit subshell: no later connections, temp dir removed" {

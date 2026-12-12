@@ -402,19 +402,21 @@ audit_g_endpoint_valid() {
     && [[ "${_G_PORT}" =~ ^[0-9]{1,5}$ ]]
 }
 
-# audit_route_pin <proxycommand from -G>: prints the options that fix the
-# route decision when the route is direct. ssh re-reads its config on every
-# invocation and a `Match exec` can change the answer between the audit's -G
-# and the connection (the first value obtained wins), so the route is set on the
-# command line: a config ProxyCommand is pinned as itself (a later ProxyJump is
-# then ignored); with none, ProxyCommand=none (a later ProxyJump or
-# ProxyCommand is ignored) plus ProxyJump=none. Measured on OpenSSH 10.2:
-# ProxyJump=none alone does NOT stop a later config ProxyCommand.
+# audit_route_pin <proxycommand from -G>: prints, one word per line, the
+# options that fix the jump decision of a route with no jump. ssh re-reads its
+# config on every invocation and a `Match exec` can answer differently at
+# connect time than at the audit's -G (the first value obtained wins), so
+# ProxyJump=none is set on the command line, which blocks a later config
+# ProxyJump. With no config ProxyCommand, ProxyCommand=none is added too (it
+# stops a later ProxyCommand as well; ProxyJump=none alone does not, measured
+# on OpenSSH 10.2). A config ProxyCommand is left alone: it carries %-tokens
+# that must expand at the level of the ssh that owns the config. HostName,
+# User and Port are never pinned: a HostName on the command line changes what
+# `Match host` tests and so which config blocks apply.
 audit_route_pin() {
-  if [[ -n "$1" && "$1" != "none" ]]; then
-    printf '%s\n' "-o" "ProxyCommand=$1"
-  else
-    printf '%s\n' "-o" "ProxyJump=none" "-o" "ProxyCommand=none"
+  printf '%s\n' "-o" "ProxyJump=none"
+  if [[ -z "$1" || "$1" == "none" ]]; then
+    printf '%s\n' "-o" "ProxyCommand=none"
   fi
 }
 
@@ -473,8 +475,8 @@ audit_build_hop() {
     inner="${_AUDIT_HOPCMD}"
     innervia="${_AUDIT_HOPVIA}"
   fi
-  # Every hop pins its own route, HostName, user and port, so a Match exec in
-  # the hop's config cannot change them at connect time.
+  # Every hop pins only its jump decision, so a Match exec in the hop's config
+  # cannot turn it into an unhardened ProxyJump; user and port come from -G.
   cmd="$(audit_sh_word "${_SSH_BIN:-ssh}") ${_AUDIT_HARD}"
   if [[ -n "${inner}" ]]; then
     cmd="${cmd} -o $(audit_sh_word "ProxyCommand=${inner}")"
@@ -485,8 +487,14 @@ audit_build_hop() {
       cmd="${cmd} ${w}"
     done < <(audit_route_pin "${gpc}")
   fi
-  cmd="${cmd} -o HostName=${hn} -l ${gu} -p ${pt}"
+  cmd="${cmd} -l ${gu} -p ${pt}"
   cmd="${cmd} -W $(audit_sh_word "[${dhost}]:${dport}") -- ${jh}"
+  # A %-token inside a nested command would be expanded by the outer ssh, with
+  # the outer target's values; nothing embedded may carry one.
+  if [[ "${cmd}" == *%* ]]; then
+    _AUDIT_REASON="route-percent"
+    return 1
+  fi
   _AUDIT_HOPCMD="${cmd}"
   _AUDIT_HOPVIA="${innervia:+${innervia},}${last}"
 }
@@ -517,7 +525,6 @@ audit_route_prepare() {
   dp="${_G_PORT}"
   pj="${_G_PROXYJUMP}"
   gpc="${_G_PROXYCOMMAND}"
-  _AUDIT_OPTS=("${_AUDIT_OPTS[@]}" -o "HostName=${dh}")
   _AUDIT_WANT_PC=""
   if [[ -n "${pj}" && "${pj}" != "none" ]]; then
     audit_split_jumps "${pj}" || {
