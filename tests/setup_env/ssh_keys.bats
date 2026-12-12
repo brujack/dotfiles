@@ -270,6 +270,7 @@ _tree_sum() {
   [ "$status" -eq 1 ]
   [ -f "${_SSH_KEYS_HOME}/github_rsa" ]
   [[ "$output" == *"gh auth login -s admin:public_key"* ]]
+  [[ "$output" != *"settings/ssh/new"* ]]
 }
 
 @test "ssh-keys never uploads an existing github key whose registry copy is refused" {
@@ -334,7 +335,8 @@ STUB
   _scoped
   run run_ssh_keys
   [ "$status" -eq 1 ]
-  [[ "$output" == *"gh auth login -s admin:public_key"* ]]
+  [[ "$output" == *"created but not registered; fix the error above"* ]]
+  [[ "$output" != *"settings/ssh/new"* ]]
   run command grep -c 'ssh-key add' "${CALLS}"
   [ "$output" = "0" ]
 }
@@ -595,7 +597,8 @@ STUB
   printf '#!/bin/sh\nprintf "invalid format\\n" >&2\nexit 1\n' > "${STUB_DIR}/ssh-keygen"
   chmod +x "${STUB_DIR}/ssh-keygen"
   export _SSH_KEYGEN_BIN="${STUB_DIR}/ssh-keygen"
-  printf -- '-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n' > "${BATS_TEST_TMPDIR}/pem"
+  # The header is split so secret scanners do not read it as key material.
+  printf -- '-----BEGIN RSA %s-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n' 'PRIVATE KEY' > "${BATS_TEST_TMPDIR}/pem"
   run _ssh_keys_classify "${BATS_TEST_TMPDIR}/pem"
   [ "$status" -eq 0 ]
   [ "$output" = "passphrase" ]

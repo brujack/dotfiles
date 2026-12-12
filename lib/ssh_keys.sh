@@ -191,8 +191,15 @@ _ssh_keys_verify_pub() {
     return 0
 }
 
-# _ssh_keys_github_hint <pub>: the one-time manual registration hint.
+# _ssh_keys_github_hint <pub> [retry]: the one-time registration hint. With
+# retry set (the key exists but a later step failed) it offers no manual add,
+# since a key added by hand would be on GitHub but not in keys/ssh.
 _ssh_keys_github_hint() {
+    if [[ -n "${2:-}" ]]; then
+        printf 'github_rsa was created but not registered; fix the error above, then re-run\n'
+        printf 'the re-run registers it once gh has the scope: gh auth login -s admin:public_key\n'
+        return 0
+    fi
     printf 'gh auth login -s admin:public_key\n'
     printf 'then re-run, or add %s at https://github.com/settings/ssh/new\n' "$1"
     return 0
@@ -265,7 +272,7 @@ run_ssh_keys() {
                 if [[ "${_purpose}" == github ]]; then
                     if [[ -z "${_existed}" && -f "${_dir}/github_rsa.pub" ]] \
                         && _ssh_keys_verify_pub "${_dir}/github_rsa.pub"; then
-                        _ssh_keys_github_hint "${_dir}/github_rsa.pub"
+                        _ssh_keys_github_hint "${_dir}/github_rsa.pub" retry
                     fi
                     return 1
                 fi
