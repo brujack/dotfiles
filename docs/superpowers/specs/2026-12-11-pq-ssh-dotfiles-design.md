@@ -791,6 +791,7 @@ Stopped: reviewer recommended stopping in round 2
 
 | ID | Reviewer | Verdict | Reason | Amendment |
 | --- | --- | --- | --- | --- |
+| R10 | B | DIFFERS | Generation (ssh-keygen -q -t rsa -b 4096 -N '' -C "bruce@<host> <purpose> <UTC YYYY-MM-DD>", :159-160), skip-if-exists (:150-153), no gitlab purpose (loop `for _purpose in github fleet`, :258), agent untouched (only ssh-add -l), registry refusal with rotation hint (:155-157) and return 1 before fleet on a github generate failure (:272-277) all match; but when an existing or new github_rsa cannot be derived (e.g. passphrase-protected), _ssh_keys_registry_copy only warns and returns 0 (:123-126), so this github failure (no registry copy) does not stop the run: fleet_rsa is still processed and the run ends rc 0 (no gh scope) or rc 2 (verify refuses upload), not rc 1; no upload happens, so only the stop/rc part differs. | - R10 -> `./setup_env.sh -t ssh-keys` creates `~/.ssh/github_rsa` and `~/.ssh/fleet_rsa` as RSA 4096-bit keys with an empty passphrase and comment `bruce@<host> <purpose> <YYYY-MM-DD>`, skips without modifying any that already exists, creates no `gitlab` key, and does not change the agent. It refuses (rc 1) to create a key whose `keys/ssh/<host>.<purpose>.pub` is already in the registry, and prints the rotation steps. When the github step returns a failure (refusal, `ssh-keygen`, `chmod` or a failed registry write), the run stops (rc 1) before `fleet_rsa` and before any upload; an existing github key that cannot be derived from its private key is not a failure of that step: its registry copy is skipped with a warning, the run continues, and the key is never uploaded or suggested. — the previous R10 amendment overstated "any github failure"; an underivable existing key (for example passphrase-protected) only warns, by design of the R28 inventory, and the registration path refuses it with rc 2 |
 
 ### Reviewed
 
@@ -799,7 +800,7 @@ Stopped: reviewer recommended stopping in round 2
 ### Verifications
 
 - V1: no evidence recorded
-- V2: Partial, 2026-12-11: claude, workstation, studio (OpenSSH 10.2p1/10.5p1) parse the candidate config with rc 0 and resolve KexAlgorithms to mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com; ratna (OpenSSH 9.0p1) parses after the Match exec fix (b4c48d03, rc 0, claude -> 192.168.51.17) with sntrup761x25519-sha512@openssh.com; V1 baseline showed KEX PASS on every completed target. NOT MET: laptop unreachable (No route to host); work Macs repeat in person at first pull.
+- V2: Met 2026-12-12 for every reachable client: claude, workstation (OpenSSH 10.2p1), studio and laptop via laptop-1 (10.5p1) parse the branch config with ssh -G rc 0 and resolve KexAlgorithms to mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com; ratna (9.0p1) parses after the Match exec fix (b4c48d03) with sntrup761x25519-sha512@openssh.com; V1 baseline showed KEX PASS on every completed target. Work Macs repeat ssh -V and ssh -G in person at first pull.
 - V3: no evidence recorded
 - V4: no evidence recorded
 - V5: no evidence recorded
