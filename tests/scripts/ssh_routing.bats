@@ -263,3 +263,31 @@ fleet_ids() {
   [ "${status}" -eq 0 ]
   [ "$(printf '%s\n' "${output}" | LC_ALL=C sort -u)" = "$(printf '%s\n%s\n' "${CLAUDE_FPR}" "${WS_FPR}" | LC_ALL=C sort -u)" ]
 }
+
+# The fleet hostnames other than claude and workstation (which route through the
+# Match blocks): PROFILE_MAP's keys, read from the identity table itself.
+other_fleet_names() {
+  bash -c 'source "$1" && printf "%s\n" "${!PROFILE_MAP[@]}"' _ "${REPO_ROOT}/config/profiles.sh" \
+    | command grep -vxE 'claude|workstation' | LC_ALL=C sort
+}
+
+@test "every other fleet hostname offers fleet_rsa first with identitiesonly on both platforms" {
+  local plat host n=0
+  for host in $(other_fleet_names); do
+    n=$((n + 1))
+    for plat in Darwin Linux; do
+      [ "$(fleet_ids "${plat}" "${host}")" = "fleet_rsa id_rsa home " ]
+      resolve "${plat}" "${host}"
+      [[ "${output}" == *$'\nidentitiesonly yes\n'* ]]
+      [[ "${output}" == *$'\nhostname '"${host}"$'\n'* ]]
+    done
+  done
+  [ "${n}" -ge 1 ]
+}
+
+@test "the fleet hostname block lists exactly PROFILE_MAP minus claude and workstation" {
+  local listed
+  listed="$(awk '/^# fleet hostnames:/{f=1; next} f && /^Host /{for (i = 2; i <= NF; i++) print $i; exit}' "${CONFIG}" | LC_ALL=C sort)"
+  [ -n "${listed}" ]
+  [ "${listed}" = "$(other_fleet_names)" ]
+}
