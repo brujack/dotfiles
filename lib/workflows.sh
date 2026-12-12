@@ -510,7 +510,7 @@ run_setup_user() {
   setup_dotfile_symlinks || return 1
 
   # rc 2: keys outside the registry were listed, not removed; keep going. The rc
-  # is captured on its own line because bats runs this under errexit.
+  # is captured with `||` so errexit (bats) does not abort before the branch.
   local _ak_rc=0
   run_authorized_keys || _ak_rc=$?
   [[ ${_ak_rc} -eq 1 ]] && return 1

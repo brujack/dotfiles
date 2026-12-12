@@ -21,8 +21,6 @@ setup_file() {
 
 setup() {
   load_setup_env
-  # shellcheck source=/dev/null  # Task 2 wires this lib into setup_env.sh; sourced directly until then
-  source "${BATS_TEST_DIRNAME}/../../lib/ssh_authorized_keys.sh"
   export HOME="${BATS_TEST_TMPDIR}/home"
   export _AUTHKEYS_SSH_DIR="${HOME}/.ssh"
   export _SSH_KEYS_REGISTRY="${BATS_TEST_TMPDIR}/reg"

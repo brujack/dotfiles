@@ -278,7 +278,7 @@ _cheat_seed() {
   run run_setup_user
   [ "$status" -eq 0 ]
   [[ "$output" == *"[WARN]"*"authorized_keys has keys outside the registry"* ]]
-  [[ "$output" == *"Creating ${HOME}/bin"* ]]
+  [[ "$output" == *"Setting up cheat.sh"* ]]
 }
 
 @test "setup_user fails when authorized-keys returns 1" {

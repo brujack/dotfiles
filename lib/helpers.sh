@@ -515,7 +515,7 @@ Options:
   --pkgs-only     : (update only) Update Linux system packages only (apt/snap)
   --claude-only   : (update only) Update Claude plugins only
   --update        : (check-versions only) Interactively prompt to update outdated version pins in lib/constants.sh (homebrew-install is report-only and is not prompted)
-  --prune         : (setup_user only) Let the authorized_keys step remove keys outside keys/ssh
+  --prune         : (setup_user and setup) Let the authorized_keys step remove keys outside keys/ssh
   --stage         : (ssh-harden only) Stage to run: keys, pin or users
   --venv-name     : (recreate-venv only) Name of the pyenv virtualenv to recreate (default: ansible)
 EOF
@@ -2411,7 +2411,7 @@ process_args() {
   local arg OPTARG
   while getopts ":ht:w" arg; do
     # shellcheck disable=SC2317 # exit after usage() is intentional redundancy
-    # shellcheck disable=SC2034 # readonly globals set here and read by setup_env.sh's top-level dispatch after process_args returns: SETUP_USER (:83), SETUP (:83-84), DEVELOPER (:84-85), ANSIBLE (:85), UPDATE (:86), DOCTOR (:69), CHECK_VERSIONS (:70), RECREATE_VENV (:87), RECREATE_RUBY (:88), SSH_KEYS (:89), SSH_HARDEN (setup_env.sh dispatch), AUTHKEYS_PRUNE (lib/ssh_authorized_keys.sh) and SSH_HARDEN_STAGE (lib/ssh_harden.sh). WORK has no production consumer at all — only tests/setup_env/unit.bats asserts it. SC1124 forbids a directive on a case-arm line, so this one necessarily covers all 15 arms of the enclosing case, including the nested case ${OPTARG}; a future SC2034 anywhere inside is hidden by it.
+    # shellcheck disable=SC2034 # readonly globals set here and read by setup_env.sh's top-level dispatch after process_args returns: SETUP_USER, SETUP, DEVELOPER, ANSIBLE, UPDATE, DOCTOR, CHECK_VERSIONS, RECREATE_VENV, RECREATE_RUBY, SSH_KEYS and SSH_HARDEN (all setup_env.sh dispatch), AUTHKEYS_PRUNE (lib/ssh_authorized_keys.sh) and SSH_HARDEN_STAGE (lib/ssh_harden.sh). WORK has no production consumer at all — only tests/setup_env/unit.bats asserts it. SC1124 forbids a directive on a case-arm line, so this one necessarily covers all 15 arms of the enclosing case, including the nested case ${OPTARG}; a future SC2034 anywhere inside is hidden by it.
     case ${arg} in
       t)
         case ${OPTARG} in

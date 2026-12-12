@@ -16,7 +16,6 @@ setup() {
   _real_awk="$(command -v awk)"
   load_setup_env
   load_mocks
-  source "${BATS_TEST_DIRNAME}/../../lib/ssh_harden.sh"
   # load_mocks shadows git and awk; the fleet-ref read and the fixture repos need the
   # real ones, so a shim dir ahead of tests/mocks on PATH links only those two.
   mkdir -p "${BATS_TEST_TMPDIR}/realbin"
@@ -132,6 +131,10 @@ _fleet_repo() {
   git -C "${_SSH_HARDEN_REPO}" add .ssh/known_hosts_fleet
   git -C "${_SSH_HARDEN_REPO}" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m fleet
   git -C "${_SSH_HARDEN_REPO}" update-ref refs/remotes/origin/master HEAD
+}
+
+teardown() {
+  assert_no_real_root_paths || return 1
 }
 
 @test "ssh-harden keys replaces a 2048-bit host key" {
