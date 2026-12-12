@@ -49,8 +49,8 @@ setup() {
   cp "${BATS_TEST_DIRNAME}/../../keys/ssh/claude.fleet.pub" "${KEY}.pub"
   printf 'placeholder private key\n' > "${KEY}"
   printf '4096\n' > "${STUB_DIR}/bits"
-  printf '0\n' > "${STUB_DIR}/t_rc"
-  printf '0\n' > "${STUB_DIR}/T_rc"
+  printf '0\n' > "${STUB_DIR}/sshd_check_rc"
+  printf '0\n' > "${STUB_DIR}/sshd_dump_rc"
   _sshd_out "${KEY}" "sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com" \
     "rsa-sha2-512,rsa-sha2-256" "rsa-sha2-512,rsa-sha2-256"
 
@@ -76,8 +76,8 @@ EOF
 if [ -e "${DROPIN}" ]; then d=yes; else d=no; fi
 printf 'sshd %s dropin=%s\n' "\$*" "\$d" >> "${CALLS}"
 case "\$1" in
-  -t) exit "\$(cat "${STUB_DIR}/t_rc")" ;;
-  -T) cat "${STUB_DIR}/T_out"; exit "\$(cat "${STUB_DIR}/T_rc")" ;;
+  -t) exit "\$(cat "${STUB_DIR}/sshd_check_rc")" ;;
+  -T) cat "${STUB_DIR}/sshd_dump_out"; exit "\$(cat "${STUB_DIR}/sshd_dump_rc")" ;;
 esac
 EOF
   printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "%s"\n[ -f "%s" ] && exit "$(cat "%s")"\nexit 0\n' "${CALLS}" "${STUB_DIR}/systemctl_rc" "${STUB_DIR}/systemctl_rc" > "${_SYSTEMCTL_BIN}"
@@ -95,11 +95,11 @@ EOF
 # _sshd_out <hostkey> <kex> <hostkeyalgorithms> <pubkeyacceptedalgorithms>: the `sshd -T`
 # fixture; an empty argument omits that line.
 _sshd_out() {
-  : > "${STUB_DIR}/T_out"
-  [[ -z "$1" ]] || printf 'hostkey %s\n' "$1" >> "${STUB_DIR}/T_out"
-  [[ -z "$2" ]] || printf 'kexalgorithms %s\n' "$2" >> "${STUB_DIR}/T_out"
-  [[ -z "$3" ]] || printf 'hostkeyalgorithms %s\n' "$3" >> "${STUB_DIR}/T_out"
-  [[ -z "$4" ]] || printf 'pubkeyacceptedalgorithms %s\n' "$4" >> "${STUB_DIR}/T_out"
+  : > "${STUB_DIR}/sshd_dump_out"
+  [[ -z "$1" ]] || printf 'hostkey %s\n' "$1" >> "${STUB_DIR}/sshd_dump_out"
+  [[ -z "$2" ]] || printf 'kexalgorithms %s\n' "$2" >> "${STUB_DIR}/sshd_dump_out"
+  [[ -z "$3" ]] || printf 'hostkeyalgorithms %s\n' "$3" >> "${STUB_DIR}/sshd_dump_out"
+  [[ -z "$4" ]] || printf 'pubkeyacceptedalgorithms %s\n' "$4" >> "${STUB_DIR}/sshd_dump_out"
 }
 
 # _expected_pin: the literal drop-in, written to ${BATS_TEST_TMPDIR}/expected.
@@ -271,7 +271,7 @@ EOF
 }
 
 @test "ssh-harden pin removes the drop-in when sshd -t fails" {
-  printf '1\n' > "${STUB_DIR}/t_rc"
+  printf '1\n' > "${STUB_DIR}/sshd_check_rc"
   run run_ssh_harden
   [ "$status" -eq 1 ]
   [ ! -e "${DROPIN}" ]
@@ -279,7 +279,7 @@ EOF
 }
 
 @test "ssh-harden pin removes the drop-in when sshd -T lists another hostkey" {
-  printf 'hostkey /etc/ssh/ssh_host_ed25519_key\n' >> "${STUB_DIR}/T_out"
+  printf 'hostkey /etc/ssh/ssh_host_ed25519_key\n' >> "${STUB_DIR}/sshd_dump_out"
   run run_ssh_harden
   [ "$status" -eq 1 ]
   [ ! -e "${DROPIN}" ]
@@ -287,7 +287,7 @@ EOF
 }
 
 @test "ssh-harden pin removes the drop-in when sshd -T lists no hostkey" {
-  : > "${STUB_DIR}/T_out"
+  : > "${STUB_DIR}/sshd_dump_out"
   run run_ssh_harden
   [ "$status" -eq 1 ]
   [ ! -e "${DROPIN}" ]
@@ -371,7 +371,7 @@ EOF
   [ "$status" -eq 0 ]
   local _before
   _before="$(cat "${DROPIN}")"
-  printf '1\n' > "${STUB_DIR}/t_rc"
+  printf '1\n' > "${STUB_DIR}/sshd_check_rc"
   : > "${CALLS}"
   export SSH_HARDEN_STAGE=users
   run run_ssh_harden
@@ -520,7 +520,7 @@ EOF
 }
 
 @test "ssh-harden pin removes the drop-in when sshd -T itself fails" {
-  printf '1\n' > "${STUB_DIR}/T_rc"
+  printf '1\n' > "${STUB_DIR}/sshd_dump_rc"
   run run_ssh_harden
   [ "$status" -eq 1 ]
   [ ! -e "${DROPIN}" ]
@@ -603,7 +603,7 @@ EOF
   run run_ssh_harden
   [ "$status" -eq 0 ]
   cp "${DROPIN}" "${BATS_TEST_TMPDIR}/before"
-  printf '1\n' > "${STUB_DIR}/t_rc"
+  printf '1\n' > "${STUB_DIR}/sshd_check_rc"
   : > "${CALLS}"
   export SSH_HARDEN_STAGE=pin
   run run_ssh_harden
@@ -649,7 +649,7 @@ EOF
 @test "ssh-harden users says not to restart sshd when the restore itself fails" {
   run run_ssh_harden
   [ "$status" -eq 0 ]
-  printf '1\n' > "${STUB_DIR}/t_rc"
+  printf '1\n' > "${STUB_DIR}/sshd_check_rc"
   _tee_fails_from 2
   export SSH_HARDEN_STAGE=users
   run run_ssh_harden
@@ -660,7 +660,7 @@ EOF
 @test "ssh-harden pin says not to restart sshd when the restore itself fails" {
   run run_ssh_harden
   [ "$status" -eq 0 ]
-  printf '1\n' > "${STUB_DIR}/t_rc"
+  printf '1\n' > "${STUB_DIR}/sshd_check_rc"
   _tee_fails_from 2
   run run_ssh_harden
   [ "$status" -eq 1 ]
