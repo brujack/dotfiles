@@ -248,6 +248,18 @@ _tree_sum() {
   ! command grep -q 'ssh-key add' "${CALLS}"
 }
 
+@test "ssh-keys prints the fallback for a new github key even when fleet is refused" {
+  # A refused fleet key must not drop the one-time hint for a just-generated
+  # github key: a later run sees an existing key and stays silent (bug-scan F1).
+  mkdir -p "${_SSH_KEYS_REGISTRY}"
+  printf 'something else\n' > "${_SSH_KEYS_REGISTRY}/testhost.fleet.pub"
+  run run_ssh_keys
+  [ "$status" -eq 1 ]
+  [ -f "${_SSH_KEYS_HOME}/github_rsa.pub" ]
+  [[ "$output" == *"testhost.fleet.pub already exists; not generating"* ]]
+  [[ "$output" == *"gh auth login -s admin:public_key"* ]]
+}
+
 @test "ssh-keys prints fallback when gh is absent" {
   export _GH_BIN="${STUB_DIR}/no-such-gh"
   run run_ssh_keys
@@ -287,6 +299,8 @@ _tree_sum() {
   run run_ssh_keys
   [ "$status" -eq 1 ]
   [[ "$output" == *"ssh-keygen failed for github_rsa"* ]]
+  # A failed github key stops the run before fleet is attempted.
+  [[ "$output" != *"fleet_rsa"* ]]
 }
 
 @test "ssh-keys host defaults to hostname -s without a trailing -1" {

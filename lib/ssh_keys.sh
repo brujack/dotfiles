@@ -231,12 +231,20 @@ run_ssh_keys() {
         case "${_rc}" in
             0) [[ "${_purpose}" == github ]] && _github_new=1 ;;
             3) ;;
-            *) return 1 ;;
+            *)
+                # A refused fleet key still lets a just-generated github key
+                # register or print its one-time hint: the next run sees an
+                # existing key and stays silent.
+                [[ "${_purpose}" == github ]] && return 1
+                _final=1
+                ;;
         esac
     done
 
     if [[ -f "${_dir}/github_rsa.pub" ]]; then
-        _ssh_keys_register_github "${_dir}/github_rsa.pub" "${_host}" "${_date}" "${_github_new}" || _final=$?
+        _ssh_keys_register_github "${_dir}/github_rsa.pub" "${_host}" "${_date}" "${_github_new}"
+        _rc=$?
+        [[ "${_final}" -eq 0 ]] && _final="${_rc}"
     fi
     return "${_final}"
 }
