@@ -1,0 +1,905 @@
+#!/usr/bin/env bash
+# ssh-crypto-audit: report, per ssh target, the negotiated key exchange, host key
+# and accepted user key, read from a saved `ssh -vvv` transcript. Read-only: it
+# never writes known_hosts and never calls sudo. bash 3.2 compatible.
+#
+# Seams (production default in brackets, resolved at use so a test can set them
+# after sourcing): _AUDIT_REGISTRY_DIR [<repo>/keys/ssh], _AUDIT_HOST [hostname -s
+# minus a trailing -1], _AUDIT_SELFCHECK_FILE [the embedded classical transcript],
+# _AUDIT_TARGETS [<repo>/config/ssh-audit-targets], _AUDIT_UNAME [uname -s],
+# _SSH_BIN [ssh], _PING_BIN [ping].
+
+# _audit_script_dir prints this script's directory with any symlink followed
+# (readlink without -f, which stock macOS lacks) and CDPATH ignored.
+_audit_script_dir() {
+  local src="${BASH_SOURCE[0]}" dir link
+  while [[ -L "${src}" ]]; do
+    dir="$(CDPATH='' cd -- "$(dirname -- "${src}")" && pwd)" || return 1
+    link="$(readlink "${src}")" || return 1
+    case "${link}" in
+      /*) src="${link}" ;;
+      *) src="${dir}/${link}" ;;
+    esac
+  done
+  CDPATH='' cd -- "$(dirname -- "${src}")" && pwd
+}
+
+_AUDIT_SELF_DIR="$(_audit_script_dir)"
+
+audit_registry_dir() {
+  printf '%s\n' "${_AUDIT_REGISTRY_DIR:-${_AUDIT_SELF_DIR}/../keys/ssh}"
+}
+
+audit_host() {
+  if [[ -n "${_AUDIT_HOST:-}" ]]; then
+    printf '%s\n' "${_AUDIT_HOST}"
+  else
+    hostname -s | sed 's/-1$//'
+  fi
+}
+
+# audit_parse <file>: one key=value per line, empty values allowed.
+#
+# <file> is the ssh client's own debug log, written with `-E <logfile>`, not
+# its stderr. Three server-controlled channels can put text into that log:
+#   1. the userauth banner: printed to stderr only, never in the -E log
+#      (measured on OpenSSH 10.2p1);
+#   2. SSH2_MSG_DEBUG ("debug1: Remote: ..."): written raw, so embedded
+#      newlines forge whole lines;
+#   3. the KEXINIT name-lists ("debug2: KEX algorithms: ..."): same, raw.
+# Channels 2 and 3 can only add a SECOND copy of a verdict line, because the
+# client still writes its own genuine one, so each of kex, host key
+# algorithm, the verified line and "Authenticated to" must occur at most once;
+# a repeat makes every field empty and the state unverified (unmeasured).
+# A rekey writes a genuine second "kex:" line and so reads as unmeasured
+# (acceptable: the audit session is `exit`).
+# A forge that closes the connection before the genuine lines leaves a count
+# of one: only the runner's rule, PASS requires ssh to have completed (status not 255), closes
+# that, by design (see the runner).
+# The log must also hold exactly one "Remote protocol version" line, the
+# target's; zero or several means the transcript is not one hop and every
+# field is empty. Value-bearing lines are anchored on ^debugN: and their values
+# validated; the first occurrence of each field is taken. The fail markers and
+# the `Authenticated to` line are not debugN-anchored (OpenSSH prints them
+# without the prefix); a forged marker can only make the verdict worse, and a
+# forged second `Authenticated to` line trips the exactly-once rule.
+#
+# authenticated=1 only when exactly one `Authenticated to ... using "publickey".`
+# line is present in a one-hop log; the runner needs it to call a connection
+# completed.
+#
+# CR line endings are normal for this client (71 CR bytes in a fresh 10.2
+# log), so CR is stripped. A failed negotiation prints "(no match)" as its
+# algorithm; that is reported as empty.
+#
+# hostkey_state:
+#   verified   OpenSSH's positive "Host '..' is known and matches the X host
+#              key." line. A host certificate prints "host certificate." and
+#              so reads as unverified (fail closed; certificates are out of spec).
+#   unknown    "No X host key is known for ..." (strict checking, key not held)
+#   mismatch   "REMOTE HOST IDENTIFICATION HAS CHANGED"
+#   failed     any other "Host key verification failed." or a REVOKED HOST KEY
+#   unverified no verdict line, or the log is unmeasured
+# Fail-closed markers seen after the version line beat the verified line and
+# survive a repeated-verdict reset, since a forge can only make them worse.
+# Lines before the version line are ignored (real ssh prints no marker there).
+audit_parse() {
+  local file="$1"
+  [[ -r "${file}" ]] || return 1
+  awk '
+    function clean(v, re) { return (v ~ re) ? v : "" }
+    { gsub(/\r/, "") }
+    /^debug[0-9]+: Remote protocol version/ {
+      versions++
+      if (versions == 1) { ver = $0; sub(/.*remote software version /, "", ver) }
+      seen = 1
+      next
+    }
+    !seen { next }
+    /^debug[0-9]+: kex: algorithm: / { nkex++ }
+    /^debug[0-9]+: kex: algorithm: / && kex == "" { v = $0; sub(/.*kex: algorithm: /, "", v); kex = v }
+    /^debug[0-9]+: kex: host key algorithm: / { nhk++ }
+    /^debug[0-9]+: kex: host key algorithm: / && hk == "" { v = $0; sub(/.*kex: host key algorithm: /, "", v); hk = v }
+    # offered_hostkeys: exactly one "host key algorithms:" line inside the peer
+    # server proposal block (peer line up to the next local-proposal or kex
+    # line); the client own proposal and later mentions are outside it.
+    /^debug[0-9]+: peer server KEXINIT proposal/ { in_peer = 1; npeer++ }
+    /^debug[0-9]+: local client KEXINIT proposal/ { in_peer = 0; nlocal++ }
+    /^debug[0-9]+: kex: algorithm: / { in_peer = 0 }
+    /^debug[0-9]+: host key algorithms: / && in_peer { noff++; if (noff == 1) { v = $0; sub(/.*host key algorithms: /, "", v); offered = v } }
+    /^No .* host key is known/ { unknown = 1 }
+    /REMOTE HOST IDENTIFICATION HAS CHANGED/ { changed = 1 }
+    /^Host key verification failed\./ { failed = 1 }
+    # belt-and-braces: a revoked key also ends in "Host key verification failed.", but the banner text is the only revoked-specific line
+    /REVOKED HOST KEY/ { failed = 1 }
+    /^debug[0-9]+: Host .* is known and matches the [A-Za-z0-9-]+ host key\.$/ { verified++ }
+    # The key that authenticated is the last one the server accepted before the
+    # "Authenticated to" line: an earlier accepted key may fail at signing.
+    # A server that genuinely completes authentication can still inject an
+    # accept line: accepted operator limit (documented in the README).
+    /^debug[0-9]+: Server accepts key: / {
+      for (i = 2; i <= NF; i++) {
+        if ($i ~ /^SHA256:/) { cur_fp = $i; cur_type = $(i - 1); break }
+      }
+    }
+    /^Authenticated to .* using "publickey"\.$/ { nauth++ }
+    /^Authenticated to .* using "publickey"\.$/ && fp == "" { fp = cur_fp; type = cur_type }
+    END {
+      if (versions != 1) {
+        # Not one hop: nothing is measured, but fail markers stay (a forged
+        # version line must not hide a mismatch).
+        kex = ""; hk = ""; ver = ""; fp = ""; type = ""; offered = ""; verified = 0
+      } else if (nkex > 1 || nhk > 1 || verified > 1 || nauth > 1) {
+        # A repeated verdict line is a forgery signal: unmeasured, but fail markers stay.
+        kex = ""; hk = ""; fp = ""; type = ""; offered = ""; verified = 0
+      }
+      # Server text can forge a block boundary: each header must occur exactly once.
+      if (noff != 1 || npeer != 1 || nlocal != 1) offered = ""
+      state = "unverified"
+      # verified counts only beside exactly one negotiated host key algorithm;
+      # this never overrides the fail markers below.
+      if (verified && nhk == 1) state = "verified"
+      if (failed) state = "failed"
+      if (unknown) state = "unknown"
+      if (changed) state = "mismatch"
+      printf "kex=%s\n", clean(kex, "^[A-Za-z0-9@._+-]+$")
+      printf "hostkey_alg=%s\n", clean(hk, "^[A-Za-z0-9@._+-]+$")
+      printf "server_version=%s\n", clean(ver, "^[ -~]*$")
+      printf "hostkey_state=%s\n", state
+      printf "accepted_type=%s\n", clean(type, "^[A-Za-z0-9-]+$")
+      printf "accepted_fp=%s\n", (length(fp) == 50) ? clean(fp, "^SHA256:[A-Za-z0-9+/]+$") : ""
+      printf "authenticated=%d\n", (versions == 1 && nauth == 1) ? 1 : 0
+      printf "offered_hostkeys=%s\n", clean(offered, "^[A-Za-z0-9@._+,-]+$")
+    }
+  ' "${file}"
+}
+
+# audit_kex <alg>: PASS for a post-quantum hybrid, - when nothing negotiated.
+audit_kex() {
+  case "$1" in
+    "") printf '%s\n' "-" ;;
+    mlkem768x25519-sha256 | sntrup761x25519-sha512 | sntrup761x25519-sha512@openssh.com) printf '%s\n' "PASS" ;;
+    *) printf '%s\n' "FAIL" ;;
+  esac
+}
+
+# audit_hostkey <alg> <state>: no algorithm means no negotiation (-); a state
+# other than the five parse emits is unmeasured, never a pass.
+audit_hostkey() {
+  local alg="$1" state="$2"
+  if [[ -z "${alg}" || "${alg}" == "(no match)" ]]; then
+    printf '%s\n' "-"
+    return 0
+  fi
+  case "${state}" in
+    unknown) printf '%s\n' "UNKNOWN" ;;
+    mismatch) printf '%s\n' "MISMATCH" ;;
+    failed) printf '%s\n' "FAIL" ;;
+    verified)
+      case "${alg}" in
+        rsa-sha2-512 | rsa-sha2-256) printf '%s\n' "PASS" ;;
+        *) printf '%s\n' "FAIL" ;;
+      esac
+      ;;
+    *) printf '%s\n' "UNMEASURED" ;;
+  esac
+}
+
+# audit_userkey <accepted_fp> <kex> <purpose> <hostkey_state>: identity check
+# against this host's registry key for the purpose; the transcript carries no
+# key size. Authentication is only attempted after the host key verified, so
+# any other state prints - rather than NONE.
+audit_userkey() {
+  local fp="$1" kex="$2" purpose="$3" state="${4:-}" reg want
+  if [[ "${state}" != "verified" ]]; then
+    printf '%s\n' "-"
+    return 0
+  fi
+  if [[ -z "${fp}" ]]; then
+    if [[ -n "${kex}" ]]; then
+      printf '%s\n' "NONE"
+    else
+      printf '%s\n' "-"
+    fi
+    return 0
+  fi
+  reg="$(audit_registry_dir)/$(audit_host).${purpose}.pub"
+  # An unreadable or malformed registry file leaves want empty, which never equals a fingerprint.
+  want="$(ssh-keygen -lf "${reg}" 2> /dev/null | awk 'NR == 1 {print $2}')"
+  if [[ -n "${want}" && "${want}" == "${fp}" ]]; then
+    printf '%s\n' "PASS"
+  else
+    printf '%s\n' "FAIL"
+  fi
+}
+
+# Verbatim lines (version, kex, host key, verdict) from the current tests/fixtures/ssh-audit/classical.txt.
+_audit_selfcheck_text() {
+  cat << 'TRANSCRIPT'
+debug1: Remote protocol version 2.0, remote software version OpenSSH_10.2p1 Ubuntu-2ubuntu3.8
+debug1: kex: algorithm: curve25519-sha256
+debug1: kex: host key algorithm: ssh-ed25519
+debug1: Host '[127.0.0.1]:36121' is known and matches the ED25519 host key.
+TRANSCRIPT
+}
+
+# audit_self_check: the parser must call a classical negotiation FAIL on both
+# columns, so a parser that reads nothing cannot report a clean fleet.
+audit_self_check() {
+  local parsed kex hostkey_alg state
+  if [[ -n "${_AUDIT_SELFCHECK_FILE:-}" ]]; then
+    parsed="$(audit_parse "${_AUDIT_SELFCHECK_FILE}")" || return 2
+  else
+    parsed="$(_audit_selfcheck_text | audit_parse /dev/stdin)" || return 2
+  fi
+  kex="$(printf '%s\n' "${parsed}" | sed -n 's/^kex=//p')"
+  hostkey_alg="$(printf '%s\n' "${parsed}" | sed -n 's/^hostkey_alg=//p')"
+  state="$(printf '%s\n' "${parsed}" | sed -n 's/^hostkey_state=//p')"
+  [[ "$(audit_kex "${kex}")" == "FAIL" && "$(audit_hostkey "${hostkey_alg}" "${state}")" == "FAIL" ]] || return 2
+}
+
+usage() {
+  printf 'usage: ssh-crypto-audit [--targets FILE] [--only LABEL[,LABEL...]] [--check COL[,COL...]] [--tsv]\n' >&2
+  printf '  COL: kex hostkey userkey refusal refused\n' >&2
+}
+
+# Target file: one target per line, "<label> <name> <port> <user> <purpose> <checks>".
+# Parsed into parallel arrays (bash 3.2 has no associative arrays).
+T_LABEL=()
+T_NAME=()
+T_PORT=()
+T_USER=()
+T_PURPOSE=()
+T_CHECKS=()
+T_LINE=()
+
+audit_targets_file() {
+  printf '%s\n' "${_AUDIT_TARGETS:-${_AUDIT_SELF_DIR}/../config/ssh-audit-targets}"
+}
+
+# audit_list_valid <csv> <word...>: a non-empty comma list of lowercase words
+# (the whole string is matched, so a space or newline never slips through),
+# every element exactly one of the words.
+audit_list_valid() {
+  local csv="$1" tok toks word ok
+  shift
+  [[ "${csv}" =~ ^[a-z]+(,[a-z]+)*$ ]] || return 1
+  IFS=, read -r -a toks <<< "${csv}"
+  for tok in "${toks[@]}"; do
+    ok=0
+    for word in "$@"; do
+      [[ "${tok}" == "${word}" ]] && ok=1
+    done
+    [[ "${ok}" -eq 1 ]] || return 1
+  done
+}
+
+# audit_only_valid <csv>: shape check for --only (label charset, no empty
+# element); unknown labels are rejected against the target file later.
+audit_only_valid() {
+  [[ "$1" =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$ ]]
+}
+
+# audit_checks_valid <checks>: "refused" alone, or a comma list of known columns.
+audit_checks_valid() {
+  [[ "$1" == "refused" ]] && return 0
+  audit_list_valid "$1" kex hostkey userkey refusal
+}
+
+# audit_load_targets <file>: fill the T_* arrays; exit status 2 and a message
+# naming the line on any malformed line, so a typo never shrinks the audit.
+audit_load_targets() {
+  local file="$1" line label name port user purpose checks extra n=0 k
+  [[ -r "${file}" ]] || {
+    printf 'ssh-crypto-audit: cannot read target file %s\n' "${file}" >&2
+    return 2
+  }
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    n=$((n + 1))
+    line="${line%$'\r'}"
+    [[ "${line}" =~ ^[[:space:]]*$ ]] && continue
+    read -r label name port user purpose checks extra <<< "${line}"
+    case "${label}" in '#'*) continue ;; esac
+    if [[ -n "${extra}" || -z "${checks}" ]] \
+      || [[ ! "${label}" =~ ^[A-Za-z0-9._-]+$ ]] \
+      || [[ ! "${name}" =~ ^[A-Za-z0-9._:][A-Za-z0-9._:-]*$ ]] \
+      || [[ ! "${user}" =~ ^[A-Za-z0-9._][A-Za-z0-9._-]*$ ]] \
+      || [[ ! "${port}" =~ ^[0-9]{1,5}$ ]] \
+      || [[ "$((10#${port}))" -lt 1 || "$((10#${port}))" -gt 65535 ]] \
+      || [[ "${purpose}" != "github" && "${purpose}" != "fleet" ]] \
+      || ! audit_checks_valid "${checks}"; then
+      printf 'ssh-crypto-audit: %s:%d: malformed target line: %s\n' "${file}" "${n}" "${line}" >&2
+      return 2
+    fi
+    for ((k = 0; k < ${#T_LABEL[@]}; k++)); do
+      if [[ "${T_LABEL[k]}" == "${label}" ]]; then
+        printf 'ssh-crypto-audit: %s: duplicate label %s on lines %d and %d\n' "${file}" "${label}" "${T_LINE[k]}" "${n}" >&2
+        return 2
+      fi
+    done
+    T_LABEL+=("${label}")
+    T_LINE+=("${n}")
+    T_NAME+=("${name}")
+    T_PORT+=("${port}")
+    T_USER+=("${user}")
+    T_PURPOSE+=("${purpose}")
+    T_CHECKS+=("${checks}")
+  done < "${file}"
+}
+
+# Options every ssh call of the audit carries, and that a ProxyJump hop must
+# carry too: OpenSSH starts each hop as its own `ssh -W` and forwards none of
+# the caller's -o options, so on a hop UpdateHostKeys could write known_hosts
+# and BatchMode would be unset. Word-split on purpose when read into an array.
+_AUDIT_HARD="-o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o CheckHostIP=no -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -o ClearAllForwardings=yes -o PermitLocalCommand=no"
+# Longest ProxyJump chain the audit builds a command for, counting every hop
+# in every nested level.
+_AUDIT_MAX_HOPS=4
+
+# audit_sh_word <value>: the value as one /bin/sh word. Values made only of
+# safe characters stay bare; anything else is single-quoted with each ' turned
+# into '\'' (not printf %q, whose output differs between bash versions).
+audit_sh_word() {
+  if [[ "$1" =~ ^[A-Za-z0-9._/@+,:=-]+$ ]]; then
+    printf '%s' "$1"
+  else
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+  fi
+}
+
+# audit_jump_parse <spec>: split one ProxyJump entry, [user@]host[:port], into
+# _J_USER _J_HOST _J_PORT. ssh:// URIs, bracketed or bare IPv6 literals, a
+# leading dash and anything outside the target-file charsets are refused.
+audit_jump_parse() {
+  local rest="$1"
+  _J_USER=""
+  _J_HOST=""
+  _J_PORT=""
+  if [[ "${rest}" == *@* ]]; then
+    _J_USER="${rest%%@*}"
+    rest="${rest#*@}"
+    [[ "${_J_USER}" =~ ^[A-Za-z0-9._][A-Za-z0-9._-]*$ ]] || return 1
+  fi
+  if [[ "${rest}" == *:* ]]; then
+    _J_PORT="${rest#*:}"
+    rest="${rest%%:*}"
+    [[ "${_J_PORT}" =~ ^[0-9]{1,5}$ ]] || return 1
+    [[ "$((10#${_J_PORT}))" -ge 1 && "$((10#${_J_PORT}))" -le 65535 ]] || return 1
+  fi
+  [[ "${rest}" =~ ^[A-Za-z0-9._][A-Za-z0-9._-]*$ ]] || return 1
+  _J_HOST="${rest}"
+}
+
+# audit_split_jumps <csv>: fill _AUDIT_JUMPS, one element per entry; an empty
+# element is refused.
+audit_split_jumps() {
+  [[ "$1" =~ ^[^,]+(,[^,]+)*$ ]] || return 1
+  IFS=, read -r -a _AUDIT_JUMPS <<< "$1"
+}
+
+# audit_g_resolve <ssh args...>: `ssh -G <args>` parses the config and never
+# connects. Sets _G_HOSTNAME _G_USER _G_PORT _G_PROXYJUMP _G_PROXYCOMMAND from the
+# first line of each key. OpenSSH prints no proxyjump line when it is none.
+audit_g_resolve() {
+  local out
+  out="$("${_SSH_BIN:-ssh}" -G "$@" < /dev/null 2> /dev/null)" || return 1
+  _G_HOSTNAME="$(_audit_g_field hostname "${out}")"
+  _G_USER="$(_audit_g_field user "${out}")"
+  _G_PORT="$(_audit_g_field port "${out}")"
+  _G_PROXYJUMP="$(_audit_g_field proxyjump "${out}")"
+  _G_PROXYCOMMAND="$(_audit_g_field proxycommand "${out}")"
+}
+
+_audit_g_field() {
+  printf '%s\n' "$2" | awk -v k="$1" '$1 == k { sub(/^[^ ]+ /, ""); print; exit }'
+}
+
+# audit_g_endpoint_valid: the resolved hostname, user and port are used as literals in
+# a command line, so they must stay inside the target-file charsets.
+audit_g_endpoint_valid() {
+  [[ "${_G_HOSTNAME}" =~ ^[A-Za-z0-9._:][A-Za-z0-9._:-]*$ ]] \
+    && [[ "${_G_USER}" =~ ^[A-Za-z0-9._][A-Za-z0-9._-]*$ ]] \
+    && [[ "${_G_PORT}" =~ ^[0-9]{1,5}$ ]]
+}
+
+# audit_route_pin <proxycommand from -G>: prints, one word per line, the
+# options that fix the jump decision of a route with no jump. ssh re-reads its
+# config on every invocation and a `Match exec` can answer differently at
+# connect time than at the audit's -G (the first value obtained wins), so
+# ProxyJump=none is set on the command line, which blocks a later config
+# ProxyJump. With no config ProxyCommand, ProxyCommand=none is added too (it
+# stops a later ProxyCommand as well; ProxyJump=none alone does not, measured
+# on OpenSSH 10.2). A config ProxyCommand is left alone: it carries %-tokens
+# that must expand at the level of the ssh that owns the config. HostName is
+# never pinned: a HostName on the command line changes what `Match host` tests
+# and so which config blocks apply. User and port are passed as -l/-p (or
+# user@) with the values -G resolved, which leaves Match evaluation unchanged.
+audit_route_pin() {
+  printf '%s\n' "-o" "ProxyJump=none"
+  if [[ -z "$1" || "$1" == "none" ]]; then
+    printf '%s\n' "-o" "ProxyCommand=none"
+  fi
+}
+
+# audit_build_hop <depth> <dhost> <dport> <jump>...: the ProxyCommand (without
+# a leading exec: ssh runs it as `$SHELL -c "exec <ProxyCommand>"`) that
+# reaches <dhost>:<dport> through the jumps, in order. Sets _AUDIT_HOPCMD and
+# _AUDIT_HOPVIA (every hop, connection order); on failure sets _AUDIT_REASON.
+# <depth> is the number of hops already built above this level. A hop's
+# explicit chain replaces its own config ProxyJump, as `ssh -J` does; a lone
+# hop whose config has a ProxyJump recurses on it, and one without gets only
+# the audit_route_pin options, so its config ProxyCommand (a cloudflared
+# bastion) still applies and expands at its own level.
+audit_build_hop() {
+  local depth="$1" dhost="$2" dport="$3" k last ju jh jp hn pt pj gu gpc inner="" innervia="" cmd
+  local -a gargs=() prev=()
+  shift 3
+  k=$#
+  if [[ "$((depth + 1))" -gt "${_AUDIT_MAX_HOPS}" ]]; then
+    _AUDIT_REASON="proxyjump-depth"
+    return 1
+  fi
+  last="${!k}"
+  audit_jump_parse "${last}" || {
+    _AUDIT_REASON="proxyjump-spec"
+    return 1
+  }
+  ju="${_J_USER}"
+  jh="${_J_HOST}"
+  jp="${_J_PORT}"
+  [[ -z "${ju}" ]] || gargs=(-l "${ju}")
+  [[ -z "${jp}" ]] || gargs=("${gargs[@]}" -p "${jp}")
+  audit_g_resolve "${gargs[@]}" -- "${jh}" || {
+    _AUDIT_REASON="route-resolve"
+    return 1
+  }
+  audit_g_endpoint_valid || {
+    _AUDIT_REASON="route-resolve"
+    return 1
+  }
+  hn="${_G_HOSTNAME}"
+  pt="${_G_PORT}"
+  pj="${_G_PROXYJUMP}"
+  gu="${_G_USER}"
+  gpc="${_G_PROXYCOMMAND}"
+  if [[ "${k}" -gt 1 ]]; then
+    prev=("${@:1:k-1}")
+    audit_build_hop "$((depth + 1))" "${hn}" "${pt}" "${prev[@]}" || return 1
+    inner="${_AUDIT_HOPCMD}"
+    innervia="${_AUDIT_HOPVIA}"
+  elif [[ -n "${pj}" && "${pj}" != "none" ]]; then
+    audit_split_jumps "${pj}" || {
+      _AUDIT_REASON="proxyjump-spec"
+      return 1
+    }
+    prev=("${_AUDIT_JUMPS[@]}")
+    audit_build_hop "$((depth + 1))" "${hn}" "${pt}" "${prev[@]}" || return 1
+    inner="${_AUDIT_HOPCMD}"
+    innervia="${_AUDIT_HOPVIA}"
+  fi
+  # Every hop pins only its jump decision, so a Match exec in the hop's config
+  # cannot turn it into an unhardened ProxyJump; user and port come from -G.
+  cmd="$(audit_sh_word "${_SSH_BIN:-ssh}") ${_AUDIT_HARD}"
+  if [[ -n "${inner}" ]]; then
+    cmd="${cmd} -o $(audit_sh_word "ProxyCommand=${inner}")"
+  else
+    local pin w
+    while IFS= read -r pin; do
+      w="$(audit_sh_word "${pin}")"
+      cmd="${cmd} ${w}"
+    done < <(audit_route_pin "${gpc}")
+  fi
+  # Every interpolated word goes through audit_sh_word, so the shell sees one
+  # literal word each even if a validator above regresses.
+  cmd="${cmd} -l $(audit_sh_word "${gu}") -p $(audit_sh_word "${pt}")"
+  cmd="${cmd} -W $(audit_sh_word "[${dhost}]:${dport}") -- $(audit_sh_word "${jh}")"
+  # A %-token inside a nested command would be expanded by the outer ssh, with
+  # the outer target's values; nothing embedded may carry one.
+  if [[ "${cmd}" == *%* ]]; then
+    _AUDIT_REASON="route-percent"
+    return 1
+  fi
+  _AUDIT_HOPCMD="${cmd}"
+  _AUDIT_HOPVIA="${innervia:+${innervia},}${last}"
+}
+
+# audit_route_prepare <index>: resolve target <index>'s route and set the option
+# list every ssh call for it carries (_AUDIT_OPTS), plus _AUDIT_ROUTE and
+# _AUDIT_VIA ("" when direct). A target routed through ProxyJump gets a
+# ProxyCommand of the audit's own, which as the first option set overrides the
+# config's ProxyJump. Fail closed: ssh -G is run again on the final options and
+# must show no ProxyJump; a ProxyCommand equal to the built command (routed),
+# to the config's own (direct with one) or none; and the hostname of the first
+# resolve (a consistency check: user and port sit on both -G calls as -l/-p, so
+# comparing them could never fail).
+# Returns 1 with _AUDIT_REASON set when the route cannot be measured.
+audit_route_prepare() {
+  local i="$1" dh dp pj gpc pin got_pc
+  local -a jumps=()
+  _AUDIT_ROUTE=""
+  _AUDIT_VIA=""
+  _AUDIT_REASON=""
+  IFS=' ' read -r -a _AUDIT_OPTS <<< "${_AUDIT_HARD}"
+  audit_g_resolve -p "${T_PORT[i]}" -l "${T_USER[i]}" -- "${T_NAME[i]}" || {
+    _AUDIT_REASON="route-resolve"
+    return 1
+  }
+  audit_g_endpoint_valid || {
+    _AUDIT_REASON="route-resolve"
+    return 1
+  }
+  dh="${_G_HOSTNAME}"
+  dp="${_G_PORT}"
+  pj="${_G_PROXYJUMP}"
+  gpc="${_G_PROXYCOMMAND}"
+  _AUDIT_WANT_PC=""
+  if [[ -n "${pj}" && "${pj}" != "none" ]]; then
+    audit_split_jumps "${pj}" || {
+      _AUDIT_REASON="proxyjump-spec"
+      return 1
+    }
+    jumps=("${_AUDIT_JUMPS[@]}")
+    audit_build_hop 0 "${dh}" "${dp}" "${jumps[@]}" || return 1
+    _AUDIT_ROUTE="${_AUDIT_HOPCMD}"
+    _AUDIT_VIA="${_AUDIT_HOPVIA}"
+    _AUDIT_OPTS=("${_AUDIT_OPTS[@]}" -o "ProxyCommand=${_AUDIT_ROUTE}")
+    _AUDIT_WANT_PC="${_AUDIT_ROUTE}"
+  else
+    while IFS= read -r pin; do
+      _AUDIT_OPTS=("${_AUDIT_OPTS[@]}" "${pin}")
+    done < <(audit_route_pin "${gpc}")
+    [[ -z "${gpc}" || "${gpc}" == "none" ]] || _AUDIT_WANT_PC="${gpc}"
+  fi
+  audit_g_resolve "${_AUDIT_OPTS[@]}" -p "${T_PORT[i]}" -l "${T_USER[i]}" -- "${T_NAME[i]}" || {
+    _AUDIT_REASON="route-selfcheck"
+    return 1
+  }
+  # The values the final -G can still change: hostname, jump and ProxyCommand.
+  got_pc="${_G_PROXYCOMMAND}"
+  [[ "${got_pc}" != "none" ]] || got_pc=""
+  if [[ "${_G_HOSTNAME}" != "${dh}" ]] \
+    || [[ -n "${_G_PROXYJUMP}" && "${_G_PROXYJUMP}" != "none" ]] \
+    || [[ "${got_pc}" != "${_AUDIT_WANT_PC}" ]]; then
+    _AUDIT_REASON="route-selfcheck"
+    return 1
+  fi
+}
+
+# audit_ssh_run <index> <log> [extra ssh options...]: one connection to target
+# <index>, using the options audit_route_prepare set. Only the client's own -E
+# log is ever parsed; stdout and stderr (a server banner, a ProxyJump child)
+# are discarded. Sets _AUDIT_RC to ssh's exit status.
+audit_ssh_run() {
+  local i="$1" log="$2"
+  shift 2
+  "${_SSH_BIN:-ssh}" -vvv -E "${log}" "${_AUDIT_OPTS[@]}" \
+    "$@" -p "${T_PORT[i]}" -- "${T_USER[i]}@${T_NAME[i]}" exit \
+    < /dev/null > /dev/null 2>&1
+  _AUDIT_RC=$?
+}
+
+# audit_log_has <log> <ERE>: CR-stripped, one line at a time.
+audit_log_has() {
+  tr -d '\r' < "$1" | RE="$2" awk '$0 ~ ENVIRON["RE"] { found = 1 } END { exit !found }'
+}
+
+# audit_log_negotiated <log>: succeeds when a key exchange completed.
+audit_log_negotiated() {
+  tr -d '\r' < "$1" | awk '
+    /^debug[0-9]+: kex: algorithm: / { v = $0; sub(/.*kex: algorithm: /, "", v); if (v != "" && v != "(no match)") found = 1 }
+    END { exit !found }'
+}
+
+# audit_completed <ssh rc> <authenticated 0|1>: ssh reserves 255 for its own
+# errors and a timeout or signal kill gives 124 or more, so 0-123 is the remote
+# command's own status; GitHub exits 1 for `exit`. That alone is forgeable (a
+# server can print log lines then disconnect), so it also needs exactly one
+# genuine "Authenticated to" line. A remote command that itself exits 124 or
+# more reads as not completed: fail closed.
+audit_completed() {
+  [[ "$1" -le 123 && "$2" -eq 1 ]]
+}
+
+# audit_gate <value> <completed 0|1>: a PASS read from a connection that did
+# not complete is unmeasured (a forged log can end early).
+audit_gate() {
+  if [[ "$1" == "PASS" && "$2" -ne 1 ]]; then
+    printf '%s\n' "UNMEASURED"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
+# audit_refusal <index> <tmpdir> <gate 0|1>: three connections each offering one
+# classical key exchange. FAIL stands whatever the gate; PASS needs gate 1 (the
+# main connection completed with a verified host key).
+audit_refusal() {
+  local i="$1" tmp="$2" gate="$3" alg n=0 refused=0 negotiated=0 log
+  for alg in curve25519-sha256 ecdh-sha2-nistp256 diffie-hellman-group14-sha256; do
+    n=$((n + 1))
+    log="${tmp}/probe-${i}-${n}.log"
+    : > "${log}"
+    audit_ssh_run "${i}" "${log}" -o "KexAlgorithms=${alg}"
+    if audit_log_negotiated "${log}"; then
+      negotiated=1
+    elif [[ "${_AUDIT_RC}" -eq 255 ]] \
+      && audit_log_has "${log}" '^Unable to negotiate with .*no matching key exchange method found'; then
+      refused=$((refused + 1))
+    fi
+  done
+  if [[ "${negotiated}" -eq 1 ]]; then
+    printf '%s\n' "FAIL"
+  elif [[ "${refused}" -eq 3 && "${gate}" -eq 1 ]]; then
+    printf '%s\n' "PASS"
+  else
+    printf '%s\n' "UNMEASURED"
+  fi
+}
+
+# audit_ping <name>: one ping with a two-second bound; the flag differs by OS.
+audit_ping() {
+  case "${_AUDIT_UNAME:-$(uname -s)}" in
+    Linux) "${_PING_BIN:-ping}" -c 1 -W 2 "$1" > /dev/null 2>&1 ;;
+    Darwin) "${_PING_BIN:-ping}" -c 1 -t 2 "$1" > /dev/null 2>&1 ;;
+    *) return 1 ;;
+  esac
+}
+
+# audit_refused <index> <tmpdir>: a "refused" target must answer a connection
+# with Connection refused while the host still answers a ping. The ping is
+# IPv4-only on Darwin, so a refused IPv6 literal there reads unmeasured.
+audit_refused() {
+  local i="$1" log="$2/refused-$1.log"
+  : > "${log}"
+  audit_ssh_run "${i}" "${log}"
+  if audit_log_has "${log}" '^debug[0-9]+: Connection established\.'; then
+    printf '%s\n' "FAIL"
+  elif audit_log_has "${log}" '^ssh: connect to host .*: Connection refused$' && audit_ping "${T_NAME[i]}"; then
+    printf '%s\n' "PASS"
+  else
+    printf '%s\n' "UNMEASURED"
+  fi
+}
+
+# audit_wanted <index> <column-filter>: the columns to evaluate for a target,
+# its own list intersected with --check (empty filter keeps all).
+audit_wanted() {
+  local i="$1" filter="$2" tok toks out=""
+  if [[ "${T_CHECKS[i]}" == "refused" ]]; then
+    tok=refused
+    if [[ -z "${filter}" || ",${filter}," == *",${tok},"* ]]; then out="${tok}"; fi
+  else
+    IFS=, read -r -a toks <<< "${T_CHECKS[i]}"
+    for tok in "${toks[@]}"; do
+      if [[ -z "${filter}" || ",${filter}," == *",${tok},"* ]]; then out="${out:+${out},}${tok}"; fi
+    done
+  fi
+  printf '%s\n' "${out}"
+}
+
+# audit_eval_target <index> <tmpdir> <wanted>: prints one tab-separated row,
+# label name kex hostkey userkey refuses server_version [via=J1,...,Jk]; "n/a"
+# marks a column that was not requested; via= appears only for a target routed
+# through ProxyJump.
+audit_eval_target() {
+  local i="$1" tmp="$2" wanted="$3" log parsed rc
+  local kex="" hk_alg="" state="" fp="" ver="" gate=0 auth done_ok=0
+  local c_kex="n/a" c_hk="n/a" c_uk="n/a" c_ref="n/a" via=""
+  if ! audit_route_prepare "${i}"; then
+    # Nothing connected: every requested column is unmeasured.
+    printf 'ssh-crypto-audit: %s: route unmeasured (%s)\n' "${T_LABEL[i]}" "${_AUDIT_REASON}" >&2
+    : > "${tmp}/force-${i}"
+    case ",${wanted}," in *,kex,*) c_kex="UNMEASURED" ;; esac
+    case ",${wanted}," in *,hostkey,*) c_hk="UNMEASURED" ;; esac
+    case ",${wanted}," in *,userkey,*) c_uk="UNMEASURED" ;; esac
+    case ",${wanted}," in *,refusal,*) c_ref="UNMEASURED" ;; esac
+    [[ "${wanted}" != "refused" ]] || c_ref="UNMEASURED"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t-\n' "${T_LABEL[i]}" "${T_NAME[i]}" "${c_kex}" "${c_hk}" "${c_uk}" "${c_ref}"
+    return 0
+  fi
+  [[ -z "${_AUDIT_VIA}" ]] || via=$'\t'"via=${_AUDIT_VIA}"
+  if [[ "${wanted}" == "refused" ]]; then
+    c_ref="$(audit_refused "${i}" "${tmp}")"
+    printf '%s\t%s\tn/a\tn/a\tn/a\t%s\t-%s\n' "${T_LABEL[i]}" "${T_NAME[i]}" "${c_ref}" "${via}"
+    return 0
+  fi
+  log="${tmp}/main-${i}.log"
+  : > "${log}"
+  audit_ssh_run "${i}" "${log}"
+  rc="${_AUDIT_RC}"
+  parsed="$(audit_parse "${log}")" || parsed=""
+  kex="$(printf '%s\n' "${parsed}" | sed -n 's/^kex=//p')"
+  hk_alg="$(printf '%s\n' "${parsed}" | sed -n 's/^hostkey_alg=//p')"
+  state="$(printf '%s\n' "${parsed}" | sed -n 's/^hostkey_state=//p')"
+  fp="$(printf '%s\n' "${parsed}" | sed -n 's/^accepted_fp=//p')"
+  ver="$(printf '%s\n' "${parsed}" | sed -n 's/^server_version=//p')"
+  [[ -n "${ver}" ]] || ver="-"
+  auth="$(printf '%s\n' "${parsed}" | sed -n 's/^authenticated=//p')"
+  audit_completed "${rc}" "${auth:-0}" && done_ok=1
+  [[ "${done_ok}" -eq 1 && "${state}" == "verified" ]] && gate=1
+  case ",${wanted}," in
+    *,kex,*) c_kex="$(audit_gate "$(audit_kex "${kex}")" "${done_ok}")" ;;
+  esac
+  case ",${wanted}," in
+    *,hostkey,*) c_hk="$(audit_gate "$(audit_hostkey "${hk_alg}" "${state}")" "${done_ok}")" ;;
+  esac
+  case ",${wanted}," in
+    *,userkey,*) c_uk="$(audit_gate "$(audit_userkey "${fp}" "${kex}" "${T_PURPOSE[i]}" "${state}")" "${done_ok}")" ;;
+  esac
+  case ",${wanted}," in
+    *,refusal,*) c_ref="$(audit_refusal "${i}" "${tmp}" "${gate}")" ;;
+  esac
+  # R6: a target with no kex line, or a refusal check whose main connection did
+  # not complete with a verified key, is unmeasured whatever its columns show.
+  # Load-bearing: with no kex line the hostkey column can still read PASS (its
+  # algorithm and verified lines may be present), so when kex is not a requested
+  # column this force file is the only thing that makes the target unmeasured.
+  if [[ -z "${kex}" ]]; then : > "${tmp}/force-${i}"; fi
+  case ",${wanted}," in
+    *,refusal,*) [[ "${gate}" -eq 1 ]] || : > "${tmp}/force-${i}" ;;
+  esac
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s%s\n' "${T_LABEL[i]}" "${T_NAME[i]}" "${c_kex}" "${c_hk}" "${c_uk}" "${c_ref}" "${ver}" "${via}"
+}
+
+# audit_row_flags <row>: sets _AUDIT_UNMEASURED / _AUDIT_FAILED from the four
+# verdict columns by allow-list: PASS and n/a are fine, FAIL MISMATCH UNKNOWN
+# NONE are failures, anything else (-, UNMEASURED, a surprise) is unmeasured.
+audit_row_flags() {
+  local cols col idx
+  IFS=$'\t' read -r -a cols <<< "$1"
+  for idx in 2 3 4 5; do
+    col="${cols[idx]:-}"
+    case "${col}" in
+      PASS | n/a) ;;
+      FAIL | MISMATCH | UNKNOWN | NONE) _AUDIT_FAILED=1 ;;
+      *) _AUDIT_UNMEASURED=1 ;;
+    esac
+  done
+}
+
+# audit_print_row <tsv 0|1> <row>
+audit_print_row() {
+  if [[ "$1" -eq 1 ]]; then
+    printf '%s\n' "$2"
+  else
+    printf '%s\n' "$2" | awk -F'\t' '{ printf "%s %s KEX=%s HOSTKEY=%s USERKEY=%s REFUSES=%s %s", $1, $2, $3, $4, $5, $6, $7; if (NF >= 8) printf " %s", $8; printf "\n" }'
+  fi
+}
+
+# audit_run_targets <tmpdir> <only> <check> <tsv>: the runner proper; returns
+# the exit status the whole command should use.
+audit_run_targets() {
+  local tmp="$1" only="$2" check="$3" tsv="$4" i n=${#T_LABEL[@]} tok toks wanted row evaluated=0
+  IFS=, read -r -a toks <<< "${only}"
+  for tok in "${toks[@]}"; do
+    local found=0 j
+    for ((j = 0; j < n; j++)); do
+      [[ "${T_LABEL[j]}" == "${tok}" ]] && found=1
+    done
+    [[ "${found}" -eq 1 ]] || {
+      printf 'ssh-crypto-audit: unknown label in --only: %s\n' "${tok}" >&2
+      return 2
+    }
+  done
+  printf 'client: %s\n' "$("${_SSH_BIN:-ssh}" -V 2>&1)"
+  _AUDIT_UNMEASURED=0
+  _AUDIT_FAILED=0
+  for ((i = 0; i < n; i++)); do
+    if [[ -n "${only}" && ",${only}," != *",${T_LABEL[i]},"* ]]; then continue; fi
+    wanted="$(audit_wanted "${i}" "${check}")"
+    if [[ -z "${wanted}" ]]; then
+      # A label the operator named with --only must not vanish silently.
+      if [[ -n "${only}" ]]; then
+        printf 'ssh-crypto-audit: %s: nothing to check under --check, unmeasured\n' "${T_LABEL[i]}" >&2
+        _AUDIT_UNMEASURED=1
+      fi
+      continue
+    fi
+    evaluated=$((evaluated + 1))
+    row="$(audit_eval_target "${i}" "${tmp}" "${wanted}")"
+    audit_print_row "${tsv}" "${row}"
+    audit_row_flags "${row}"
+    [[ ! -e "${tmp}/force-${i}" ]] || _AUDIT_UNMEASURED=1
+  done
+  if [[ "${evaluated}" -eq 0 ]]; then
+    printf 'ssh-crypto-audit: no checks to run\n' >&2
+    return 2
+  fi
+  if [[ "${_AUDIT_UNMEASURED}" -eq 1 ]]; then return 2; fi
+  if [[ "${_AUDIT_FAILED}" -eq 1 ]]; then return 1; fi
+  return 0
+}
+
+main() {
+  local targets="" only="" check="" tsv=0 only_set=0 check_set=0 rc
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --targets | --only | --check)
+        [[ $# -ge 2 ]] || {
+          usage
+          return 2
+        }
+        case "$1" in
+          --targets)
+            [[ -n "$2" ]] || {
+              usage
+              return 2
+            }
+            targets="$2"
+            ;;
+          --only)
+            only="$2"
+            only_set=1
+            ;;
+          --check)
+            check="$2"
+            check_set=1
+            ;;
+        esac
+        shift 2
+        ;;
+      --tsv)
+        tsv=1
+        shift
+        ;;
+      -h | --help)
+        usage
+        return 0
+        ;;
+      *)
+        usage
+        return 2
+        ;;
+    esac
+  done
+  if [[ "${check_set}" -eq 1 ]] && ! audit_list_valid "${check}" kex hostkey userkey refusal refused; then
+    printf 'ssh-crypto-audit: bad --check value: %s\n' "${check}" >&2
+    return 2
+  fi
+  if [[ "${only_set}" -eq 1 ]] && ! audit_only_valid "${only}"; then
+    printf 'ssh-crypto-audit: bad --only value: %s\n' "${only}" >&2
+    return 2
+  fi
+  audit_self_check || {
+    printf 'ssh-crypto-audit: self-check failed\n' >&2
+    return 2
+  }
+  audit_load_targets "${targets:-$(audit_targets_file)}" || return 2
+  # The audit runs in a background subshell so this shell can catch a signal
+  # sent to its own pid, forward it and wait: without that the parent dies and
+  # the subshell goes on connecting to the remaining targets.
+  _AUDIT_SUB=""
+  trap '_audit_forward 129' HUP
+  trap '_audit_forward 130' INT
+  trap '_audit_forward 143' TERM
+  (
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/ssh-audit.XXXXXX")" || exit 2
+    trap 'rm -rf -- "${tmp}"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    audit_run_targets "${tmp}" "${only}" "${check}" "${tsv}"
+    exit $?
+  ) &
+  _AUDIT_SUB=$!
+  wait "${_AUDIT_SUB}"
+  rc=$?
+  _AUDIT_SUB=""
+  trap - HUP INT TERM
+  return "${rc}"
+}
+
+# _audit_forward <exit status>: forward TERM to the audit subshell, let it run
+# its own cleanup, then exit with 128 plus the signal.
+_audit_forward() {
+  if [[ -n "${_AUDIT_SUB:-}" ]]; then
+    kill -TERM "${_AUDIT_SUB}" 2> /dev/null
+    wait "${_AUDIT_SUB}" 2> /dev/null
+  fi
+  exit "$1"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  main "$@"
+  exit $?
+fi

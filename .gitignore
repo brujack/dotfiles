@@ -57,3 +57,6 @@ htmlcov/
 # Interrupted check-versions --update leftovers (lib/ cannot trap)
 lib/.constants.*
 lib/.refresh-pins.*
+
+# Per-machine ssh-crypto-audit target list (the .example file is tracked)
+config/ssh-audit-targets

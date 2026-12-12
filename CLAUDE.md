@@ -8,7 +8,7 @@ Personal development environment bootstrapping system for macOS and Linux (Ubunt
 
 ## Layout
 
-Tracked top-level dirs: `bin/` (`repo-session`, `home-lan-probe`), `lib/` (shell libraries), `config/` (`profiles.sh`, git-ignored `local.sh`, `hook_repos.sh`, `repo-sessions.sh`), `scripts/`, `tests/`, `docs/`, `.config/` (`.zshrc.d/`), `.github/` (workflows), `.claude/`, `powershell/`, `LaunchAgents/`, `keys/`, `manifests/`, `pyenv.d/`, `.ssh/`, `.vscode/`, `.warp/`; `pyenv.d/rehash/*.bash` is installed as a copy into `${PYENV_ROOT}/pyenv.d/rehash/`, never symlinked, so edits need a reinstall; regenerate with `git ls-files | awk -F/ 'NF>1{print $1}' | sort -u`, never from memory. → `dotfiles-conventions.md` § `CLAUDE.md budget: Layout directory tree`
+Tracked top-level dirs: `bin/` (operator tools), `lib/` (shell libraries), `config/` (`profiles.sh`, git-ignored `local.sh`, `hook_repos.sh`, `repo-sessions.sh`), `scripts/`, `tests/`, `docs/`, `.config/` (`.zshrc.d/`), `.github/` (workflows), `.claude/`, `powershell/`, `LaunchAgents/`, `keys/`, `manifests/`, `pyenv.d/`, `.ssh/`, `.vscode/`, `.warp/`; `pyenv.d/rehash/*.bash` is installed as a copy into `${PYENV_ROOT}/pyenv.d/rehash/`, never symlinked, so edits need a reinstall; regenerate with `git ls-files | awk -F/ 'NF>1{print $1}' | sort -u`, never from memory. → `dotfiles-conventions.md` § `CLAUDE.md budget: Layout directory tree`
 
 ## 10-80-10 Execution Cycle
 
@@ -139,11 +139,7 @@ Requires: admin terminal (symlinks need elevation), Node.js (installed via Choco
 
 ### Version Pinning
 
-All tool versions are defined as constants in `lib/constants.sh`:
-
-```bash
-# see lib/constants.sh for current pins: GO_VER, PYTHON_VER, RUBY_VER, RUSTUP_VER
-```
+All tool versions are defined as constants in `lib/constants.sh`.
 
 Bump versions in these constants only, never hardcoded elsewhere; when one changes, update every other reference to it in the repo.
 
@@ -319,6 +315,7 @@ pwsh -Command "Install-Module PSScriptAnalyzer -Force -Scope CurrentUser"
 
 - A test seam is a variable with a production default — `local _file="${VAR:-<real path>}"` — not a naming rule: seams below are named `_RUSTUP_INIT_*`, `GGSHIELD_BIN`, `LEDGER_BIN`, `_AWS_*`, `_RHN_*`, `_CARGO_BIN`, and more.
 - In tests, set the seam variable to a writable temp copy; leave it unset in production code. → `dotfiles-test-seams.md` § `Test seam idiom and override pattern`
+- Stub `bin/ssh-crypto-audit` only via its seams. → `dotfiles-test-seams.md` § `ssh-crypto-audit seams`
 
 - Never point `_AI_CONFIG_GIT` (`lib/helpers.sh:_ai_config_tracked_items`) at `tests/mocks/git`; `load_mocks` sets it to the real git. → `dotfiles-test-seams.md` § `_AI_CONFIG_GIT seam`
 - `load_mocks` builds the ai-config fixture only under `LOAD_MOCKS_AI_CONFIG=1` (`workflows.bats`); otherwise `_OVERRIDE_AI_CONFIG_DIR` points at a missing path named after that remedy. A test needing other contents overrides it and calls `track_ai_config_fixture`. → `dotfiles-test-seams.md` § `load_mocks _OVERRIDE_AI_CONFIG_DIR default`

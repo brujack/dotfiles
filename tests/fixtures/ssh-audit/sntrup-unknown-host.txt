@@ -1,0 +1,113 @@
+# ssh -E <log> -vvv -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -T bruce@192.168.41.4 exit | client OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026 | captured 2026-12-11 | ssh -E log (redacted: "debug3: Ignored env <NAME>" lines removed)
+debug1: OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
+debug3: Running on Linux 7.0.0-43-generic #43-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:25:25 UTC 2026 x86_64
+debug3: Started with: ssh -E /tmp/tmp.GaBdS7Bb2Q/sn.log -vvv -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -T bruce@192.168.41.4 exit
+debug1: Reading configuration data /home/bruce/.ssh/config
+debug2: checking match for 'host claude exec "[ \\"$(uname -s)\\" = Darwin ] && test -x $HOME/.local/bin/home-lan-probe && ! $HOME/.local/bin/home-lan-probe 192.168.51.17 SHA256:ng/HWNyh2AZ1gm9iMy1Vd59+VFq8Sx00SJ6Uh3a7qfY"' host 192.168.41.4 originally 192.168.41.4
+debug3: /home/bruce/.ssh/config line 52: not matched 'host "192.168.41.4"' 
+debug3: /home/bruce/.ssh/config line 52: skipped exec "[ "$(uname -s)" = Darwin ] && test -x $HOME/.local/bin/home-lan-probe && ! $HOME/.local/bin/home-lan"
+debug2: match not found
+debug2: checking match for 'host workstation exec "[ \\"$(uname -s)\\" = Darwin ] && test -x $HOME/.local/bin/home-lan-probe && ! $HOME/.local/bin/home-lan-probe 192.168.51.12 SHA256:ZVFVKdcncNrEMmWrb/4gDdgn6NP0lgpQm1vxyFe1y/o"' host 192.168.41.4 originally 192.168.41.4
+debug3: /home/bruce/.ssh/config line 54: not matched 'host "192.168.41.4"' 
+debug3: /home/bruce/.ssh/config line 54: skipped exec "[ "$(uname -s)" = Darwin ] && test -x $HOME/.local/bin/home-lan-probe && ! $HOME/.local/bin/home-lan"
+debug2: match not found
+debug2: checking match for 'host claude exec "[ \\"$(uname -s)\\" = Darwin ]"' host 192.168.41.4 originally 192.168.41.4
+debug3: /home/bruce/.ssh/config line 56: not matched 'host "192.168.41.4"' 
+debug3: /home/bruce/.ssh/config line 56: skipped exec "[ "$(uname -s)" = Darwin ]"
+debug2: match not found
+debug2: checking match for 'host workstation exec "[ \\"$(uname -s)\\" = Darwin ]"' host 192.168.41.4 originally 192.168.41.4
+debug3: /home/bruce/.ssh/config line 64: not matched 'host "192.168.41.4"' 
+debug3: /home/bruce/.ssh/config line 64: skipped exec "[ "$(uname -s)" = Darwin ]"
+debug2: match not found
+debug2: checking match for 'host workstation.home.conecrazy.ca exec "[ \\"$(uname -s)\\" = Darwin ]"' host 192.168.41.4 originally 192.168.41.4
+debug3: /home/bruce/.ssh/config line 73: not matched 'host "192.168.41.4"' 
+debug3: /home/bruce/.ssh/config line 73: skipped exec "[ "$(uname -s)" = Darwin ]"
+debug2: match not found
+debug1: Reading configuration data /etc/ssh/ssh_config
+debug3: /etc/ssh/ssh_config line 19: Including file /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf depth 0
+debug1: Reading configuration data /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf
+debug3: /etc/ssh/ssh_config line 19: Including file /etc/ssh/ssh_config.d/50-rex.conf depth 0
+debug1: Reading configuration data /etc/ssh/ssh_config.d/50-rex.conf
+debug2: checking match for 'exec "/bin/sh -c '[ x$TERM = xxterm-rex ] && [ ! -f ~/.config/rex/ssh_config ]'"' host 192.168.41.4 originally 192.168.41.4
+debug1: Executing command: '/bin/sh -c '[ x$TERM = xxterm-rex ] && [ ! -f ~/.config/rex/ssh_config ]''
+debug3: command returned status 1
+debug3: /etc/ssh/ssh_config.d/50-rex.conf line 10: not matched 'exec "/bin/sh -c '[ x$TERM = xxterm-rex ] && [ ! -f ~/.config/rex/ssh_config ]'"' 
+debug2: match not found
+debug1: /etc/ssh/ssh_config line 21: Applying options for *
+debug2: resolve_canonicalize: hostname 192.168.41.4 is address
+debug3: expanded UserKnownHostsFile '~/.ssh/known_hosts' -> '/home/bruce/.ssh/known_hosts'
+debug3: expanded UserKnownHostsFile '~/.ssh/known_hosts2' -> '/home/bruce/.ssh/known_hosts2'
+debug3: channel_clear_timeouts: clearing
+debug3: ssh_connect_direct: entering
+debug1: Connecting to 192.168.41.4 [192.168.41.4] port 22.
+debug3: set_sock_tos: set socket 4 IP_TOS 0xb8
+debug1: Connection established.
+debug1: loaded pubkey from /home/bruce/.ssh/id_rsa: RSA SHA256:1oxkqbU38btLbtLQyy2eIlI+96n+PDWvuuZo9795ntA
+debug1: identity file /home/bruce/.ssh/id_rsa type 0
+debug1: no identity pubkey loaded from /home/bruce/.ssh/id_rsa
+debug1: no pubkey loaded from /home/bruce/.ssh/id_ecdsa
+debug1: identity file /home/bruce/.ssh/id_ecdsa type -1
+debug1: no identity pubkey loaded from /home/bruce/.ssh/id_ecdsa
+debug1: no pubkey loaded from /home/bruce/.ssh/id_ecdsa_sk
+debug1: identity file /home/bruce/.ssh/id_ecdsa_sk type -1
+debug1: no identity pubkey loaded from /home/bruce/.ssh/id_ecdsa_sk
+debug1: loaded pubkey from /home/bruce/.ssh/id_ed25519: ED25519 SHA256:pE53UviiY9JM7xQreEnp0LKaojgEpZ4HKA/3Jbr7aHM
+debug1: identity file /home/bruce/.ssh/id_ed25519 type 2
+debug1: no identity pubkey loaded from /home/bruce/.ssh/id_ed25519
+debug1: no pubkey loaded from /home/bruce/.ssh/id_ed25519_sk
+debug1: identity file /home/bruce/.ssh/id_ed25519_sk type -1
+debug1: no identity pubkey loaded from /home/bruce/.ssh/id_ed25519_sk
+debug1: Local version string SSH-2.0-OpenSSH_10.2p1 Ubuntu-2ubuntu3.8
+debug1: Remote protocol version 2.0, remote software version OpenSSH_9.6p1 Ubuntu-3ubuntu13.20
+debug1: compat_banner: match: OpenSSH_9.6p1 Ubuntu-3ubuntu13.20 pat OpenSSH* compat 0x04000000
+debug2: fd 4 setting O_NONBLOCK
+debug1: Authenticating to 192.168.41.4:22 as 'bruce'
+debug1: load_hostkeys: fopen /home/bruce/.ssh/known_hosts2: No such file or directory
+debug1: load_hostkeys: fopen /etc/ssh/ssh_known_hosts: No such file or directory
+debug1: load_hostkeys: fopen /etc/ssh/ssh_known_hosts2: No such file or directory
+debug3: order_hostkeyalgs: no algorithms matched; accept original
+debug3: send packet: type 20
+debug1: SSH2_MSG_KEXINIT sent
+debug3: receive packet: type 20
+debug1: SSH2_MSG_KEXINIT received
+debug2: local client KEXINIT proposal
+debug2: KEX algorithms: mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512,diffie-hellman-group14-sha256,ext-info-c,kex-strict-c-v00@openssh.com
+debug2: host key algorithms: ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp521-cert-v01@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com,sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,rsa-sha2-512-cert-v01@openssh.com,rsa-sha2-256-cert-v01@openssh.com,ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com,rsa-sha2-512,rsa-sha2-256
+debug2: ciphers ctos: chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr
+debug2: ciphers stoc: chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr
+debug2: MACs ctos: umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1
+debug2: MACs stoc: umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1
+debug2: compression ctos: none,zlib@openssh.com
+debug2: compression stoc: none,zlib@openssh.com
+debug2: languages ctos: 
+debug2: languages stoc: 
+debug2: first_kex_follows 0 
+debug2: reserved 0 
+debug2: peer server KEXINIT proposal
+debug2: KEX algorithms: sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512,diffie-hellman-group14-sha256,ext-info-s,kex-strict-s-v00@openssh.com
+debug2: host key algorithms: rsa-sha2-512,rsa-sha2-256,ecdsa-sha2-nistp256,ssh-ed25519
+debug2: ciphers ctos: chacha20-poly1305@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr,aes128-gcm@openssh.com,aes256-gcm@openssh.com
+debug2: ciphers stoc: chacha20-poly1305@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr,aes128-gcm@openssh.com,aes256-gcm@openssh.com
+debug2: MACs ctos: umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1
+debug2: MACs stoc: umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1
+debug2: compression ctos: none,zlib@openssh.com
+debug2: compression stoc: none,zlib@openssh.com
+debug2: languages ctos: 
+debug2: languages stoc: 
+debug2: first_kex_follows 0 
+debug2: reserved 0 
+debug3: kex_choose_conf: will use strict KEX ordering
+debug1: kex: algorithm: sntrup761x25519-sha512@openssh.com
+debug1: kex: host key algorithm: ssh-ed25519
+debug1: kex: server->client cipher: chacha20-poly1305@openssh.com MAC: <implicit> compression: none
+debug1: kex: client->server cipher: chacha20-poly1305@openssh.com MAC: <implicit> compression: none
+debug3: send packet: type 30
+debug1: expecting SSH2_MSG_KEX_ECDH_REPLY
+debug3: receive packet: type 31
+debug1: SSH2_MSG_KEX_ECDH_REPLY received
+debug1: Server host key: ssh-ed25519 SHA256:a3JV9pxDnH5IDaGFlmThTrBoXqxG0HtT1pJAkqObfkI
+debug1: load_hostkeys: fopen /home/bruce/.ssh/known_hosts2: No such file or directory
+debug1: load_hostkeys: fopen /etc/ssh/ssh_known_hosts: No such file or directory
+debug1: load_hostkeys: fopen /etc/ssh/ssh_known_hosts2: No such file or directory
+No ED25519 host key is known for 192.168.41.4 and you have requested strict checking.
+Host key verification failed.

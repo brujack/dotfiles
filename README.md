@@ -296,6 +296,39 @@ Each repo under active work has a tmux session running `claude --remote-control`
 
 Design: `docs/superpowers/specs/2026-11-19-repo-session-management-design.md`.
 
+### ssh crypto audit
+
+`bin/ssh-crypto-audit` reports, per ssh target, whether the connection negotiated a post-quantum key exchange, whether the host key is RSA, whether this machine's user key is the one registered for it, and whether the server refuses classical key exchanges. It is read-only: it never writes `known_hosts` and never calls `sudo`.
+
+Targets come from `config/ssh-audit-targets` (git-ignored, one per site; copy `config/ssh-audit-targets.example`). One target per line, six fields: `<label> <name> <port> <user> <purpose> <checks>`. `purpose` is `github` or `fleet`; `checks` is a comma list of `kex,hostkey,userkey,refusal`, or the single word `refused` (the connection must fail with "Connection refused" while the host still answers one ping). A malformed line or duplicate label exits 2.
+
+```bash
+bin/ssh-crypto-audit [--targets FILE] [--only LABEL[,LABEL...]] [--check COL[,COL...]] [--tsv]
+```
+
+- `--targets FILE` reads that file instead of `config/ssh-audit-targets`.
+- `--only` limits the run to the named labels; an unknown label exits 2, and so does a named label that `--check` leaves nothing to check (it is reported on stderr, never dropped).
+- `--check` limits the columns to `kex`, `hostkey`, `userkey`, `refusal` or `refused`, intersected with each target's own list.
+- `--tsv` prints tab-separated rows (`label name kex hostkey userkey refuses server_version`) instead of `label name KEX=.. HOSTKEY=.. USERKEY=.. REFUSES=.. version`.
+
+Every run that reaches the targets prints `client: <ssh -V output>` as the first line of stdout, before any row and in `--tsv` mode too (a usage or target-file error exits 2 before it); a consumer of the rows must skip it.
+
+Columns: `KEX` is `PASS` for a post-quantum hybrid (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`), `FAIL` for any other algorithm. `HOSTKEY` is `PASS` for an RSA host key (`rsa-sha2-512`, `rsa-sha2-256`) whose key verified against `known_hosts`, `FAIL` for another algorithm or a failed check, `UNKNOWN` when the key is not held, `MISMATCH` when it changed. `USERKEY` is `PASS` when the accepted key's fingerprint matches this machine's registry key (`keys/ssh/<host>.<purpose>.pub`), `FAIL` when it differs or when the registry file is missing or unreadable (`keys/ssh/` arrives with PR2, so until then every `USERKEY` check that reaches the comparison reads `FAIL`), `NONE` when no key was accepted. `REFUSES` is `PASS` when three single-classical-algorithm connections are all refused, `FAIL` when any negotiates; for a `refused` target it is `PASS` on "Connection refused" plus a ping answer. `-` means not negotiated, `n/a` means not requested, `UNMEASURED` means no trustworthy reading.
+
+Exit codes: `0` every requested column passed, `1` at least one failed, `2` something was unmeasured or the invocation was bad; `2` wins over `1`.
+
+Routing: before connecting, the audit resolves each target with `ssh -G -p <port> -l <user> -- <name>`. A target routed through `ProxyJump` is reached through a `ProxyCommand` the audit builds itself and passes with `-o` on every connection (the main one and the three refusal probes), because OpenSSH starts each jump hop as its own `ssh -W` and forwards none of the audit's options: the hops would otherwise keep `UpdateHostKeys` at its default (it can write `known_hosts`) and could prompt. Each hop runs with `BatchMode=yes`, `StrictHostKeyChecking=yes`, `UpdateHostKeys=no`, `CheckHostIP=no`, no control socket, no forwardings and `PermitLocalCommand=no`. A direct target and every hop not given a chain of its own also pin their jump decision on the command line (a routed target is already pinned by the built `ProxyCommand`, which overrides a config `ProxyJump`), because ssh re-reads its config on each invocation and a `Match exec` (for example a network probe) can answer differently at connect time than at `-G` time: `-o ProxyJump=none`, plus `-o ProxyCommand=none` when the config has no `ProxyCommand` (a config `ProxyCommand` is left alone so its `%h` expands at the ssh that owns it). `HostName` is never pinned, since a `HostName` on the command line changes what `Match host` tests and so which config blocks apply; user and port are passed as `-l`/`-p` (the target as `user@name`) with the values `-G` resolved; the final `-G` reads the hostname (a consistency check against the first resolve), `ProxyJump` and `ProxyCommand` back. Nothing embedded in a nested command may contain `%`. A hop with its own `ProxyCommand` (for example `cloudflared access ssh`) keeps it; a hop with its own `ProxyJump` is hardened recursively, to at most 4 hops in all. Before connecting, `ssh -G` is run again on the final options and must show no `ProxyJump` and exactly the built `ProxyCommand` (OpenSSH omits the `proxyjump` line when it is none); any mismatch, a `-G` failure, an `ssh://` or otherwise out-of-charset jump entry, or a longer chain makes that target `UNMEASURED` (exit 2) without connecting, with the reason on stderr. A routed target's row ends with a `via=<J1,...,Jk>` field (the last tab-separated field with `--tsv`, so the row has 8 fields instead of 7); direct targets print exactly the 7 fields.
+
+The audit reads only ssh's own `-E` debug log. A `PASS` needs a completed connection (ssh status 0-123 and exactly one `Authenticated to` line), so a target that does not accept this machine's key reads unmeasured.
+
+Known limits:
+
+- A server that genuinely completes authentication can still claim which user key it accepted; `USERKEY` trusts a verified, authenticated server.
+- Host certificates read as unmeasured.
+- A rekey during the session reads as unmeasured.
+- A `refused` IPv6 literal on macOS reads unmeasured (the ping there is IPv4-only).
+- A config `ProxyCommand` is left as configured: if it itself runs `ssh -W`, that nested ssh does not get the audit's hardening. Today's config uses only `cloudflared`.
+
 ### Re-running after shell change
 
 After switching to zsh, run setup again from the new shell:
