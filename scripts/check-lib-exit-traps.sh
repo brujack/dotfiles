@@ -42,10 +42,12 @@ set -o pipefail
 declare -A _LIB_TRAP_ALLOWLIST=(
   ["lib/developer.sh"]="1"
   ["lib/linux_ubuntu.sh"]="1"
+  ["lib/ssh_harden.sh"]="1"
 )
 declare -A _LIB_TRAP_ALLOWLIST_REASON=(
   ["lib/developer.sh"]="subshell-scoped gpg homedir cleanup, see the header comment above _aws_verify_zip"
   ["lib/linux_ubuntu.sh"]="subshell-scoped gpg homedir cleanup in _ms_verify_deb, the same shape as _aws_verify_zip"
+  ["lib/ssh_harden.sh"]="subshell-scoped temp dir cleanup in _harden_fleet_check (the known_hosts_fleet copy read from the fleet ref), the shell-010 ( ) plus EXIT shape"
 )
 
 # Resolves the directory scope is computed relative to: the override root

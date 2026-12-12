@@ -271,6 +271,35 @@ _cheat_seed() {
   [ -d "${HOME}/bin" ]
 }
 
+@test "setup_user warns and continues when authorized-keys returns 2" {
+  export MACOS=1
+  unset LINUX UBUNTU
+  run_authorized_keys() { return 2; }
+  run run_setup_user
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[WARN]"*"authorized_keys has keys outside the registry"* ]]
+  [[ "$output" == *"Setting up cheat.sh"* ]]
+}
+
+@test "setup_user fails when authorized-keys returns 1" {
+  export MACOS=1
+  unset LINUX UBUNTU
+  run_authorized_keys() { return 1; }
+  run run_setup_user
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"Setting up cheat.sh"* ]]
+}
+
+@test "setup_user calls authorized-keys after symlinks" {
+  export MACOS=1
+  unset LINUX UBUNTU
+  setup_dotfile_symlinks() { printf 'symlinks\n' >> "${BATS_TEST_TMPDIR}/order"; return 0; }
+  run_authorized_keys() { printf 'authkeys\n' >> "${BATS_TEST_TMPDIR}/order"; return 0; }
+  run run_setup_user
+  [ "$status" -eq 0 ]
+  [ "$(grep -n -e symlinks -e authkeys "${BATS_TEST_TMPDIR}/order" | tr '\n' ' ')" = "1:symlinks 2:authkeys " ]
+}
+
 @test "run_setup_user stops when install_bats returns 1" {
   export MACOS=1
   unset LINUX UBUNTU

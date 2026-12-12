@@ -132,6 +132,33 @@ _aws_key_make_fixture() {
   [ "${SETUP_USER}" -eq 1 ]
 }
 
+@test "process_args -t ssh-harden sets SSH_HARDEN" {
+  process_args -t ssh-harden
+  [ "${SSH_HARDEN}" -eq 1 ]
+}
+
+@test "process_args --stage pin sets SSH_HARDEN_STAGE" {
+  process_args -t ssh-harden --stage pin
+  [ "${SSH_HARDEN_STAGE}" = "pin" ]
+}
+
+@test "process_args --stage without a value exits 1" {
+  run process_args -t ssh-harden --stage
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"Error: --stage requires a value"* ]]
+}
+
+@test "process_args --stage with an empty value exits 1" {
+  run process_args -t ssh-harden --stage ""
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"Error: --stage requires a value"* ]]
+}
+
+@test "process_args --prune sets AUTHKEYS_PRUNE" {
+  process_args -t setup_user --prune
+  [ "${AUTHKEYS_PRUNE}" -eq 1 ]
+}
+
 @test "process_args sets SETUP for -t setup" {
   process_args -t setup
   [ "${SETUP}" -eq 1 ]
@@ -3669,6 +3696,7 @@ _tracked_lib_count() {
     launch_agents.sh:install_renovate_held_agent legacy_rsync.sh:sync_legacy_dirs
     linux_shared.sh:install_git_linux linux_ubuntu.sh:install_ubuntu_packages
     macos.sh:install_rosetta repo_sessions.sh:install_repo_sessions ssh_keys.sh:run_ssh_keys
+    ssh_authorized_keys.sh:run_authorized_keys ssh_harden.sh:run_ssh_harden
     update_summary.sh:_update_summary
     workflows.sh:setup_claude_plugins)
   [ "${#_markers[@]}" -eq "$(_tracked_lib_count)" ]

@@ -745,6 +745,9 @@ Stopped: reviewer recommended stopping in round 2
 - R10 -> `./setup_env.sh -t ssh-keys` creates `~/.ssh/github_rsa` and `~/.ssh/fleet_rsa` as RSA 4096-bit keys with an empty passphrase and comment `bruce@<host> <purpose> <YYYY-MM-DD>`, skips without modifying any that already exists, creates no `gitlab` key, and does not change the agent. It refuses (rc 1) to create a key whose `keys/ssh/<host>.<purpose>.pub` is already in the registry, and prints the rotation steps; any github failure stops the run (rc 1) before `fleet_rsa` and before any upload. — supersedes the 2026-12-12 R10 amendment: a github key whose registry copy failed must never reach `gh ssh-key add`, so GitHub never holds a key `keys/ssh` lacks (push-time security review, operator-approved fix, 2026-12-12)
 - finding R10 (2026-12-12, PR2, reviewer B): DIFFERS — Generation (ssh-keygen -q -t rsa -b 4096 -N '' -C "bruce@<host> <purpose> <UTC YYYY-MM-DD>", :159-160), skip-if-exists (:150-153), no gitlab purpose (loop `for _purpose in github fleet`, :258), agent untouched (only ssh-add -l), registry refusal with rotation hint (:155-157) and return 1 before fleet on a github generate failure (:272-277) all match; but when an existing or new github_rsa cannot be derived (e.g. passphrase-protected), _ssh_keys_registry_copy only warns and returns 0 (:123-126), so this github failure (no registry copy) does not stop the run: fleet_rsa is still processed and the run ends rc 0 (no gh scope) or rc 2 (verify refuses upload), not rc 1; no upload happens, so only the stop/rc part differs.
 - R10 -> `./setup_env.sh -t ssh-keys` creates `~/.ssh/github_rsa` and `~/.ssh/fleet_rsa` as RSA 4096-bit keys with an empty passphrase and comment `bruce@<host> <purpose> <YYYY-MM-DD>`, skips without modifying any that already exists, creates no `gitlab` key, and does not change the agent. It refuses (rc 1) to create a key whose `keys/ssh/<host>.<purpose>.pub` is already in the registry, and prints the rotation steps. When the github step returns a failure (refusal, `ssh-keygen`, `chmod` or a failed registry write), the run stops (rc 1) before `fleet_rsa` and before any upload; an existing github key that cannot be derived from its private key is not a failure of that step: its registry copy is skipped with a warning, the run continues, and the key is never uploaded or suggested. — the previous R10 amendment overstated "any github failure"; an underivable existing key (for example passphrase-protected) only warns, by design of the R28 inventory, and the registration path refuses it with rc 2
+- R18 -> `--stage pin` refuses when `/etc/ssh/ssh_host_rsa_key` is under 4096 bits, or when `ssh-keygen -F <name> -f .ssh/known_hosts_fleet` on `origin/master` does not return that key for every name a client uses for the machine: its short host name, `<host>.home.conecrazy.ca`, and every `HostName` and `HostKeyAlias` value in a `.ssh/config` `Host` or `Match host`/`Match originalhost` block naming `<host>`, `<host>.home.conecrazy.ca` or `<host>-home`; and when `sshd -t` or `sshd -T` fails, or `sshd -T` lists any `hostkey` other than `/etc/ssh/ssh_host_rsa_key` or shows the drop-in's `KexAlgorithms` or `HostKeyAlgorithms` not in effect, it restores the previous drop-in (or deletes the new one when there was none) and does not reload sshd; the reload happens only after both checks pass. — the terraform_ansible inventory names dotfiles-owned machines only by bare host name with no `ansible_host` (measured 2026-12-12, `ansible/environments/home/hosts`: `workstation`, `claude`), which the short-name entry already covers, so dotfiles does not read another repo's inventory; the effect check and the restore come from Phase 2 review (a re-run of pin must not delete a drop-in in force, and a `KexAlgorithms` read earlier by sshd would otherwise leave pin reporting success with classical exchange still allowed)
+- R17 -> `-t ssh-harden --stage pin` writes `/etc/ssh/sshd_config.d/10-dotfiles-pq.conf` with exactly the three lines `KexAlgorithms -curve25519-sha256*,ecdh-*,diffie-hellman-*`, `HostKeyAlgorithms rsa-sha2-512,rsa-sha2-256` and `HostKey /etc/ssh/ssh_host_rsa_key`, followed by `PubkeyAcceptedAlgorithms rsa-sha2-512,rsa-sha2-256` only when the drop-in it replaces already held that line. — Phase 2 review: a pin re-run after `--stage users` would otherwise silently undo users and reopen ed25519 user keys after phase 5
+- R32 -> `--stage pin` never adds `PubkeyAcceptedAlgorithms` to a drop-in that lacks it (it only keeps one `--stage users` already wrote); only `--stage users` adds `PubkeyAcceptedAlgorithms rsa-sha2-512,rsa-sha2-256`, and on macOS no `ssh-harden` stage runs `launchctl kickstart`. — same reason as the R17 amendment of this date
 
 ## Spec alignment (2026-12-12, PR1)
 
@@ -802,6 +805,36 @@ Stopped: reviewer recommended stopping in round 2
 - V1: no evidence recorded
 - V2: Met 2026-12-12 for every reachable client: claude, workstation (OpenSSH 10.2p1), studio and laptop via laptop-1 (10.5p1) parse the branch config with ssh -G rc 0 and resolve KexAlgorithms to mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com; ratna (9.0p1) parses after the Match exec fix (b4c48d03) with sntrup761x25519-sha512@openssh.com; V1 baseline showed KEX PASS on every completed target. Work Macs repeat ssh -V and ssh -G in person at first pull.
 - V3: no evidence recorded
+- V4: no evidence recorded
+- V5: no evidence recorded
+- V6: no evidence recorded
+- V7: no evidence recorded
+- V8: no evidence recorded
+- V9: no evidence recorded
+- V10: no evidence recorded
+- V11: no evidence recorded
+
+## Spec alignment (2026-12-12, PR3)
+
+- spec: docs/superpowers/specs/2026-12-11-pq-ssh-dotfiles-design.md
+- anchor: 1943d827e4c3530150b9f32bad286d90502856cc
+- in scope: R15, R16, R17, R18, R19, R31, R32, R35
+- out of scope: R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11, R12, R13, R14, R20, R21, R22, R23, R24, R25, R26, R27, R28, R29, R30, R33, R34, R36
+
+### Findings
+
+| ID | Reviewer | Verdict | Reason | Amendment |
+| --- | --- | --- | --- | --- |
+
+### Reviewed
+
+- none
+
+### Verifications
+
+- V1: no evidence recorded
+- V2: no evidence recorded
+- V3: Met 2026-12-12 on laptop, workstation, studio, claude and ratna: bin/ssh-crypto-audit --only github.com --check userkey shows USERKEY PASS from each after -t ssh-keys and registration (claude with the agent after the R27 legacy-key unload; ratna after dotfiles#535, KEX via sntrup761x25519-sha512@openssh.com).
 - V4: no evidence recorded
 - V5: no evidence recorded
 - V6: no evidence recorded
