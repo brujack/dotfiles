@@ -12,6 +12,8 @@ setup() {
   export HOME="${BATS_TEST_TMPDIR}/home"
   mkdir -p "${HOME}/.oh-my-zsh/custom/plugins/zsh-autosuggestions"
   export ZDOTDIR="${HOME}"
+  # Keychain tests must never reach the operator's real agent.
+  unset SSH_AUTH_SOCK SSH_AGENT_PID
   export _OVERRIDE_RBENV_BINARY=/nonexistent/rbenv
   # Note: load_mocks() is NOT called here — prepending tests/mocks/ to the outer
   # PATH corrupts PATH for zsh subprocesses. Mocks are injected per-test inside
@@ -986,7 +988,7 @@ EOF
   " < /dev/null
   _calls="$(wc -l < "${_tmp_dir}/calls" 2>/dev/null || printf '0')"
   rm -rf "${_tmp_dir}"
-  [ "$(printf '%s' "${_calls}" | tr -d ' ')" = "4" ]
+  [ "$(printf '%s' "${_calls}" | tr -d ' ')" = "1" ]
 }
 
 @test "5_general.zsh keychain path survives word splitting and a spaced path" {
@@ -1016,7 +1018,7 @@ EOF
   " < /dev/null
   _calls="$(wc -l < "${_dir}/calls" 2>/dev/null || printf '0')"
   rm -rf "${_base}"
-  [ "$(printf '%s' "${_calls}" | tr -d ' ')" = "4" ]
+  [ "$(printf '%s' "${_calls}" | tr -d ' ')" = "1" ]
 }
 
 @test "5_general.zsh unsets _keychain after sourcing, does not leak" {
@@ -1048,7 +1050,7 @@ EOF
 # count, because "keychain wasn't invoked" and "keychain was invoked with the
 # right keys" are different claims.
 
-@test "5_general.zsh keychain loads the four standard keys on a mac profile" {
+@test "5_general.zsh keychain loads the github and fleet keys in one call on a mac profile" {
   local _tmp_dir
   _tmp_dir="$(mktemp -d)"
   _keychain_mock "${_tmp_dir}"
@@ -1072,10 +1074,10 @@ EOF
   local _calls
   _calls="$(cat "${_tmp_dir}/calls" 2>/dev/null)"
   rm -rf "${_tmp_dir}"
-  [ "${_calls}" = "$(printf -- '--eval id_rsa\n--eval home\n--eval github\n--eval gitlab')" ]
+  [ "${_calls}" = "--eval --ignore-missing github id_rsa" ]
 }
 
-@test "5_general.zsh keychain loads the four standard keys on a Linux dev profile" {
+@test "5_general.zsh keychain loads the github and fleet keys in one call on a Linux dev profile" {
   local _tmp_dir
   _tmp_dir="$(mktemp -d)"
   _keychain_mock "${_tmp_dir}"
@@ -1096,10 +1098,10 @@ EOF
   local _calls
   _calls="$(cat "${_tmp_dir}/calls" 2>/dev/null)"
   rm -rf "${_tmp_dir}"
-  [ "${_calls}" = "$(printf -- '--eval id_rsa\n--eval home\n--eval github\n--eval gitlab')" ]
+  [ "${_calls}" = "--eval --ignore-missing github id_rsa" ]
 }
 
-@test "5_general.zsh keychain loads only id_rsa on a Linux non-dev host" {
+@test "5_general.zsh keychain loads only the fleet key on a Linux non-dev host" {
   local _tmp_dir
   _tmp_dir="$(mktemp -d)"
   _keychain_mock "${_tmp_dir}"
@@ -1115,7 +1117,7 @@ EOF
   local _calls
   _calls="$(cat "${_tmp_dir}/calls" 2>/dev/null)"
   rm -rf "${_tmp_dir}"
-  [ "${_calls}" = "--eval id_rsa" ]
+  [ "${_calls}" = "--eval --ignore-missing id_rsa" ]
 }
 
 # Regression pin for the home-1 (mac_mini) arm's `--eval any home` typo:
@@ -1123,7 +1125,7 @@ EOF
 # such key exists. Dropped so every mac profile -- home-1 included -- loads
 # the identical four-key list. HOMES is exported even though production no
 # longer branches on it, to document which host this pins.
-@test "5_general.zsh keychain loads the same four keys on home-1, not 'any'" {
+@test "5_general.zsh keychain loads the same keys on home-1, not 'any'" {
   local _tmp_dir
   _tmp_dir="$(mktemp -d)"
   _keychain_mock "${_tmp_dir}"
@@ -1141,7 +1143,7 @@ EOF
   local _calls
   _calls="$(cat "${_tmp_dir}/calls" 2>/dev/null)"
   rm -rf "${_tmp_dir}"
-  [ "${_calls}" = "$(printf -- '--eval id_rsa\n--eval home\n--eval github\n--eval gitlab')" ]
+  [ "${_calls}" = "--eval --ignore-missing github id_rsa" ]
 }
 
 # Third behaviour change, beyond the collapse and the home-1 typo drop: the
@@ -1174,7 +1176,147 @@ EOF
   local _calls
   _calls="$(wc -l < "${_tmp_dir}/calls" 2>/dev/null | tr -d ' ')"
   rm -rf "${_tmp_dir}"
-  [ "${_calls}" = "4" ]
+  [ "${_calls}" = "1" ]
+}
+
+# ── 5_general.zsh keychain: new keys, legacy fallback, legacy removal ────────
+#
+# Post-quantum ssh rollout. The stub records its args and prints an
+# SSH_AUTH_SOCK export pointing at a real throwaway ssh-agent, so the sourced
+# file's own `ssh-add` calls talk to that agent and never the operator's.
+
+_kc_agent_start() { # <dir> — sets _KC_SOCK and _KC_AGENT_PID, creates <dir>/ssh
+  _KC_SOCK="${1}/agent.sock"
+  mkdir -p "${1}/ssh"
+  _KC_AGENT_PID="$(ssh-agent -a "${_KC_SOCK}" | sed -n 's/^SSH_AGENT_PID=\([0-9]*\);.*/\1/p')"
+  [ -n "${_KC_AGENT_PID}" ]
+}
+
+_kc_stub() { # <dir> — recording stub whose eval output exports the throwaway socket
+  cat > "${1}/mock_keychain" << EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "${1}/calls"
+printf 'export SSH_AUTH_SOCK=%s\n' "${_KC_SOCK}"
+EOF
+  chmod +x "${1}/mock_keychain"
+  : > "${1}/calls"
+}
+
+_kc_genkey() { # <dir> <name> — writes <dir>/ssh/<name> and <name>.pub
+  ssh-keygen -q -t ed25519 -N '' -f "${1}/ssh/${2}" -C "${2}" > /dev/null
+}
+
+_kc_source() { # <dir> <env-lines> — interactive source against the fixture
+  run env -u SSH_AUTH_SOCK zsh -f -i -c "
+    unset MACOS LINUX HAS_DEVTOOLS
+    ${2}
+    export _OVERRIDE_SSH_DIR='${1}/ssh'
+    export _OVERRIDE_KEYCHAIN_BIN='${1}/mock_keychain'
+    source '${ZSHRC_D}/5_general.zsh' 2>/dev/null
+    ssh-add -L 2>/dev/null | wc -l
+  " < /dev/null
+}
+
+teardown() {
+  # Stop only the agent this test started, by its own PID.
+  if [ -n "${_KC_AGENT_PID:-}" ]; then
+    kill "${_KC_AGENT_PID}" 2> /dev/null
+  fi
+  return 0
+}
+
+@test "5_general.zsh keychain loads new keys when present" {
+  local _d="${BATS_TEST_TMPDIR}/kc"
+  mkdir -p "${_d}"
+  _kc_agent_start "${_d}"
+  _kc_stub "${_d}"
+  _kc_genkey "${_d}" github_rsa
+  _kc_genkey "${_d}" fleet_rsa
+  _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
+  [ "$(cat "${_d}/calls")" = "--eval --ignore-missing github_rsa fleet_rsa" ]
+}
+
+@test "5_general.zsh keychain falls back to legacy" {
+  local _d="${BATS_TEST_TMPDIR}/kc"
+  mkdir -p "${_d}"
+  _kc_agent_start "${_d}"
+  _kc_stub "${_d}"
+  _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
+  [ "$(cat "${_d}/calls")" = "--eval --ignore-missing github id_rsa" ]
+}
+
+@test "5_general.zsh keychain non-devtools linux fleet only" {
+  local _d="${BATS_TEST_TMPDIR}/kc"
+  mkdir -p "${_d}"
+  _kc_agent_start "${_d}"
+  _kc_stub "${_d}"
+  _kc_genkey "${_d}" fleet_rsa
+  _kc_genkey "${_d}" github_rsa
+  _kc_source "${_d}" "export LINUX=1"
+  [ "$(cat "${_d}/calls")" = "--eval --ignore-missing fleet_rsa" ]
+}
+
+@test "5_general.zsh keychain removes a loaded legacy key" {
+  local _d="${BATS_TEST_TMPDIR}/kc"
+  mkdir -p "${_d}"
+  _kc_agent_start "${_d}"
+  _kc_stub "${_d}"
+  _kc_genkey "${_d}" id_rsa
+  _kc_genkey "${_d}" fleet_rsa
+  _kc_genkey "${_d}" gitlab
+  _kc_genkey "${_d}" github
+  # id_rsa (fleet_rsa exists) and gitlab (always) go; github stays because
+  # github_rsa does not exist.
+  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/id_rsa" "${_d}/ssh/gitlab" "${_d}/ssh/github" 2> /dev/null
+  [ "$(SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L | wc -l | tr -d ' ')" = "3" ]
+  _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
+  [ "$(printf '%s\n' "$output" | tail -1 | tr -d ' ')" = "1" ]
+  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L > "${_d}/remaining"
+  [ "$(command grep -c ' gitlab$' "${_d}/remaining")" = "0" ]
+  [ "$(command grep -c ' id_rsa$' "${_d}/remaining")" = "0" ]
+  command grep -q ' github$' "${_d}/remaining"
+}
+
+@test "5_general.zsh keychain silent when nothing to remove" {
+  local _d="${BATS_TEST_TMPDIR}/kc"
+  mkdir -p "${_d}"
+  _kc_agent_start "${_d}"
+  _kc_stub "${_d}"
+  _kc_genkey "${_d}" id_rsa
+  _kc_genkey "${_d}" fleet_rsa
+  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/id_rsa" 2> /dev/null
+  _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
+  # Second source: the legacy key is already gone, so nothing is printed.
+  run env -u SSH_AUTH_SOCK zsh -f -i -c "
+    unset MACOS LINUX HAS_DEVTOOLS
+    export LINUX=1; export HAS_DEVTOOLS=1
+    export _OVERRIDE_SSH_DIR='${_d}/ssh'
+    export _OVERRIDE_KEYCHAIN_BIN='${_d}/mock_keychain'
+    source '${ZSHRC_D}/5_general.zsh'
+  " < /dev/null
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
+}
+
+@test "5_general.zsh keychain never loads gitlab or home" {
+  local _d="${BATS_TEST_TMPDIR}/kc"
+  mkdir -p "${_d}"
+  _kc_agent_start "${_d}"
+  _kc_stub "${_d}"
+  _kc_genkey "${_d}" gitlab
+  _kc_genkey "${_d}" home
+  _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
+  [ "$(command grep -c gitlab "${_d}/calls")" = "0" ]
+  [ "$(command grep -cw home "${_d}/calls")" = "0" ]
+}
+
+@test "5_general.zsh keychain single call" {
+  local _d="${BATS_TEST_TMPDIR}/kc"
+  mkdir -p "${_d}"
+  _kc_agent_start "${_d}"
+  _kc_stub "${_d}"
+  _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
+  [ "$(wc -l < "${_d}/calls" | tr -d ' ')" = "1" ]
 }
 
 # ── 5_general.zsh keychain binary path resolution ────────────────────────────
@@ -1208,7 +1350,7 @@ EOF
   local _calls
   _calls="$(cat "${_tmp_dir}/calls" 2>/dev/null)"
   rm -rf "${_tmp_dir}"
-  [ "${_calls}" = "$(printf -- '--eval id_rsa\n--eval home\n--eval github\n--eval gitlab')" ]
+  [ "${_calls}" = "--eval --ignore-missing github id_rsa" ]
 }
 
 @test "5_general.zsh keychain binary resolves via the Intel prefix when only that exists" {
@@ -1230,7 +1372,7 @@ EOF
   local _calls
   _calls="$(cat "${_tmp_dir}/calls" 2>/dev/null)"
   rm -rf "${_tmp_dir}"
-  [ "${_calls}" = "$(printf -- '--eval id_rsa\n--eval home\n--eval github\n--eval gitlab')" ]
+  [ "${_calls}" = "--eval --ignore-missing github id_rsa" ]
 }
 
 @test "5_general.zsh keychain makes no call when neither homebrew prefix is present" {
@@ -1291,7 +1433,7 @@ EOF
   [ "$status" -eq 0 ]
   [ "$(printf '%s\n' "$output" | sed -n '1p')" = "${_tmp_dir}/opt/chruby/share/" ]
   [ "$(printf '%s\n' "$output" | sed -n '2p')" = "${_tmp_dir}/bin/fzf" ]
-  [ "${_calls}" = "4" ]
+  [ "${_calls}" = "1" ]
 }
 
 # ── shared identity table (config/profiles.zsh) ──────────────────────────────
