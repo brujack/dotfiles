@@ -1454,7 +1454,7 @@ _connections() {
   cd "${BATS_TEST_TMPDIR}"
   export MOCK_G_DIR="${BATS_TEST_TMPDIR}/g"
   _one_target 't5 t5.example 22 bruce fleet kex'
-  for spec in 'ssh://jump1.example' 'jump1.example;id' '-oProxyCommand=x' 'u@jump1.example:99999x' 'jump%h' 'a@@b' 'jump1.example,' 'a@b@c' '[::1]:22' 'jump1.example:1:2' 'j.example;touch${IFS}PWNED'; do
+  for spec in 'ssh://jump1.example' 'jump1.example;id' '-oProxyCommand=x' 'u@jump1.example:99999x' 'jump%h' 'a@@b' 'jump1.example,' 'a@b@c' '[::1]:22' 'jump1.example:1:2' 'j.example;touch${IFS}PWNED' 'j.example$(touch${IFS}PWNED)'; do
     rm -rf "${MOCK_G_DIR}"
     # every host a spec could name has a valid -G answer, so only the parser can refuse
     mkdir -p "${MOCK_G_DIR}"
@@ -1487,7 +1487,8 @@ _neuter_jump_parse() {
   cd "${BATS_TEST_TMPDIR}"
   mkdir -p g
   export MOCK_G_DIR="${BATS_TEST_TMPDIR}/g"
-  evil='j.example;touch${IFS}PWNED'
+  # $() expands before ssh's `exec`, so this payload runs if the word is unquoted
+  evil='j.example$(touch${IFS}PWNED)'
   _g_write "${MOCK_G_DIR}" t10.example "${evil}"
   printf 'user bruce\nhostname 192.0.2.77\nport 22\n' > "${MOCK_G_DIR}/${evil}"
   cat > "${BATS_TEST_TMPDIR}/hop-ssh" << 'HOP'
@@ -1507,7 +1508,7 @@ HOP
   audit_route_prepare 0
   /bin/sh -c "exec ${_AUDIT_ROUTE}"
   [ -z "$(find "${BATS_TEST_TMPDIR}" -name PWNED)" ]
-  [[ "$(cat "${HOP_LOG}")" == *" -- j.example;touch\${IFS}PWNED" ]]
+  [[ "$(cat "${HOP_LOG}")" == *" -- j.example\$(touch\${IFS}PWNED)" ]]
 }
 
 @test "an ssh path containing a percent sign reaches the percent guard: unmeasured, exit 2, no connection" {
