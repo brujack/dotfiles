@@ -286,6 +286,26 @@ _tree_sum() {
   [ "$output" = "0" ]
 }
 
+@test "ssh-keys never uploads a github key left by a failed ssh-keygen" {
+  # ssh-keygen dies after writing a pair it cannot vouch for: the key counts as
+  # this run's, but every upload is verified against the private key first.
+  cat > "${STUB_DIR}/keygen-partial" <<'STUB'
+#!/bin/sh
+case " $* " in *" -y "*) exit 1 ;; esac
+while [ $# -gt 1 ]; do [ "$1" = "-f" ] && f="$2"; shift; done
+printf 'garbage\n' > "${f}"
+printf 'ssh-rsa AAAAforged x\n' > "${f}.pub"
+exit 1
+STUB
+  chmod +x "${STUB_DIR}/keygen-partial"
+  export _SSH_KEYGEN_BIN="${STUB_DIR}/keygen-partial"
+  printf 'Token scopes: admin:public_key\n' > "${STUB_DIR}/auth"
+  run run_ssh_keys
+  [ "$status" -ne 0 ]
+  run command grep -c 'ssh-key add' "${CALLS}"
+  [ "$output" = "0" ]
+}
+
 @test "ssh-keys prints fallback when gh is absent" {
   export _GH_BIN="${STUB_DIR}/no-such-gh"
   run run_ssh_keys

@@ -175,9 +175,9 @@ _ssh_keys_gh_lists() {
 
 # _ssh_keys_register_github <pub> <host> <date> <new>: rc 0 registered, already
 # listed, skipped or fallback printed; 2 when `gh ssh-key add` or `gh ssh-key
-# list` failed, or when an existing key (<new> empty) does not derive to its own
-# .pub. An existing key is added only when gh lists no authentication key with
-# that body.
+# list` failed, or when the key does not derive to its own .pub (checked before
+# every upload, new or existing). An existing key (<new> empty) is added only
+# when gh lists no authentication key with that body.
 _ssh_keys_register_github() {
     local _pub="$1" _host="$2" _date="$3" _new="$4"
     local _gh="${_GH_BIN:-gh}" _status="" _derived _rc
@@ -185,12 +185,12 @@ _ssh_keys_register_github() {
         _status="$("${_gh}" auth status 2>&1 < /dev/null)"
     fi
     if [[ "${_status}" == *admin:public_key* ]]; then
+        if ! _derived="$(_ssh_keys_derive_pub "${_pub%.pub}")" \
+            || [[ "$(awk '{print $1, $2}' <<< "${_derived}")" != "$(awk 'NR==1{print $1, $2}' "${_pub}")" ]]; then
+            log_warn "${_pub} cannot be verified against its private key; not uploading"
+            return 2
+        fi
         if [[ -z "${_new}" ]]; then
-            if ! _derived="$(_ssh_keys_derive_pub "${_pub%.pub}")" \
-                || [[ "$(awk '{print $1, $2}' <<< "${_derived}")" != "$(awk 'NR==1{print $1, $2}' "${_pub}")" ]]; then
-                log_warn "${_pub} cannot be verified against its private key; not uploading"
-                return 2
-            fi
             _ssh_keys_gh_lists "${_pub}"
             _rc=$?
             case "${_rc}" in
@@ -238,7 +238,8 @@ run_ssh_keys() {
                 # A later failure (fleet refused, or a step after ssh-keygen)
                 # must not drop the one-time hint for a github key this run
                 # created: the next run sees an existing key and stays silent.
-                # A github failure before the key exists stops the run.
+                # A github failure that leaves no key created by this run
+                # stops the run.
                 if [[ "${_purpose}" == github ]]; then
                     [[ -z "${_existed}" && -e "${_dir}/github_rsa" ]] || return 1
                     _github_new=1
