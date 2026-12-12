@@ -43,6 +43,7 @@ tests/scripts/refresh_uv_lock.bats
 tests/scripts/repo_session.bats
 tests/scripts/root_writes.bats
 tests/scripts/ssh_crypto_audit.bats
+tests/scripts/ssh_key_registry.bats
 tests/scripts/ssh_routing.bats
 tests/scripts/unit.bats
 tests/scripts/uv_lock_refresh_workflow.bats
