@@ -557,7 +557,8 @@ _runner_setup() {
 # proxycommand line with that value appears. MOCK_G_SELFCHECK=keepjump leaves
 # the proxyjump line in; =wrongcmd prints a different proxycommand; MOCK_G_RC
 # makes -G fail. MOCK_G_SELFJUMP=1 adds a proxyjump line to any -G call that
-# carries -o options (the self-check). -o HostName= replaces the hostname line;
+# carries -o options (the self-check). -o HostName= replaces the hostname line
+# (production never passes it; modelled so a regression shows in -G output);
 # -l replaces the user line; a command-line ProxyJump or ProxyCommand (also
 # "none") replaces the config's, as on real ssh.
 isg=0; ghost=""; gport=22; guser=bruce; gpc=""; gpj=""; ghn=""; gprev=""; glu=0
@@ -1526,7 +1527,7 @@ _connections() {
   cfg="${BATS_TEST_TMPDIR}/real.cfg"
   printf 'Host t1.example\n  ProxyJump jump1.example\n' > "${cfg}"
   ssh -G -F "${cfg}" -- t1.example 2> /dev/null | command grep -qx 'proxyjump jump1.example'
-  cmd="exec ssh -W '[t1.example]:22' -- jump1.example"
+  cmd="ssh -W '[t1.example]:22' -- jump1.example"
   out="$(ssh -G -F "${cfg}" -o "ProxyCommand=${cmd}" -- t1.example 2> /dev/null)"
   # OpenSSH omits the proxyjump line when it is none; either spelling is "none"
   ! printf '%s\n' "${out}" | command grep -E '^proxyjump ' | command grep -vqx 'proxyjump none' || false

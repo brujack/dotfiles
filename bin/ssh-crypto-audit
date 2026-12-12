@@ -410,9 +410,10 @@ audit_g_endpoint_valid() {
 # ProxyJump. With no config ProxyCommand, ProxyCommand=none is added too (it
 # stops a later ProxyCommand as well; ProxyJump=none alone does not, measured
 # on OpenSSH 10.2). A config ProxyCommand is left alone: it carries %-tokens
-# that must expand at the level of the ssh that owns the config. HostName,
-# User and Port are never pinned: a HostName on the command line changes what
-# `Match host` tests and so which config blocks apply.
+# that must expand at the level of the ssh that owns the config. HostName is
+# never pinned: a HostName on the command line changes what `Match host` tests
+# and so which config blocks apply. User and port are passed as -l/-p (or
+# user@) with the values -G resolved, which leaves Match evaluation unchanged.
 audit_route_pin() {
   printf '%s\n' "-o" "ProxyJump=none"
   if [[ -z "$1" || "$1" == "none" ]]; then
@@ -426,8 +427,9 @@ audit_route_pin() {
 # _AUDIT_HOPVIA (every hop, connection order); on failure sets _AUDIT_REASON.
 # <depth> is the number of hops already built above this level. A hop's
 # explicit chain replaces its own config ProxyJump, as `ssh -J` does; a lone
-# hop whose config has a ProxyJump recurses on it, and one without keeps its
-# config ProxyCommand (a cloudflared bastion) by being given no route.
+# hop whose config has a ProxyJump recurses on it, and one without gets only
+# the audit_route_pin options, so its config ProxyCommand (a cloudflared
+# bastion) still applies and expands at its own level.
 audit_build_hop() {
   local depth="$1" dhost="$2" dport="$3" k last ju jh jp hn pt pj gu gpc inner="" innervia="" cmd
   local -a gargs=() prev=()
@@ -504,7 +506,9 @@ audit_build_hop() {
 # _AUDIT_VIA ("" when direct). A target routed through ProxyJump gets a
 # ProxyCommand of the audit's own, which as the first option set overrides the
 # config's ProxyJump. Fail closed: ssh -G is run again on the final options and
-# must show no ProxyJump and, for a routed target, exactly the built command.
+# must show no ProxyJump; a ProxyCommand equal to the built command (routed),
+# to the config's own (direct with one) or none; and the hostname, port and
+# user of the first resolve.
 # Returns 1 with _AUDIT_REASON set when the route cannot be measured.
 audit_route_prepare() {
   local i="$1" dh dp pj gpc pin got_pc
