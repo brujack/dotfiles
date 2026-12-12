@@ -1448,20 +1448,27 @@ _connections() {
   [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 1 ]
 }
 
-@test "proxyjump specs outside the charset are unmeasured and never connect" {
+@test "proxyjump specs outside the charset are refused by the parser, not by a failed -G" {
   _runner_setup
   _pass_fixture
+  cd "${BATS_TEST_TMPDIR}"
   export MOCK_G_DIR="${BATS_TEST_TMPDIR}/g"
   _one_target 't5 t5.example 22 bruce fleet kex'
-  for spec in 'ssh://jump1.example' 'jump1.example;id' '-oProxyCommand=x' 'u@jump1.example:99999x' 'jump%h' 'a@@b' 'jump1.example,' 'a@b@c' '[::1]:22' 'jump1.example:1:2'; do
+  for spec in 'ssh://jump1.example' 'jump1.example;id' '-oProxyCommand=x' 'u@jump1.example:99999x' 'jump%h' 'a@@b' 'jump1.example,' 'a@b@c' '[::1]:22' 'jump1.example:1:2' 'j.example;touch${IFS}PWNED'; do
     rm -rf "${MOCK_G_DIR}"
+    # every host a spec could name has a valid -G answer, so only the parser can refuse
+    mkdir -p "${MOCK_G_DIR}"
+    printf 'user bruce\nhostname 192.0.2.99\nport 22\n' > "${MOCK_G_DIR}/default"
     _g_write "${MOCK_G_DIR}" t5.example "${spec}"
     : > "${MOCK_ARGV_FILE}"
     run main --targets "${TARGETS}"
     [ "${status}" -eq 2 ] || { echo "spec ${spec}: status ${status}"; return 1; }
     [ -z "$(_connections)" ] || { echo "spec ${spec}: connected"; return 1; }
     [[ "${output}" == *"KEX=UNMEASURED"* ]] || { echo "spec ${spec}: ${output}"; return 1; }
+    [[ "${output}" == *"(proxyjump-spec)"* ]] || { echo "spec ${spec}: ${output}"; return 1; }
+    [[ "${output}" != *route-resolve* ]] || { echo "spec ${spec}: ${output}"; return 1; }
   done
+  [ -z "$(find "${BATS_TEST_TMPDIR}" -name PWNED)" ]
 }
 
 @test "proxyjump chain of five hops hits the depth cap and four hops is the limit" {
