@@ -89,12 +89,21 @@ ids() {
 }
 
 @test "kexalgorithms removal list" {
-  local kex
-  kex="$(resolved github.com kexalgorithms)"
-  [[ ",${kex}," == *",sntrup761x25519-sha512@openssh.com,"* ]]
-  [[ "${kex}" != *curve25519-sha256* ]]
-  [[ "${kex}" != *ecdh-* ]]
-  [[ "${kex}" != *diffie-hellman-* ]]
+  # uname stub so the Darwin Match blocks apply to claude; HOME holds no probe,
+  # so no route probe or network call can run.
+  mkdir -p "${BATS_TEST_TMPDIR}/bin"
+  printf '#!/bin/sh\necho Darwin\n' > "${BATS_TEST_TMPDIR}/bin/uname"
+  chmod +x "${BATS_TEST_TMPDIR}/bin/uname"
+  export PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
+  export SHELL=/bin/sh
+  local host kex
+  for host in random.example 192.168.51.10 box.home.conecrazy.ca box-home ec2.amazonaws.com claude; do
+    kex="$(resolved "${host}" kexalgorithms)"
+    [[ ",${kex}," == *",sntrup761x25519-sha512@openssh.com,"* ]] || { echo "${host}: sntrup missing" >&2; return 1; }
+    [[ "${kex}" != *curve25519-sha256* ]] || { echo "${host}: curve25519-sha256 present" >&2; return 1; }
+    [[ "${kex}" != *ecdh-* ]] || { echo "${host}: ecdh- present" >&2; return 1; }
+    [[ "${kex}" != *diffie-hellman-* ]] || { echo "${host}: diffie-hellman- present" >&2; return 1; }
+  done
 }
 
 @test "no KexAlgorithms allow list" {
