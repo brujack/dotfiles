@@ -10,12 +10,14 @@ CLAUDE_IP=192.168.51.17
 CLAUDE_FPR='SHA256:ng/HWNyh2AZ1gm9iMy1Vd59+VFq8Sx00SJ6Uh3a7qfY'
 WS_IP=192.168.51.12
 WS_FPR='SHA256:ZVFVKdcncNrEMmWrb/4gDdgn6NP0lgpQm1vxyFe1y/o'
-# Hand-typed oracle: claude, workstation, studio, laptop, ratna RSA-4096 host keys.
-RSA_FPRS='SHA256:HyybzFqGxxpc6ULjhoY+0ngIV62S4eDVFNQUfuRfwz4
-SHA256:MEreHUxobkfX8sFBOI4M6PYQKIeiZN5xQkC54kEyZFY
-SHA256:Gl18+CJvTvF0+cWwZwy7uHYyQff4pJZvaNnELveMoBQ
-SHA256:CsTEHnwcjn+xHj/iNbl/Ss2i5MeXjH7Xrzlslq0fxB0
-SHA256:+8yGFVrYr/47ypoL+B8YzHutzTw9MbhccGUQUfjkRps'
+# Hand-typed oracle, never read from the file: "<first name> <type> <fingerprint>".
+FLEET_KEYS="claude RSA SHA256:HyybzFqGxxpc6ULjhoY+0ngIV62S4eDVFNQUfuRfwz4
+workstation RSA SHA256:MEreHUxobkfX8sFBOI4M6PYQKIeiZN5xQkC54kEyZFY
+studio RSA SHA256:Gl18+CJvTvF0+cWwZwy7uHYyQff4pJZvaNnELveMoBQ
+laptop RSA SHA256:CsTEHnwcjn+xHj/iNbl/Ss2i5MeXjH7Xrzlslq0fxB0
+ratna RSA SHA256:+8yGFVrYr/47ypoL+B8YzHutzTw9MbhccGUQUfjkRps
+claude ED25519 ${CLAUDE_FPR}
+workstation ED25519 ${WS_FPR}"
 
 setup() {
   unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
@@ -217,6 +219,17 @@ fleet_ids() {
   [ "${n}" -gt 0 ]
 }
 
+@test "updatehostkeys stays on for every host despite the custom UserKnownHostsFile" {
+  local lit plat
+  for lit in github.com claude; do
+    for plat in Darwin Linux; do
+      resolve "${plat}" "${lit}"
+      [ "${status}" -eq 0 ]
+      [[ "${output}" == *$'\nupdatehostkeys true\n'* ]] || { printf 'updatehostkeys off: %s (%s)\n' "${lit}" "${plat}"; return 1; }
+    done
+  done
+}
+
 @test "Darwin direct blocks refuse an unknown host key; Linux and the jump hop are unchanged" {
   local host
   for host in claude workstation; do
@@ -257,15 +270,14 @@ fleet_ids() {
   done
 }
 
-@test "known_hosts_fleet: plain text, five RSA-4096 lines with the pinned fingerprints and two ed25519 lines" {
+@test "known_hosts_fleet: plain text, each host pinned to its own RSA-4096 and ed25519 fingerprint" {
   local file="${REPO_ROOT}/.ssh/known_hosts_fleet"
   run ! command grep -q '^|' "${file}"
   run ssh-keygen -lf "${file}"
   [ "${status}" -eq 0 ]
   [ "${#lines[@]}" -eq 7 ]
-  [ "$(printf '%s\n' "${output}" | awk '$4 ~ /\(RSA\)$/ && $1 == 4096' | wc -l)" -eq 5 ]
-  [ "$(printf '%s\n' "${output}" | awk '$4 ~ /\(RSA\)$/ { print $2 }' | LC_ALL=C sort)" = "$(printf '%s\n' "${RSA_FPRS}" | LC_ALL=C sort)" ]
-  [ "$(printf '%s\n' "${output}" | awk '$4 ~ /\(ED25519\)$/ { print $2 }' | LC_ALL=C sort)" = "$(printf '%s\n%s\n' "${CLAUDE_FPR}" "${WS_FPR}" | LC_ALL=C sort)" ]
+  [ "$(printf '%s\n' "${output}" | awk '$4 == "(RSA)" && $1 == 4096' | wc -l)" -eq 5 ]
+  [ "$(printf '%s\n' "${output}" | awk '{ split($3, n, ","); gsub(/[()]/, "", $4); print n[1], $4, $2 }' | LC_ALL=C sort)" = "$(printf '%s\n' "${FLEET_KEYS}" | LC_ALL=C sort)" ]
 }
 
 @test "tracked keys: fingerprints equal the ones pinned in the Match lines" {
