@@ -1471,6 +1471,59 @@ _connections() {
   [ -z "$(find "${BATS_TEST_TMPDIR}" -name PWNED)" ]
 }
 
+# With the parser neutered (a regressed validator), the hop host must still
+# reach the shell as one literal word: run the built route as ssh would.
+_neuter_jump_parse() {
+  audit_jump_parse() {
+    _J_USER=""
+    _J_PORT=""
+    _J_HOST="$1"
+  }
+}
+
+@test "defence in depth: a jump host with shell metacharacters runs nothing even if the parser regresses" {
+  _runner_setup
+  _neuter_jump_parse
+  cd "${BATS_TEST_TMPDIR}"
+  mkdir -p g
+  export MOCK_G_DIR="${BATS_TEST_TMPDIR}/g"
+  evil='j.example;touch${IFS}PWNED'
+  _g_write "${MOCK_G_DIR}" t10.example "${evil}"
+  printf 'user bruce\nhostname 192.0.2.77\nport 22\n' > "${MOCK_G_DIR}/${evil}"
+  cat > "${BATS_TEST_TMPDIR}/hop-ssh" << 'HOP'
+#!/usr/bin/env bash
+for a in "$@"; do
+  if [ "${a}" = "-G" ]; then exec "${RUNNER_STUB}" "$@"; fi
+done
+printf '%s\n' "$*" >> "${HOP_LOG}"
+exit 0
+HOP
+  chmod +x "${BATS_TEST_TMPDIR}/hop-ssh"
+  export RUNNER_STUB="${_SSH_BIN}" HOP_LOG="${BATS_TEST_TMPDIR}/hops"
+  : > "${HOP_LOG}"
+  _SSH_BIN="${BATS_TEST_TMPDIR}/hop-ssh"
+  printf 't10 t10.example 22 bruce fleet kex\n' > "${TARGETS}"
+  audit_load_targets "${TARGETS}"
+  audit_route_prepare 0
+  /bin/sh -c "exec ${_AUDIT_ROUTE}"
+  [ -z "$(find "${BATS_TEST_TMPDIR}" -name PWNED)" ]
+  [[ "$(cat "${HOP_LOG}")" == *" -- j.example;touch\${IFS}PWNED" ]]
+}
+
+@test "an ssh path containing a percent sign reaches the percent guard: unmeasured, exit 2, no connection" {
+  _runner_setup
+  _pass_fixture
+  mkdir -p "${BATS_TEST_TMPDIR}/100%"
+  cp "${_SSH_BIN}" "${BATS_TEST_TMPDIR}/100%/ssh-stub"
+  _SSH_BIN="${BATS_TEST_TMPDIR}/100%/ssh-stub"
+  export MOCK_G_DIR="${FIX}/g-onehop"
+  _one_target 't1 t1.example 22 bruce fleet kex'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [ -z "$(_connections)" ]
+  [[ "${output}" == *"route-percent"* ]]
+}
+
 @test "proxyjump chain of five hops hits the depth cap and four hops is the limit" {
   _runner_setup
   _pass_fixture
@@ -1615,13 +1668,13 @@ HOP
   # The only Match exec in the suite: `test -e <flag>`, flipping to ProxyJump
   # once the flag exists (absent at -G time, created at connect time).
   cat > "${cfg}" << CFG
+Match originalhost direct.example,bast.example exec "test -e ${flag}"
+  ProxyJump jump1.example
 Host direct.example
   HostName 192.0.2.50
 Host bast.example
   HostName 192.0.2.51
   ProxyCommand cloudflared access ssh --hostname %h
-Match originalhost direct.example,bast.example exec "test -e ${flag}"
-  ProxyJump jump1.example
 CFG
   cat > "${BATS_TEST_TMPDIR}/flip-ssh" << 'FLIP'
 #!/usr/bin/env bash

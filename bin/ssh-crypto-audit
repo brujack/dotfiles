@@ -489,8 +489,10 @@ audit_build_hop() {
       cmd="${cmd} ${w}"
     done < <(audit_route_pin "${gpc}")
   fi
-  cmd="${cmd} -l ${gu} -p ${pt}"
-  cmd="${cmd} -W $(audit_sh_word "[${dhost}]:${dport}") -- ${jh}"
+  # Every interpolated word goes through audit_sh_word, so the shell sees one
+  # literal word each even if a validator above regresses.
+  cmd="${cmd} -l $(audit_sh_word "${gu}") -p $(audit_sh_word "${pt}")"
+  cmd="${cmd} -W $(audit_sh_word "[${dhost}]:${dport}") -- $(audit_sh_word "${jh}")"
   # A %-token inside a nested command would be expanded by the outer ssh, with
   # the outer target's values; nothing embedded may carry one.
   if [[ "${cmd}" == *%* ]]; then
@@ -507,8 +509,9 @@ audit_build_hop() {
 # ProxyCommand of the audit's own, which as the first option set overrides the
 # config's ProxyJump. Fail closed: ssh -G is run again on the final options and
 # must show no ProxyJump; a ProxyCommand equal to the built command (routed),
-# to the config's own (direct with one) or none; and the hostname, port and
-# user of the first resolve.
+# to the config's own (direct with one) or none; and the hostname of the first
+# resolve (a consistency check: user and port sit on both -G calls as -l/-p, so
+# comparing them could never fail).
 # Returns 1 with _AUDIT_REASON set when the route cannot be measured.
 audit_route_prepare() {
   local i="$1" dh dp pj gpc pin got_pc
@@ -554,7 +557,7 @@ audit_route_prepare() {
   # Every value the connection must use, read back from the final options.
   got_pc="${_G_PROXYCOMMAND}"
   [[ "${got_pc}" != "none" ]] || got_pc=""
-  if [[ "${_G_HOSTNAME}" != "${dh}" || "${_G_PORT}" != "${dp}" || "${_G_USER}" != "${T_USER[i]}" ]] \
+  if [[ "${_G_HOSTNAME}" != "${dh}" ]] \
     || [[ -n "${_G_PROXYJUMP}" && "${_G_PROXYJUMP}" != "none" ]] \
     || [[ "${got_pc}" != "${_AUDIT_WANT_PC}" ]]; then
     _AUDIT_REASON="route-selfcheck"
