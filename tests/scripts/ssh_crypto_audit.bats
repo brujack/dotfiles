@@ -1314,6 +1314,13 @@ _g_write() {
   } > "$1/$2"
 }
 
+# _sq <value>: the value with each ' written '\'' (sed, so it reads the same on
+# every bash; bash's own ${v//\'/...} quotes differently on 3.2 and 5). It is
+# deliberately not the script's audit_sh_word, so the oracle stays independent.
+_sq() {
+  printf '%s' "$1" | sed "s/'/'\\\\''/g"
+}
+
 # _connections prints the connection lines of the stub's argv log (not -V, not -G).
 _connections() {
   command grep -- '-vvv' "${MOCK_ARGV_FILE}" || true
@@ -1341,7 +1348,7 @@ _connections() {
   run main --targets "${TARGETS}"
   [ "${status}" -eq 0 ]
   inner="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=cloudflared access ssh --hostname %h' -o HostName=192.0.2.10 -l bruce -p 22 -W '[192.0.2.11]:2200' -- jump1.example"
-  inner_q="${inner//\'/\'\\\'\'}"
+  inner_q="$(_sq "${inner}")"
   want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -o HostName=192.0.2.11 -l bruce -p 2200 -W '[t2.example]:22' -- jump2.example"
   [ "$(_connections | wc -l)" -eq 4 ]
   [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 4 ]
@@ -1358,7 +1365,7 @@ _connections() {
   run main --targets "${TARGETS}"
   [ "${status}" -eq 0 ]
   inner="${_SSH_BIN} ${_HARD_OPTS} -o ProxyJump=none -o ProxyCommand=none -o HostName=192.0.2.9 -l bruce -p 22 -W '[192.0.2.10]:22' -- jump0.example"
-  inner_q="${inner//\'/\'\\\'\'}"
+  inner_q="$(_sq "${inner}")"
   want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -o HostName=192.0.2.10 -l bruce -p 22 -W '[t3.example]:22' -- jump1.example"
   [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 1 ]
 }
@@ -1548,7 +1555,7 @@ CFG
   audit_load_targets "${BATS_TEST_TMPDIR}/targets"
   audit_route_prepare 0
   inner="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=cloudflared access ssh --hostname %h' -o HostName=192.0.2.10 -l bruce -p 22 -W '[192.0.2.11]:2200' -- jump1.example"
-  inner_q="${inner//\'/\'\\\'\'}"
+  inner_q="$(_sq "${inner}")"
   want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -o HostName=192.0.2.11 -l bruce -p 2200 -W '[t2.example]:22' -- jump2.example"
   [ "${_AUDIT_ROUTE}" = "${want}" ]
   [ "${_AUDIT_VIA}" = "jump1.example,jump2.example" ]
