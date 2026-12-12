@@ -70,3 +70,4 @@ Cross-cutting decisions that apply across personal repos. Repo-specific decision
 | [0064](0064-superlogical-rex-install.md) | Install Superlogical Rex from its signed apt repo and notarized dmg | 2026-11-28 | Accepted |
 | [0065](0065-tflint-pinned-release-binary.md) | Install tflint as a pinned release binary on every platform, accepting its BUSL terms | 2026-11-28 | Accepted |
 | [0066](0066-powershell-windows-ci-and-real-effect-tests.md) | Gate every PR on a Windows PowerShell job, and test setup_windows.ps1 by its effects | 2026-11-29 | Accepted |
+| [0067](0067-post-quantum-ssh-rsa-keys-and-measured-rollout.md) | Post-quantum ssh key exchange, RSA-4096 keys, and a measured rollout | 2026-12-12 | Accepted |

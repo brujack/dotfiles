@@ -1,5 +1,7 @@
 # Post-quantum ssh PR1: `bin/ssh-crypto-audit` Implementation Plan
 
+> **Status: DONE** — merged as dotfiles#532 (ebe9e0fa) 2026-12-12.
+
 spec: docs/superpowers/specs/2026-12-11-pq-ssh-dotfiles-design.md
 scope: PR1
 
