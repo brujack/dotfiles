@@ -2493,6 +2493,10 @@ setup_dotfile_symlinks() {
   mkdir -p "${HOME}"/.config
   safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.config/ccstatusline" "${HOME}/.config/ccstatusline"
 
+  # Only the theme is managed; the rest of ~/.config/rex (init.lua) stays local.
+  mkdir -p "${HOME}/.config/rex/themes"
+  safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.config/rex/themes/green-on-black" "${HOME}/.config/rex/themes/green-on-black"
+
   safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.zprofile" "${HOME}/.zprofile"
 
   # A regular ~/.zshenv (installer-written lines, e.g. rustup's) is adopted as
