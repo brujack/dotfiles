@@ -8,6 +8,17 @@
 
 load '../helpers/common.bash'
 
+# Throwaway ed25519 fixture keys, generated once per file; the private halves are
+# discarded. setup() copies the public halves into each test's registry.
+setup_file() {
+  local _n
+  mkdir -p "${BATS_FILE_TMPDIR}/keys"
+  for _n in alpha.fleet beta.fleet alpha.github stray; do
+    ssh-keygen -q -t ed25519 -N "" -C "${_n}@fixture" -f "${BATS_FILE_TMPDIR}/keys/${_n}" < /dev/null
+    rm -f "${BATS_FILE_TMPDIR}/keys/${_n}"
+  done
+}
+
 setup() {
   load_setup_env
   # shellcheck source=/dev/null  # Task 2 wires this lib into setup_env.sh; sourced directly until then
@@ -16,6 +27,8 @@ setup() {
   export _AUTHKEYS_SSH_DIR="${HOME}/.ssh"
   export _SSH_KEYS_REGISTRY="${BATS_TEST_TMPDIR}/reg"
   export _SSH_KEYS_HOST="testhost-1"
+  _SSH_KEYGEN_BIN="$(command -v ssh-keygen)"
+  export _SSH_KEYGEN_BIN
   export STUB_DIR="${BATS_TEST_TMPDIR}/stub"
   export _SYSTEMCTL_BIN="${STUB_DIR}/systemctl"
   export _SSHD_LAUNCHCTL_BIN="${STUB_DIR}/launchctl"
@@ -54,12 +67,9 @@ _mtime() {
   stat -c '%Y' "$1" 2>/dev/null || stat -f '%m' "$1"
 }
 
-# _gen <name>: RSA-4096 fixture key; its public half lands in the registry as
-# <name>.pub, the private half is discarded.
+# _gen <name>: copy the fixture public key into the registry as <name>.pub.
 _gen() {
-  local _k="${BATS_TEST_TMPDIR}/gen-$1"
-  ssh-keygen -q -t rsa -b 4096 -N "" -C "$1@fixture" -f "${_k}" < /dev/null
-  cp "${_k}.pub" "${_SSH_KEYS_REGISTRY}/$1.pub"
+  cp "${BATS_FILE_TMPDIR}/keys/$1.pub" "${_SSH_KEYS_REGISTRY}/$1.pub"
 }
 
 _ak() { printf '%s' "${_AUTHKEYS_SSH_DIR}/authorized_keys"; }
@@ -176,17 +186,154 @@ _fp() {
 }
 
 @test "authorized-keys matches a key line with options" {
-  mkdir -p "${_AUTHKEYS_SSH_DIR}"
   run run_authorized_keys
-  # Re-wrap alpha's line in options: same key, so no add and no removal.
+  [ "${status}" -eq 0 ]
   local _a
   _a="$(head -n 1 "${_SSH_KEYS_REGISTRY}/alpha.fleet.pub")"
   { printf 'no-pty,from="10.0.0.1" %s\n' "${_a}"; grep -vxF "${_a}" "$(_ak)"; } > "${BATS_TEST_TMPDIR}/opts"
   cp "${BATS_TEST_TMPDIR}/opts" "$(_ak)"
+  # Without prune: reported as dropping options, nothing written.
+  run run_authorized_keys
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"(options dropped: no-pty,from=\"10.0.0.1\")"* ]]
+  cmp "$(_ak)" "${BATS_TEST_TMPDIR}/opts"
+  # With prune: the bare key is written.
+  AUTHKEYS_PRUNE=1 run run_authorized_keys
+  [ "${status}" -eq 0 ]
+  grep -qxF "${_a}" "$(_ak)"
+  if grep -q 'no-pty' "$(_ak)"; then false; fi
+}
+
+@test "authorized-keys reports a last line without a newline" {
+  mkdir -p "${_AUTHKEYS_SSH_DIR}"
+  _gen stray
+  printf '%s' "$(head -n 1 "${_SSH_KEYS_REGISTRY}/stray.pub")" > "$(_ak)"
+  cp "$(_ak)" "${BATS_TEST_TMPDIR}/before"
+  run run_authorized_keys
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"- $(_fp "${_SSH_KEYS_REGISTRY}/stray.pub") stray@fixture"* ]]
+  cmp "$(_ak)" "${BATS_TEST_TMPDIR}/before"
+}
+
+@test "authorized-keys blocks on a webauthn line it cannot parse" {
+  mkdir -p "${_AUTHKEYS_SSH_DIR}"
+  printf 'webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAfake blink\n' > "$(_ak)"
+  cp "$(_ak)" "${BATS_TEST_TMPDIR}/before"
+  run run_authorized_keys
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"- unparseable: webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAfake blink"* ]]
+  cmp "$(_ak)" "${BATS_TEST_TMPDIR}/before"
+}
+
+@test "authorized-keys blocks on a garbage line and truncates the report" {
+  mkdir -p "${_AUTHKEYS_SSH_DIR}"
+  printf 'this is not a key %070d\n' 0 > "$(_ak)"
+  run run_authorized_keys
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"- unparseable: this is not a key 0000"* ]]
+  [[ "${output}" != *"00000000000000000000000000000000000000000000000000"* ]]
+}
+
+@test "authorized-keys ignores comment and blank lines" {
+  run run_authorized_keys
+  { printf '# managed by hand\n\n   \n'; cat "$(_ak)"; } > "${BATS_TEST_TMPDIR}/c"
+  cp "${BATS_TEST_TMPDIR}/c" "$(_ak)"
   run run_authorized_keys
   [ "${status}" -eq 0 ]
+  [[ "${output}" != *"unparseable"* ]]
+}
+
+@test "authorized-keys treats CRLF lines as the registry keys" {
+  run run_authorized_keys
+  # Comment-less lines, so a stray CR lands on the key body itself.
+  awk '{printf "%s %s\r\n", $1, $2}' "$(_ak)" > "${BATS_TEST_TMPDIR}/crlf"
+  cp "${BATS_TEST_TMPDIR}/crlf" "$(_ak)"
+  run run_authorized_keys
+  [ "${status}" -eq 0 ]
+  [[ "${output}" != *"unparseable"* ]]
   [[ "${output}" != *"- SHA256"* ]]
-  [[ "${output}" != *"+ SHA256"* ]]
+  if grep -q $'\r' "$(_ak)"; then false; fi
+}
+
+@test "authorized-keys strips CR from a CRLF registry file" {
+  printf '%s\r\n' "$(head -n 1 "${_SSH_KEYS_REGISTRY}/alpha.fleet.pub")" > "${_SSH_KEYS_REGISTRY}/alpha.fleet.pub"
+  run run_authorized_keys
+  [ "${status}" -eq 0 ]
+  if grep -q $'\r' "$(_ak)"; then false; fi
+}
+
+@test "authorized-keys refuses a registry file with a comment first line" {
+  printf '# oops\n%s\n' "$(head -n 1 "${_SSH_KEYS_REGISTRY}/beta.fleet.pub")" > "${_SSH_KEYS_REGISTRY}/beta.fleet.pub"
+  run run_authorized_keys
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"beta.fleet.pub"* ]]
+  [ ! -e "$(_ak)" ]
+}
+
+@test "authorized-keys writes a duplicate registry key once" {
+  cp "${_SSH_KEYS_REGISTRY}/alpha.fleet.pub" "${_SSH_KEYS_REGISTRY}/dup.fleet.pub"
+  run run_authorized_keys
+  [ "${status}" -eq 0 ]
+  [ "$(wc -l < "$(_ak)")" -eq 4 ]
+}
+
+@test "authorized-keys treats AUTHKEYS_PRUNE=0 as unset" {
+  mkdir -p "${_AUTHKEYS_SSH_DIR}"
+  _gen stray
+  head -n 1 "${_SSH_KEYS_REGISTRY}/stray.pub" > "$(_ak)"
+  AUTHKEYS_PRUNE=0 run run_authorized_keys
+  [ "${status}" -eq 2 ]
+  AUTHKEYS_PRUNE=yes run run_authorized_keys
+  [ "${status}" -eq 2 ]
+}
+
+@test "authorized-keys replaces a symlink whose target already has the text" {
+  run run_authorized_keys
+  cp "$(_ak)" "${BATS_TEST_TMPDIR}/target"
+  chmod 600 "${BATS_TEST_TMPDIR}/target"
+  cp "${BATS_TEST_TMPDIR}/target" "${BATS_TEST_TMPDIR}/target.orig"
+  rm -f "$(_ak)"
+  ln -s "${BATS_TEST_TMPDIR}/target" "$(_ak)"
+  run run_authorized_keys
+  [ "${status}" -eq 0 ]
+  [ ! -L "$(_ak)" ]
+  [ -f "$(_ak)" ]
+  cmp "${BATS_TEST_TMPDIR}/target" "${BATS_TEST_TMPDIR}/target.orig"
+}
+
+@test "authorized-keys leaves an existing ssh dir mode alone" {
+  mkdir -p "${_AUTHKEYS_SSH_DIR}"
+  chmod 755 "${_AUTHKEYS_SSH_DIR}"
+  run run_authorized_keys
+  [ "${status}" -eq 0 ]
+  [ "$(_mode "${_AUTHKEYS_SSH_DIR}")" = "755" ]
+}
+
+@test "authorized-keys does not chmod through a symlinked ssh dir" {
+  mkdir -p "${BATS_TEST_TMPDIR}/realssh"
+  chmod 755 "${BATS_TEST_TMPDIR}/realssh"
+  ln -s "${BATS_TEST_TMPDIR}/realssh" "${_AUTHKEYS_SSH_DIR}"
+  run run_authorized_keys
+  [ "${status}" -eq 0 ]
+  [ "$(_mode "${BATS_TEST_TMPDIR}/realssh")" = "755" ]
+  [ -f "${BATS_TEST_TMPDIR}/realssh/authorized_keys" ]
+}
+
+@test "authorized-keys keeps both backups when two writes share a second" {
+  mkdir -p "${_AUTHKEYS_SSH_DIR}"
+  printf 'first\n' > "$(_ak)"
+  # Freeze the clock: a date shim on PATH returns a fixed stamp.
+  mkdir -p "${BATS_TEST_TMPDIR}/bin"
+  printf '#!/bin/sh\nprintf 20260101T000000Z\n' > "${BATS_TEST_TMPDIR}/bin/date"
+  chmod +x "${BATS_TEST_TMPDIR}/bin/date"
+  export PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
+  AUTHKEYS_PRUNE=1 run run_authorized_keys
+  [ "${status}" -eq 0 ]
+  printf 'second\n' > "$(_ak)"
+  AUTHKEYS_PRUNE=1 run run_authorized_keys
+  [ "${status}" -eq 0 ]
+  [ "$(printf '%s\n' "${_AUTHKEYS_SSH_DIR}"/authorized_keys.bak-* | wc -l)" -eq 2 ]
+  cat "${_AUTHKEYS_SSH_DIR}"/authorized_keys.bak-* | grep -qx first
 }
 
 @test "authorized-keys refuses an empty registry" {
