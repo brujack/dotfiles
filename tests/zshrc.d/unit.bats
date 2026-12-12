@@ -1046,7 +1046,7 @@ EOF
 # dev profile or not", which HAS_DEVTOOLS now expresses directly against
 # config/profiles.sh's table (today: only linux_workstation/wsl2_workstation
 # -- i.e. WORKSTATION/CRUNCHER -- carry it). These tests assert on the calls
-# file's actual content (the recorded `--eval <key>` lines), not just a
+# file's actual content (the recorded `--eval --ignore-missing <keys>` line), not just a
 # count, because "keychain wasn't invoked" and "keychain was invoked with the
 # right keys" are different claims.
 
@@ -1123,7 +1123,7 @@ EOF
 # Regression pin for the home-1 (mac_mini) arm's `--eval any home` typo:
 # keychain has no `any` flag, so it was reading "any" as a key name, and no
 # such key exists. Dropped so every mac profile -- home-1 included -- loads
-# the identical four-key list. HOMES is exported even though production no
+# the identical key list. HOMES is exported even though production no
 # longer branches on it, to document which host this pins.
 @test "5_general.zsh keychain loads the same keys on home-1, not 'any'" {
   local _tmp_dir
@@ -1152,7 +1152,7 @@ EOF
 # freshly-built mac not yet in config/profiles.sh's PROFILE_MAP) invoked
 # keychain zero times. The collapsed MACOS arm has no per-host branch left to
 # be absent from, so `_keychain_keys` is now assigned unconditionally and
-# every such mac loads the four standard keys instead. Recorded rather than
+# every such mac loads the github and fleet keys instead. Recorded rather than
 # gated: gating would mean re-adding a "is this a known profile" branch,
 # which is exactly the per-host testing this task collapsed away, and the
 # direction (a new mac gets its keys instead of silently none) is the same
@@ -1275,6 +1275,33 @@ teardown() {
   [ "$(command grep -c ' gitlab$' "${_d}/remaining")" = "0" ]
   [ "$(command grep -c ' id_rsa$' "${_d}/remaining")" = "0" ]
   command grep -q ' github$' "${_d}/remaining"
+}
+
+@test "5_general.zsh keychain never removes a key it just loaded" {
+  local _d="${BATS_TEST_TMPDIR}/kc"
+  mkdir -p "${_d}"
+  _kc_agent_start "${_d}"
+  _kc_stub "${_d}"
+  _kc_genkey "${_d}" fleet_rsa
+  # A stale id_rsa.pub that is a copy of the new key's.
+  cp "${_d}/ssh/fleet_rsa.pub" "${_d}/ssh/id_rsa.pub"
+  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/fleet_rsa" 2> /dev/null
+  _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
+  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L > "${_d}/remaining"
+  [ "$(command grep -c ' fleet_rsa$' "${_d}/remaining")" = "1" ]
+}
+
+@test "5_general.zsh keychain keeps a legacy key whose pub copies a loaded key" {
+  local _d="${BATS_TEST_TMPDIR}/kc"
+  mkdir -p "${_d}"
+  _kc_agent_start "${_d}"
+  _kc_stub "${_d}"
+  _kc_genkey "${_d}" github
+  cp "${_d}/ssh/github.pub" "${_d}/ssh/gitlab.pub"
+  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/github" 2> /dev/null
+  _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
+  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L > "${_d}/remaining"
+  [ "$(command grep -c ' github$' "${_d}/remaining")" = "1" ]
 }
 
 @test "5_general.zsh keychain silent when nothing to remove" {

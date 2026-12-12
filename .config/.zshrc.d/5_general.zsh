@@ -220,7 +220,7 @@ fpath=(${HOME}/.zsh.d/ $fpath)
 # `else`, so a mac whose hostname misses every legacy var (a guest, or one
 # not yet added to config/profiles.sh's PROFILE_MAP) invoked keychain zero
 # times. The collapsed arm has no per-host branch left to be absent from, so
-# such a mac now loads the four standard keys too. Gating this back off
+# such a mac now loads the github and fleet keys too. Gating this back off
 # would mean re-adding an "is this a known profile" branch -- exactly the
 # per-host testing this collapse removed -- for a direction (a new mac gets
 # its keys instead of silently none) that is arguably the more correct
@@ -284,13 +284,22 @@ if [[ -o interactive ]]; then
       [[ -f ${_keychain_ssh_dir}/${_keychain_legacy}.pub ]] || continue
       _keychain_blob="$(awk '{print $2; exit}' "${_keychain_ssh_dir}/${_keychain_legacy}.pub")"
       [[ -n ${_keychain_blob} ]] || continue
-      if [[ "$(ssh-add -L 2>/dev/null)" == *"${_keychain_blob}"* ]]; then
+      # A stale legacy .pub may be a copy of a key just loaded (home.pub is a
+      # copy of id_rsa.pub on some hosts); `ssh-add -d` goes by blob, so
+      # removing it would unload the new key. Skip any blob that is loaded.
+      _keychain_keep=
+      for _keychain_k in "${_keychain_keys[@]}"; do
+        [[ -f ${_keychain_ssh_dir}/${_keychain_k}.pub ]] || continue
+        [[ "$(awk '{print $2; exit}' "${_keychain_ssh_dir}/${_keychain_k}.pub")" == "${_keychain_blob}" ]] && _keychain_keep=1
+      done
+      [[ -z ${_keychain_keep} ]] || continue
+      if ssh-add -L 2>/dev/null | awk '{print $2}' | command grep -qxF -- "${_keychain_blob}"; then
         ssh-add -d "${_keychain_ssh_dir}/${_keychain_legacy}.pub" >/dev/null 2>&1
       fi
     done
   fi
   unset _keychain _keychain_keys _keychain_github _keychain_ssh_dir _keychain_pair \
-    _keychain_legacy _keychain_new _keychain_blob
+    _keychain_legacy _keychain_new _keychain_blob _keychain_keep _keychain_k
 fi
 
 # _homebrew_prefix_arm/_homebrew_prefix_intel are read by both the
