@@ -787,7 +787,14 @@ audit_run_targets() {
   for ((i = 0; i < n; i++)); do
     if [[ -n "${only}" && ",${only}," != *",${T_LABEL[i]},"* ]]; then continue; fi
     wanted="$(audit_wanted "${i}" "${check}")"
-    [[ -n "${wanted}" ]] || continue
+    if [[ -z "${wanted}" ]]; then
+      # A label the operator named with --only must not vanish silently.
+      if [[ -n "${only}" ]]; then
+        printf 'ssh-crypto-audit: %s: nothing to check under --check, unmeasured\n' "${T_LABEL[i]}" >&2
+        _AUDIT_UNMEASURED=1
+      fi
+      continue
+    fi
     evaluated=$((evaluated + 1))
     row="$(audit_eval_target "${i}" "${tmp}" "${wanted}")"
     audit_print_row "${tsv}" "${row}"

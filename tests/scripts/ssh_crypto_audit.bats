@@ -1817,6 +1817,16 @@ HOP
   [ "$(cat "${CF_LOG}")" = "--hostname 192.0.2.10" ]
 }
 
+@test "runner --only naming a label that --check leaves nothing to check is unmeasured, never dropped" {
+  _runner_setup
+  _pass_fixture
+  printf 'h1 192.0.2.1 22 bruce fleet kex,userkey\nretired 192.0.2.2 22 bruce fleet kex\n' > "${TARGETS}"
+  run main --targets "${TARGETS}" --only h1,retired --check userkey
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"h1 192.0.2.1 "* ]]
+  [[ "${output}" == *"retired"*"nothing to check"* ]]
+}
+
 @test "SIGTERM to the script forwards to the audit subshell: no later connections, temp dir removed" {
   _runner_setup
   printf 'a 192.0.2.1 22 bruce fleet kex\nb 192.0.2.2 22 bruce fleet kex\nc 192.0.2.3 22 bruce fleet kex\nd 192.0.2.4 22 bruce fleet kex\n' > "${TARGETS}"
