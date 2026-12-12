@@ -400,7 +400,8 @@ audit_g_endpoint_valid() {
     && [[ "${_G_PORT}" =~ ^[0-9]{1,5}$ ]]
 }
 
-# audit_build_hop <depth> <dhost> <dport> <jump>...: the ProxyCommand that
+# audit_build_hop <depth> <dhost> <dport> <jump>...: the ProxyCommand (without
+# a leading exec: ssh runs it as `$SHELL -c "exec <ProxyCommand>"`) that
 # reaches <dhost>:<dport> through the jumps, in order. Sets _AUDIT_HOPCMD and
 # _AUDIT_HOPVIA (every hop, connection order); on failure sets _AUDIT_REASON.
 # <depth> is the number of hops already built above this level. A hop's
@@ -452,7 +453,7 @@ audit_build_hop() {
     inner="${_AUDIT_HOPCMD}"
     innervia="${_AUDIT_HOPVIA}"
   fi
-  cmd="exec $(audit_sh_word "${_SSH_BIN:-ssh}") ${_AUDIT_HARD}"
+  cmd="$(audit_sh_word "${_SSH_BIN:-ssh}") ${_AUDIT_HARD}"
   [[ -z "${inner}" ]] || cmd="${cmd} -o $(audit_sh_word "ProxyCommand=${inner}")"
   [[ -z "${ju}" ]] || cmd="${cmd} -l ${ju}"
   [[ -z "${jp}" ]] || cmd="${cmd} -p ${jp}"

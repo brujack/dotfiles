@@ -1312,7 +1312,7 @@ _connections() {
   _one_target 't1 t1.example 22 bruce fleet kex,hostkey,userkey,refusal'
   run main --targets "${TARGETS}"
   [ "${status}" -eq 0 ]
-  want="exec ${_SSH_BIN} ${_HARD_OPTS} -W '[t1.example]:22' -- jump1.example"
+  want="${_SSH_BIN} ${_HARD_OPTS} -W '[t1.example]:22' -- jump1.example"
   [ "$(_connections | wc -l)" -eq 4 ]
   [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 4 ]
   # the config's own ProxyJump is what the override replaces
@@ -1326,9 +1326,9 @@ _connections() {
   _one_target 't2 t2.example 22 bruce fleet kex,refusal'
   run main --targets "${TARGETS}"
   [ "${status}" -eq 0 ]
-  inner="exec ${_SSH_BIN} ${_HARD_OPTS} -W '[192.0.2.11]:2200' -- jump1.example"
+  inner="${_SSH_BIN} ${_HARD_OPTS} -W '[192.0.2.11]:2200' -- jump1.example"
   inner_q="${inner//\'/\'\\\'\'}"
-  want="exec ${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -W '[t2.example]:22' -- jump2.example"
+  want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -W '[t2.example]:22' -- jump2.example"
   [ "$(_connections | wc -l)" -eq 4 ]
   [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 4 ]
 }
@@ -1343,9 +1343,9 @@ _connections() {
   _one_target 't3 t3.example 22 bruce fleet kex'
   run main --targets "${TARGETS}"
   [ "${status}" -eq 0 ]
-  inner="exec ${_SSH_BIN} ${_HARD_OPTS} -W '[192.0.2.10]:22' -- jump0.example"
+  inner="${_SSH_BIN} ${_HARD_OPTS} -W '[192.0.2.10]:22' -- jump0.example"
   inner_q="${inner//\'/\'\\\'\'}"
-  want="exec ${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -W '[t3.example]:22' -- jump1.example"
+  want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -W '[t3.example]:22' -- jump1.example"
   [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 1 ]
 }
 
@@ -1358,7 +1358,7 @@ _connections() {
   _one_target 't4 t4.example 22 bruce fleet kex'
   run main --targets "${TARGETS}"
   [ "${status}" -eq 0 ]
-  want="exec ${_SSH_BIN} ${_HARD_OPTS} -l ops -p 2222 -W '[t4.example]:22' -- jump1.example"
+  want="${_SSH_BIN} ${_HARD_OPTS} -l ops -p 2222 -W '[t4.example]:22' -- jump1.example"
   [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 1 ]
   command grep -qF -- '-G -l ops -p 2222 -- jump1.example' "${MOCK_ARGV_FILE}.g"
 }
@@ -1422,7 +1422,7 @@ _connections() {
   export MOCK_G_DIR="${FIX}/g-onehop"
   _one_target 't1 t1.example 22 bruce fleet refused'
   run main --targets "${TARGETS}"
-  want="exec ${_SSH_BIN} ${_HARD_OPTS} -W '[t1.example]:22' -- jump1.example"
+  want="${_SSH_BIN} ${_HARD_OPTS} -W '[t1.example]:22' -- jump1.example"
   [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 1 ]
 }
 
@@ -1532,11 +1532,48 @@ CFG
   printf 't2 t2.example 22 bruce fleet kex\n' > "${BATS_TEST_TMPDIR}/targets"
   audit_load_targets "${BATS_TEST_TMPDIR}/targets"
   audit_route_prepare 0
-  inner="exec ${_SSH_BIN} ${_HARD_OPTS} -W '[192.0.2.11]:2200' -- jump1.example"
+  inner="${_SSH_BIN} ${_HARD_OPTS} -W '[192.0.2.11]:2200' -- jump1.example"
   inner_q="${inner//\'/\'\\\'\'}"
-  want="exec ${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -W '[t2.example]:22' -- jump2.example"
+  want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -W '[t2.example]:22' -- jump2.example"
   [ "${_AUDIT_ROUTE}" = "${want}" ]
   [ "${_AUDIT_VIA}" = "jump1.example,jump2.example" ]
+}
+
+@test "built ProxyCommand runs under sh -c exec the way ssh runs it, reaching both hops" {
+  _runner_setup
+  export MOCK_G_DIR="${BATS_TEST_TMPDIR}/g"
+  _g_write "${MOCK_G_DIR}" t8.example 'j1.example,j2.example'
+  _g_write "${MOCK_G_DIR}" j1.example none 192.0.2.10 22
+  _g_write "${MOCK_G_DIR}" j2.example none 192.0.2.11 2200
+  # A hop stub: -G is answered by the runner stub; any other call is a hop
+  # that logs its argv and, when it carries a ProxyCommand, runs that inner
+  # command with sh -c "exec ..." as ssh does.
+  cat > "${BATS_TEST_TMPDIR}/hop-ssh" << 'HOP'
+#!/usr/bin/env bash
+for a in "$@"; do
+  if [ "${a}" = "-G" ]; then exec "${RUNNER_STUB}" "$@"; fi
+done
+printf '%s\n' "$*" >> "${HOP_LOG}"
+for a in "$@"; do
+  case "${a}" in
+    ProxyCommand=none) ;;
+    ProxyCommand=*) /bin/sh -c "exec ${a#ProxyCommand=}" || exit 1 ;;
+  esac
+done
+exit 0
+HOP
+  chmod +x "${BATS_TEST_TMPDIR}/hop-ssh"
+  export RUNNER_STUB="${_SSH_BIN}" HOP_LOG="${BATS_TEST_TMPDIR}/hops"
+  : > "${HOP_LOG}"
+  _SSH_BIN="${BATS_TEST_TMPDIR}/hop-ssh"
+  printf 't8 t8.example 22 bruce fleet kex\n' > "${TARGETS}"
+  audit_load_targets "${TARGETS}"
+  audit_route_prepare 0
+  [[ "${_AUDIT_ROUTE}" != exec* ]]
+  /bin/sh -c "exec ${_AUDIT_ROUTE}"
+  [ "$(wc -l < "${HOP_LOG}")" -eq 2 ]
+  [ "$(sed -n 1p "${HOP_LOG}")" = "${_HARD_OPTS} -o ProxyCommand=${_SSH_BIN} ${_HARD_OPTS} -W '[192.0.2.11]:2200' -- j1.example -W [t8.example]:22 -- j2.example" ]
+  [ "$(sed -n 2p "${HOP_LOG}")" = "${_HARD_OPTS} -W [192.0.2.11]:2200 -- j1.example" ]
 }
 
 @test "SIGTERM to the script forwards to the audit subshell: no later connections, temp dir removed" {
