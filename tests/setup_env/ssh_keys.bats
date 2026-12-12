@@ -359,8 +359,8 @@ _tree_sum() {
   _locked_fixture github_rsa
   _scoped
   run run_ssh_keys
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"does not match its private key"* ]]
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"cannot be verified against its private key"* ]]
   [ "$(command grep -c 'ssh-key add' "${CALLS}")" -eq 0 ]
   [ "$(command grep -c 'ssh-key list' "${CALLS}")" -eq 0 ]
 }
@@ -402,7 +402,7 @@ _tree_sum() {
   [[ "$output" == *"add keys/ssh/testhost.github.pub"* ]]
 }
 
-@test "ssh-keys registry copy ignores a forged .pub and uses the private key" {
+@test "ssh-keys registry holds the half derived from the private key after a .pub repair" {
   _both_exist
   _fixture other
   _good="$(_f12 "${_SSH_KEYS_HOME}/github_rsa.pub")"
@@ -488,4 +488,11 @@ _tree_sum() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"broken"*"unreadable"* ]]
   [[ "$output" != *"broken"*"passphrase"* ]]
+}
+
+@test "ssh-keys fleet rotation hint never mentions GitHub" {
+  run _ssh_keys_rotate_hint testhost fleet
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"rm keys/ssh/testhost.fleet.pub"* ]]
+  [ "$(printf '%s' "$output" | command grep -c 'GitHub')" -eq 0 ]
 }

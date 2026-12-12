@@ -96,8 +96,11 @@ _ssh_keys_repair_pub() {
 
 # _ssh_keys_rotate_hint <host> <purpose>: the steps that clear a registry refusal.
 _ssh_keys_rotate_hint() {
-    printf 'to rotate: git -C %s rm keys/ssh/%s.%s.pub, remove the old key from GitHub (gh ssh-key delete <id>), then re-run' \
-        "${DOTFILES_REPO_ROOT}" "$1" "$2"
+    # Only the github key is ever uploaded, so only its hint names GitHub.
+    local _github=""
+    [[ "$2" == "github" ]] && _github=", remove the old key from GitHub (gh ssh-key delete <id>)"
+    printf 'to rotate: git -C %s rm keys/ssh/%s.%s.pub%s, then re-run' \
+        "${DOTFILES_REPO_ROOT}" "$1" "$2" "${_github}"
     return 0
 }
 
@@ -184,8 +187,8 @@ _ssh_keys_register_github() {
         if [[ -z "${_new}" ]]; then
             if ! _derived="$(_ssh_keys_derive_pub "${_pub%.pub}")" \
                 || [[ "$(awk '{print $1, $2}' <<< "${_derived}")" != "$(awk 'NR==1{print $1, $2}' "${_pub}")" ]]; then
-                log_warn "${_pub} does not match its private key; not uploading"
-                return 0
+                log_warn "${_pub} cannot be verified against its private key; not uploading"
+                return 2
             fi
             _ssh_keys_gh_lists "${_pub}"
             _rc=$?
