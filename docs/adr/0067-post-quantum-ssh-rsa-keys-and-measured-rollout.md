@@ -12,7 +12,7 @@ and an elliptic-curve signature key offers no margin against the same attacker.
 
 Measured from `claude` on 2026-12-11:
 
-- GitHub, `claude`, `workstation`, the Studio, `common-1`, the Proxmox hosts and pfSense already
+- GitHub, `claude`, `workstation`, the Studio, `common-1` and the Proxmox hosts already
   negotiated `mlkem768x25519-sha256`.
 - The Ubuntu 24.04 hosts and TrueNAS negotiated `sntrup761x25519-sha512`.
 - Every host key was ed25519, and every host also offered `rsa-sha2-512`.
@@ -44,7 +44,7 @@ only `workstation`, and only with a password, so a key is never left on the bast
 4. **Ownership:**
    - dotfiles owns sshd and `authorized_keys` on the machines the operator works at.
    - terraform_ansible owns the infrastructure hosts.
-   - pfSense and TrueNAS are configured by hand.
+   - TrueNAS is configured by hand.
    - cruncher runs Windows sshd on port 2222, key-only, with its firewall left off; port 22 belongs to WSL2.
    - Password login stays on `workstation` and `claude` for the bastion path.
 5. **The rollout is measured, not asserted.** `bin/ssh-crypto-audit` (dotfiles#532) is the instrument.

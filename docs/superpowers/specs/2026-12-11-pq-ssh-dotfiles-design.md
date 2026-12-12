@@ -42,7 +42,7 @@ one client (`claude`); one day.
 
 | Negotiated key exchange         | Targets (server OpenSSH)                                                                                            |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `mlkem768x25519-sha256`         | github.com, claude, workstation (10.2p1), studio (10.5), common-1 (10.2p1), prox-1, prox-2 (10.0p2), pfSense (10.3) |
+| `mlkem768x25519-sha256`         | github.com, claude, workstation (10.2p1), studio (10.5), common-1 (10.2p1), prox-1, prox-2 (10.0p2)                 |
 | `sntrup761x25519-sha512`        | bastion, bind-master, bind-slave, docker-server, downloads, nut, plex-2 (9.6p1), TrueNAS (9.2p1)                    |
 | `curve25519-sha256` (classical) | synology-1, synology-2 (8.2)                                                                                        |
 | not measured                    | prox-0 (no route; retired), cruncher ports 22 and 2222 (no sshd yet)                                                |
@@ -62,7 +62,7 @@ one client (`claude`); one day.
   phase 2 starts with a per-machine inventory (section 2).
 - `claude`'s `known_hosts` holds almost no infrastructure host (0 of 12 by short or full name,
   except docker-server and prox-1/2 by FQDN); `workstation`'s (hashed, 55 entries) holds all of
-  them except pfSense and TrueNAS, which only the Studio holds (ed25519 and RSA entries). So
+  them except TrueNAS, which only the Studio holds (ed25519 and RSA entries). So
   "host key verification failed" on most baseline lines is "unknown to this client", not an attack.
 - Not measured from `claude`: ratna (macOS 13), the laptop, the three work Macs. Their client
   OpenSSH decides what they negotiate, so the audit runs from each of them too. The operator
@@ -94,13 +94,13 @@ TCP 22 with `Connection refused`. prox-0 is retired.
 5. **Ownership split with terraform_ansible.** dotfiles owns sshd and `authorized_keys` on the
    machines the operator works at: claude, workstation, studio, laptop, ratna, cruncher (WSL and
    Windows), reception, home-1, office. terraform_ansible owns the infrastructure hosts.
-   pfSense and TrueNAS are configured by hand in their own UIs.
+   TrueNAS is configured by hand in its own UI.
 6. **cruncher gets inbound ssh on split ports:** Windows OpenSSH Server on 2222, configured by
    `setup_windows.ps1`; WSL2 sshd on 22 through mirrored networking.
 7. **The audit is a reusable tool**, `bin/ssh-crypto-audit`, used as every phase's done-check.
 8. **Blink (`bruce@blink`, ecdsa P-256) is retired**; terraform_ansible removes it.
 9. **First trust comes from a client that already holds the host's key**: workstation for the
-   infrastructure hosts, the Studio for pfSense and TrueNAS. Where no client can fetch the RSA
+   infrastructure hosts, the Studio for TrueNAS. Where no client can fetch the RSA
    key over a verified session, the operator reads its fingerprint in the appliance's UI; trust
    on first use is never the method.
 10. **New user keys have no passphrase**, as the existing keys have none. The keys rely on file
@@ -122,7 +122,7 @@ TCP 22 with `Connection refused`. prox-0 is retired.
 | 2w    | dotfiles            | cruncher split-port sshd                                                                    | audit reaches cruncher on 22 and 2222                                                              |
 | 2s    | dotfiles            | `authorized_keys` rendering; `-t ssh-harden --stage keys`, then `--stage pin` after 3c, on dotfiles-owned sshd machines | audit `USERKEY PASS` (fleet) per machine after the render; `HOSTKEY PASS` and `REFUSES-CLASSICAL PASS` after the pin |
 | 3     | terraform_ansible   | infrastructure hosts (its own spec)                                                         | same audit columns per host, plus the Proxmox cluster check                                        |
-| 3a    | operator            | pfSense, TrueNAS host keys and pins through their UIs; Synology sshd off                    | audit per host; Synology port 22 refused                                                           |
+| 3a    | operator            | TrueNAS host key and pins through its UI; Synology sshd off                                 | audit per host; Synology port 22 refused                                                           |
 | 3c    | dotfiles            | `.ssh/known_hosts_fleet`, client host-key pins, `home-lan-probe` on RSA                     | audit `HOSTKEY PASS` for every target from every client                                            |
 | 4     | both                | cloudflared post-quantum on the tunnel and the clients                                      | measured version and negotiated group                                                              |
 | 5     | operator, in person | work Macs rotated; legacy keys revoked                                                      | GitHub lists no ed25519 key; no `legacy-shared` file remains                                       |
@@ -380,7 +380,7 @@ For each sshd machine M, with the audit between steps:
    appliance UI), served by the running sshd. Clients that hold a non-RSA key for M notice
    nothing; one that holds only M's old RSA key gets `MISMATCH` until step 3.
 2. From a client whose `known_hosts` already trusts M (workstation for infrastructure hosts,
-   the Studio for pfSense and TrueNAS):
+   the Studio for TrueNAS):
    `ssh -o HostKeyAlgorithms=ssh-ed25519 M cat /etc/ssh/ssh_host_rsa_key.pub`; that line,
    keyed by every name and every IP any client uses for M (ansible reaches bind-master and
    bind-slave by IP, 192.168.51.40 and .41), goes into the tracked `.ssh/known_hosts_fleet`
@@ -771,3 +771,4 @@ Stopped: reviewer recommended stopping in round 2
 - V9: no evidence recorded
 - V10: no evidence recorded
 - V11: no evidence recorded
+- V5 -> TrueNAS's RSA host key in `known_hosts_fleet` was fetched over a session the Studio verified, or its fingerprint read in the appliance UI equals `ssh-keyscan -t rsa`. — operator, 2026-12-12: pfSense is removed from scope entirely; no ssh login is used there, and a baseline attempt only tripped its lockout
