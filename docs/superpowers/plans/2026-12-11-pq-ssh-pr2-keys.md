@@ -1,5 +1,7 @@
 # Post-quantum ssh PR2: per-machine keys, registry, keychain and client config Implementation Plan
 
+> **Status: DONE** — merged as dotfiles#533 (4e1c4f4c) 2026-12-12.
+
 spec: docs/superpowers/specs/2026-12-11-pq-ssh-dotfiles-design.md
 scope: PR2
 
