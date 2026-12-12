@@ -219,7 +219,7 @@ Master status index for all specs and implementation plans in this directory.
 | 2026-10-02 | [master-guard-default-deny](plans/2026-10-02-master-guard-default-deny.md)                           | [spec](specs/2026-10-02-master-guard-default-deny-design.md)                                                                                        | Done                                                                                                                                                                                                                                                                                                  |
 | 2026-10-31 | [shared-push-content-gate-pr2](plans/2026-10-31-shared-push-content-gate-pr2.md)                     | ai-config spec: shared push-content gate (ADR-0091)                                                                                                 | Done (dotfiles#412, `056494d8`)                                                                                                                                                                                                                                                                       |
 | 2026-12-11 | [pq-ssh-pr1-audit](plans/2026-12-11-pq-ssh-pr1-audit.md) | [spec](specs/2026-12-11-pq-ssh-dotfiles-design.md) | Done — merged as dotfiles#532 (ebe9e0fa) 2026-12-12 |
-| 2026-12-11 | [pq-ssh-pr2-keys](plans/2026-12-11-pq-ssh-pr2-keys.md) | [spec](specs/2026-12-11-pq-ssh-dotfiles-design.md) | Not started |
+| 2026-12-11 | [pq-ssh-pr2-keys](plans/2026-12-11-pq-ssh-pr2-keys.md) | [spec](specs/2026-12-11-pq-ssh-dotfiles-design.md) | In Progress |
 
 ---
 
