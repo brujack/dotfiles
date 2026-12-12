@@ -109,8 +109,10 @@ fleet_ids() {
       [ "$(fleet_ids "${plat}" "${host}")" = "fleet_rsa id_rsa home " ]
     done
   done
-  for host in claude workstation; do
-    [ "$(fleet_ids Darwin "${host}")" = "fleet_rsa id_rsa home " ]
+  for plat in Darwin Linux; do
+    for host in claude workstation; do
+      [ "$(fleet_ids "${plat}" "${host}")" = "fleet_rsa id_rsa home " ]
+    done
   done
 }
 
@@ -123,10 +125,12 @@ fleet_ids() {
       [[ "${output}" == *$'\nidentitiesonly yes\n'* ]]
     done
   done
-  for host in claude workstation; do
-    resolve Darwin "${host}"
-    [ "${status}" -eq 0 ]
-    [[ "${output}" == *$'\nidentitiesonly yes\n'* ]]
+  for plat in Darwin Linux; do
+    for host in claude workstation; do
+      resolve "${plat}" "${host}"
+      [ "${status}" -eq 0 ]
+      [[ "${output}" == *$'\nidentitiesonly yes\n'* ]]
+    done
   done
 }
 
