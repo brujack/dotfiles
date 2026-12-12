@@ -1,0 +1,391 @@
+#!/usr/bin/env bats
+
+# Covers lib/ssh_harden.sh: run_ssh_harden (-t ssh-harden --stage keys|pin|users).
+#
+# Every path and binary goes through a seam under BATS_TEST_TMPDIR: _SSH_HARDEN_ETC,
+# _SSHD_BIN, _SYSTEMCTL_BIN, _SSHD_LAUNCHCTL_BIN, _SSH_KEYGEN_BIN (stub: fakes -lf bits
+# and key generation, delegates -F to the real ssh-keygen), _SSH_HARDEN_REPO,
+# _SSH_HARDEN_FLEET_REF, _SSH_HARDEN_CONFIG, _SSH_KEYS_HOST, _SSH_KEYS_REGISTRY.
+# tests/mocks/sudo execs the real command, so nothing may reach the real /etc/ssh.
+
+load '../helpers/common.bash'
+
+setup() {
+  local _real_git _real_awk
+  _real_git="$(command -v git)"
+  _real_awk="$(command -v awk)"
+  load_setup_env
+  load_mocks
+  source "${BATS_TEST_DIRNAME}/../../lib/ssh_harden.sh"
+  # load_mocks shadows git and awk; the fleet-ref read and the fixture repos need the
+  # real ones, so a shim dir ahead of tests/mocks on PATH links only those two.
+  mkdir -p "${BATS_TEST_TMPDIR}/realbin"
+  ln -s "${_real_git}" "${BATS_TEST_TMPDIR}/realbin/git"
+  ln -s "${_real_awk}" "${BATS_TEST_TMPDIR}/realbin/awk"
+  PATH="${BATS_TEST_TMPDIR}/realbin:${PATH}"
+  export HOME="${BATS_TEST_TMPDIR}/home"
+  export STUB_DIR="${BATS_TEST_TMPDIR}/stub"
+  export _SSH_HARDEN_ETC="${BATS_TEST_TMPDIR}/etc/ssh"
+  export _SSHD_BIN="${STUB_DIR}/sshd"
+  export _SYSTEMCTL_BIN="${STUB_DIR}/systemctl"
+  export _SSHD_LAUNCHCTL_BIN="${STUB_DIR}/launchctl"
+  export _SSH_KEYGEN_BIN="${STUB_DIR}/ssh-keygen"
+  export _SSH_HARDEN_REPO="${BATS_TEST_TMPDIR}/fleet"
+  export _SSH_HARDEN_FLEET_REF="origin/master"
+  export _SSH_HARDEN_CONFIG="${BATS_TEST_TMPDIR}/ssh_config"
+  export _SSH_KEYS_HOST="testhost-1"
+  export _SSH_KEYS_REGISTRY="${BATS_TEST_TMPDIR}/registry"
+  export CALLS="${BATS_TEST_TMPDIR}/calls"
+  export MOCK_CALLS_FILE="${BATS_TEST_TMPDIR}/mock_calls"
+  export LINUX=1
+  unset MACOS
+  export PROFILE="linux_workstation"
+  export SSH_HARDEN_STAGE=pin
+  KEY="${_SSH_HARDEN_ETC}/ssh_host_rsa_key"
+  DROPIN="${_SSH_HARDEN_ETC}/sshd_config.d/10-dotfiles-pq.conf"
+  mkdir -p "${HOME}" "${STUB_DIR}" "${_SSH_HARDEN_ETC}/sshd_config.d" "${_SSH_KEYS_REGISTRY}"
+  : > "${CALLS}"
+  : > "${MOCK_CALLS_FILE}"
+
+  # Host key fixture: a real RSA public key (test data), private half a placeholder.
+  cp "${BATS_TEST_DIRNAME}/../../keys/ssh/claude.fleet.pub" "${KEY}.pub"
+  printf 'placeholder private key\n' > "${KEY}"
+  printf '4096\n' > "${STUB_DIR}/bits"
+  printf '0\n' > "${STUB_DIR}/t_rc"
+  printf 'hostkey %s\n' "${KEY}" > "${STUB_DIR}/T_out"
+
+  local _real_keygen
+  _real_keygen="$(command -v ssh-keygen)"
+  cat > "${_SSH_KEYGEN_BIN}" << EOF
+#!/bin/sh
+printf 'ssh-keygen %s\n' "\$*" >> "${CALLS}"
+case "\$1" in
+  -lf) [ -f "\$2" ] || exit 1; printf '%s SHA256:fixture host (RSA)\n' "\$(cat "${STUB_DIR}/bits")" ;;
+  -F) exec "${_real_keygen}" "\$@" ;;
+  -q)
+    [ -f "${STUB_DIR}/keygen_fail" ] && exit 1
+    while [ "\$#" -gt 1 ]; do [ "\$1" = "-f" ] && f="\$2"; shift; done
+    printf 'new private\n' > "\$f"
+    cp "${BATS_TEST_DIRNAME}/../../keys/ssh/claude.fleet.pub" "\$f.pub"
+    printf '4096\n' > "${STUB_DIR}/bits" ;;
+esac
+EOF
+  cat > "${_SSHD_BIN}" << EOF
+#!/bin/sh
+printf 'sshd %s\n' "\$*" >> "${CALLS}"
+case "\$1" in
+  -t) exit "\$(cat "${STUB_DIR}/t_rc")" ;;
+  -T) cat "${STUB_DIR}/T_out" ;;
+esac
+EOF
+  printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "%s"\n' "${CALLS}" > "${_SYSTEMCTL_BIN}"
+  printf '#!/bin/sh\nprintf "launchctl %%s\\n" "$*" >> "%s"\n' "${CALLS}" > "${_SSHD_LAUNCHCTL_BIN}"
+  chmod +x "${_SSH_KEYGEN_BIN}" "${_SSHD_BIN}" "${_SYSTEMCTL_BIN}" "${_SSHD_LAUNCHCTL_BIN}"
+
+  : > "${_SSH_HARDEN_CONFIG}"
+  _fleet_repo testhost testhost.home.conecrazy.ca
+  # fixture building above went through logging mocks (cp, rm); start the ledger clean
+  : > "${MOCK_CALLS_FILE}"
+}
+
+# _fleet_repo <name>...: fixture repo whose origin/master holds known_hosts_fleet with
+# the fixture host key under each name.
+_fleet_repo() {
+  local _type _body _rest _n
+  read -r _type _body _rest < "${KEY}.pub"
+  rm -rf "${_SSH_HARDEN_REPO}"
+  mkdir -p "${_SSH_HARDEN_REPO}/.ssh"
+  : > "${_SSH_HARDEN_REPO}/.ssh/known_hosts_fleet"
+  for _n in "$@"; do
+    printf '%s %s %s\n' "${_n}" "${_type}" "${_body}" >> "${_SSH_HARDEN_REPO}/.ssh/known_hosts_fleet"
+  done
+  git -C "${_SSH_HARDEN_REPO}" init -q
+  git -C "${_SSH_HARDEN_REPO}" add .ssh/known_hosts_fleet
+  git -C "${_SSH_HARDEN_REPO}" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m fleet
+  git -C "${_SSH_HARDEN_REPO}" update-ref refs/remotes/origin/master HEAD
+}
+
+@test "ssh-harden keys replaces a 2048-bit host key" {
+  printf '2048\n' > "${STUB_DIR}/bits"
+  export SSH_HARDEN_STAGE=keys
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  [[ "$(cat "${CALLS}")" == *"ssh-keygen -q -t rsa -b 4096 -N  -f ${KEY}"* ]]
+  [[ "$(cat "${KEY}")" == "new private" ]]
+}
+
+@test "ssh-harden keys keeps a 4096-bit key and does not reload" {
+  export SSH_HARDEN_STAGE=keys
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  [[ "$(cat "${CALLS}")" != *"ssh-keygen -q"* ]]
+  [[ "$(cat "${CALLS}")" != *systemctl* ]]
+  [[ "$(cat "${KEY}")" == "placeholder private key" ]]
+}
+
+@test "ssh-harden keys treats exactly 4095 bits as too small" {
+  printf '4095\n' > "${STUB_DIR}/bits"
+  export SSH_HARDEN_STAGE=keys
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  [[ "$(cat "${CALLS}")" == *"ssh-keygen -q -t rsa -b 4096"* ]]
+}
+
+@test "ssh-harden keys backs up the old pair" {
+  printf '2048\n' > "${STUB_DIR}/bits"
+  export SSH_HARDEN_STAGE=keys
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  local _priv _pub
+  _priv=("${KEY}".bak-*[0-9]Z)
+  _pub=("${KEY}.pub".bak-*[0-9]Z)
+  [ "${#_priv[@]}" -eq 1 ]
+  [ "${#_pub[@]}" -eq 1 ]
+  [[ "$(cat "${_priv[0]}")" == "placeholder private key" ]]
+}
+
+@test "ssh-harden keys reloads with try-reload-or-restart on linux" {
+  printf '2048\n' > "${STUB_DIR}/bits"
+  export SSH_HARDEN_STAGE=keys
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  [[ "$(cat "${CALLS}")" == *"systemctl try-reload-or-restart ssh.service"* ]]
+}
+
+@test "ssh-harden keys restores the old pair when ssh-keygen fails" {
+  printf '2048\n' > "${STUB_DIR}/bits"
+  : > "${STUB_DIR}/keygen_fail"
+  export SSH_HARDEN_STAGE=keys
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [[ "$(cat "${KEY}")" == "placeholder private key" ]]
+  [ -f "${KEY}.pub" ]
+  [[ "$(cat "${CALLS}")" != *systemctl* ]]
+}
+
+@test "ssh-harden pin refuses a 3072-bit key" {
+  printf '3072\n' > "${STUB_DIR}/bits"
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"--stage keys"* ]]
+  [ ! -e "${DROPIN}" ]
+}
+
+@test "ssh-harden pin refuses when known_hosts_fleet lacks a name" {
+  _fleet_repo testhost
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"testhost.home.conecrazy.ca"* ]]
+  [ ! -e "${DROPIN}" ]
+  [[ "$(cat "${CALLS}")" != *sshd* ]]
+}
+
+@test "ssh-harden pin refuses when the host key differs from the fleet entry" {
+  local _t _b _r
+  read -r _t _b _r < "${BATS_TEST_DIRNAME}/../../keys/ssh/laptop.fleet.pub"
+  rm -rf "${_SSH_HARDEN_REPO}"
+  mkdir -p "${_SSH_HARDEN_REPO}/.ssh"
+  printf 'testhost %s %s\ntesthost.home.conecrazy.ca %s %s\n' "${_t}" "${_b}" "${_t}" "${_b}" \
+    > "${_SSH_HARDEN_REPO}/.ssh/known_hosts_fleet"
+  git -C "${_SSH_HARDEN_REPO}" init -q
+  git -C "${_SSH_HARDEN_REPO}" add .ssh/known_hosts_fleet
+  git -C "${_SSH_HARDEN_REPO}" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m fleet
+  git -C "${_SSH_HARDEN_REPO}" update-ref refs/remotes/origin/master HEAD
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [ ! -e "${DROPIN}" ]
+}
+
+@test "ssh-harden pin refuses when the fleet ref is missing" {
+  export _SSH_HARDEN_FLEET_REF="origin/nonexistent"
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"run git fetch, then re-run; known_hosts_fleet is not on origin/nonexistent"* ]]
+  [ ! -e "${DROPIN}" ]
+}
+
+@test "ssh-harden pin fleet names include HostName and HostKeyAlias" {
+  cat > "${_SSH_HARDEN_CONFIG}" << 'EOF'
+Host testhost-home
+  HostName 10.0.0.5
+  HostKeyAlias testhost-alias
+Match host testhost
+  HostName testhost.lan
+Host other
+  HostName 10.9.9.9
+EOF
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"10.0.0.5"* ]]
+  [[ "$output" == *"testhost-alias"* ]]
+  [[ "$output" == *"testhost.lan"* ]]
+  [[ "$output" != *"10.9.9.9"* ]]
+  _fleet_repo testhost testhost.home.conecrazy.ca 10.0.0.5 testhost-alias testhost.lan
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+}
+
+@test "ssh-harden pin writes exactly the three lines" {
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  [ "$(cat "${DROPIN}")" = "KexAlgorithms -curve25519-sha256*,ecdh-*,diffie-hellman-*
+HostKeyAlgorithms rsa-sha2-512,rsa-sha2-256
+HostKey ${KEY}" ]
+}
+
+@test "ssh-harden pin removes the drop-in when sshd -t fails" {
+  printf '1\n' > "${STUB_DIR}/t_rc"
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [ ! -e "${DROPIN}" ]
+  [[ "$(cat "${CALLS}")" != *systemctl* ]]
+}
+
+@test "ssh-harden pin removes the drop-in when sshd -T lists another hostkey" {
+  printf 'hostkey %s\nhostkey /etc/ssh/ssh_host_ed25519_key\n' "${KEY}" > "${STUB_DIR}/T_out"
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [ ! -e "${DROPIN}" ]
+  [[ "$(cat "${CALLS}")" != *systemctl* ]]
+}
+
+@test "ssh-harden pin removes the drop-in when sshd -T lists no hostkey" {
+  : > "${STUB_DIR}/T_out"
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [ ! -e "${DROPIN}" ]
+}
+
+@test "ssh-harden pin reloads with try-reload-or-restart on linux" {
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  [[ "$(cat "${CALLS}")" == *"systemctl try-reload-or-restart ssh.service"* ]]
+}
+
+@test "ssh-harden macos never calls launchctl" {
+  unset LINUX
+  export MACOS=1
+  export PROFILE="mac_workstation"
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  [ -f "${DROPIN}" ]
+  [[ "$(cat "${CALLS}")" != *launchctl* ]]
+  [[ "$(cat "${CALLS}")" != *systemctl* ]]
+}
+
+@test "ssh-harden never writes password settings" {
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  export SSH_HARDEN_STAGE=users
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  [[ "$(cat "${DROPIN}")" != *PasswordAuthentication* ]]
+  [[ "$(cat "${DROPIN}")" != *KbdInteractiveAuthentication* ]]
+}
+
+@test "ssh-harden pin does not write PubkeyAcceptedAlgorithms" {
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  [[ "$(cat "${DROPIN}")" != *PubkeyAcceptedAlgorithms* ]]
+}
+
+@test "ssh-harden users appends PubkeyAcceptedAlgorithms and reloads" {
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  : > "${CALLS}"
+  export SSH_HARDEN_STAGE=users
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  [ "$(tail -n 1 "${DROPIN}")" = "PubkeyAcceptedAlgorithms rsa-sha2-512,rsa-sha2-256" ]
+  [ "$(wc -l < "${DROPIN}")" -eq 4 ]
+  [[ "$(cat "${CALLS}")" == *"systemctl try-reload-or-restart ssh.service"* ]]
+}
+
+@test "ssh-harden users refuses without the pin drop-in" {
+  export SSH_HARDEN_STAGE=users
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"--stage pin"* ]]
+}
+
+@test "ssh-harden users refuses while legacy keys exist" {
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  : > "${_SSH_KEYS_REGISTRY}/legacy-shared.home.pub"
+  export SSH_HARDEN_STAGE=users
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"legacy"* ]]
+  [[ "$(cat "${DROPIN}")" != *PubkeyAcceptedAlgorithms* ]]
+}
+
+@test "ssh-harden users restores the drop-in on failure" {
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  local _before
+  _before="$(cat "${DROPIN}")"
+  printf '1\n' > "${STUB_DIR}/t_rc"
+  : > "${CALLS}"
+  export SSH_HARDEN_STAGE=users
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [ "$(cat "${DROPIN}")" = "${_before}" ]
+  [[ "$(cat "${CALLS}")" != *systemctl* ]]
+}
+
+@test "ssh-harden rejects an unknown stage" {
+  export SSH_HARDEN_STAGE=bogus
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"--stage must be keys, pin or users"* ]]
+  [ ! -s "${MOCK_CALLS_FILE}" ]
+}
+
+@test "ssh-harden rejects an unset stage" {
+  unset SSH_HARDEN_STAGE
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+}
+
+@test "ssh-harden refuses on a platform that is neither linux nor macos" {
+  unset LINUX MACOS
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [ ! -s "${MOCK_CALLS_FILE}" ]
+}
+
+@test "ssh-harden refuses an unknown profile" {
+  export PROFILE="unknown"
+  printf '2048\n' > "${STUB_DIR}/bits"
+  for _stage in keys pin users; do
+    export SSH_HARDEN_STAGE="${_stage}"
+    run run_ssh_harden
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"testhost"* ]]
+  done
+  [ ! -s "${MOCK_CALLS_FILE}" ]
+  [ ! -s "${CALLS}" ]
+  [ ! -e "${DROPIN}" ]
+}
+
+@test "ssh-harden refuses an unset profile" {
+  unset PROFILE
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [ ! -s "${MOCK_CALLS_FILE}" ]
+}
+
+@test "ssh-harden ignores an exported fleet ref outside bats" {
+  # Outside bats the seam is ignored and the default ref is read from the real
+  # repo; either way the refusal names origin/master, never the exported value.
+  _outside_bats() {
+    unset BATS_TEST_TMPDIR
+    export _SSH_HARDEN_FLEET_REF=bogus-ref
+    run_ssh_harden
+  }
+  run _outside_bats
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"origin/master"* ]]
+  [[ "$output" != *"bogus-ref"* ]]
+  [ ! -e "${DROPIN}" ]
+}
