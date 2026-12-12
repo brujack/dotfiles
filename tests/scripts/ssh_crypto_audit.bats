@@ -556,15 +556,21 @@ _runner_setup() {
 # over any config ProxyJump, as on real ssh: the proxyjump line goes and a
 # proxycommand line with that value appears. MOCK_G_SELFCHECK=keepjump leaves
 # the proxyjump line in; =wrongcmd prints a different proxycommand; MOCK_G_RC
-# makes -G fail. MOCK_G_SELFJUMP=1 adds a proxyjump line to a -G call that
-# carries -o options but no ProxyCommand (the direct-route self-check).
-isg=0; ghost=""; gport=22; guser=bruce; gpc=""; gprev=""
+# makes -G fail. MOCK_G_SELFJUMP=1 adds a proxyjump line to any -G call that
+# carries -o options (the self-check). -o HostName= replaces the hostname line;
+# -l replaces the user line; a command-line ProxyJump or ProxyCommand (also
+# "none") replaces the config's, as on real ssh.
+isg=0; ghost=""; gport=22; guser=bruce; gpc=""; gpj=""; ghn=""; gprev=""; glu=0
 for a in "$@"; do
   [ "${a}" = "-G" ] && isg=1
   [ "${gprev}" = "--" ] && ghost="${a}"
   [ "${gprev}" = "-p" ] && gport="${a}"
-  [ "${gprev}" = "-l" ] && guser="${a}"
-  case "${a}" in ProxyCommand=*) gpc="${a#ProxyCommand=}" ;; esac
+  [ "${gprev}" = "-l" ] && { guser="${a}"; glu=1; }
+  case "${a}" in
+    ProxyCommand=*) gpc="${a#ProxyCommand=}" ;;
+    ProxyJump=*) gpj="${a#ProxyJump=}" ;;
+    HostName=*) ghn="${a#HostName=}" ;;
+  esac
   gprev="${a}"
 done
 if [ "${isg}" -eq 1 ]; then
@@ -573,14 +579,22 @@ if [ "${isg}" -eq 1 ]; then
   gf="${MOCK_G_DIR}/${ghost}"
   [ -f "${gf}" ] || gf="${MOCK_G_DIR}/default"
   gout="$(sed -e '/^#/d' -e "s/@HOST@/${ghost}/g" -e "s/@PORT@/${gport}/g" -e "s/@USER@/${guser}/g" "${gf}")"
-  if [ -n "${gpc}" ]; then
+  [ "${glu}" -eq 1 ] && gout="$(printf '%s\n' "${gout}" | sed "s/^user .*/user ${guser}/")"
+  [ -n "${ghn}" ] && gout="$(printf '%s\n' "${gout}" | sed "s/^hostname .*/hostname ${ghn}/")"
+  [ -n "${MOCK_G_BADHOST:-}" ] && [[ " $* " == *" -o "* ]] && gout="$(printf '%s\n' "${gout}" | sed "s/^hostname .*/hostname drifted.example/")"
+  bare="$(printf '%s\n' "${gout}" | command grep -v '^proxy' || true)"
+  if [ -n "${MOCK_G_SELFJUMP:-}" ] && [[ " $* " == *" -o "* ]]; then
+    printf '%s\nproxyjump sneaky.example\n' "${bare}"
+  elif [ -n "${gpc}" ] || [ -n "${gpj}" ]; then
+    # a command-line ProxyCommand or ProxyJump is obtained first and wins
     case "${MOCK_G_SELFCHECK:-}" in
       keepjump) printf '%s\n' "${gout}" ;;
-      wrongcmd) printf '%s\nproxycommand exec something-else\n' "$(printf '%s\n' "${gout}" | command grep -v '^proxy')" ;;
-      *) printf '%s\nproxycommand %s\n' "$(printf '%s\n' "${gout}" | command grep -v '^proxy')" "${gpc}" ;;
+      wrongcmd) printf '%s\nproxycommand exec something-else\n' "${bare}" ;;
+      *)
+        printf '%s\n' "${bare}"
+        if [ -n "${gpc}" ] && [ "${gpc}" != none ]; then printf 'proxycommand %s\n' "${gpc}"; fi
+        ;;
     esac
-  elif [ -n "${MOCK_G_SELFJUMP:-}" ] && [[ " $* " == *" -o "* ]]; then
-    printf '%s\nproxyjump sneaky.example\n' "${gout}"
   else
     printf '%s\n' "${gout}"
   fi
@@ -1312,7 +1326,7 @@ _connections() {
   _one_target 't1 t1.example 22 bruce fleet kex,hostkey,userkey,refusal'
   run main --targets "${TARGETS}"
   [ "${status}" -eq 0 ]
-  want="${_SSH_BIN} ${_HARD_OPTS} -W '[t1.example]:22' -- jump1.example"
+  want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=cloudflared access ssh --hostname %h' -o HostName=192.0.2.10 -l bruce -p 22 -W '[t1.example]:22' -- jump1.example"
   [ "$(_connections | wc -l)" -eq 4 ]
   [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 4 ]
   # the config's own ProxyJump is what the override replaces
@@ -1326,9 +1340,9 @@ _connections() {
   _one_target 't2 t2.example 22 bruce fleet kex,refusal'
   run main --targets "${TARGETS}"
   [ "${status}" -eq 0 ]
-  inner="${_SSH_BIN} ${_HARD_OPTS} -W '[192.0.2.11]:2200' -- jump1.example"
+  inner="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=cloudflared access ssh --hostname %h' -o HostName=192.0.2.10 -l bruce -p 22 -W '[192.0.2.11]:2200' -- jump1.example"
   inner_q="${inner//\'/\'\\\'\'}"
-  want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -W '[t2.example]:22' -- jump2.example"
+  want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -o HostName=192.0.2.11 -l bruce -p 2200 -W '[t2.example]:22' -- jump2.example"
   [ "$(_connections | wc -l)" -eq 4 ]
   [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 4 ]
 }
@@ -1343,9 +1357,9 @@ _connections() {
   _one_target 't3 t3.example 22 bruce fleet kex'
   run main --targets "${TARGETS}"
   [ "${status}" -eq 0 ]
-  inner="${_SSH_BIN} ${_HARD_OPTS} -W '[192.0.2.10]:22' -- jump0.example"
+  inner="${_SSH_BIN} ${_HARD_OPTS} -o ProxyJump=none -o ProxyCommand=none -o HostName=192.0.2.9 -l bruce -p 22 -W '[192.0.2.10]:22' -- jump0.example"
   inner_q="${inner//\'/\'\\\'\'}"
-  want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -W '[t3.example]:22' -- jump1.example"
+  want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -o HostName=192.0.2.10 -l bruce -p 22 -W '[t3.example]:22' -- jump1.example"
   [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 1 ]
 }
 
@@ -1358,7 +1372,7 @@ _connections() {
   _one_target 't4 t4.example 22 bruce fleet kex'
   run main --targets "${TARGETS}"
   [ "${status}" -eq 0 ]
-  want="${_SSH_BIN} ${_HARD_OPTS} -l ops -p 2222 -W '[t4.example]:22' -- jump1.example"
+  want="${_SSH_BIN} ${_HARD_OPTS} -o ProxyJump=none -o ProxyCommand=none -o HostName=192.0.2.10 -l ops -p 2222 -W '[t4.example]:22' -- jump1.example"
   [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 1 ]
   command grep -qF -- '-G -l ops -p 2222 -- jump1.example' "${MOCK_ARGV_FILE}.g"
 }
@@ -1422,7 +1436,7 @@ _connections() {
   export MOCK_G_DIR="${FIX}/g-onehop"
   _one_target 't1 t1.example 22 bruce fleet refused'
   run main --targets "${TARGETS}"
-  want="${_SSH_BIN} ${_HARD_OPTS} -W '[t1.example]:22' -- jump1.example"
+  want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=cloudflared access ssh --hostname %h' -o HostName=192.0.2.10 -l bruce -p 22 -W '[t1.example]:22' -- jump1.example"
   [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 1 ]
 }
 
@@ -1479,7 +1493,8 @@ _connections() {
   _one_target 'h1 192.0.2.1 22 bruce fleet kex'
   run main --targets "${TARGETS}"
   conn="$(_connections)"
-  [[ "${conn}" != *ProxyCommand* ]]
+  [[ "${conn}" != *ProxyCommand=*ssh-stub* ]]
+  [[ "${conn}" == *"-o HostName=192.0.2.1 -o ProxyJump=none -o ProxyCommand=none"* ]]
   [[ "${conn}" == *"-o CheckHostIP=no"* ]]
   [[ "${conn}" == *"-o ClearAllForwardings=yes"* ]]
   [[ "${conn}" == *"-o PermitLocalCommand=no"* ]]
@@ -1532,9 +1547,9 @@ CFG
   printf 't2 t2.example 22 bruce fleet kex\n' > "${BATS_TEST_TMPDIR}/targets"
   audit_load_targets "${BATS_TEST_TMPDIR}/targets"
   audit_route_prepare 0
-  inner="${_SSH_BIN} ${_HARD_OPTS} -W '[192.0.2.11]:2200' -- jump1.example"
+  inner="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=cloudflared access ssh --hostname %h' -o HostName=192.0.2.10 -l bruce -p 22 -W '[192.0.2.11]:2200' -- jump1.example"
   inner_q="${inner//\'/\'\\\'\'}"
-  want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -W '[t2.example]:22' -- jump2.example"
+  want="${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -o HostName=192.0.2.11 -l bruce -p 2200 -W '[t2.example]:22' -- jump2.example"
   [ "${_AUDIT_ROUTE}" = "${want}" ]
   [ "${_AUDIT_VIA}" = "jump1.example,jump2.example" ]
 }
@@ -1572,8 +1587,87 @@ HOP
   [[ "${_AUDIT_ROUTE}" != exec* ]]
   /bin/sh -c "exec ${_AUDIT_ROUTE}"
   [ "$(wc -l < "${HOP_LOG}")" -eq 2 ]
-  [ "$(sed -n 1p "${HOP_LOG}")" = "${_HARD_OPTS} -o ProxyCommand=${_SSH_BIN} ${_HARD_OPTS} -W '[192.0.2.11]:2200' -- j1.example -W [t8.example]:22 -- j2.example" ]
-  [ "$(sed -n 2p "${HOP_LOG}")" = "${_HARD_OPTS} -W [192.0.2.11]:2200 -- j1.example" ]
+  [ "$(sed -n 1p "${HOP_LOG}")" = "${_HARD_OPTS} -o ProxyCommand=${_SSH_BIN} ${_HARD_OPTS} -o ProxyJump=none -o ProxyCommand=none -o HostName=192.0.2.10 -l bruce -p 22 -W '[192.0.2.11]:2200' -- j1.example -o HostName=192.0.2.11 -l bruce -p 2200 -W [t8.example]:22 -- j2.example" ]
+  [ "$(sed -n 2p "${HOP_LOG}")" = "${_HARD_OPTS} -o ProxyJump=none -o ProxyCommand=none -o HostName=192.0.2.10 -l bruce -p 22 -W [192.0.2.11]:2200 -- j1.example" ]
+}
+
+@test "a Match exec that flips the route after -G cannot change the pinned route (real ssh -G on each connection's argv)" {
+  command -v ssh > /dev/null || skip "ssh not installed"
+  _runner_setup
+  flag="${BATS_TEST_TMPDIR}/flag"
+  cfg="${BATS_TEST_TMPDIR}/match.cfg"
+  # The only Match exec in the suite: `test -e <flag>`, flipping to ProxyJump
+  # once the flag exists (absent at -G time, created at connect time).
+  cat > "${cfg}" << CFG
+Host direct.example
+  HostName 192.0.2.50
+Host bast.example
+  HostName 192.0.2.51
+  ProxyCommand cloudflared access ssh --hostname %h
+Match originalhost direct.example,bast.example exec "test -e ${flag}"
+  ProxyJump jump1.example
+CFG
+  cat > "${BATS_TEST_TMPDIR}/flip-ssh" << 'FLIP'
+#!/usr/bin/env bash
+real="$(command -v ssh)"
+for a in "$@"; do
+  if [ "${a}" = "-G" ]; then exec "${real}" -F "${FLIP_CFG}" "$@" 2> /dev/null; fi
+done
+[ "$1" = "-V" ] && { echo "OpenSSH_flip" >&2; exit 0; }
+: > "${FLIP_FLAG}"
+echo conn >> "${FLIP_LOG}"
+out="$("${real}" -G -F "${FLIP_CFG}" "$@" 2> /dev/null)"
+host="" ; for a in "$@"; do case "${a}" in *@*) host="${a#*@}" ;; esac; done
+case "${host}" in
+  direct.example) want_hn=192.0.2.50; want_pc="" ;;
+  bast.example) want_hn=192.0.2.51; want_pc="cloudflared access ssh --hostname %h" ;;
+esac
+[ "$(printf '%s\n' "${out}" | sed -n 's/^hostname //p')" = "${want_hn}" ] || echo "bad hostname for ${host}" >> "${FLIP_BAD}"
+printf '%s\n' "${out}" | command grep -q '^proxyjump ' && echo "proxyjump for ${host}" >> "${FLIP_BAD}"
+[ "$(printf '%s\n' "${out}" | sed -n 's/^proxycommand //p')" = "${want_pc}" ] || echo "bad proxycommand for ${host}" >> "${FLIP_BAD}"
+rm -f "${FLIP_FLAG}"
+exit 255
+FLIP
+  chmod +x "${BATS_TEST_TMPDIR}/flip-ssh"
+  export FLIP_CFG="${cfg}" FLIP_FLAG="${flag}" FLIP_LOG="${BATS_TEST_TMPDIR}/flip-log" FLIP_BAD="${BATS_TEST_TMPDIR}/flip-bad"
+  : > "${FLIP_LOG}"
+  : > "${FLIP_BAD}"
+  _SSH_BIN="${BATS_TEST_TMPDIR}/flip-ssh"
+  printf 'd direct.example 22 bruce fleet kex\nb bast.example 22 bruce fleet kex\n' > "${TARGETS}"
+  [ ! -e "${flag}" ]
+  run main --targets "${TARGETS}"
+  [ "$(wc -l < "${FLIP_LOG}")" -eq 2 ]
+  [ ! -s "${FLIP_BAD}" ] || { cat "${FLIP_BAD}"; return 1; }
+}
+
+@test "self-check that reads a different hostname back is unmeasured and never connects" {
+  _runner_setup
+  export MOCK_G_BADHOST=1
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [ -z "$(_connections)" ]
+}
+
+@test "real ssh: direct routes are pinned and read back, config ProxyCommand kept with %h unexpanded" {
+  command -v ssh > /dev/null || skip "ssh not installed"
+  cfg="${BATS_TEST_TMPDIR}/pin.cfg"
+  cat > "${cfg}" << 'CFG'
+Host direct.example
+  HostName 192.0.2.50
+Host bast.example
+  HostName 192.0.2.51
+  ProxyCommand cloudflared access ssh --hostname %h
+CFG
+  printf '#!/usr/bin/env bash\nexec %s -F %s "$@"\n' "$(command -v ssh)" "${cfg}" > "${BATS_TEST_TMPDIR}/ssh-F"
+  chmod +x "${BATS_TEST_TMPDIR}/ssh-F"
+  _SSH_BIN="${BATS_TEST_TMPDIR}/ssh-F"
+  printf 'd direct.example 22 bruce fleet kex\nb bast.example 22 bruce fleet kex\n' > "${BATS_TEST_TMPDIR}/targets"
+  audit_load_targets "${BATS_TEST_TMPDIR}/targets"
+  audit_route_prepare 0
+  [[ " ${_AUDIT_OPTS[*]} " == *" -o HostName=192.0.2.50 -o ProxyJump=none -o ProxyCommand=none "* ]]
+  audit_route_prepare 1
+  [[ " ${_AUDIT_OPTS[*]} " == *" -o HostName=192.0.2.51 -o ProxyCommand=cloudflared access ssh --hostname %h "* ]]
 }
 
 @test "SIGTERM to the script forwards to the audit subshell: no later connections, temp dir removed" {

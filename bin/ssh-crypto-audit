@@ -378,12 +378,13 @@ audit_split_jumps() {
 }
 
 # audit_g_resolve <ssh args...>: `ssh -G <args>` parses the config and never
-# connects. Sets _G_HOSTNAME _G_PORT _G_PROXYJUMP _G_PROXYCOMMAND from the
+# connects. Sets _G_HOSTNAME _G_USER _G_PORT _G_PROXYJUMP _G_PROXYCOMMAND from the
 # first line of each key. OpenSSH prints no proxyjump line when it is none.
 audit_g_resolve() {
   local out
   out="$("${_SSH_BIN:-ssh}" -G "$@" < /dev/null 2> /dev/null)" || return 1
   _G_HOSTNAME="$(_audit_g_field hostname "${out}")"
+  _G_USER="$(_audit_g_field user "${out}")"
   _G_PORT="$(_audit_g_field port "${out}")"
   _G_PROXYJUMP="$(_audit_g_field proxyjump "${out}")"
   _G_PROXYCOMMAND="$(_audit_g_field proxycommand "${out}")"
@@ -397,7 +398,24 @@ _audit_g_field() {
 # a command line, so they must stay inside the target-file charsets.
 audit_g_endpoint_valid() {
   [[ "${_G_HOSTNAME}" =~ ^[A-Za-z0-9._:][A-Za-z0-9._:-]*$ ]] \
+    && [[ "${_G_USER}" =~ ^[A-Za-z0-9._][A-Za-z0-9._-]*$ ]] \
     && [[ "${_G_PORT}" =~ ^[0-9]{1,5}$ ]]
+}
+
+# audit_route_pin <proxycommand from -G>: prints the options that fix the
+# route decision when the route is direct. ssh re-reads its config on every
+# invocation and a `Match exec` can change the answer between the audit's -G
+# and the connection (the first value obtained wins), so the route is set on the
+# command line: a config ProxyCommand is pinned as itself (a later ProxyJump is
+# then ignored); with none, ProxyCommand=none (a later ProxyJump or
+# ProxyCommand is ignored) plus ProxyJump=none. Measured on OpenSSH 10.2:
+# ProxyJump=none alone does NOT stop a later config ProxyCommand.
+audit_route_pin() {
+  if [[ -n "$1" && "$1" != "none" ]]; then
+    printf '%s\n' "-o" "ProxyCommand=$1"
+  else
+    printf '%s\n' "-o" "ProxyJump=none" "-o" "ProxyCommand=none"
+  fi
 }
 
 # audit_build_hop <depth> <dhost> <dport> <jump>...: the ProxyCommand (without
@@ -409,7 +427,7 @@ audit_g_endpoint_valid() {
 # hop whose config has a ProxyJump recurses on it, and one without keeps its
 # config ProxyCommand (a cloudflared bastion) by being given no route.
 audit_build_hop() {
-  local depth="$1" dhost="$2" dport="$3" k last ju jh jp hn pt pj inner="" innervia="" cmd
+  local depth="$1" dhost="$2" dport="$3" k last ju jh jp hn pt pj gu gpc inner="" innervia="" cmd
   local -a gargs=() prev=()
   shift 3
   k=$#
@@ -438,6 +456,8 @@ audit_build_hop() {
   hn="${_G_HOSTNAME}"
   pt="${_G_PORT}"
   pj="${_G_PROXYJUMP}"
+  gu="${_G_USER}"
+  gpc="${_G_PROXYCOMMAND}"
   if [[ "${k}" -gt 1 ]]; then
     prev=("${@:1:k-1}")
     audit_build_hop "$((depth + 1))" "${hn}" "${pt}" "${prev[@]}" || return 1
@@ -453,10 +473,19 @@ audit_build_hop() {
     inner="${_AUDIT_HOPCMD}"
     innervia="${_AUDIT_HOPVIA}"
   fi
+  # Every hop pins its own route, HostName, user and port, so a Match exec in
+  # the hop's config cannot change them at connect time.
   cmd="$(audit_sh_word "${_SSH_BIN:-ssh}") ${_AUDIT_HARD}"
-  [[ -z "${inner}" ]] || cmd="${cmd} -o $(audit_sh_word "ProxyCommand=${inner}")"
-  [[ -z "${ju}" ]] || cmd="${cmd} -l ${ju}"
-  [[ -z "${jp}" ]] || cmd="${cmd} -p ${jp}"
+  if [[ -n "${inner}" ]]; then
+    cmd="${cmd} -o $(audit_sh_word "ProxyCommand=${inner}")"
+  else
+    local pin w
+    while IFS= read -r pin; do
+      w="$(audit_sh_word "${pin}")"
+      cmd="${cmd} ${w}"
+    done < <(audit_route_pin "${gpc}")
+  fi
+  cmd="${cmd} -o HostName=${hn} -l ${gu} -p ${pt}"
   cmd="${cmd} -W $(audit_sh_word "[${dhost}]:${dport}") -- ${jh}"
   _AUDIT_HOPCMD="${cmd}"
   _AUDIT_HOPVIA="${innervia:+${innervia},}${last}"
@@ -470,7 +499,7 @@ audit_build_hop() {
 # must show no ProxyJump and, for a routed target, exactly the built command.
 # Returns 1 with _AUDIT_REASON set when the route cannot be measured.
 audit_route_prepare() {
-  local i="$1" dh dp pj
+  local i="$1" dh dp pj gpc pin got_pc
   local -a jumps=()
   _AUDIT_ROUTE=""
   _AUDIT_VIA=""
@@ -487,6 +516,9 @@ audit_route_prepare() {
   dh="${_G_HOSTNAME}"
   dp="${_G_PORT}"
   pj="${_G_PROXYJUMP}"
+  gpc="${_G_PROXYCOMMAND}"
+  _AUDIT_OPTS=("${_AUDIT_OPTS[@]}" -o "HostName=${dh}")
+  _AUDIT_WANT_PC=""
   if [[ -n "${pj}" && "${pj}" != "none" ]]; then
     audit_split_jumps "${pj}" || {
       _AUDIT_REASON="proxyjump-spec"
@@ -497,16 +529,23 @@ audit_route_prepare() {
     _AUDIT_ROUTE="${_AUDIT_HOPCMD}"
     _AUDIT_VIA="${_AUDIT_HOPVIA}"
     _AUDIT_OPTS=("${_AUDIT_OPTS[@]}" -o "ProxyCommand=${_AUDIT_ROUTE}")
+    _AUDIT_WANT_PC="${_AUDIT_ROUTE}"
+  else
+    while IFS= read -r pin; do
+      _AUDIT_OPTS=("${_AUDIT_OPTS[@]}" "${pin}")
+    done < <(audit_route_pin "${gpc}")
+    [[ -z "${gpc}" || "${gpc}" == "none" ]] || _AUDIT_WANT_PC="${gpc}"
   fi
   audit_g_resolve "${_AUDIT_OPTS[@]}" -p "${T_PORT[i]}" -l "${T_USER[i]}" -- "${T_NAME[i]}" || {
     _AUDIT_REASON="route-selfcheck"
     return 1
   }
-  if [[ -n "${_G_PROXYJUMP}" && "${_G_PROXYJUMP}" != "none" ]]; then
-    _AUDIT_REASON="route-selfcheck"
-    return 1
-  fi
-  if [[ -n "${_AUDIT_ROUTE}" && "${_G_PROXYCOMMAND}" != "${_AUDIT_ROUTE}" ]]; then
+  # Every value the connection must use, read back from the final options.
+  got_pc="${_G_PROXYCOMMAND}"
+  [[ "${got_pc}" != "none" ]] || got_pc=""
+  if [[ "${_G_HOSTNAME}" != "${dh}" || "${_G_PORT}" != "${dp}" || "${_G_USER}" != "${T_USER[i]}" ]] \
+    || [[ -n "${_G_PROXYJUMP}" && "${_G_PROXYJUMP}" != "none" ]] \
+    || [[ "${got_pc}" != "${_AUDIT_WANT_PC}" ]]; then
     _AUDIT_REASON="route-selfcheck"
     return 1
   fi
