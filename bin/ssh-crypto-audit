@@ -394,7 +394,7 @@ _audit_g_field() {
   printf '%s\n' "$2" | awk -v k="$1" '$1 == k { sub(/^[^ ]+ /, ""); print; exit }'
 }
 
-# audit_g_endpoint_valid: the resolved hostname and port are used as literals in
+# audit_g_endpoint_valid: the resolved hostname, user and port are used as literals in
 # a command line, so they must stay inside the target-file charsets.
 audit_g_endpoint_valid() {
   [[ "${_G_HOSTNAME}" =~ ^[A-Za-z0-9._:][A-Za-z0-9._:-]*$ ]] \
@@ -554,7 +554,7 @@ audit_route_prepare() {
     _AUDIT_REASON="route-selfcheck"
     return 1
   }
-  # Every value the connection must use, read back from the final options.
+  # The values the final -G can still change: hostname, jump and ProxyCommand.
   got_pc="${_G_PROXYCOMMAND}"
   [[ "${got_pc}" != "none" ]] || got_pc=""
   if [[ "${_G_HOSTNAME}" != "${dh}" ]] \
