@@ -60,7 +60,6 @@ _locked_fixture() {
   ssh-keygen -q -t ed25519 -N "${_phrase}" -f "${_SSH_KEYS_HOME}/$1" -C fixture < /dev/null
 }
 
-# Pre-create both purposes so run_ssh_keys skips generation.
 # _gh_row <pub-file> <type>: one `gh ssh-key list` row in gh's non-TTY format,
 # TITLE<TAB>KEY<TAB>ADDED<TAB>ID<TAB>TYPE (gh pkg/cmd/ssh-key/list/list.go).
 _gh_row() {
@@ -77,6 +76,7 @@ _scoped() {
   printf 'Token scopes: admin:public_key\n' > "${STUB_DIR}/auth"
 }
 
+# Pre-create both purposes so run_ssh_keys skips generation.
 _both_exist() {
   _fixture github_rsa
   _fixture fleet_rsa
@@ -251,7 +251,7 @@ _tree_sum() {
 
 @test "ssh-keys prints the fallback for a new github key even when fleet is refused" {
   # A refused fleet key must not drop the one-time hint for a just-generated
-  # github key: a later run sees an existing key and stays silent (bug-scan F1).
+  # github key: a later run sees an existing key and stays silent.
   mkdir -p "${_SSH_KEYS_REGISTRY}"
   printf 'something else\n' > "${_SSH_KEYS_REGISTRY}/testhost.fleet.pub"
   run run_ssh_keys
@@ -304,6 +304,25 @@ STUB
   [ "$status" -ne 0 ]
   run command grep -c 'ssh-key add' "${CALLS}"
   [ "$output" = "0" ]
+}
+
+@test "ssh-keys never points the manual fallback at a github key it cannot verify" {
+  # Without gh scope the hint names the .pub to add by hand, so a pair left by
+  # a failed ssh-keygen is verified before the hint, not only before an upload.
+  cat > "${STUB_DIR}/keygen-partial" <<'STUB'
+#!/bin/sh
+case " $* " in *" -y "*) exit 1 ;; esac
+while [ $# -gt 1 ]; do [ "$1" = "-f" ] && f="$2"; shift; done
+printf 'garbage\n' > "${f}"
+printf 'ssh-rsa AAAAforged x\n' > "${f}.pub"
+exit 1
+STUB
+  chmod +x "${STUB_DIR}/keygen-partial"
+  export _SSH_KEYGEN_BIN="${STUB_DIR}/keygen-partial"
+  run run_ssh_keys
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cannot be verified against its private key"* ]]
+  [[ "$output" != *"settings/ssh/new"* ]]
 }
 
 @test "ssh-keys prints fallback when gh is absent" {
@@ -580,6 +599,17 @@ STUB
   [ "$status" -eq 0 ]
   [[ "$output" == *"loose"*"unreadable"* ]]
   [[ "$output" != *"loose"*"passphrase"* ]]
+}
+
+@test "ssh-keys reports a key file it cannot open as unreadable" {
+  # A mode-000 key cannot be read to see its header; its .pub marks it a key.
+  _fixture locked000
+  chmod 000 "${_SSH_KEYS_HOME}/locked000"
+  run _ssh_keys_inventory "${_SSH_KEYS_HOME}"
+  chmod 600 "${_SSH_KEYS_HOME}/locked000"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"locked000  unreadable  pub: unchecked"* ]]
+  [[ "$output" != *"Permission denied"* ]]
 }
 
 @test "ssh-keys labels a corrupt key file unreadable" {
