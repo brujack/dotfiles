@@ -603,7 +603,7 @@ STUB
   [ "$status" -eq 0 ]
   [ "$output" = "passphrase" ]
   # Same error without the header stays unreadable.
-  printf -- '-----BEGIN RSA PRIVATE KEY-----\nnot encrypted\n' > "${BATS_TEST_TMPDIR}/plain"
+  printf -- '-----BEGIN RSA %s-----\nnot encrypted\n' 'PRIVATE KEY' > "${BATS_TEST_TMPDIR}/plain"
   run _ssh_keys_classify "${BATS_TEST_TMPDIR}/plain"
   [ "$output" = "unreadable" ]
 }
@@ -642,7 +642,8 @@ STUB
 
 @test "ssh-keys labels a corrupt key file unreadable" {
   _both_exist
-  printf -- '-----BEGIN OPENSSH PRIVATE KEY-----\nnot base64 at all\n-----END OPENSSH PRIVATE KEY-----\n' > "${_SSH_KEYS_HOME}/broken"
+  # Header split so secret scanners do not read it as key material.
+  printf -- '-----BEGIN OPENSSH %s-----\nnot base64 at all\n-----END OPENSSH %s-----\n' 'PRIVATE KEY' 'PRIVATE KEY' > "${_SSH_KEYS_HOME}/broken"
   chmod 600 "${_SSH_KEYS_HOME}/broken"
   run run_ssh_keys
   [ "$status" -eq 0 ]

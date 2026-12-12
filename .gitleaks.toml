@@ -8,10 +8,10 @@ useDefault = true
 # allow-path. Allowlist a real false positive narrowly, with a reason, when one
 # appears; tests/scripts/gitleaks_config.bats enforces both shapes.
 [allowlist]
-description = "Revoked-and-rotated commits, and public values that match generic rules"
+description = "Revoked-and-rotated commits, a test-fixture false positive, and public values that match generic rules"
 commits = [
   "0eb455be89ec4434b32ff29eb1c7d2655f27c6fd", # revoked and rotated by the operator 2026-11-22
-  "ff94c0dba80969c720eea6a251d3783be62a2ce4", # fake encrypted-PEM header in a bats fixture, no key material; the test line is split since, 2026-12-12
+  "ff94c0dba80969c720eea6a251d3783be62a2ce4", # fake PEM headers in a bats fixture, no key material (private-key rule); a commit entry is the only shape gitleaks_config.bats allows; the headers are split since, 2026-12-12
 ]
 # Public, not secret: the primary fingerprint of Superlogical's apt signing key
 # (REX_GPG_FPR, lib/constants.sh; ADR-0064), which generic-api-key flags in the
