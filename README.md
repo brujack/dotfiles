@@ -307,11 +307,11 @@ bin/ssh-crypto-audit [--targets FILE] [--only LABEL[,LABEL...]] [--check COL[,CO
 ```
 
 - `--targets FILE` reads that file instead of `config/ssh-audit-targets`.
-- `--only` limits the run to the named labels; an unknown label exits 2.
+- `--only` limits the run to the named labels; an unknown label exits 2, and so does a named label that `--check` leaves nothing to check (it is reported on stderr, never dropped).
 - `--check` limits the columns to `kex`, `hostkey`, `userkey`, `refusal` or `refused`, intersected with each target's own list.
 - `--tsv` prints tab-separated rows (`label name kex hostkey userkey refuses server_version`) instead of `label name KEX=.. HOSTKEY=.. USERKEY=.. REFUSES=.. version`.
 
-The first line of stdout is always `client: <ssh -V output>`, before any row and in `--tsv` mode too; a consumer of the rows must skip it.
+Every run that reaches the targets prints `client: <ssh -V output>` as the first line of stdout, before any row and in `--tsv` mode too (a usage or target-file error exits 2 before it); a consumer of the rows must skip it.
 
 Columns: `KEX` is `PASS` for a post-quantum hybrid (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`), `FAIL` for any other algorithm. `HOSTKEY` is `PASS` for an RSA host key (`rsa-sha2-512`, `rsa-sha2-256`) whose key verified against `known_hosts`, `FAIL` for another algorithm or a failed check, `UNKNOWN` when the key is not held, `MISMATCH` when it changed. `USERKEY` is `PASS` when the accepted key's fingerprint matches this machine's registry key (`keys/ssh/<host>.<purpose>.pub`), `FAIL` when it differs or when the registry file is missing or unreadable (`keys/ssh/` arrives with PR2, so until then every `USERKEY` check that reaches the comparison reads `FAIL`), `NONE` when no key was accepted. `REFUSES` is `PASS` when three single-classical-algorithm connections are all refused, `FAIL` when any negotiates; for a `refused` target it is `PASS` on "Connection refused" plus a ping answer. `-` means not negotiated, `n/a` means not requested, `UNMEASURED` means no trustworthy reading.
 
