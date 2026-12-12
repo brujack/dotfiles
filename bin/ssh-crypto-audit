@@ -820,7 +820,13 @@ main() {
           return 2
         }
         case "$1" in
-          --targets) targets="$2" ;;
+          --targets)
+            [[ -n "$2" ]] || {
+              usage
+              return 2
+            }
+            targets="$2"
+            ;;
           --only)
             only="$2"
             only_set=1

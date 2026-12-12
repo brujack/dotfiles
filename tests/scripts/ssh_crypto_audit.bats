@@ -1827,6 +1827,16 @@ HOP
   [[ "${output}" == *"retired"*"nothing to check"* ]]
 }
 
+@test "runner an empty --targets value is a usage error and never falls back to the default list" {
+  _runner_setup
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex'
+  _AUDIT_TARGETS="${TARGETS}"
+  run main --targets ""
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"usage: ssh-crypto-audit"* ]]
+  [[ "${output}" != *"client:"* ]]
+}
+
 @test "SIGTERM to the script forwards to the audit subshell: no later connections, temp dir removed" {
   _runner_setup
   printf 'a 192.0.2.1 22 bruce fleet kex\nb 192.0.2.2 22 bruce fleet kex\nc 192.0.2.3 22 bruce fleet kex\nd 192.0.2.4 22 bruce fleet kex\n' > "${TARGETS}"
