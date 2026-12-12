@@ -509,6 +509,15 @@ run_setup_user() {
 
   setup_dotfile_symlinks || return 1
 
+  # rc 2: keys outside the registry were listed, not removed; keep going. The rc
+  # is captured on its own line because bats runs this under errexit.
+  local _ak_rc=0
+  run_authorized_keys || _ak_rc=$?
+  [[ ${_ak_rc} -eq 1 ]] && return 1
+  if [[ ${_ak_rc} -eq 2 ]]; then
+    log_warn "authorized_keys has keys outside the registry; review the list above and re-run with --prune"
+  fi
+
   # rc 2: an existing non-checkout was left alone and warned about; keep going.
   local _tf_skill_rc=0
   install_terraform_skill || _tf_skill_rc=$?
