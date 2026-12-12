@@ -1,5 +1,7 @@
 # Post-quantum ssh PR3: authorized_keys render and ssh-harden Implementation Plan
 
+> **Status: DONE** — merged as dotfiles#537 (f793363b) 2026-12-12.
+
 spec: docs/superpowers/specs/2026-12-11-pq-ssh-dotfiles-design.md
 scope: PR3
 
