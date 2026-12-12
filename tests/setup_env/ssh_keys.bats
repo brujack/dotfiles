@@ -428,6 +428,32 @@ _tree_sum() {
   [ "$(_f12 "${_SSH_KEYS_REGISTRY}/testhost.github.pub")" = "${_good}" ]
 }
 
+@test "ssh-keys registry holds the half derived from the private key when the .pub is gone" {
+  _both_exist
+  _good="$(_f12 "${_SSH_KEYS_HOME}/github_rsa.pub")"
+  rm -f "${_SSH_KEYS_HOME}/github_rsa.pub"
+  run run_ssh_keys
+  [ "$status" -eq 0 ]
+  [ "$(_f12 "${_SSH_KEYS_REGISTRY}/testhost.github.pub")" = "${_good}" ]
+}
+
+@test "ssh-keys leaves a mismatched .pub untouched and fails when the backup move fails" {
+  _both_exist
+  _fixture other
+  cp "${_SSH_KEYS_HOME}/other.pub" "${_SSH_KEYS_HOME}/github_rsa.pub"
+  _before="$(sha256sum "${_SSH_KEYS_HOME}/github_rsa.pub")"
+  # Only the mv mock goes on PATH; the rest of tests/mocks stays out of it.
+  mkdir -p "${BATS_TEST_TMPDIR}/mvshim"
+  ln -s "${REPO_ROOT}/tests/mocks/mv" "${BATS_TEST_TMPDIR}/mvshim/mv"
+  export MOCK_CALLS_FILE="${BATS_TEST_TMPDIR}/mv_calls"
+  export MOCK_MV_FAIL_ARGS=".pub.bak-"
+  PATH="${BATS_TEST_TMPDIR}/mvshim:${PATH}" run run_ssh_keys
+  [ "$status" -eq 1 ]
+  command grep -q 'github_rsa.pub.bak-' "${MOCK_CALLS_FILE}"
+  [ "$(sha256sum "${_SSH_KEYS_HOME}/github_rsa.pub")" = "${_before}" ]
+  [ -z "$(find "${_SSH_KEYS_HOME}" -name '*.bak-*')" ]
+}
+
 @test "ssh-keys skips the registry copy of an existing key it cannot derive" {
   _fixture fleet_rsa
   _locked_fixture github_rsa
@@ -484,6 +510,22 @@ _tree_sum() {
   [[ "$output" == *"pemlocked"*"passphrase: skipped"* ]]
 }
 
+# Older ssh-keygen builds fail an encrypted PEM key with a message that does not
+# say "passphrase"; the PEM header is then the only signal.
+@test "ssh-keys classifies a PEM key by its ENCRYPTED header when ssh-keygen's error names no passphrase" {
+  printf '#!/bin/sh\nprintf "invalid format\\n" >&2\nexit 1\n' > "${STUB_DIR}/ssh-keygen"
+  chmod +x "${STUB_DIR}/ssh-keygen"
+  export _SSH_KEYGEN_BIN="${STUB_DIR}/ssh-keygen"
+  printf -- '-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n' > "${BATS_TEST_TMPDIR}/pem"
+  run _ssh_keys_classify "${BATS_TEST_TMPDIR}/pem"
+  [ "$status" -eq 0 ]
+  [ "$output" = "passphrase" ]
+  # Same error without the header stays unreadable.
+  printf -- '-----BEGIN RSA PRIVATE KEY-----\nnot encrypted\n' > "${BATS_TEST_TMPDIR}/plain"
+  run _ssh_keys_classify "${BATS_TEST_TMPDIR}/plain"
+  [ "$output" = "unreadable" ]
+}
+
 @test "ssh-keys labels an unencrypted key with open permissions unreadable" {
   _both_exist
   _fixture loose
@@ -502,6 +544,20 @@ _tree_sum() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"broken"*"unreadable"* ]]
   [[ "$output" != *"broken"*"passphrase"* ]]
+}
+
+@test "setup_env.sh -t ssh-keys runs run_ssh_keys" {
+  # Real subprocess, so the dispatch line in setup_env.sh is exercised. Only the
+  # brew mock is on PATH (the prereq check); every other tool is the real one,
+  # and all paths are the fixture seams from setup().
+  mkdir -p "${BATS_TEST_TMPDIR}/brewshim"
+  ln -s "${REPO_ROOT}/tests/mocks/brew" "${BATS_TEST_TMPDIR}/brewshim/brew"
+  export MOCK_CALLS_FILE="${BATS_TEST_TMPDIR}/mock_calls"
+  _fixture fleet_rsa
+  PATH="${BATS_TEST_TMPDIR}/brewshim:${PATH}" run bash "${REPO_ROOT}/setup_env.sh" -t ssh-keys
+  [ "$status" -eq 0 ]
+  [ -f "${_SSH_KEYS_HOME}/github_rsa" ]
+  [ -f "${_SSH_KEYS_REGISTRY}/testhost.github.pub" ]
 }
 
 @test "ssh-keys fleet rotation hint never mentions GitHub" {

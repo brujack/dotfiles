@@ -1313,16 +1313,47 @@ teardown() {
   _kc_genkey "${_d}" fleet_rsa
   SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/id_rsa" 2> /dev/null
   _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
-  # Second source: the legacy key is already gone, so nothing is printed.
+  # Second source: the legacy key is already gone. Do not assert on the whole
+  # output (a Mac with Docker Desktop prints an unrelated `compdef` error from
+  # 5_general.zsh); record every ssh-add call through a PATH shim instead.
+  local _real_add
+  _real_add="$(command -v ssh-add)"
+  mkdir -p "${_d}/shim"
+  cat > "${_d}/shim/ssh-add" << EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "${_d}/add_calls"
+exec "${_real_add}" "\$@"
+EOF
+  chmod +x "${_d}/shim/ssh-add"
+  : > "${_d}/add_calls"
   run env -u SSH_AUTH_SOCK zsh -f -i -c "
     unset MACOS LINUX HAS_DEVTOOLS
     export LINUX=1; export HAS_DEVTOOLS=1
+    export PATH='${_d}/shim':\"\${PATH}\"
     export _OVERRIDE_SSH_DIR='${_d}/ssh'
     export _OVERRIDE_KEYCHAIN_BIN='${_d}/mock_keychain'
     source '${ZSHRC_D}/5_general.zsh'
   " < /dev/null
   [ "${status}" -eq 0 ]
-  [ -z "${output}" ]
+  # The shim was reached (the -L probe ran), and no removal was attempted.
+  command grep -qxF -- '-L' "${_d}/add_calls"
+  [ "$(command grep -c -- '-d' "${_d}/add_calls")" = "0" ]
+  [ "$(printf '%s\n' "${output}" | command grep -ciE 'identity removed|ssh-add|no identities|could not remove')" = "0" ]
+}
+
+@test "5_general.zsh keychain non-devtools linux keeps a loaded legacy github key" {
+  local _d="${BATS_TEST_TMPDIR}/kc"
+  mkdir -p "${_d}"
+  _kc_agent_start "${_d}"
+  _kc_stub "${_d}"
+  _kc_genkey "${_d}" github
+  _kc_genkey "${_d}" fleet_rsa
+  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/github" 2> /dev/null
+  # No HAS_DEVTOOLS: github_rsa is neither wanted nor present, so the legacy
+  # github key is the only one this host has and must stay loaded.
+  _kc_source "${_d}" "export LINUX=1"
+  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L > "${_d}/remaining"
+  command grep -q ' github$' "${_d}/remaining"
 }
 
 @test "5_general.zsh keychain never loads gitlab or home" {
