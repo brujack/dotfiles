@@ -94,22 +94,38 @@ _ssh_keys_repair_pub() {
     return 0
 }
 
-# _ssh_keys_registry_copy <key> <purpose> <host>: copy <key>.pub into the
-# registry. A registry file that differs from the key's .pub is refused and never
-# overwritten (rc 1); a missing one is copied, which repairs an earlier failed copy.
+# _ssh_keys_rotate_hint <host> <purpose>: the steps that clear a registry refusal.
+_ssh_keys_rotate_hint() {
+    printf 'to rotate: git -C %s rm keys/ssh/%s.%s.pub, remove the old key from GitHub (gh ssh-key delete <id>), then re-run' \
+        "${DOTFILES_REPO_ROOT}" "$1" "$2"
+    return 0
+}
+
+# _ssh_keys_registry_copy <key> <purpose> <host> <date>: write the public half
+# derived from the private key (never the .pub file, which may be stale or
+# forged) into the registry. A registry file whose type and key differ from the
+# derived one is refused and never overwritten (rc 1); a comment-only difference
+# is accepted; a missing file is written, repairing an earlier failed copy. A key
+# that cannot be derived is skipped with a warning (rc 0).
 _ssh_keys_registry_copy() {
-    local _key="$1" _purpose="$2" _host="$3"
+    local _key="$1" _purpose="$2" _host="$3" _date="$4"
     local _registry="${_SSH_KEYS_REGISTRY:-${DOTFILES_REPO_ROOT}/keys/ssh}"
-    local _dest="${_registry}/${_host}.${_purpose}.pub"
+    local _dest="${_registry}/${_host}.${_purpose}.pub" _derived _have
+    if ! _derived="$(_ssh_keys_derive_pub "${_key}")"; then
+        log_warn "cannot derive a public key from ${_key}; registry copy skipped"
+        return 0
+    fi
+    _derived="$(awk '{print $1, $2}' <<< "${_derived}")"
     if [[ -e "${_dest}" ]]; then
-        if cmp -s "${_key}.pub" "${_dest}"; then
+        _have="$(awk 'NR==1{print $1, $2}' "${_dest}")"
+        if [[ "${_have}" == "${_derived}" ]]; then
             return 0
         fi
-        log_error "${_dest} differs from ${_key}.pub; not overwriting"
+        log_error "${_dest} differs from ${_key}; not overwriting; $(_ssh_keys_rotate_hint "${_host}" "${_purpose}")"
         return 1
     fi
     mkdir -p "${_registry}" || return 1
-    cp "${_key}.pub" "${_dest}" || return 1
+    printf '%s bruce@%s %s %s\n' "${_derived}" "${_host}" "${_purpose}" "${_date}" > "${_dest}" || return 1
     printf 'git -C %s add keys/ssh/%s.%s.pub\n' \
         "${DOTFILES_REPO_ROOT}" "${_host}" "${_purpose}"
     return 0
@@ -124,13 +140,11 @@ _ssh_keys_generate() {
     local _registry="${_SSH_KEYS_REGISTRY:-${DOTFILES_REPO_ROOT}/keys/ssh}"
     if [[ -e "${_key}" ]]; then
         log_info "${_purpose}_rsa exists, left unchanged"
-        if [[ -f "${_key}.pub" ]]; then
-            _ssh_keys_registry_copy "${_key}" "${_purpose}" "${_host}" || return 1
-        fi
+        _ssh_keys_registry_copy "${_key}" "${_purpose}" "${_host}" "${_date}" || return 1
         return 3
     fi
     if [[ -e "${_registry}/${_host}.${_purpose}.pub" ]]; then
-        log_error "${_registry}/${_host}.${_purpose}.pub already exists; not generating a key that would differ"
+        log_error "${_registry}/${_host}.${_purpose}.pub already exists; not generating; $(_ssh_keys_rotate_hint "${_host}" "${_purpose}")"
         return 1
     fi
     "${_keygen}" -q -t rsa -b 4096 -N '' -f "${_key}" \
@@ -140,36 +154,46 @@ _ssh_keys_generate() {
     }
     chmod 600 "${_key}" || return 1
     log_info "Generated ${_purpose}_rsa (RSA 4096)"
-    _ssh_keys_registry_copy "${_key}" "${_purpose}" "${_host}" || return 1
+    _ssh_keys_registry_copy "${_key}" "${_purpose}" "${_host}" "${_date}" || return 1
     return 0
 }
 
-# _ssh_keys_gh_lists <pub>: rc 0 when `gh ssh-key list` shows this key (by
-# fingerprint or public-key body). A failing list counts as not listed.
+# _ssh_keys_gh_lists <pub>: rc 0 when `gh ssh-key list` shows this key as an
+# authentication key, 1 when it does not, 2 when the list itself failed. Non-TTY
+# rows are TITLE<TAB>KEY<TAB>ADDED<TAB>ID<TAB>TYPE; the key is compared by its
+# base64 body. An empty account (no rows) is "not listed".
 _ssh_keys_gh_lists() {
-    local _pub="$1" _gh="${_GH_BIN:-gh}" _keygen="${_SSH_KEYGEN_BIN:-ssh-keygen}"
-    local _list _fp _body
-    _list="$("${_gh}" ssh-key list 2> /dev/null < /dev/null)" || return 1
-    _fp="$("${_keygen}" -l -f "${_pub}" 2> /dev/null | awk '{print $2}')"
-    _body="$(awk '{print $2}' "${_pub}")"
-    [[ -n "${_fp}" && "${_list}" == *"${_fp}"* ]] && return 0
-    [[ -n "${_body}" && "${_list}" == *"${_body}"* ]] && return 0
-    return 1
+    local _pub="$1" _gh="${_GH_BIN:-gh}" _list _body
+    _list="$("${_gh}" ssh-key list 2> /dev/null < /dev/null)" || return 2
+    _body="$(awk 'NR==1{print $2}' "${_pub}")"
+    [[ -n "${_body}" ]] || return 1
+    awk -F'\t' -v body="${_body}" '$5 == "authentication" { split($2, k, " "); if (k[2] == body) found = 1 } END { exit !found }' <<< "${_list}"
 }
 
 # _ssh_keys_register_github <pub> <host> <date> <new>: rc 0 registered, already
-# listed or fallback printed, 2 when `gh ssh-key add` failed. An existing key
-# (<new> empty) is added only when the scope check passes and gh does not list it.
+# listed, skipped or fallback printed; 2 when `gh ssh-key add` or `gh ssh-key
+# list` failed. An existing key (<new> empty) must derive to its own .pub, and is
+# added only when gh lists no authentication key with that body.
 _ssh_keys_register_github() {
     local _pub="$1" _host="$2" _date="$3" _new="$4"
-    local _gh="${_GH_BIN:-gh}" _status=""
+    local _gh="${_GH_BIN:-gh}" _status="" _derived _rc
     if command -v "${_gh}" > /dev/null 2>&1; then
         _status="$("${_gh}" auth status 2>&1 < /dev/null)"
     fi
     if [[ "${_status}" == *admin:public_key* ]]; then
-        if [[ -z "${_new}" ]] && _ssh_keys_gh_lists "${_pub}"; then
-            log_info "github key already registered with gh"
-            return 0
+        if [[ -z "${_new}" ]]; then
+            if ! _derived="$(_ssh_keys_derive_pub "${_pub%.pub}")" \
+                || [[ "$(awk '{print $1, $2}' <<< "${_derived}")" != "$(awk 'NR==1{print $1, $2}' "${_pub}")" ]]; then
+                log_warn "${_pub} does not match its private key; not uploading"
+                return 0
+            fi
+            _ssh_keys_gh_lists "${_pub}"
+            _rc=$?
+            case "${_rc}" in
+                0) log_info "github key already registered with gh"; return 0 ;;
+                1) ;;
+                *) log_warn "gh ssh-key list failed; not adding ${_pub}"; return 2 ;;
+            esac
         fi
         if ! "${_gh}" ssh-key add "${_pub}" --title "${_host} ${_date}" < /dev/null; then
             log_warn "gh ssh-key add failed; add ${_pub} at https://github.com/settings/ssh/new"

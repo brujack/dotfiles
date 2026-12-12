@@ -29,7 +29,7 @@ printf 'gh %s\n' "\$*" >> "${CALLS}"
 case "\$1 \$2" in
   "auth status") cat "${STUB_DIR}/auth" ;;
   "ssh-key add") exit "\$(cat "${STUB_DIR}/add_rc")" ;;
-  "ssh-key list") cat "${STUB_DIR}/list" ;;
+  "ssh-key list") [ -f "${STUB_DIR}/list_rc" ] && exit "\$(cat "${STUB_DIR}/list_rc")"; cat "${STUB_DIR}/list" ;;
 esac
 EOF
   chmod +x "${_SSH_ADD_BIN}" "${_GH_BIN}"
@@ -60,6 +60,22 @@ _locked_fixture() {
 }
 
 # Pre-create both purposes so run_ssh_keys skips generation.
+# _gh_row <pub-file> <type>: one `gh ssh-key list` row in gh's non-TTY format,
+# TITLE<TAB>KEY<TAB>ADDED<TAB>ID<TAB>TYPE (gh pkg/cmd/ssh-key/list/list.go).
+_gh_row() {
+  printf 'title\t%s %s\t2024-01-01T00:00:00Z\t42\t%s\n' \
+    "$(awk 'NR==1{print $1}' "$1")" "$(awk 'NR==1{print $2}' "$1")" "$2"
+}
+
+# _f12 <pub-file>: type and base64 body, the comparison unit for registry files.
+_f12() {
+  awk 'NR==1{print $1, $2}' "$1"
+}
+
+_scoped() {
+  printf 'Token scopes: admin:public_key\n' > "${STUB_DIR}/auth"
+}
+
 _both_exist() {
   _fixture github_rsa
   _fixture fleet_rsa
@@ -250,7 +266,7 @@ _tree_sum() {
 @test "ssh-keys does not re-register an existing github key" {
   _both_exist
   printf 'Token scopes: admin:public_key\n' > "${STUB_DIR}/auth"
-  ssh-keygen -l -f "${_SSH_KEYS_HOME}/github_rsa.pub" > "${STUB_DIR}/list"
+  _gh_row "${_SSH_KEYS_HOME}/github_rsa.pub" authentication > "${STUB_DIR}/list"
   run run_ssh_keys
   [ "$status" -eq 0 ]
   ! command grep -q 'ssh-key add' "${CALLS}"
@@ -303,19 +319,50 @@ _tree_sum() {
 @test "ssh-keys registers an existing github key that gh does not list" {
   _both_exist
   printf 'Token scopes: admin:public_key\n' > "${STUB_DIR}/auth"
-  printf 'unrelated 1 2 3\n' > "${STUB_DIR}/list"
+  _fixture other
+  _gh_row "${_SSH_KEYS_HOME}/other.pub" authentication > "${STUB_DIR}/list"
   run run_ssh_keys
   [ "$status" -eq 0 ]
   command grep -q "^gh ssh-key add ${_SSH_KEYS_HOME}/github_rsa.pub --title testhost " "${CALLS}"
 }
 
-@test "ssh-keys does not register an existing github key that gh lists by body" {
+@test "ssh-keys registers an existing github key that gh lists only as signing" {
   _both_exist
-  printf 'Token scopes: admin:public_key\n' > "${STUB_DIR}/auth"
-  awk '{print "title", $1, $2}' "${_SSH_KEYS_HOME}/github_rsa.pub" > "${STUB_DIR}/list"
+  _scoped
+  _gh_row "${_SSH_KEYS_HOME}/github_rsa.pub" signing > "${STUB_DIR}/list"
   run run_ssh_keys
   [ "$status" -eq 0 ]
+  command grep -q "^gh ssh-key add ${_SSH_KEYS_HOME}/github_rsa.pub " "${CALLS}"
+}
+
+@test "ssh-keys registers an existing github key when gh lists no keys" {
+  _both_exist
+  _scoped
+  printf 'No SSH keys present in GitHub account\n' > "${STUB_DIR}/list"
+  run run_ssh_keys
+  [ "$status" -eq 0 ]
+  command grep -q "^gh ssh-key add " "${CALLS}"
+}
+
+@test "ssh-keys does not add and returns 2 when gh ssh-key list fails" {
+  _both_exist
+  _scoped
+  printf '1\n' > "${STUB_DIR}/list_rc"
+  run run_ssh_keys
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"gh ssh-key list failed"* ]]
   ! command grep -q 'ssh-key add' "${CALLS}"
+}
+
+@test "ssh-keys does not upload an existing github key it cannot verify" {
+  _fixture fleet_rsa
+  _locked_fixture github_rsa
+  _scoped
+  run run_ssh_keys
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"does not match its private key"* ]]
+  [ "$(command grep -c 'ssh-key add' "${CALLS}")" -eq 0 ]
+  [ "$(command grep -c 'ssh-key list' "${CALLS}")" -eq 0 ]
 }
 
 @test "ssh-keys prints no fallback for an existing github key without scope" {
@@ -345,12 +392,58 @@ _tree_sum() {
   [ "$(cat "${_SSH_KEYS_REGISTRY}/testhost.github.pub")" = "something else" ]
 }
 
-@test "ssh-keys copies the pub of an existing key when the registry file is missing" {
+@test "ssh-keys writes the derived public half for an existing key when the registry file is missing" {
   _both_exist
   run run_ssh_keys
   [ "$status" -eq 0 ]
-  cmp "${_SSH_KEYS_HOME}/github_rsa.pub" "${_SSH_KEYS_REGISTRY}/testhost.github.pub"
+  [ "$(_f12 "${_SSH_KEYS_HOME}/github_rsa.pub")" = "$(_f12 "${_SSH_KEYS_REGISTRY}/testhost.github.pub")" ]
+  [ "$(cat "${_SSH_KEYS_REGISTRY}/testhost.github.pub")" = \
+    "$(_f12 "${_SSH_KEYS_HOME}/github_rsa.pub") bruce@testhost github $(date -u +%Y-%m-%d)" ]
   [[ "$output" == *"add keys/ssh/testhost.github.pub"* ]]
+}
+
+@test "ssh-keys registry copy ignores a forged .pub and uses the private key" {
+  _both_exist
+  _fixture other
+  _good="$(_f12 "${_SSH_KEYS_HOME}/github_rsa.pub")"
+  # A .pub that disagrees is repaired first; make the repair impossible to
+  # rely on by checking the registry against the private key directly.
+  cp "${_SSH_KEYS_HOME}/other.pub" "${_SSH_KEYS_HOME}/github_rsa.pub"
+  run run_ssh_keys
+  [ "$status" -eq 0 ]
+  [ "$(_f12 "${_SSH_KEYS_REGISTRY}/testhost.github.pub")" = "${_good}" ]
+}
+
+@test "ssh-keys skips the registry copy of an existing key it cannot derive" {
+  _fixture fleet_rsa
+  _locked_fixture github_rsa
+  run run_ssh_keys
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"registry copy skipped"* ]]
+  [ ! -e "${_SSH_KEYS_REGISTRY}/testhost.github.pub" ]
+}
+
+@test "ssh-keys accepts a registry file that differs only in its comment" {
+  _both_exist
+  mkdir -p "${_SSH_KEYS_REGISTRY}"
+  printf '%s older-comment\n' "$(_f12 "${_SSH_KEYS_HOME}/github_rsa.pub")" > "${_SSH_KEYS_REGISTRY}/testhost.github.pub"
+  _s="$(sha256sum "${_SSH_KEYS_REGISTRY}/testhost.github.pub")"
+  run run_ssh_keys
+  [ "$status" -eq 0 ]
+  [ "$(sha256sum "${_SSH_KEYS_REGISTRY}/testhost.github.pub")" = "${_s}" ]
+}
+
+@test "ssh-keys refusal messages name the rotation steps" {
+  _both_exist
+  mkdir -p "${_SSH_KEYS_REGISTRY}"
+  printf 'something else\n' > "${_SSH_KEYS_REGISTRY}/testhost.github.pub"
+  run run_ssh_keys
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"to rotate: git -C "*" rm keys/ssh/testhost.github.pub, remove the old key from GitHub (gh ssh-key delete <id>), then re-run"* ]]
+  rm -f "${_SSH_KEYS_HOME}"/*_rsa*
+  run run_ssh_keys
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"already exists; not generating; to rotate: git -C "* ]]
 }
 
 @test "ssh-keys accepts an identical registry file silently" {
