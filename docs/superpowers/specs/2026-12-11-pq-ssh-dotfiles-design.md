@@ -788,7 +788,6 @@ Stopped: reviewer recommended stopping in round 2
 
 | ID | Reviewer | Verdict | Reason | Amendment |
 | --- | --- | --- | --- | --- |
-| R10 | B | DIFFERS | Generation (ssh-keygen -q -t rsa -b 4096 -N '' -C "bruce@<host> <purpose> <UTC date>", lines 153-154), skip-if-exists (line 144), no gitlab purpose (loop `for _purpose in github fleet`, line 229) and no agent change all match, but _ssh_keys_generate adds a condition R10 does not have: when keys/ssh/<host>.<purpose>.pub already exists and the private key does not, it refuses with rc 1 and creates no key (lines 149-152), and a github refusal before the key exists returns from run_ssh_keys before fleet_rsa is attempted (line 243). | - R10 -> `./setup_env.sh -t ssh-keys` creates `~/.ssh/github_rsa` and `~/.ssh/fleet_rsa` as RSA 4096-bit keys with an empty passphrase and comment `bruce@<host> <purpose> <YYYY-MM-DD>`, skips without modifying any that already exists, creates no `gitlab` key, and does not change the agent. It refuses (rc 1) to create a key whose `keys/ssh/<host>.<purpose>.pub` is already in the registry, and prints the rotation steps; a github failure that leaves no key created by this run stops the run before `fleet_rsa`. — a committed registry file with no private key means a rotation is half done, and generating a new key over it would leave the registry naming a key nobody holds (rotation steps in R11's refusal); stopping on a github failure keeps a broken run from reaching the fleet key |
 
 ### Reviewed
 
