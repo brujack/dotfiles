@@ -87,7 +87,7 @@ See `~/.claude/standards/shell.md` for the full shell coding standards. Dotfiles
 
 ### Platform Detection Pattern
 
-Shape of an OS branch, as in `detect_env()` (`MACOS`) and `5_general.zsh` (`PSHOME`). `setup_env.sh` has no such branch; the two-arm form below is illustrative, not copied from any file:
+Shape of an OS branch, as in `detect_env()` (`MACOS`) and `5_general.zsh` (`PSHOME`); `setup_env.sh` has none. The form below is illustrative:
 
 ```bash
 if [[ -n ${MACOS} ]]; then ...
@@ -315,7 +315,7 @@ pwsh -Command "Install-Module PSScriptAnalyzer -Force -Scope CurrentUser"
 
 - A test seam is a variable with a production default — `local _file="${VAR:-<real path>}"` — not a naming rule: seams below are named `_RUSTUP_INIT_*`, `GGSHIELD_BIN`, `LEDGER_BIN`, `_AWS_*`, `_RHN_*`, `_CARGO_BIN`, and more.
 - In tests, set the seam variable to a writable temp copy; leave it unset in production code. → `dotfiles-test-seams.md` § `Test seam idiom and override pattern`
-- Stub `bin/ssh-crypto-audit` only via its seams. → `dotfiles-test-seams.md` § `ssh-crypto-audit seams`
+- Stub `bin/ssh-crypto-audit` and `lib/ssh_keys.sh` only via seams. → `dotfiles-test-seams.md` § `ssh-crypto-audit seams`, § `ssh-keys and keychain seams`
 
 - Never point `_AI_CONFIG_GIT` (`lib/helpers.sh:_ai_config_tracked_items`) at `tests/mocks/git`; `load_mocks` sets it to the real git. → `dotfiles-test-seams.md` § `_AI_CONFIG_GIT seam`
 - `load_mocks` builds the ai-config fixture only under `LOAD_MOCKS_AI_CONFIG=1` (`workflows.bats`); otherwise `_OVERRIDE_AI_CONFIG_DIR` points at a missing path named after that remedy. A test needing other contents overrides it and calls `track_ai_config_fixture`. → `dotfiles-test-seams.md` § `load_mocks _OVERRIDE_AI_CONFIG_DIR default`
