@@ -738,6 +738,8 @@ Stopped: reviewer recommended stopping in round 2
 - R3 -> The audit classifies `KEX` PASS only for `mlkem768x25519-sha256` or `sntrup761x25519-sha512` (the latter with or without the `@openssh.com` suffix), and FAIL for any other negotiated key exchange. — OpenSSH names the ML-KEM hybrid only without the suffix (`ssh -Q kex` on OpenSSH 10.2p1), so the old wording allowed a name that does not exist
 - finding R6 (2026-12-12, PR1, reviewer B): DIFFERS — The R6 trigger for downgrading a PASS (and the refusal gate) is ssh exit status 255, but audit_completed requires status <=123 AND exactly one 'Authenticated to ... publickey' line, so a session ending with remote status 124-254, or with no authentication, also turns PASS into UNMEASURED (exit 2) where R6 calls for exit 0; the other R6 conditions (no kex line, -/UNMEASURED columns, refused unmeasured, self-check, 1 on FAIL/MISMATCH/UNKNOWN/NONE, 2 over 1) are implemented at 737-740 and 747-804.
 - R6 -> The audit exits 0 when every requested check passes; 2 when any target produced no `kex:` line, any requested column is unmeasured (`-` or `UNMEASURED`), a column would be PASS but the target's connection did not complete (completed means ssh status 0-123 and exactly one genuine `Authenticated to ... using "publickey".` line), a refusal check was unmeasured or its target's main connection did not complete or lacked a verified host key, a `refused` target timed out or was unreachable, a ProxyJump route could not be built or verified, or the self-check failed; otherwise 1 when any requested check is FAIL, `MISMATCH`, `UNKNOWN` or `NONE`. Exit 2 takes precedence over 1. — 255 is ssh's own error and 124 and above are timeouts or signals; an injected log line could otherwise fake an early disconnect, so completion also needs the single Authenticated line (review fixes on this branch)
+- finding R28 (2026-12-12, PR2, reviewer both): DIFFERS — For a passphrase-protected key the inventory prints `passphrase: skipped` in place of the key type, and for an unreadable key it prints `unreadable`, so it does not print each private key's real type as R28 requires; the empty-passphrase status is shown only implicitly, and the .pub-match, ssh-add -l, .pub.bak-<UTC> backup and `ssh-keygen -y` rewrite parts are present.
+- R28 -> `-t ssh-keys` prints, before generating anything, one line per `~/.ssh` private key: its type (from `ssh-keygen -y` of the key) when it opens with an empty passphrase, `passphrase: skipped` when it does not, or `unreadable` when ssh-keygen cannot read it, followed by `pub: match`, `mismatch`, `missing` or `unchecked`; then the output of `ssh-add -l`, or `agent: none` when the agent is absent or empty; then, for each `.pub` that does not match, it moves the old one to `.pub.bak-<UTC timestamp>` and writes `ssh-keygen -y` of the private key in its place, and writes no other file during the inventory. — the type of a key that does not open with an empty passphrase cannot be derived without the passphrase, which the run never asks for (decision 10; every measured key opens empty), and `ssh-add -l` exits non-zero with no useful output for an empty or absent agent
 
 ## Spec alignment (2026-12-12, PR1)
 
@@ -772,3 +774,34 @@ Stopped: reviewer recommended stopping in round 2
 - V10: no evidence recorded
 - V11: no evidence recorded
 - V5 -> TrueNAS's RSA host key in `known_hosts_fleet` was fetched over a session the Studio verified, or its fingerprint read in the appliance UI equals `ssh-keyscan -t rsa`. — operator, 2026-12-12: pfSense is removed from scope entirely; no ssh login is used there, and a baseline attempt only tripped its lockout
+
+## Spec alignment (2026-12-12, PR2)
+
+- spec: docs/superpowers/specs/2026-12-11-pq-ssh-dotfiles-design.md
+- anchor: 1943d827e4c3530150b9f32bad286d90502856cc
+- in scope: R10, R11, R12, R13, R14, R27, R28
+- out of scope: R1, R2, R3, R4, R5, R6, R7, R8, R9, R15, R16, R17, R18, R19, R20, R21, R22, R23, R24, R25, R26, R29, R30, R31, R32, R33, R34, R35, R36
+
+### Findings
+
+| ID | Reviewer | Verdict | Reason | Amendment |
+| --- | --- | --- | --- | --- |
+| R28 | both | DIFFERS | For a passphrase-protected key the inventory prints `passphrase: skipped` in place of the key type, and for an unreadable key it prints `unreadable`, so it does not print each private key's real type as R28 requires; the empty-passphrase status is shown only implicitly, and the .pub-match, ssh-add -l, .pub.bak-<UTC> backup and `ssh-keygen -y` rewrite parts are present. | - R28 -> `-t ssh-keys` prints, before generating anything, one line per `~/.ssh` private key: its type (from `ssh-keygen -y` of the key) when it opens with an empty passphrase, `passphrase: skipped` when it does not, or `unreadable` when ssh-keygen cannot read it, followed by `pub: match`, `mismatch`, `missing` or `unchecked`; then the output of `ssh-add -l`, or `agent: none` when the agent is absent or empty; then, for each `.pub` that does not match, it moves the old one to `.pub.bak-<UTC timestamp>` and writes `ssh-keygen -y` of the private key in its place, and writes no other file during the inventory. — the type of a key that does not open with an empty passphrase cannot be derived without the passphrase, which the run never asks for (decision 10; every measured key opens empty), and `ssh-add -l` exits non-zero with no useful output for an empty or absent agent |
+
+### Reviewed
+
+- none
+
+### Verifications
+
+- V1: no evidence recorded
+- V2: Partial, 2026-12-11: claude, workstation, studio (OpenSSH 10.2p1/10.5p1) parse the candidate config with rc 0 and resolve KexAlgorithms to mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com; ratna (OpenSSH 9.0p1) parses after the Match exec fix (b4c48d03, rc 0, claude -> 192.168.51.17) with sntrup761x25519-sha512@openssh.com; V1 baseline showed KEX PASS on every completed target. NOT MET: laptop unreachable (No route to host); work Macs repeat in person at first pull.
+- V3: no evidence recorded
+- V4: no evidence recorded
+- V5: no evidence recorded
+- V6: no evidence recorded
+- V7: no evidence recorded
+- V8: no evidence recorded
+- V9: no evidence recorded
+- V10: no evidence recorded
+- V11: no evidence recorded
