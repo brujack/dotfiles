@@ -144,6 +144,7 @@ _set_sessions() { printf '%s\n' "$@" > "${STUB_DIR}/sessions"; }
   [ "$status" -eq 0 ]
   [ "$(readlink "${HOME}/.local/bin/home-lan-probe")" = "${REPO_ROOT}/bin/home-lan-probe" ]
   [ ! -e "${HOME}/.ssh/known_hosts_home" ]
+  [ ! -L "${HOME}/.ssh/known_hosts_home" ]
   [ ! -e "${HOME}/.local/bin/repo-session" ]
   [ ! -e "${_SYSTEMD_USER_DIR}" ]
   run ! grep -qE '^(systemctl|loginctl|sudo) ' "${MOCK_CALLS_FILE}"

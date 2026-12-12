@@ -155,6 +155,7 @@ _make_fake_dotfiles() {
   [ "$status" -eq 0 ]
   [ "$(cat "${FAKE_HOME}/.ssh/known_hosts_home")" = "x" ]
   [[ "${output}" == *"known_hosts_home"* ]]
+  [[ "${output}" == *"not this repo's link"* ]]
 }
 
 @test "setup_dotfile_symlinks keeps a known_hosts_home link elsewhere and warns" {
@@ -167,6 +168,19 @@ _make_fake_dotfiles() {
   [ "$status" -eq 0 ]
   [ "$(readlink "${FAKE_HOME}/.ssh/known_hosts_home")" = "${BATS_TEST_TMPDIR}/other" ]
   [[ "${output}" == *"known_hosts_home"* ]]
+  [[ "${output}" == *"not this repo's link"* ]]
+}
+
+@test "setup_dotfile_symlinks warns when it cannot remove a known_hosts_home link into the repo" {
+  _make_fake_dotfiles
+  export LINUX=1 MOCK_RM_EXIT=1
+  unset MACOS
+  mkdir -p "${FAKE_HOME}/.ssh"
+  ln -s "${FAKE_DOTFILES_SRC}/.ssh/known_hosts_home" "${FAKE_HOME}/.ssh/known_hosts_home"
+  run setup_dotfile_symlinks
+  unset MOCK_RM_EXIT # teardown's own rm must not fail
+  [[ "${output}" == *"cannot remove"*"remove it by hand"* ]]
+  [ -L "${FAKE_HOME}/.ssh/known_hosts_home" ]
 }
 
 @test "setup_dotfile_symlinks with no known_hosts_home prints nothing about it" {
