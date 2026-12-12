@@ -66,6 +66,7 @@ case "\$1" in
   -q)
     [ -f "${STUB_DIR}/keygen_fail" ] && exit 1
     while [ "\$#" -gt 1 ]; do [ "\$1" = "-f" ] && f="\$2"; shift; done
+    if [ -f "${STUB_DIR}/keygen_partial" ]; then printf partial > "\$f"; printf partial > "\$f.pub"; exit 1; fi
     printf 'new private\n' > "\$f"
     cp "${BATS_TEST_DIRNAME}/../../keys/ssh/claude.fleet.pub" "\$f.pub"
     printf '4096\n' > "${STUB_DIR}/bits" ;;
@@ -223,6 +224,7 @@ _fleet_repo() {
   run run_ssh_harden
   [ "$status" -eq 1 ]
   [ ! -e "${DROPIN}" ]
+  _no_writes
 }
 
 @test "ssh-harden pin refuses when the fleet ref is missing" {
@@ -624,4 +626,77 @@ EOF
   [[ "$output" == *"testhost-alias"* ]]
   [[ "$output" != *"10.9.9.9"* ]]
   [[ "$output" != *"10.8.8.8"* ]]
+}
+
+# _tee_fails_from <n>: a tee ahead of the logging mock that fails from its nth call on.
+_tee_fails_from() {
+  local _real_tee
+  _real_tee="$(PATH=/usr/bin:/bin command -v tee)"
+  printf '0\n' > "${STUB_DIR}/tee_count"
+  cat > "${BATS_TEST_TMPDIR}/realbin/tee" << EOF
+#!/bin/sh
+n=\$(( \$(cat "${STUB_DIR}/tee_count") + 1 ))
+printf '%s\n' "\$n" > "${STUB_DIR}/tee_count"
+if [ "\$n" -ge $1 ]; then cat > /dev/null; exit 1; fi
+exec "${_real_tee}" "\$@"
+EOF
+  chmod +x "${BATS_TEST_TMPDIR}/realbin/tee"
+}
+
+@test "ssh-harden users says not to restart sshd when the restore itself fails" {
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  printf '1\n' > "${STUB_DIR}/t_rc"
+  _tee_fails_from 2
+  export SSH_HARDEN_STAGE=users
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"do not restart sshd until ${DROPIN} is fixed or removed"* ]]
+}
+
+@test "ssh-harden pin says not to restart sshd when the restore itself fails" {
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  printf '1\n' > "${STUB_DIR}/t_rc"
+  _tee_fails_from 2
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"do not restart sshd until ${DROPIN} is fixed or removed"* ]]
+}
+
+@test "ssh-harden users says not to restart sshd when the append fails and the restore fails" {
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  _tee_fails_from 1
+  export SSH_HARDEN_STAGE=users
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"do not restart sshd until ${DROPIN} is fixed or removed"* ]]
+}
+
+@test "ssh-harden pin re-run verifies pubkeyacceptedalgorithms when it keeps the users line" {
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  export SSH_HARDEN_STAGE=users
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  cp "${DROPIN}" "${BATS_TEST_TMPDIR}/before"
+  _sshd_out "${KEY}" "sntrup761x25519-sha512" "rsa-sha2-512,rsa-sha2-256" ""
+  : > "${CALLS}"
+  export SSH_HARDEN_STAGE=pin
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  diff "${BATS_TEST_TMPDIR}/before" "${DROPIN}"
+  [[ "$(cat "${CALLS}")" != *systemctl* ]]
+}
+
+@test "ssh-harden keys removes a partial key when ssh-keygen fails and there was no old key" {
+  rm -f "${KEY}" "${KEY}.pub"
+  : > "${STUB_DIR}/keygen_partial"
+  export SSH_HARDEN_STAGE=keys
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [ ! -e "${KEY}" ]
+  [ ! -e "${KEY}.pub" ]
+  [[ "$(cat "${CALLS}")" != *systemctl* ]]
 }

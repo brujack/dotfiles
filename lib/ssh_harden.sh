@@ -197,6 +197,16 @@ _harden_restore_dropin() {
     return 0
 }
 
+# _harden_restore_or_warn <dropin> <saved copy or empty>: restore, and when that fails
+# too say so loudly: the drop-in is then in an unknown state on disk.
+_harden_restore_or_warn() {
+    if ! _harden_restore_dropin "$1" "$2"; then
+        log_error "ssh-harden: do not restart sshd until $1 is fixed or removed"
+        return 1
+    fi
+    return 0
+}
+
 # _harden_move_back <stamp> <file>...: undo the backup renames.
 _harden_move_back() {
     local _stamp="$1" _f
@@ -227,6 +237,7 @@ _harden_stage_keys() {
     done
     if ! sudo "$(_harden_keygen)" -q -t rsa -b 4096 -N "" -f "${_key}"; then
         log_error "ssh-harden: ssh-keygen failed; restoring the old host key"
+        sudo rm -f "${_key}" "${_key}.pub" || log_error "ssh-harden: do not restart sshd until ${_key} is fixed or removed"
         _harden_move_back "${_stamp}" "${_moved[@]}"
         return 1
     fi
@@ -264,9 +275,9 @@ _harden_stage_pin() {
         true
     } | sudo tee "${_dropin}" > /dev/null \
         || ! sudo chmod 644 "${_dropin}" \
-        || ! _harden_sshd_check "${_key}"; then
+        || ! _harden_sshd_check "${_key}" "$([[ "${_keep_users}" -eq 1 ]] && printf users)"; then
         log_error "ssh-harden: pin failed; putting the previous drop-in state back"
-        _harden_restore_dropin "${_dropin}" "${_prev}"
+        _harden_restore_or_warn "${_dropin}" "${_prev}"
         [[ -z "${_saved}" ]] || rm -f "${_saved}"
         return 1
     fi
@@ -300,13 +311,13 @@ _harden_stage_users() {
         log_info "ssh-harden: ${_dropin} already restricts user key algorithms"
     elif ! printf '%s\n' "${_line}" | sudo tee -a "${_dropin}" > /dev/null; then
         log_error "ssh-harden: could not append to ${_dropin}; restoring it"
-        _harden_restore_dropin "${_dropin}" "${_saved}"
+        _harden_restore_or_warn "${_dropin}" "${_saved}"
         rm -f "${_saved}"
         return 1
     fi
     if ! sudo chmod 644 "${_dropin}" || ! _harden_sshd_check "${_key}" users; then
         log_error "ssh-harden: restoring ${_dropin}; the pin stays in force"
-        _harden_restore_dropin "${_dropin}" "${_saved}"
+        _harden_restore_or_warn "${_dropin}" "${_saved}"
         rm -f "${_saved}"
         return 1
     fi
