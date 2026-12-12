@@ -179,6 +179,25 @@ _ssh_keys_gh_lists() {
     awk -F'\t' -v body="${_body}" '$5 == "authentication" { split($2, k, " "); if (k[2] == body) found = 1 } END { exit !found }' <<< "${_list}"
 }
 
+# _ssh_keys_verify_pub <pub>: rc 0 when the private key beside <pub> derives to
+# the same type and body; otherwise warns and returns 1.
+_ssh_keys_verify_pub() {
+    local _pub="$1" _derived
+    if ! _derived="$(_ssh_keys_derive_pub "${_pub%.pub}")" \
+        || [[ "$(awk '{print $1, $2}' <<< "${_derived}")" != "$(awk 'NR==1{print $1, $2}' "${_pub}")" ]]; then
+        log_warn "${_pub} cannot be verified against its private key; not uploading or suggesting it"
+        return 1
+    fi
+    return 0
+}
+
+# _ssh_keys_github_hint <pub>: the one-time manual registration hint.
+_ssh_keys_github_hint() {
+    printf 'gh auth login -s admin:public_key\n'
+    printf 'then re-run, or add %s at https://github.com/settings/ssh/new\n' "$1"
+    return 0
+}
+
 # _ssh_keys_register_github <pub> <host> <date> <new>: rc 0 registered, already
 # listed, skipped or fallback printed; 2 when `gh ssh-key add` or `gh ssh-key
 # list` failed, or when the key does not derive to its own .pub (checked before
@@ -186,18 +205,14 @@ _ssh_keys_gh_lists() {
 # (<new> empty) is added only when gh lists no authentication key with that body.
 _ssh_keys_register_github() {
     local _pub="$1" _host="$2" _date="$3" _new="$4"
-    local _gh="${_GH_BIN:-gh}" _status="" _derived _rc
+    local _gh="${_GH_BIN:-gh}" _status="" _rc
     if command -v "${_gh}" > /dev/null 2>&1; then
         _status="$("${_gh}" auth status 2>&1 < /dev/null)"
     fi
     # Verify before anything names the .pub: an upload, or the manual hint
     # for a new key. An existing key without scope prints nothing.
     if [[ -n "${_new}" || "${_status}" == *admin:public_key* ]]; then
-        if ! _derived="$(_ssh_keys_derive_pub "${_pub%.pub}")" \
-            || [[ "$(awk '{print $1, $2}' <<< "${_derived}")" != "$(awk 'NR==1{print $1, $2}' "${_pub}")" ]]; then
-            log_warn "${_pub} cannot be verified against its private key; not uploading or suggesting it"
-            return 2
-        fi
+        _ssh_keys_verify_pub "${_pub}" || return 2
     fi
     if [[ "${_status}" == *admin:public_key* ]]; then
         if [[ -z "${_new}" ]]; then
@@ -216,10 +231,7 @@ _ssh_keys_register_github() {
         log_info "Registered github key with gh"
         return 0
     fi
-    if [[ -n "${_new}" ]]; then
-        printf 'gh auth login -s admin:public_key\n'
-        printf 'then re-run, or add %s at https://github.com/settings/ssh/new\n' "${_pub}"
-    fi
+    [[ -n "${_new}" ]] && _ssh_keys_github_hint "${_pub}"
     return 0
 }
 
@@ -245,14 +257,17 @@ run_ssh_keys() {
             0) [[ "${_purpose}" == github ]] && _github_new=1 ;;
             3) ;;
             *)
-                # A later failure (fleet refused, or a step after ssh-keygen)
-                # must not drop the one-time hint for a github key this run
-                # created: the next run sees an existing key and stays silent.
-                # A github failure that leaves no key created by this run
-                # stops the run.
+                # A github failure stops the run and never uploads: the
+                # registry must hold every key GitHub holds. A key this run
+                # created still gets its one-time hint, since the next run
+                # sees an existing key and stays silent. A refused fleet key
+                # lets a fully created github key register below.
                 if [[ "${_purpose}" == github ]]; then
-                    [[ -z "${_existed}" && -e "${_dir}/github_rsa" ]] || return 1
-                    _github_new=1
+                    if [[ -z "${_existed}" && -f "${_dir}/github_rsa.pub" ]] \
+                        && _ssh_keys_verify_pub "${_dir}/github_rsa.pub"; then
+                        _ssh_keys_github_hint "${_dir}/github_rsa.pub"
+                    fi
+                    return 1
                 fi
                 _final=1
                 ;;

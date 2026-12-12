@@ -282,6 +282,7 @@ _tree_sum() {
   run run_ssh_keys
   [ "$status" -eq 1 ]
   [[ "$output" != *"fleet_rsa exists"* ]]
+  [[ "$output" != *"settings/ssh/new"* ]]
   run command grep -c 'ssh-key' "${CALLS}"
   [ "$output" = "0" ]
 }
@@ -323,6 +324,19 @@ STUB
   [ "$status" -ne 0 ]
   [[ "$output" == *"cannot be verified against its private key"* ]]
   [[ "$output" != *"settings/ssh/new"* ]]
+}
+
+@test "ssh-keys never uploads a new github key whose registry copy fails" {
+  # The registry records every uploaded key; a key it does not hold is never
+  # uploaded, even with gh scope. The one-time hint still prints.
+  printf 'not a directory\n' > "${BATS_TEST_TMPDIR}/regfile"
+  export _SSH_KEYS_REGISTRY="${BATS_TEST_TMPDIR}/regfile/keys"
+  _scoped
+  run run_ssh_keys
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"gh auth login -s admin:public_key"* ]]
+  run command grep -c 'ssh-key add' "${CALLS}"
+  [ "$output" = "0" ]
 }
 
 @test "ssh-keys prints fallback when gh is absent" {
