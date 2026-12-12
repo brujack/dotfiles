@@ -25,6 +25,7 @@ scope: PR1
 - `make test` exits 0 with `tests/scripts/ssh_crypto_audit.bats` in the run.
 - From `claude`: `bin/ssh-crypto-audit --targets <scratch copy of the baseline list>` prints `ssh -V` first, one row per target, `KEX PASS` for github.com, `HOSTKEY FAIL` (ed25519) for github.com, and exits 1 (V1 shape). `--only synology-1` with checks `refused` exits 0; `--only nosuch` exits 2.
 - Edge cases covered by tests: empty transcript (exit 2), unknown host, mismatch, auth refused with kex measured, missing registry file, zero-check selection.
+- Measured 2026-12-12 at the end of Phase 3: `make test` 5027 ok, 0 not ok (claude); `tests/scripts/ssh_crypto_audit.bats` 171/171 on claude and on the Studio under the stock `/bin/bash` 3.2.57. The `claude` run of the second bullet happens after merge, as V1.
 
 ---
 
