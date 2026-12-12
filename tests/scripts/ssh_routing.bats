@@ -93,15 +93,40 @@ resolve() {
   done
 }
 
-@test "Darwin direct blocks offer ~/.ssh/home then ~/.ssh/id_rsa, so an agentless client still has the key claude trusts" {
-  # claude's authorized_keys trusts only id_rsa, and the Studio's ~/.ssh/home is a
-  # different key; with IdentityFile set, ssh no longer falls back to id_rsa itself.
-  local host ids
+# fleet_ids <platform> <host>: identity file basenames in resolved order.
+fleet_ids() {
+  resolve "$1" "$2"
+  [ "${status}" -eq 0 ]
+  printf '%s\n' "${output}" | awk '$1 == "identityfile" {sub(".*/", "", $2); printf "%s ", $2}'
+}
+
+@test "fleet blocks identities order" {
+  # claude trusts only id_rsa, and with any IdentityFile set ssh no longer tries
+  # id_rsa by itself when no agent holds it; fleet_rsa is offered first.
+  local plat host
+  for plat in Darwin Linux; do
+    for host in 192.168.51.10 box.home.conecrazy.ca box-home; do
+      [ "$(fleet_ids "${plat}" "${host}")" = "fleet_rsa id_rsa home " ]
+    done
+  done
+  for host in claude workstation; do
+    [ "$(fleet_ids Darwin "${host}")" = "fleet_rsa id_rsa home " ]
+  done
+}
+
+@test "identitiesonly yes on listed blocks" {
+  local plat host
+  for plat in Darwin Linux; do
+    for host in github.com 192.168.51.10 box.home.conecrazy.ca box-home; do
+      resolve "${plat}" "${host}"
+      [ "${status}" -eq 0 ]
+      [[ "${output}" == *$'\nidentitiesonly yes\n'* ]]
+    done
+  done
   for host in claude workstation; do
     resolve Darwin "${host}"
     [ "${status}" -eq 0 ]
-    ids="$(printf '%s\n' "${output}" | awk '$1 == "identityfile" {sub(".*/", "", $2); print $2}' | tr '\n' ' ')"
-    [ "${ids}" = "home id_rsa " ]
+    [[ "${output}" == *$'\nidentitiesonly yes\n'* ]]
   done
 }
 
