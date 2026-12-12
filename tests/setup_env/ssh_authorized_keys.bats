@@ -520,6 +520,6 @@ _fp() {
   run run_authorized_keys
   chmod 700 "${BATS_TEST_TMPDIR}/ro"
   [ "${status}" -eq 1 ]
-  [[ "${output}" == *"cannot create"* ]]
+  [[ "${output}" == *"cannot create ${_AUTHKEYS_SSH_DIR}"* ]]
   [ ! -e "${_AUTHKEYS_SSH_DIR}" ]
 }
