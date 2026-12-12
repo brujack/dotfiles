@@ -10,6 +10,12 @@ CLAUDE_IP=192.168.51.17
 CLAUDE_FPR='SHA256:ng/HWNyh2AZ1gm9iMy1Vd59+VFq8Sx00SJ6Uh3a7qfY'
 WS_IP=192.168.51.12
 WS_FPR='SHA256:ZVFVKdcncNrEMmWrb/4gDdgn6NP0lgpQm1vxyFe1y/o'
+# Hand-typed oracle: claude, workstation, studio, laptop, ratna RSA-4096 host keys.
+RSA_FPRS='SHA256:HyybzFqGxxpc6ULjhoY+0ngIV62S4eDVFNQUfuRfwz4
+SHA256:MEreHUxobkfX8sFBOI4M6PYQKIeiZN5xQkC54kEyZFY
+SHA256:Gl18+CJvTvF0+cWwZwy7uHYyQff4pJZvaNnELveMoBQ
+SHA256:CsTEHnwcjn+xHj/iNbl/Ss2i5MeXjH7Xrzlslq0fxB0
+SHA256:+8yGFVrYr/47ypoL+B8YzHutzTw9MbhccGUQUfjkRps'
 
 setup() {
   unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
@@ -44,6 +50,13 @@ STUBEOF
 resolve() {
   FAKE_UNAME="$1" run ssh -G -F "${CONFIG}" "$2"
   output="${output:+$'\n'${output}$'\n'}"
+}
+
+# Every non-wildcard Host and Match-host literal in .ssh/config.
+config_literals() {
+  awk '$1 == "Host" { for (i = 2; i <= NF; i++) print $i }
+       $1 == "Match" && $2 == "host" { n = split($3, a, ","); for (i = 1; i <= n; i++) print a[i] }' "${CONFIG}" \
+    | command grep -v '[*?]' | LC_ALL=C sort -u
 }
 
 @test "Darwin, probe exit 1: claude goes direct IP plus Cloudflare chain" {
@@ -188,19 +201,20 @@ fleet_ids() {
   done
 }
 
-@test "userknownhostsfile adds known_hosts_home on Darwin only" {
-  local host nl=$'\n'
-  local re="${nl}userknownhostsfile [^${nl}]*/.ssh/known_hosts [^${nl}]*/.ssh/known_hosts_home${nl}"
-  for host in claude workstation workstation.home.conecrazy.ca; do
-    resolve Darwin "${host}"
-    [ "${status}" -eq 0 ]
-    [[ "${output}" == *$'\nhostname '*$'\n'* ]]
-    [[ "${output}" =~ ${re} ]]
-    resolve Linux "${host}"
-    [ "${status}" -eq 0 ]
-    [[ "${output}" == *$'\nhostname '*$'\n'* ]]
-    [[ "${output}" != *known_hosts_home* ]]
+@test "userknownhostsfile is known_hosts then known_hosts_fleet for every host on both platforms" {
+  local lit plat n=0 nl=$'\n'
+  # ssh expands ~ from the passwd entry, not $HOME, so match the home as a pattern.
+  local re="${nl}userknownhostsfile [^${nl} ]*/.ssh/known_hosts [^${nl} ]*/.ssh/known_hosts_fleet${nl}"
+  for lit in $(config_literals) github.com example.org; do
+    for plat in Darwin Linux; do
+      resolve "${plat}" "${lit}"
+      [ "${status}" -eq 0 ]
+      [[ "${output}" =~ ${re} ]] \
+        || { printf 'wrong userknownhostsfile: %s (%s)\n' "${lit}" "${plat}"; return 1; }
+      n=$((n + 1))
+    done
   done
+  [ "${n}" -gt 0 ]
 }
 
 @test "Darwin direct blocks refuse an unknown host key; Linux and the jump hop are unchanged" {
@@ -218,18 +232,14 @@ fleet_ids() {
   [[ "${output}" != *$'\nstricthostkeychecking true\n'* ]]
 }
 
-@test "N4: Darwin changes only userknownhostsfile and its derived updatehostkeys for the jump hop" {
+@test "N4: the jump hop resolves identically on Darwin and Linux" {
   resolve Darwin workstation.home.conecrazy.ca
   [ "${status}" -eq 0 ]
   local darwin="${output}"
   resolve Linux workstation.home.conecrazy.ca
   [ "${status}" -eq 0 ]
   [[ "${output}" == *$'\nhostname workstation.home.conecrazy.ca\n'* ]]
-  # Keys of every line that differs between the platforms (ssh derives
-  # updatehostkeys from a custom UserKnownHostsFile).
-  local keys
-  keys="$(diff <(printf '%s\n' "${darwin}") <(printf '%s\n' "${output}") | awk '/^[<>]/ {print $2}' | LC_ALL=C sort -u | tr '\n' ' ')"
-  [ "${keys}" = "updatehostkeys userknownhostsfile " ]
+  [ "${darwin}" = "${output}" ]
 }
 
 @test "N4: -home aliases keep their ProxyJump on Darwin and Linux" {
@@ -247,21 +257,40 @@ fleet_ids() {
   done
 }
 
-@test "tracked keys: exactly three ed25519 entries with the pinned fingerprints" {
-  local file="${REPO_ROOT}/.ssh/known_hosts_home"
-  [ "$(wc -l < "${file}")" -eq 3 ]
+@test "known_hosts_fleet: plain text, five RSA-4096 lines with the pinned fingerprints and two ed25519 lines" {
+  local file="${REPO_ROOT}/.ssh/known_hosts_fleet"
+  run ! command grep -q '^|' "${file}"
   run ssh-keygen -lf "${file}"
   [ "${status}" -eq 0 ]
-  [ "${#lines[@]}" -eq 3 ]
-  [[ "${lines[0]}" == *"${CLAUDE_FPR} claude (ED25519)" ]]
-  [[ "${lines[1]}" == *"${WS_FPR} workstation (ED25519)" ]]
-  [[ "${lines[2]}" == *"${WS_FPR} workstation.home.conecrazy.ca (ED25519)" ]]
+  [ "${#lines[@]}" -eq 7 ]
+  [ "$(printf '%s\n' "${output}" | awk '$4 ~ /\(RSA\)$/ && $1 == 4096' | wc -l)" -eq 5 ]
+  [ "$(printf '%s\n' "${output}" | awk '$4 ~ /\(RSA\)$/ { print $2 }' | LC_ALL=C sort)" = "$(printf '%s\n' "${RSA_FPRS}" | LC_ALL=C sort)" ]
+  [ "$(printf '%s\n' "${output}" | awk '$4 ~ /\(ED25519\)$/ { print $2 }' | LC_ALL=C sort)" = "$(printf '%s\n%s\n' "${CLAUDE_FPR}" "${WS_FPR}" | LC_ALL=C sort)" ]
 }
 
 @test "tracked keys: fingerprints equal the ones pinned in the Match lines" {
   run command grep -o 'SHA256:[A-Za-z0-9+/]*' "${CONFIG}"
   [ "${status}" -eq 0 ]
   [ "$(printf '%s\n' "${output}" | LC_ALL=C sort -u)" = "$(printf '%s\n%s\n' "${CLAUDE_FPR}" "${WS_FPR}" | LC_ALL=C sort -u)" ]
+}
+
+@test "known_hosts_fleet: every name a client uses for a pinned host finds that host's RSA key" {
+  local fleet="${REPO_ROOT}/.ssh/known_hosts_fleet" host lit plat name want got n=0
+  for host in $(awk '!/^#/ && $2 == "ssh-rsa" { split($1, a, ","); print a[1] }' "${fleet}"); do
+    want="$(awk -v h="${host}" '!/^#/ && $2 == "ssh-rsa" { split($1, a, ","); if (a[1] == h) print $3 }' "${fleet}")"
+    for lit in $(config_literals | command grep -xE "${host}(-1|-home)?"); do
+      for plat in Darwin Linux; do
+        resolve "${plat}" "${lit}"
+        [ "${status}" -eq 0 ]
+        for name in "${lit}" $(printf '%s' "${output}" | awk '$1 == "hostname" || $1 == "hostkeyalias" { print $2 }'); do
+          got="$(ssh-keygen -F "${name}" -f "${fleet}" | awk '$2 == "ssh-rsa" { print $3 }')"
+          [ "${got}" = "${want}" ] || { printf 'not found: %s (%s, %s)\n' "${name}" "${host}" "${plat}"; return 1; }
+          n=$((n + 1))
+        done
+      done
+    done
+  done
+  [ "${n}" -ge 20 ]
 }
 
 # The fleet hostnames other than claude and workstation (which route through the
