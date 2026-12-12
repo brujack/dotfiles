@@ -1337,8 +1337,10 @@ _connections() {
   want="${_SSH_BIN} ${_HARD_OPTS} -o ProxyJump=none -l bruce -p 22 -W '[t1.example]:22' -- jump1.example"
   [ "$(_connections | wc -l)" -eq 4 ]
   [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 4 ]
-  # the config's own ProxyJump is what the override replaces
-  [ "$(_connections | command grep -c -- '-J')" -eq 0 ]
+  # the config's own ProxyJump is what the override replaces. Match -J as a
+  # whole argv word: each line carries the stub path under BATS_TEST_TMPDIR,
+  # whose random bats-run-XXXXXX name can itself contain "-J".
+  [ "$(_connections | command grep -cE -- '(^| )-J( |$)')" -eq 0 ]
 }
 
 @test "proxyjump two hops: nested ProxyCommand reaches the second jump through the first" {
