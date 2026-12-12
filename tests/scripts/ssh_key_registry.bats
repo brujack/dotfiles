@@ -22,6 +22,13 @@ registry_failures() {
       found=1
       continue
     fi
+    # One key per file: bits and type below are read from a single line, so a
+    # second key would otherwise hide behind the first.
+    if [[ "$(printf '%s\n' "${line}" | wc -l)" -ne 1 ]]; then
+      printf 'more than one key: %s\n' "${name}"
+      found=1
+      continue
+    fi
     legacy=0
     for l in "${LEGACY_FILES[@]}"; do
       [[ "${name}" == "${l}" ]] && legacy=1
@@ -76,4 +83,14 @@ registry_failures() {
   printf 'not a key\n' > "${BATS_TEST_TMPDIR}/bad/x.fleet.pub"
   run registry_failures "${BATS_TEST_TMPDIR}/bad"
   [[ "${status}" -ne 0 ]]
+}
+
+@test "registry rejects a file holding more than one key" {
+  mkdir -p "${BATS_TEST_TMPDIR}/multi"
+  ssh-keygen -q -t rsa -b 4096 -N '' -f "${BATS_TEST_TMPDIR}/strong"
+  ssh-keygen -q -t rsa -b 2048 -N '' -f "${BATS_TEST_TMPDIR}/weak"
+  cat "${BATS_TEST_TMPDIR}/strong.pub" "${BATS_TEST_TMPDIR}/weak.pub" > "${BATS_TEST_TMPDIR}/multi/x.fleet.pub"
+  run registry_failures "${BATS_TEST_TMPDIR}/multi"
+  [[ "${status}" -ne 0 ]]
+  [[ "${output}" == *"x.fleet.pub"* ]]
 }
