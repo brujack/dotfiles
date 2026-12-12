@@ -29,11 +29,21 @@ printf 'gh %s\n' "\$*" >> "${CALLS}"
 case "\$1 \$2" in
   "auth status") cat "${STUB_DIR}/auth" ;;
   "ssh-key add") exit "\$(cat "${STUB_DIR}/add_rc")" ;;
+  "ssh-key list") cat "${STUB_DIR}/list" ;;
 esac
 EOF
   chmod +x "${_SSH_ADD_BIN}" "${_GH_BIN}"
   printf 'Token scopes: repo\n' > "${STUB_DIR}/auth"
   printf '0\n' > "${STUB_DIR}/add_rc"
+  : > "${STUB_DIR}/list"
+}
+
+# Portable file mode and mtime: GNU stat first, BSD stat as the fallback.
+_mode() {
+  stat -c '%a' "$1" 2>/dev/null || stat -f '%OLp' "$1"
+}
+_mtime() {
+  stat -c '%Y' "$1" 2>/dev/null || stat -f '%m' "$1"
 }
 
 # _fixture <name>: ed25519 fixture key in the key dir, no passphrase.
@@ -67,7 +77,7 @@ _tree_sum() {
     run ssh-keygen -l -f "${_SSH_KEYS_HOME}/${_p}_rsa.pub"
     [[ "$output" == 4096\ * ]]
     [[ "$output" == *"(RSA)" ]]
-    [ "$(stat -c %a "${_SSH_KEYS_HOME}/${_p}_rsa")" = "600" ]
+    [ "$(_mode "${_SSH_KEYS_HOME}/${_p}_rsa")" = "600" ]
   done
 }
 
@@ -81,12 +91,12 @@ _tree_sum() {
 
 @test "ssh-keys skips existing key unchanged" {
   _both_exist
-  _m="$(stat -c %Y "${_SSH_KEYS_HOME}/github_rsa")"
+  _m="$(_mtime "${_SSH_KEYS_HOME}/github_rsa")"
   _s="$(sha256sum "${_SSH_KEYS_HOME}/github_rsa" "${_SSH_KEYS_HOME}/github_rsa.pub")"
   run run_ssh_keys
   [ "$status" -eq 0 ]
   [[ "$output" == *"github_rsa exists, left unchanged"* ]]
-  [ "$(stat -c %Y "${_SSH_KEYS_HOME}/github_rsa")" = "${_m}" ]
+  [ "$(_mtime "${_SSH_KEYS_HOME}/github_rsa")" = "${_m}" ]
   [ "$(sha256sum "${_SSH_KEYS_HOME}/github_rsa" "${_SSH_KEYS_HOME}/github_rsa.pub")" = "${_s}" ]
 }
 
@@ -203,7 +213,7 @@ _tree_sum() {
   rmdir "${_SSH_KEYS_HOME}"
   run run_ssh_keys
   [ "$status" -eq 0 ]
-  [ "$(stat -c %a "${_SSH_KEYS_HOME}")" = "700" ]
+  [ "$(_mode "${_SSH_KEYS_HOME}")" = "700" ]
 }
 
 @test "ssh-keys registers with gh when scoped" {
@@ -240,6 +250,7 @@ _tree_sum() {
 @test "ssh-keys does not re-register an existing github key" {
   _both_exist
   printf 'Token scopes: admin:public_key\n' > "${STUB_DIR}/auth"
+  ssh-keygen -l -f "${_SSH_KEYS_HOME}/github_rsa.pub" > "${STUB_DIR}/list"
   run run_ssh_keys
   [ "$status" -eq 0 ]
   ! command grep -q 'ssh-key add' "${CALLS}"
@@ -267,4 +278,121 @@ _tree_sum() {
   hostname() { printf 'box-1\n'; }
   run _ssh_keys_host
   [ "$output" = "box" ]
+}
+
+@test "ssh-keys host keeps a name without -1" {
+  export _SSH_KEYS_HOST=box
+  run _ssh_keys_host
+  [ "$output" = "box" ]
+}
+
+@test "ssh-keys host keeps box-11 unchanged" {
+  export _SSH_KEYS_HOST=box-11
+  run _ssh_keys_host
+  [ "$output" = "box-11" ]
+}
+
+@test "ssh-keys forces an existing key dir to 0700" {
+  chmod 755 "${_SSH_KEYS_HOME}"
+  _both_exist
+  run run_ssh_keys
+  [ "$status" -eq 0 ]
+  [ "$(_mode "${_SSH_KEYS_HOME}")" = "700" ]
+}
+
+@test "ssh-keys registers an existing github key that gh does not list" {
+  _both_exist
+  printf 'Token scopes: admin:public_key\n' > "${STUB_DIR}/auth"
+  printf 'unrelated 1 2 3\n' > "${STUB_DIR}/list"
+  run run_ssh_keys
+  [ "$status" -eq 0 ]
+  command grep -q "^gh ssh-key add ${_SSH_KEYS_HOME}/github_rsa.pub --title testhost " "${CALLS}"
+}
+
+@test "ssh-keys does not register an existing github key that gh lists by body" {
+  _both_exist
+  printf 'Token scopes: admin:public_key\n' > "${STUB_DIR}/auth"
+  awk '{print "title", $1, $2}' "${_SSH_KEYS_HOME}/github_rsa.pub" > "${STUB_DIR}/list"
+  run run_ssh_keys
+  [ "$status" -eq 0 ]
+  ! command grep -q 'ssh-key add' "${CALLS}"
+}
+
+@test "ssh-keys prints no fallback for an existing github key without scope" {
+  _both_exist
+  run run_ssh_keys
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"gh auth login"* ]]
+  ! command grep -q 'ssh-key add' "${CALLS}"
+}
+
+@test "ssh-keys refuses a differing registry file and does not overwrite it" {
+  _both_exist
+  mkdir -p "${_SSH_KEYS_REGISTRY}"
+  printf 'something else\n' > "${_SSH_KEYS_REGISTRY}/testhost.github.pub"
+  run run_ssh_keys
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"differs"* ]]
+  [ "$(cat "${_SSH_KEYS_REGISTRY}/testhost.github.pub")" = "something else" ]
+}
+
+@test "ssh-keys does not generate a key when the registry file already exists" {
+  mkdir -p "${_SSH_KEYS_REGISTRY}"
+  printf 'something else\n' > "${_SSH_KEYS_REGISTRY}/testhost.github.pub"
+  run run_ssh_keys
+  [ "$status" -eq 1 ]
+  [ ! -e "${_SSH_KEYS_HOME}/github_rsa" ]
+  [ "$(cat "${_SSH_KEYS_REGISTRY}/testhost.github.pub")" = "something else" ]
+}
+
+@test "ssh-keys copies the pub of an existing key when the registry file is missing" {
+  _both_exist
+  run run_ssh_keys
+  [ "$status" -eq 0 ]
+  cmp "${_SSH_KEYS_HOME}/github_rsa.pub" "${_SSH_KEYS_REGISTRY}/testhost.github.pub"
+  [[ "$output" == *"add keys/ssh/testhost.github.pub"* ]]
+}
+
+@test "ssh-keys accepts an identical registry file silently" {
+  _both_exist
+  mkdir -p "${_SSH_KEYS_REGISTRY}"
+  cp "${_SSH_KEYS_HOME}/github_rsa.pub" "${_SSH_KEYS_REGISTRY}/testhost.github.pub"
+  run run_ssh_keys
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"add keys/ssh/testhost.github.pub"* ]]
+}
+
+@test "ssh-keys labels an encrypted OpenSSH-format key passphrase: skipped" {
+  _both_exist
+  _locked_fixture locked
+  run run_ssh_keys
+  [[ "$output" == *"locked"*"passphrase: skipped"* ]]
+}
+
+@test "ssh-keys labels an encrypted PEM key passphrase: skipped" {
+  _both_exist
+  _phrase="$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
+  ssh-keygen -q -t rsa -b 2048 -m PEM -N "${_phrase}" -f "${_SSH_KEYS_HOME}/pemlocked" -C fixture < /dev/null
+  run run_ssh_keys
+  [[ "$output" == *"pemlocked"*"passphrase: skipped"* ]]
+}
+
+@test "ssh-keys labels an unencrypted key with open permissions unreadable" {
+  _both_exist
+  _fixture loose
+  chmod 644 "${_SSH_KEYS_HOME}/loose"
+  run run_ssh_keys
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"loose"*"unreadable"* ]]
+  [[ "$output" != *"loose"*"passphrase"* ]]
+}
+
+@test "ssh-keys labels a corrupt key file unreadable" {
+  _both_exist
+  printf -- '-----BEGIN OPENSSH PRIVATE KEY-----\nnot base64 at all\n-----END OPENSSH PRIVATE KEY-----\n' > "${_SSH_KEYS_HOME}/broken"
+  chmod 600 "${_SSH_KEYS_HOME}/broken"
+  run run_ssh_keys
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"broken"*"unreadable"* ]]
+  [[ "$output" != *"broken"*"passphrase"* ]]
 }
