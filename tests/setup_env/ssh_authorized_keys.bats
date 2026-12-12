@@ -265,6 +265,16 @@ _fp() {
   run run_authorized_keys
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"beta.fleet.pub"* ]]
+  [[ "${output}" == *"does not start with a public key"* ]]
+  [ ! -e "$(_ak)" ]
+}
+
+@test "authorized-keys refuses a registry line that parses but does not fingerprint" {
+  printf 'ssh-ed25519 AAAAnotakey x@y\n' > "${_SSH_KEYS_REGISTRY}/beta.fleet.pub"
+  run run_authorized_keys
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"beta.fleet.pub"* ]]
+  [[ "${output}" == *"does not start with a public key"* ]]
   [ ! -e "$(_ak)" ]
 }
 
@@ -305,6 +315,7 @@ _fp() {
   run run_authorized_keys
   [ "${status}" -eq 0 ]
   [ "$(_mode "${_AUTHKEYS_SSH_DIR}")" = "755" ]
+  [[ "${output}" != *"writable"* ]]
 }
 
 @test "authorized-keys does not chmod through a symlinked ssh dir" {
@@ -404,6 +415,8 @@ _fp() {
   run run_authorized_keys
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"beta.fleet.pub"* ]]
+  [[ "${output}" == *"holds options"* ]]
+  [[ "${output}" != *"does not start"* ]]
   [ ! -e "$(_ak)" ]
   cmp "${_SSH_KEYS_REGISTRY}/beta.fleet.pub" "${BATS_TEST_TMPDIR}/reg-before"
 }
@@ -432,6 +445,22 @@ _fp() {
   [ "$(_mode "${_AUTHKEYS_SSH_DIR}")" = "777" ]
 }
 
+@test "authorized-keys warns when only the group write bit is set" {
+  mkdir -p "${_AUTHKEYS_SSH_DIR}"
+  chmod 720 "${_AUTHKEYS_SSH_DIR}"
+  run run_authorized_keys
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"writable"* ]]
+}
+
+@test "authorized-keys warns when only the world write bit is set" {
+  mkdir -p "${_AUTHKEYS_SSH_DIR}"
+  chmod 702 "${_AUTHKEYS_SSH_DIR}"
+  run run_authorized_keys
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"writable"* ]]
+}
+
 @test "authorized-keys does not warn about a 700 ssh dir" {
   mkdir -p "${_AUTHKEYS_SSH_DIR}"
   chmod 700 "${_AUTHKEYS_SSH_DIR}"
@@ -457,4 +486,40 @@ _fp() {
   compgen -G "${_AUTHKEYS_SSH_DIR}/authorized_keys.bak-*"
   [ "$(wc -l < "$(_ak)")" -eq 4 ]
   [ "$(grep -c '^$' "$(_ak)")" -eq 0 ]
+}
+
+@test "authorized-keys skips when neither linux nor macos is set" {
+  unset LINUX MACOS
+  run run_authorized_keys
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"sshd not enabled"* ]]
+  [ ! -e "$(_ak)" ]
+  [ ! -s "${CALLS}" ]
+}
+
+@test "authorized-keys reports a failed mv and keeps the original" {
+  local _real_mv
+  _real_mv="$(command -v mv)"
+  mkdir -p "${_AUTHKEYS_SSH_DIR}" "${BATS_TEST_TMPDIR}/shim"
+  printf '#!/bin/sh\nfor a; do last="$a"; done\ncase "$last" in *authorized_keys) exit 1 ;; esac\nexec %s "$@"\n' "${_real_mv}" > "${BATS_TEST_TMPDIR}/shim/mv"
+  chmod +x "${BATS_TEST_TMPDIR}/shim/mv"
+  head -n 1 "${_SSH_KEYS_REGISTRY}/alpha.fleet.pub" > "$(_ak)"
+  cp "$(_ak)" "${BATS_TEST_TMPDIR}/before"
+  PATH="${BATS_TEST_TMPDIR}/shim:${PATH}" run run_authorized_keys
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"cannot move"* ]]
+  cmp "$(_ak)" "${BATS_TEST_TMPDIR}/before"
+  if compgen -G "${_AUTHKEYS_SSH_DIR}/.authorized_keys.*"; then false; fi
+}
+
+@test "authorized-keys reports a ssh dir it cannot create" {
+  [[ "$(id -u)" -eq 0 ]] && skip "root creates directories anywhere"
+  mkdir -p "${BATS_TEST_TMPDIR}/ro"
+  chmod 500 "${BATS_TEST_TMPDIR}/ro"
+  export _AUTHKEYS_SSH_DIR="${BATS_TEST_TMPDIR}/ro/.ssh"
+  run run_authorized_keys
+  chmod 700 "${BATS_TEST_TMPDIR}/ro"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"cannot create"* ]]
+  [ ! -e "${_AUTHKEYS_SSH_DIR}" ]
 }

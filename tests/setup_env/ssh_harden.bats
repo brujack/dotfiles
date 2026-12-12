@@ -80,7 +80,7 @@ case "\$1" in
   -T) cat "${STUB_DIR}/T_out"; exit "\$(cat "${STUB_DIR}/T_rc")" ;;
 esac
 EOF
-  printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "%s"\n' "${CALLS}" > "${_SYSTEMCTL_BIN}"
+  printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "%s"\n[ -f "%s" ] && exit "$(cat "%s")"\nexit 0\n' "${CALLS}" "${STUB_DIR}/systemctl_rc" "${STUB_DIR}/systemctl_rc" > "${_SYSTEMCTL_BIN}"
   # launchctl is never a seam: the lib must not call it at all, so a recording stub on
   # PATH (ahead of everything) is the only way to see a call.
   printf '#!/bin/sh\nprintf "launchctl %%s\\n" "$*" >> "%s"\n' "${CALLS}" > "${BATS_TEST_TMPDIR}/realbin/launchctl"
@@ -702,4 +702,46 @@ EOF
   [ ! -e "${KEY}" ]
   [ ! -e "${KEY}.pub" ]
   [[ "$(cat "${CALLS}")" != *systemctl* ]]
+}
+
+@test "ssh-harden pin removes the drop-in when sshd -T lists exactly one hostkey and it is another key" {
+  _sshd_out "${_SSH_HARDEN_ETC}/ssh_host_ed25519_key" "sntrup761x25519-sha512" "rsa-sha2-512,rsa-sha2-256" ""
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [ ! -e "${DROPIN}" ]
+  [[ "$output" == *"lists 1 hostkey line(s)"* ]]
+  [[ "$(cat "${CALLS}")" != *systemctl* ]]
+}
+
+@test "ssh-harden pin fails when the reload fails and leaves the pin written" {
+  printf '1\n' > "${STUB_DIR}/systemctl_rc"
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [[ "$(cat "${CALLS}")" == *"systemctl try-reload-or-restart ssh.service"* ]]
+  _expected_pin
+  diff "${BATS_TEST_TMPDIR}/expected" "${DROPIN}"
+}
+
+@test "ssh-harden keys fails when the reload fails" {
+  printf '2048\n' > "${STUB_DIR}/bits"
+  printf '1\n' > "${STUB_DIR}/systemctl_rc"
+  export SSH_HARDEN_STAGE=keys
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [[ "$(cat "${CALLS}")" == *"systemctl try-reload-or-restart ssh.service"* ]]
+}
+
+@test "ssh-harden users refuses on the default registry, which holds the legacy shared keys" {
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  [ -f "${DROPIN}" ]
+  # DOTFILES_REPO_ROOT is readonly and already this checkout, so unsetting the seam
+  # exercises the production default ${DOTFILES_REPO_ROOT}/keys/ssh.
+  unset _SSH_KEYS_REGISTRY
+  [ -e "${DOTFILES_REPO_ROOT}/keys/ssh/legacy-shared.home.pub" ]
+  export SSH_HARDEN_STAGE=users
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"legacy shared keys still in the registry"* ]]
+  [[ "$(cat "${DROPIN}")" != *PubkeyAcceptedAlgorithms* ]]
 }
