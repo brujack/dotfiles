@@ -108,6 +108,7 @@ tests/setup_env/run_or_exit.bats
 tests/setup_env/run_tmpdir_traps.bats
 tests/setup_env/sha256_helpers.bats
 tests/setup_env/shellcheck_pin.bats
+tests/setup_env/ssh_keys.bats
 tests/setup_env/tfenv.bats
 tests/setup_env/unit.bats
 tests/setup_env/update_apt.bats

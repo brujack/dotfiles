@@ -494,6 +494,7 @@ Types:
   recreate-venv : Force-delete and recreate a pyenv virtualenv
                Flags: --venv-name (default: ansible)
   recreate-ruby  : Force-delete and reinstall the pinned Ruby version
+  ssh-keys   : Generate this machine's RSA-4096 github and fleet keys
   update     : Does a system update of packages including brew packages
                Flags: --brew-only, --pip-only, --gems-only, --mas-only, --claude-only
   doctor     : Active health checks: symlinks, tools, credential dir permissions, version drift. Exits non-zero on failure
@@ -2398,7 +2399,7 @@ process_args() {
   local arg OPTARG
   while getopts ":ht:w" arg; do
     # shellcheck disable=SC2317 # exit after usage() is intentional redundancy
-    # shellcheck disable=SC2034 # readonly globals set here and read by setup_env.sh's top-level dispatch after process_args returns: SETUP_USER (:83), SETUP (:83-84), DEVELOPER (:84-85), ANSIBLE (:85), UPDATE (:86), DOCTOR (:69), CHECK_VERSIONS (:70), RECREATE_VENV (:87), RECREATE_RUBY (:88). WORK has no production consumer at all — only tests/setup_env/unit.bats asserts it. SC1124 forbids a directive on a case-arm line, so this one necessarily covers all 13 arms of the enclosing case, including the nested case ${OPTARG}; a future SC2034 anywhere inside is hidden by it.
+    # shellcheck disable=SC2034 # readonly globals set here and read by setup_env.sh's top-level dispatch after process_args returns: SETUP_USER (:83), SETUP (:83-84), DEVELOPER (:84-85), ANSIBLE (:85), UPDATE (:86), DOCTOR (:69), CHECK_VERSIONS (:70), RECREATE_VENV (:87), RECREATE_RUBY (:88), SSH_KEYS (:89). WORK has no production consumer at all — only tests/setup_env/unit.bats asserts it. SC1124 forbids a directive on a case-arm line, so this one necessarily covers all 14 arms of the enclosing case, including the nested case ${OPTARG}; a future SC2034 anywhere inside is hidden by it.
     case ${arg} in
       t)
         case ${OPTARG} in
@@ -2411,6 +2412,7 @@ process_args() {
           check-versions) readonly CHECK_VERSIONS=1 ;;
           recreate-venv)  readonly RECREATE_VENV=1 ;;
           recreate-ruby)  readonly RECREATE_RUBY=1 ;;
+          ssh-keys)       readonly SSH_KEYS=1 ;;
           *) printf "Invalid option for -t\n"; usage; exit 1 ;;
         esac
         ;;

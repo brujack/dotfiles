@@ -54,6 +54,7 @@ source "${_SETUP_ENV_DIR}/lib/legacy_rsync.sh"
 source "${_SETUP_ENV_DIR}/lib/git_hooks.sh"
 source "${_SETUP_ENV_DIR}/lib/launch_agents.sh"
 source "${_SETUP_ENV_DIR}/lib/repo_sessions.sh"
+source "${_SETUP_ENV_DIR}/lib/ssh_keys.sh"
 # Unset so no lib reuses it: its value depends on how the caller named this
 # file ("." for ./setup_env.sh, absolute when tests source it by full path).
 unset _SETUP_ENV_DIR
@@ -98,5 +99,6 @@ unset _LOCAL_CFG
 [[ -n ${UPDATE:-} ]] && _run_or_exit run_update
 [[ -n ${RECREATE_VENV:-} ]] && _run_or_exit run_recreate_venv
 [[ -n ${RECREATE_RUBY:-} ]] && _run_or_exit run_recreate_ruby
+[[ -n ${SSH_KEYS:-} ]] && _run_or_exit run_ssh_keys
 
 exit 0
