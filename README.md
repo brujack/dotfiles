@@ -311,7 +311,9 @@ bin/ssh-crypto-audit [--targets FILE] [--only LABEL[,LABEL...]] [--check COL[,CO
 - `--check` limits the columns to `kex`, `hostkey`, `userkey`, `refusal` or `refused`, intersected with each target's own list.
 - `--tsv` prints tab-separated rows (`label name kex hostkey userkey refuses server_version`) instead of `label name KEX=.. HOSTKEY=.. USERKEY=.. REFUSES=.. version`.
 
-Columns: `KEX` is `PASS` for a post-quantum hybrid (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`), `FAIL` for any other algorithm. `HOSTKEY` is `PASS` for an RSA host key (`rsa-sha2-512`, `rsa-sha2-256`) whose key verified against `known_hosts`, `FAIL` for another algorithm or a failed check, `UNKNOWN` when the key is not held, `MISMATCH` when it changed. `USERKEY` is `PASS` when the accepted key's fingerprint matches this machine's registry key (`keys/ssh/<host>.<purpose>.pub`), `FAIL` when it differs, `NONE` when no key was accepted. `REFUSES` is `PASS` when three single-classical-algorithm connections are all refused, `FAIL` when any negotiates; for a `refused` target it is `PASS` on "Connection refused" plus a ping answer. `-` means not negotiated, `n/a` means not requested, `UNMEASURED` means no trustworthy reading.
+The first line of stdout is always `client: <ssh -V output>`, before any row and in `--tsv` mode too; a consumer of the rows must skip it.
+
+Columns: `KEX` is `PASS` for a post-quantum hybrid (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`), `FAIL` for any other algorithm. `HOSTKEY` is `PASS` for an RSA host key (`rsa-sha2-512`, `rsa-sha2-256`) whose key verified against `known_hosts`, `FAIL` for another algorithm or a failed check, `UNKNOWN` when the key is not held, `MISMATCH` when it changed. `USERKEY` is `PASS` when the accepted key's fingerprint matches this machine's registry key (`keys/ssh/<host>.<purpose>.pub`), `FAIL` when it differs or when the registry file is missing or unreadable (`keys/ssh/` arrives with PR2, so until then every `USERKEY` check that reaches the comparison reads `FAIL`), `NONE` when no key was accepted. `REFUSES` is `PASS` when three single-classical-algorithm connections are all refused, `FAIL` when any negotiates; for a `refused` target it is `PASS` on "Connection refused" plus a ping answer. `-` means not negotiated, `n/a` means not requested, `UNMEASURED` means no trustworthy reading.
 
 Exit codes: `0` every requested column passed, `1` at least one failed, `2` something was unmeasured or the invocation was bad; `2` wins over `1`.
 
@@ -325,6 +327,7 @@ Known limits:
 - Host certificates read as unmeasured.
 - A rekey during the session reads as unmeasured.
 - A `refused` IPv6 literal on macOS reads unmeasured (the ping there is IPv4-only).
+- A config `ProxyCommand` is left as configured: if it itself runs `ssh -W`, that nested ssh does not get the audit's hardening. Today's config uses only `cloudflared`.
 
 ### Re-running after shell change
 
