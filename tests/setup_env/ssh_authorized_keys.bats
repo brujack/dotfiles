@@ -399,3 +399,64 @@ _fp() {
   run ssh-keygen -lf "${BATS_TEST_DIRNAME}/../../keys/ssh/legacy-shared.fleet-ed25519.pub"
   [ "${status}" -eq 0 ]
 }
+
+@test "authorized-keys refuses a registry line with options" {
+  printf 'no-pty %s\n' "$(head -n 1 "${_SSH_KEYS_REGISTRY}/beta.fleet.pub")" > "${_SSH_KEYS_REGISTRY}/beta.fleet.pub"
+  cp "${_SSH_KEYS_REGISTRY}/beta.fleet.pub" "${BATS_TEST_TMPDIR}/reg-before"
+  run run_authorized_keys
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"beta.fleet.pub"* ]]
+  [ ! -e "$(_ak)" ]
+  cmp "${_SSH_KEYS_REGISTRY}/beta.fleet.pub" "${BATS_TEST_TMPDIR}/reg-before"
+}
+
+@test "authorized-keys fails closed on an unreadable existing file" {
+  [[ "$(id -u)" -eq 0 ]] && skip "root reads any file"
+  mkdir -p "${_AUTHKEYS_SSH_DIR}"
+  head -n 1 "${_SSH_KEYS_REGISTRY}/alpha.fleet.pub" > "$(_ak)"
+  cp "$(_ak)" "${BATS_TEST_TMPDIR}/before"
+  chmod 000 "$(_ak)"
+  run run_authorized_keys
+  chmod 600 "$(_ak)"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"cannot read"* ]]
+  [[ "${output}" != *"+ SHA256"* ]]
+  cmp "$(_ak)" "${BATS_TEST_TMPDIR}/before"
+  if compgen -G "${_AUTHKEYS_SSH_DIR}/authorized_keys.bak-*"; then false; fi
+}
+
+@test "authorized-keys warns about a group or world writable ssh dir" {
+  mkdir -p "${_AUTHKEYS_SSH_DIR}"
+  chmod 777 "${_AUTHKEYS_SSH_DIR}"
+  run run_authorized_keys
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"writable"* ]]
+  [ "$(_mode "${_AUTHKEYS_SSH_DIR}")" = "777" ]
+}
+
+@test "authorized-keys does not warn about a 700 ssh dir" {
+  mkdir -p "${_AUTHKEYS_SSH_DIR}"
+  chmod 700 "${_AUTHKEYS_SSH_DIR}"
+  run run_authorized_keys
+  [ "${status}" -eq 0 ]
+  [[ "${output}" != *"writable"* ]]
+}
+
+@test "authorized-keys leaks no globals" {
+  run_authorized_keys > /dev/null
+  if declare -p _AK_CURRENT > /dev/null 2>&1; then false; fi
+  if declare -p _AK_LOST > /dev/null 2>&1; then false; fi
+}
+
+@test "authorized-keys rewrites when only a trailing blank line differs" {
+  run run_authorized_keys
+  [ "${status}" -eq 0 ]
+  printf '\n' >> "$(_ak)"
+  chmod 600 "$(_ak)"
+  run run_authorized_keys
+  [ "${status}" -eq 0 ]
+  [[ "${output}" != *"unchanged"* ]]
+  compgen -G "${_AUTHKEYS_SSH_DIR}/authorized_keys.bak-*"
+  [ "$(wc -l < "$(_ak)")" -eq 4 ]
+  [ "$(grep -c '^$' "$(_ak)")" -eq 0 ]
+}

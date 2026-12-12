@@ -66,7 +66,7 @@ _authkeys_parse() {
 # log_error naming the file) when a source's first line is not a key.
 _authkeys_registry_lines() {
     local _registry="${_SSH_KEYS_REGISTRY:-${DOTFILES_REPO_ROOT}/keys/ssh}"
-    local _file _line _key _seen=$'\n'
+    local _file _line _key _parsed _seen=$'\n'
     while IFS= read -r _file; do
         [[ -f "${_file}" ]] || continue
         _line=""
@@ -74,6 +74,11 @@ _authkeys_registry_lines() {
         _line="${_line%$'\r'}"
         if ! _authkeys_fingerprint "${_line}" > /dev/null; then
             log_error "registry file ${_file} does not start with a public key; nothing written"
+            return 1
+        fi
+        _parsed="$(_authkeys_parse "${_line}")"
+        if [[ -z "${_parsed}" || -n "${_parsed%%$'\t'*}" ]]; then
+            log_error "registry file ${_file} holds options or no key on its first line; nothing written"
             return 1
         fi
         _key="$(awk '{print $1, $2}' <<< "${_line}")"
@@ -113,6 +118,10 @@ _authkeys_audit() {
     _AK_CURRENT=""
     _AK_LOST=""
     [[ -e "${_path}" ]] || return 0
+    [[ -r "${_path}" ]] || {
+        log_error "cannot read ${_path}; nothing written"
+        return 1
+    }
     _rkeys="$(awk '{print $1, $2}' <<< "${_rendered}")"
     while IFS= read -r _line || [[ -n "${_line}" ]]; do
         _line="${_line%$'\r'}"
@@ -187,7 +196,8 @@ _authkeys_write() {
 run_authorized_keys() {
     local _dir="${_AUTHKEYS_SSH_DIR:-${HOME}/.ssh}"
     local _path="${_dir}/authorized_keys"
-    local _rendered _line _added=""
+    local _rendered _line _added="" _mode
+    local _AK_CURRENT _AK_LOST
 
     if [[ -z "${PROFILE:-}" || "${PROFILE}" == "unknown" ]]; then
         log_warn "$(_ssh_keys_host) is not a dotfiles-owned machine (PROFILE=unknown); authorized_keys left unchanged"
@@ -204,7 +214,10 @@ run_authorized_keys() {
         return 1
     fi
 
-    _authkeys_audit "${_path}" "${_rendered}"
+    _authkeys_audit "${_path}" "${_rendered}" || return 1
+    if [[ -d "${_dir}" ]] && _mode="$(_authkeys_mode "${_dir}")" && (( 8#${_mode} & 8#022 )); then
+        log_warn "${_dir} is group or world writable (mode ${_mode}); sshd StrictModes will ignore authorized_keys"
+    fi
     while IFS= read -r _line; do
         grep -qxF -- "$(awk '{print $1, $2}' <<< "${_line}")" <<< "${_AK_CURRENT}" \
             || _added+="${_line}"$'\n'
