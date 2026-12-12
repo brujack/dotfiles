@@ -40,9 +40,9 @@ _ssh_keys_classify() {
     return 0
 }
 
-# _ssh_keys_inventory <dir>: prints one block per private key and appends the
-# names of keys whose .pub disagrees with the private key to the global array
-# _SSH_KEYS_MISMATCHED. Writes nothing to disk.
+# _ssh_keys_inventory <dir>: prints one block per private key and resets the
+# global array _SSH_KEYS_MISMATCHED to the names of keys whose .pub disagrees
+# with the private key. Writes nothing to disk.
 _ssh_keys_inventory() {
     local _dir="$1" _file _name _first _derived _type _have _want
     local _add="${_SSH_ADD_BIN:-ssh-add}" _agent
@@ -175,8 +175,9 @@ _ssh_keys_gh_lists() {
 
 # _ssh_keys_register_github <pub> <host> <date> <new>: rc 0 registered, already
 # listed, skipped or fallback printed; 2 when `gh ssh-key add` or `gh ssh-key
-# list` failed. An existing key (<new> empty) must derive to its own .pub, and is
-# added only when gh lists no authentication key with that body.
+# list` failed, or when an existing key (<new> empty) does not derive to its own
+# .pub. An existing key is added only when gh lists no authentication key with
+# that body.
 _ssh_keys_register_github() {
     local _pub="$1" _host="$2" _date="$3" _new="$4"
     local _gh="${_GH_BIN:-gh}" _status="" _derived _rc
@@ -214,7 +215,7 @@ _ssh_keys_register_github() {
 
 run_ssh_keys() {
     local _dir="${_SSH_KEYS_HOME:-${HOME}/.ssh}"
-    local _host _date _name _purpose _rc _final=0 _github_new=""
+    local _host _date _name _purpose _rc _final=0 _github_new="" _existed
     _host="$(_ssh_keys_host)"
     _date="$(date -u +%Y-%m-%d)"
     mkdir -p "${_dir}" || return 1
@@ -226,16 +227,22 @@ run_ssh_keys() {
     done
 
     for _purpose in github fleet; do
+        _existed=""
+        [[ -e "${_dir}/${_purpose}_rsa" ]] && _existed=1
         _ssh_keys_generate "${_dir}" "${_purpose}" "${_host}" "${_date}"
         _rc=$?
         case "${_rc}" in
             0) [[ "${_purpose}" == github ]] && _github_new=1 ;;
             3) ;;
             *)
-                # A refused fleet key still lets a just-generated github key
-                # register or print its one-time hint: the next run sees an
-                # existing key and stays silent.
-                [[ "${_purpose}" == github ]] && return 1
+                # A later failure (fleet refused, or a step after ssh-keygen)
+                # must not drop the one-time hint for a github key this run
+                # created: the next run sees an existing key and stays silent.
+                # A github failure before the key exists stops the run.
+                if [[ "${_purpose}" == github ]]; then
+                    [[ -z "${_existed}" && -e "${_dir}/github_rsa" ]] || return 1
+                    _github_new=1
+                fi
                 _final=1
                 ;;
         esac
