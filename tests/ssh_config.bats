@@ -115,3 +115,18 @@ ids() {
     [[ "${v}" == -* ]]
   done <<< "${values}"
 }
+
+@test "Match exec strings hold no inner quote, so OpenSSH 9.0 parses them" {
+  # OpenSSH 9.0 (macOS 13) rejects a Match exec string containing an escaped
+  # quote ("Unsupported Match attribute"); CI cannot run that client, so guard
+  # the text. Each exec line may carry only its own delimiting pair.
+  local line count seen=0
+  while IFS= read -r line; do
+    seen=$((seen + 1))
+    count="$(printf '%s' "${line}" | tr -cd '"' | wc -c)"
+    [ "${count}" -eq 2 ] || { echo "inner quote in: ${line}" >&2; return 1; }
+    [[ "${line}" != *'\'* ]] || { echo "backslash in: ${line}" >&2; return 1; }
+  done < <(command grep -E '^[[:space:]]*Match[[:space:]].*exec' "${CONFIG}")
+  # Positive control: the file does hold exec lines.
+  [ "${seen}" -ge 5 ]
+}
