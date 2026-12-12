@@ -1,0 +1,4 @@
+# template for any direct host: the stub replaces @HOST@ @PORT@ @USER@; shape from ssh -G -F <cfg> -- jump2.example (no proxyjump line when direct)
+user @USER@
+hostname @HOST@
+port @PORT@

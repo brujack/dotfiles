@@ -1,0 +1,4 @@
+# trimmed from: ssh -G -F <cfg> -- jump2.example (OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, 2026-12-11); only the lines the audit reads
+user bruce
+hostname 192.0.2.11
+port 2200

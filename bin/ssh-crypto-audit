@@ -327,17 +327,198 @@ audit_load_targets() {
   done < "${file}"
 }
 
+# Options every ssh call of the audit carries, and that a ProxyJump hop must
+# carry too: OpenSSH starts each hop as its own `ssh -W` and forwards none of
+# the caller's -o options, so on a hop UpdateHostKeys could write known_hosts
+# and BatchMode would be unset. Word-split on purpose when read into an array.
+_AUDIT_HARD="-o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o CheckHostIP=no -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -o ClearAllForwardings=yes -o PermitLocalCommand=no"
+# Longest ProxyJump chain the audit builds a command for, counting every hop
+# in every nested level.
+_AUDIT_MAX_HOPS=4
+
+# audit_sh_word <value>: the value as one /bin/sh word. Values made only of
+# safe characters stay bare; anything else is single-quoted with each ' turned
+# into '\'' (not printf %q, whose output differs between bash versions).
+audit_sh_word() {
+  if [[ "$1" =~ ^[A-Za-z0-9._/@+,:=-]+$ ]]; then
+    printf '%s' "$1"
+  else
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+  fi
+}
+
+# audit_jump_parse <spec>: split one ProxyJump entry, [user@]host[:port], into
+# _J_USER _J_HOST _J_PORT. ssh:// URIs, bracketed or bare IPv6 literals, a
+# leading dash and anything outside the target-file charsets are refused.
+audit_jump_parse() {
+  local rest="$1"
+  _J_USER=""
+  _J_HOST=""
+  _J_PORT=""
+  if [[ "${rest}" == *@* ]]; then
+    _J_USER="${rest%%@*}"
+    rest="${rest#*@}"
+    [[ "${_J_USER}" =~ ^[A-Za-z0-9._][A-Za-z0-9._-]*$ ]] || return 1
+  fi
+  if [[ "${rest}" == *:* ]]; then
+    _J_PORT="${rest#*:}"
+    rest="${rest%%:*}"
+    [[ "${_J_PORT}" =~ ^[0-9]{1,5}$ ]] || return 1
+    [[ "$((10#${_J_PORT}))" -ge 1 && "$((10#${_J_PORT}))" -le 65535 ]] || return 1
+  fi
+  [[ "${rest}" =~ ^[A-Za-z0-9._][A-Za-z0-9._-]*$ ]] || return 1
+  _J_HOST="${rest}"
+}
+
+# audit_split_jumps <csv>: fill _AUDIT_JUMPS, one element per entry; an empty
+# element is refused.
+audit_split_jumps() {
+  [[ "$1" =~ ^[^,]+(,[^,]+)*$ ]] || return 1
+  IFS=, read -r -a _AUDIT_JUMPS <<< "$1"
+}
+
+# audit_g_resolve <ssh args...>: `ssh -G <args>` parses the config and never
+# connects. Sets _G_HOSTNAME _G_PORT _G_PROXYJUMP _G_PROXYCOMMAND from the
+# first line of each key. OpenSSH prints no proxyjump line when it is none.
+audit_g_resolve() {
+  local out
+  out="$("${_SSH_BIN:-ssh}" -G "$@" < /dev/null 2> /dev/null)" || return 1
+  _G_HOSTNAME="$(_audit_g_field hostname "${out}")"
+  _G_PORT="$(_audit_g_field port "${out}")"
+  _G_PROXYJUMP="$(_audit_g_field proxyjump "${out}")"
+  _G_PROXYCOMMAND="$(_audit_g_field proxycommand "${out}")"
+}
+
+_audit_g_field() {
+  printf '%s\n' "$2" | awk -v k="$1" '$1 == k { sub(/^[^ ]+ /, ""); print; exit }'
+}
+
+# audit_g_endpoint_valid: the resolved hostname and port are used as literals in
+# a command line, so they must stay inside the target-file charsets.
+audit_g_endpoint_valid() {
+  [[ "${_G_HOSTNAME}" =~ ^[A-Za-z0-9._:][A-Za-z0-9._:-]*$ ]] \
+    && [[ "${_G_PORT}" =~ ^[0-9]{1,5}$ ]]
+}
+
+# audit_build_hop <depth> <dhost> <dport> <jump>...: the ProxyCommand that
+# reaches <dhost>:<dport> through the jumps, in order. Sets _AUDIT_HOPCMD and
+# _AUDIT_HOPVIA (every hop, connection order); on failure sets _AUDIT_REASON.
+# <depth> is the number of hops already built above this level. A hop's
+# explicit chain replaces its own config ProxyJump, as `ssh -J` does; a lone
+# hop whose config has a ProxyJump recurses on it, and one without keeps its
+# config ProxyCommand (a cloudflared bastion) by being given no route.
+audit_build_hop() {
+  local depth="$1" dhost="$2" dport="$3" k last ju jh jp hn pt pj inner="" innervia="" cmd
+  local -a gargs=() prev=()
+  shift 3
+  k=$#
+  if [[ "$((depth + 1))" -gt "${_AUDIT_MAX_HOPS}" ]]; then
+    _AUDIT_REASON="proxyjump-depth"
+    return 1
+  fi
+  last="${!k}"
+  audit_jump_parse "${last}" || {
+    _AUDIT_REASON="proxyjump-spec"
+    return 1
+  }
+  ju="${_J_USER}"
+  jh="${_J_HOST}"
+  jp="${_J_PORT}"
+  [[ -z "${ju}" ]] || gargs=(-l "${ju}")
+  [[ -z "${jp}" ]] || gargs=("${gargs[@]}" -p "${jp}")
+  audit_g_resolve "${gargs[@]}" -- "${jh}" || {
+    _AUDIT_REASON="route-resolve"
+    return 1
+  }
+  audit_g_endpoint_valid || {
+    _AUDIT_REASON="route-resolve"
+    return 1
+  }
+  hn="${_G_HOSTNAME}"
+  pt="${_G_PORT}"
+  pj="${_G_PROXYJUMP}"
+  if [[ "${k}" -gt 1 ]]; then
+    prev=("${@:1:k-1}")
+    audit_build_hop "$((depth + 1))" "${hn}" "${pt}" "${prev[@]}" || return 1
+    inner="${_AUDIT_HOPCMD}"
+    innervia="${_AUDIT_HOPVIA}"
+  elif [[ -n "${pj}" && "${pj}" != "none" ]]; then
+    audit_split_jumps "${pj}" || {
+      _AUDIT_REASON="proxyjump-spec"
+      return 1
+    }
+    prev=("${_AUDIT_JUMPS[@]}")
+    audit_build_hop "$((depth + 1))" "${hn}" "${pt}" "${prev[@]}" || return 1
+    inner="${_AUDIT_HOPCMD}"
+    innervia="${_AUDIT_HOPVIA}"
+  fi
+  cmd="exec $(audit_sh_word "${_SSH_BIN:-ssh}") ${_AUDIT_HARD}"
+  [[ -z "${inner}" ]] || cmd="${cmd} -o $(audit_sh_word "ProxyCommand=${inner}")"
+  [[ -z "${ju}" ]] || cmd="${cmd} -l ${ju}"
+  [[ -z "${jp}" ]] || cmd="${cmd} -p ${jp}"
+  cmd="${cmd} -W $(audit_sh_word "[${dhost}]:${dport}") -- ${jh}"
+  _AUDIT_HOPCMD="${cmd}"
+  _AUDIT_HOPVIA="${innervia:+${innervia},}${last}"
+}
+
+# audit_route_prepare <index>: resolve target <index>'s route and set the option
+# list every ssh call for it carries (_AUDIT_OPTS), plus _AUDIT_ROUTE and
+# _AUDIT_VIA ("" when direct). A target routed through ProxyJump gets a
+# ProxyCommand of the audit's own, which as the first option set overrides the
+# config's ProxyJump. Fail closed: ssh -G is run again on the final options and
+# must show no ProxyJump and, for a routed target, exactly the built command.
+# Returns 1 with _AUDIT_REASON set when the route cannot be measured.
+audit_route_prepare() {
+  local i="$1" dh dp pj
+  local -a jumps=()
+  _AUDIT_ROUTE=""
+  _AUDIT_VIA=""
+  _AUDIT_REASON=""
+  IFS=' ' read -r -a _AUDIT_OPTS <<< "${_AUDIT_HARD}"
+  audit_g_resolve -p "${T_PORT[i]}" -l "${T_USER[i]}" -- "${T_NAME[i]}" || {
+    _AUDIT_REASON="route-resolve"
+    return 1
+  }
+  audit_g_endpoint_valid || {
+    _AUDIT_REASON="route-resolve"
+    return 1
+  }
+  dh="${_G_HOSTNAME}"
+  dp="${_G_PORT}"
+  pj="${_G_PROXYJUMP}"
+  if [[ -n "${pj}" && "${pj}" != "none" ]]; then
+    audit_split_jumps "${pj}" || {
+      _AUDIT_REASON="proxyjump-spec"
+      return 1
+    }
+    jumps=("${_AUDIT_JUMPS[@]}")
+    audit_build_hop 0 "${dh}" "${dp}" "${jumps[@]}" || return 1
+    _AUDIT_ROUTE="${_AUDIT_HOPCMD}"
+    _AUDIT_VIA="${_AUDIT_HOPVIA}"
+    _AUDIT_OPTS=("${_AUDIT_OPTS[@]}" -o "ProxyCommand=${_AUDIT_ROUTE}")
+  fi
+  audit_g_resolve "${_AUDIT_OPTS[@]}" -p "${T_PORT[i]}" -l "${T_USER[i]}" -- "${T_NAME[i]}" || {
+    _AUDIT_REASON="route-selfcheck"
+    return 1
+  }
+  if [[ -n "${_G_PROXYJUMP}" && "${_G_PROXYJUMP}" != "none" ]]; then
+    _AUDIT_REASON="route-selfcheck"
+    return 1
+  fi
+  if [[ -n "${_AUDIT_ROUTE}" && "${_G_PROXYCOMMAND}" != "${_AUDIT_ROUTE}" ]]; then
+    _AUDIT_REASON="route-selfcheck"
+    return 1
+  fi
+}
+
 # audit_ssh_run <index> <log> [extra ssh options...]: one connection to target
-# <index>. Only the client's own -E log is ever parsed; stdout and stderr (a
-# server banner, a ProxyJump child) are discarded. Sets _AUDIT_RC to ssh's exit
-# status.
+# <index>, using the options audit_route_prepare set. Only the client's own -E
+# log is ever parsed; stdout and stderr (a server banner, a ProxyJump child)
+# are discarded. Sets _AUDIT_RC to ssh's exit status.
 audit_ssh_run() {
   local i="$1" log="$2"
   shift 2
-  "${_SSH_BIN:-ssh}" -vvv -E "${log}" \
-    -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
-    -o UpdateHostKeys=no -o ControlMaster=no -o ControlPath=none \
-    -o ServerAliveInterval=5 -o ServerAliveCountMax=2 \
+  "${_SSH_BIN:-ssh}" -vvv -E "${log}" "${_AUDIT_OPTS[@]}" \
     "$@" -p "${T_PORT[i]}" -- "${T_USER[i]}@${T_NAME[i]}" exit \
     < /dev/null > /dev/null 2>&1
   _AUDIT_RC=$?
@@ -443,15 +624,29 @@ audit_wanted() {
 }
 
 # audit_eval_target <index> <tmpdir> <wanted>: prints one tab-separated row,
-# label name kex hostkey userkey refuses server_version; "n/a" marks a column
-# that was not requested.
+# label name kex hostkey userkey refuses server_version [via=J1,...,Jk]; "n/a"
+# marks a column that was not requested; via= appears only for a target routed
+# through ProxyJump.
 audit_eval_target() {
   local i="$1" tmp="$2" wanted="$3" log parsed rc
   local kex="" hk_alg="" state="" fp="" ver="" gate=0 auth done_ok=0
-  local c_kex="n/a" c_hk="n/a" c_uk="n/a" c_ref="n/a"
+  local c_kex="n/a" c_hk="n/a" c_uk="n/a" c_ref="n/a" via=""
+  if ! audit_route_prepare "${i}"; then
+    # Nothing connected: every requested column is unmeasured.
+    printf 'ssh-crypto-audit: %s: route unmeasured (%s)\n' "${T_LABEL[i]}" "${_AUDIT_REASON}" >&2
+    : > "${tmp}/force-${i}"
+    case ",${wanted}," in *,kex,*) c_kex="UNMEASURED" ;; esac
+    case ",${wanted}," in *,hostkey,*) c_hk="UNMEASURED" ;; esac
+    case ",${wanted}," in *,userkey,*) c_uk="UNMEASURED" ;; esac
+    case ",${wanted}," in *,refusal,*) c_ref="UNMEASURED" ;; esac
+    [[ "${wanted}" != "refused" ]] || c_ref="UNMEASURED"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t-\n' "${T_LABEL[i]}" "${T_NAME[i]}" "${c_kex}" "${c_hk}" "${c_uk}" "${c_ref}"
+    return 0
+  fi
+  [[ -z "${_AUDIT_VIA}" ]] || via=$'\t'"via=${_AUDIT_VIA}"
   if [[ "${wanted}" == "refused" ]]; then
     c_ref="$(audit_refused "${i}" "${tmp}")"
-    printf '%s\t%s\tn/a\tn/a\tn/a\t%s\t-\n' "${T_LABEL[i]}" "${T_NAME[i]}" "${c_ref}"
+    printf '%s\t%s\tn/a\tn/a\tn/a\t%s\t-%s\n' "${T_LABEL[i]}" "${T_NAME[i]}" "${c_ref}" "${via}"
     return 0
   fi
   log="${tmp}/main-${i}.log"
@@ -489,7 +684,7 @@ audit_eval_target() {
   case ",${wanted}," in
     *,refusal,*) [[ "${gate}" -eq 1 ]] || : > "${tmp}/force-${i}" ;;
   esac
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${T_LABEL[i]}" "${T_NAME[i]}" "${c_kex}" "${c_hk}" "${c_uk}" "${c_ref}" "${ver}"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s%s\n' "${T_LABEL[i]}" "${T_NAME[i]}" "${c_kex}" "${c_hk}" "${c_uk}" "${c_ref}" "${ver}" "${via}"
 }
 
 # audit_row_flags <row>: sets _AUDIT_UNMEASURED / _AUDIT_FAILED from the four
@@ -513,7 +708,7 @@ audit_print_row() {
   if [[ "$1" -eq 1 ]]; then
     printf '%s\n' "$2"
   else
-    printf '%s\n' "$2" | awk -F'\t' '{ printf "%s %s KEX=%s HOSTKEY=%s USERKEY=%s REFUSES=%s %s\n", $1, $2, $3, $4, $5, $6, $7 }'
+    printf '%s\n' "$2" | awk -F'\t' '{ printf "%s %s KEX=%s HOSTKEY=%s USERKEY=%s REFUSES=%s %s", $1, $2, $3, $4, $5, $6, $7; if (NF >= 8) printf " %s", $8; printf "\n" }'
   fi
 }
 
@@ -555,7 +750,7 @@ audit_run_targets() {
 }
 
 main() {
-  local targets="" only="" check="" tsv=0 tmp only_set=0 check_set=0
+  local targets="" only="" check="" tsv=0 only_set=0 check_set=0 tmp
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --targets | --only | --check)

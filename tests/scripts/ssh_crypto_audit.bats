@@ -549,6 +549,43 @@ _runner_setup() {
   : > "${MOCK_ARGV_FILE}"
   cat > "${BATS_TEST_TMPDIR}/ssh-stub" << 'STUB'
 #!/usr/bin/env bash
+# -G (route resolution, never connects): argv goes to ${MOCK_ARGV_FILE}.g, so
+# the connection log stays one line per connection. The answer comes from
+# ${MOCK_G_DIR}/<host after --> or ${MOCK_G_DIR}/default (@HOST@ @PORT@ @USER@
+# filled in, "#" lines dropped). A -o ProxyCommand= on the command line wins
+# over any config ProxyJump, as on real ssh: the proxyjump line goes and a
+# proxycommand line with that value appears. MOCK_G_SELFCHECK=keepjump leaves
+# the proxyjump line in; =wrongcmd prints a different proxycommand; MOCK_G_RC
+# makes -G fail. MOCK_G_SELFJUMP=1 adds a proxyjump line to a -G call that
+# carries -o options but no ProxyCommand (the direct-route self-check).
+isg=0; ghost=""; gport=22; guser=bruce; gpc=""; gprev=""
+for a in "$@"; do
+  [ "${a}" = "-G" ] && isg=1
+  [ "${gprev}" = "--" ] && ghost="${a}"
+  [ "${gprev}" = "-p" ] && gport="${a}"
+  [ "${gprev}" = "-l" ] && guser="${a}"
+  case "${a}" in ProxyCommand=*) gpc="${a#ProxyCommand=}" ;; esac
+  gprev="${a}"
+done
+if [ "${isg}" -eq 1 ]; then
+  printf '%s\n' "$*" >> "${MOCK_ARGV_FILE}.g"
+  [ -n "${MOCK_G_RC:-}" ] && exit "${MOCK_G_RC}"
+  gf="${MOCK_G_DIR}/${ghost}"
+  [ -f "${gf}" ] || gf="${MOCK_G_DIR}/default"
+  gout="$(sed -e '/^#/d' -e "s/@HOST@/${ghost}/g" -e "s/@PORT@/${gport}/g" -e "s/@USER@/${guser}/g" "${gf}")"
+  if [ -n "${gpc}" ]; then
+    case "${MOCK_G_SELFCHECK:-}" in
+      keepjump) printf '%s\n' "${gout}" ;;
+      wrongcmd) printf '%s\nproxycommand exec something-else\n' "$(printf '%s\n' "${gout}" | command grep -v '^proxy')" ;;
+      *) printf '%s\nproxycommand %s\n' "$(printf '%s\n' "${gout}" | command grep -v '^proxy')" "${gpc}" ;;
+    esac
+  elif [ -n "${MOCK_G_SELFJUMP:-}" ] && [[ " $* " == *" -o "* ]]; then
+    printf '%s\nproxyjump sneaky.example\n' "${gout}"
+  else
+    printf '%s\n' "${gout}"
+  fi
+  exit 0
+fi
 printf '%s\n' "$*" >> "${MOCK_ARGV_FILE}"
 if [ "$1" = "-V" ]; then
   echo "OpenSSH_mock" >&2
@@ -592,6 +629,7 @@ STUB
   _AUDIT_UNAME=Linux
   export MOCK_PROBE_FIXTURE="${FIX}/refused-kex.txt"
   export MOCK_MAIN_FIXTURE="${FIX}/classical.txt"
+  export MOCK_G_DIR="${FIX}/g-direct"
   export TMPDIR="${BATS_TEST_TMPDIR}/tmp"
   mkdir -p "${TMPDIR}"
   TARGETS="${BATS_TEST_TMPDIR}/targets"
@@ -1242,4 +1280,261 @@ _refused_log() {
   audit_load_targets "${REPO_ROOT}/config/ssh-audit-targets.example"
   [ "${#T_LABEL[@]}" -ge 3 ]
   git -C "${REPO_ROOT}" check-ignore -q config/ssh-audit-targets
+}
+
+# ---- ProxyJump hardening (bug-scan F1) --------------------------------------
+# OpenSSH starts every jump hop as its own `ssh -l u -p p -W '[%h]:%p' jump` and
+# forwards none of the audit's -o options, so the audit builds a ProxyCommand
+# of its own and passes it on every connection. The ssh stub answers -G from
+# ${MOCK_G_DIR}; a -G call is logged to ${MOCK_ARGV_FILE}.g, never to the
+# connection log.
+
+_HARD_OPTS="-o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o CheckHostIP=no -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -o ClearAllForwardings=yes -o PermitLocalCommand=no"
+
+# _g_write <dir> <name> <proxyjump|none> [hostname] [port]: one stub -G answer.
+_g_write() {
+  mkdir -p "$1"
+  {
+    printf 'user bruce\nhostname %s\nport %s\n' "${4:-$2}" "${5:-22}"
+    if [[ "$3" != "none" ]]; then printf 'proxyjump %s\n' "$3"; fi
+  } > "$1/$2"
+}
+
+# _connections prints the connection lines of the stub's argv log (not -V, not -G).
+_connections() {
+  command grep -- '-vvv' "${MOCK_ARGV_FILE}" || true
+}
+
+@test "proxyjump one hop: main and every refusal probe carry the hardened ProxyCommand" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_G_DIR="${FIX}/g-onehop"
+  _one_target 't1 t1.example 22 bruce fleet kex,hostkey,userkey,refusal'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 0 ]
+  want="exec ${_SSH_BIN} ${_HARD_OPTS} -W '[t1.example]:22' -- jump1.example"
+  [ "$(_connections | wc -l)" -eq 4 ]
+  [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 4 ]
+  # the config's own ProxyJump is what the override replaces
+  [ "$(_connections | command grep -c -- '-J')" -eq 0 ]
+}
+
+@test "proxyjump two hops: nested ProxyCommand reaches the second jump through the first" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_G_DIR="${FIX}/g-twohop"
+  _one_target 't2 t2.example 22 bruce fleet kex,refusal'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 0 ]
+  inner="exec ${_SSH_BIN} ${_HARD_OPTS} -W '[192.0.2.11]:2200' -- jump1.example"
+  inner_q="${inner//\'/\'\\\'\'}"
+  want="exec ${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -W '[t2.example]:22' -- jump2.example"
+  [ "$(_connections | wc -l)" -eq 4 ]
+  [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 4 ]
+}
+
+@test "proxyjump hop with its own ProxyJump recurses and keeps a ProxyCommand-only hop untouched" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_G_DIR="${BATS_TEST_TMPDIR}/g"
+  _g_write "${MOCK_G_DIR}" t3.example jump1.example
+  _g_write "${MOCK_G_DIR}" jump1.example jump0.example 192.0.2.10 22
+  _g_write "${MOCK_G_DIR}" jump0.example none 192.0.2.9 22
+  _one_target 't3 t3.example 22 bruce fleet kex'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 0 ]
+  inner="exec ${_SSH_BIN} ${_HARD_OPTS} -W '[192.0.2.10]:22' -- jump0.example"
+  inner_q="${inner//\'/\'\\\'\'}"
+  want="exec ${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -W '[t3.example]:22' -- jump1.example"
+  [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 1 ]
+}
+
+@test "proxyjump hop with a user and a port forwards them as -l and -p before -W" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_G_DIR="${BATS_TEST_TMPDIR}/g"
+  _g_write "${MOCK_G_DIR}" t4.example 'ops@jump1.example:2222'
+  _g_write "${MOCK_G_DIR}" jump1.example none 192.0.2.10 2222
+  _one_target 't4 t4.example 22 bruce fleet kex'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 0 ]
+  want="exec ${_SSH_BIN} ${_HARD_OPTS} -l ops -p 2222 -W '[t4.example]:22' -- jump1.example"
+  [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 1 ]
+  command grep -qF -- '-G -l ops -p 2222 -- jump1.example' "${MOCK_ARGV_FILE}.g"
+}
+
+@test "proxyjump route resolves the target with -G -p -l before any connection" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_G_DIR="${FIX}/g-onehop"
+  _one_target 't1 t1.example 22 bruce fleet kex'
+  run main --targets "${TARGETS}"
+  [ "$(sed -n 1p "${MOCK_ARGV_FILE}.g")" = "-G -p 22 -l bruce -- t1.example" ]
+}
+
+@test "proxyjump route is reported as via= in the text row and the tsv row" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_G_DIR="${FIX}/g-twohop"
+  _one_target 't2 t2.example 22 bruce fleet kex'
+  run main --targets "${TARGETS}"
+  [[ "${output}" == *"t2 t2.example KEX=PASS"*" via=jump1.example,jump2.example" ]]
+  run main --targets "${TARGETS}" --tsv
+  last="$(printf '%s\n' "${output}" | tail -n 1)"
+  [ "$(printf '%s' "${last}" | awk -F'\t' '{print NF}')" -eq 8 ]
+  [ "$(printf '%s' "${last}" | awk -F'\t' '{print $8}')" = "via=jump1.example,jump2.example" ]
+}
+
+@test "proxyjump self-check that still sees the config ProxyJump is unmeasured and never connects" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_G_DIR="${FIX}/g-onehop" MOCK_G_SELFCHECK=keepjump
+  _one_target 't1 t1.example 22 bruce fleet kex,refusal'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [ -z "$(_connections)" ]
+  [[ "${output}" == *"t1 t1.example KEX=UNMEASURED"* ]]
+}
+
+@test "proxyjump self-check that reads a different ProxyCommand is unmeasured and never connects" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_G_DIR="${FIX}/g-onehop" MOCK_G_SELFCHECK=wrongcmd
+  _one_target 't1 t1.example 22 bruce fleet kex'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [ -z "$(_connections)" ]
+}
+
+@test "route resolution failure from -G is unmeasured and never connects" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_G_RC=1
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex,hostkey'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [ -z "$(_connections)" ]
+  [[ "${output}" == *"KEX=UNMEASURED HOSTKEY=UNMEASURED"* ]]
+}
+
+@test "refused target with a proxyjump route is also hardened" {
+  _runner_setup
+  export MOCK_G_DIR="${FIX}/g-onehop"
+  _one_target 't1 t1.example 22 bruce fleet refused'
+  run main --targets "${TARGETS}"
+  want="exec ${_SSH_BIN} ${_HARD_OPTS} -W '[t1.example]:22' -- jump1.example"
+  [ "$(_connections | command grep -cF -- "-o ProxyCommand=${want} ")" -eq 1 ]
+}
+
+@test "proxyjump specs outside the charset are unmeasured and never connect" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_G_DIR="${BATS_TEST_TMPDIR}/g"
+  _one_target 't5 t5.example 22 bruce fleet kex'
+  for spec in 'ssh://jump1.example' 'jump1.example;id' '-oProxyCommand=x' 'u@jump1.example:99999x' 'jump%h' 'a@@b' 'jump1.example,' 'a@b@c' '[::1]:22' 'jump1.example:1:2'; do
+    rm -rf "${MOCK_G_DIR}"
+    _g_write "${MOCK_G_DIR}" t5.example "${spec}"
+    : > "${MOCK_ARGV_FILE}"
+    run main --targets "${TARGETS}"
+    [ "${status}" -eq 2 ] || { echo "spec ${spec}: status ${status}"; return 1; }
+    [ -z "$(_connections)" ] || { echo "spec ${spec}: connected"; return 1; }
+    [[ "${output}" == *"KEX=UNMEASURED"* ]] || { echo "spec ${spec}: ${output}"; return 1; }
+  done
+}
+
+@test "proxyjump chain of five hops hits the depth cap and four hops is the limit" {
+  _runner_setup
+  _pass_fixture
+  export MOCK_G_DIR="${BATS_TEST_TMPDIR}/g"
+  _g_write "${MOCK_G_DIR}" t6.example j1.example
+  _g_write "${MOCK_G_DIR}" j1.example j2.example
+  _g_write "${MOCK_G_DIR}" j2.example j3.example
+  _g_write "${MOCK_G_DIR}" j3.example j4.example
+  _g_write "${MOCK_G_DIR}" j4.example j5.example
+  _g_write "${MOCK_G_DIR}" j5.example none
+  _one_target 't6 t6.example 22 bruce fleet kex'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [ -z "$(_connections)" ]
+  [[ "${output}" == *"proxyjump-depth"* ]]
+  _g_write "${MOCK_G_DIR}" j4.example none
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 0 ]
+  [ "$(_connections | wc -l)" -eq 1 ]
+}
+
+@test "proxyjump loop in the config ends at the depth cap" {
+  _runner_setup
+  export MOCK_G_DIR="${BATS_TEST_TMPDIR}/g"
+  _g_write "${MOCK_G_DIR}" t7.example j1.example
+  _g_write "${MOCK_G_DIR}" j1.example j1.example
+  _one_target 't7 t7.example 22 bruce fleet kex'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"proxyjump-depth"* ]]
+}
+
+@test "direct target: no ProxyCommand, the extra hardening options, a -G self-check" {
+  _runner_setup
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex'
+  run main --targets "${TARGETS}"
+  conn="$(_connections)"
+  [[ "${conn}" != *ProxyCommand* ]]
+  [[ "${conn}" == *"-o CheckHostIP=no"* ]]
+  [[ "${conn}" == *"-o ClearAllForwardings=yes"* ]]
+  [[ "${conn}" == *"-o PermitLocalCommand=no"* ]]
+  [[ "${conn}" == *"-p 22 -- bruce@192.0.2.1 exit"* ]]
+  [ "$(wc -l < "${MOCK_ARGV_FILE}.g")" -eq 2 ]
+  [[ "${output}" != *via=* ]]
+}
+
+@test "direct target whose self-check sees a ProxyJump is unmeasured and never connects" {
+  _runner_setup
+  export MOCK_G_SELFJUMP=1
+  _one_target 'h1 192.0.2.1 22 bruce fleet kex'
+  run main --targets "${TARGETS}"
+  [ "${status}" -eq 2 ]
+  [ -z "$(_connections)" ]
+  [[ "${output}" == *"KEX=UNMEASURED"* ]]
+}
+
+@test "real ssh: a command-line ProxyCommand wins over the config ProxyJump" {
+  command -v ssh > /dev/null || skip "ssh not installed"
+  cfg="${BATS_TEST_TMPDIR}/real.cfg"
+  printf 'Host t1.example\n  ProxyJump jump1.example\n' > "${cfg}"
+  ssh -G -F "${cfg}" -- t1.example 2> /dev/null | command grep -qx 'proxyjump jump1.example'
+  cmd="exec ssh -W '[t1.example]:22' -- jump1.example"
+  out="$(ssh -G -F "${cfg}" -o "ProxyCommand=${cmd}" -- t1.example 2> /dev/null)"
+  # OpenSSH omits the proxyjump line when it is none; either spelling is "none"
+  ! printf '%s\n' "${out}" | command grep -E '^proxyjump ' | command grep -vqx 'proxyjump none' || false
+  [ "$(printf '%s\n' "${out}" | sed -n 's/^proxycommand //p')" = "${cmd}" ]
+}
+
+@test "real ssh: the production route builder and self-check pass on a two-hop config" {
+  command -v ssh > /dev/null || skip "ssh not installed"
+  cfg="${BATS_TEST_TMPDIR}/real.cfg"
+  cat > "${cfg}" << 'CFG'
+Host t2.example
+  ProxyJump jump1.example,jump2.example
+Host jump1.example
+  HostName 192.0.2.10
+  ProxyCommand cloudflared access ssh --hostname %h
+Host jump2.example
+  HostName 192.0.2.11
+  Port 2200
+Host *
+  User bruce
+CFG
+  # -F makes -G read the fixture config, never ~/.ssh; -G never connects
+  printf '#!/usr/bin/env bash\nexec %s -F %s "$@"\n' "$(command -v ssh)" "${cfg}" > "${BATS_TEST_TMPDIR}/ssh-F"
+  chmod +x "${BATS_TEST_TMPDIR}/ssh-F"
+  _SSH_BIN="${BATS_TEST_TMPDIR}/ssh-F"
+  printf 't2 t2.example 22 bruce fleet kex\n' > "${BATS_TEST_TMPDIR}/targets"
+  audit_load_targets "${BATS_TEST_TMPDIR}/targets"
+  audit_route_prepare 0
+  inner="exec ${_SSH_BIN} ${_HARD_OPTS} -W '[192.0.2.11]:2200' -- jump1.example"
+  inner_q="${inner//\'/\'\\\'\'}"
+  want="exec ${_SSH_BIN} ${_HARD_OPTS} -o 'ProxyCommand=${inner_q}' -W '[t2.example]:22' -- jump2.example"
+  [ "${_AUDIT_ROUTE}" = "${want}" ]
+  [ "${_AUDIT_VIA}" = "jump1.example,jump2.example" ]
 }
