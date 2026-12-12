@@ -182,8 +182,8 @@ _ssh_keys_gh_lists() {
 # _ssh_keys_register_github <pub> <host> <date> <new>: rc 0 registered, already
 # listed, skipped or fallback printed; 2 when `gh ssh-key add` or `gh ssh-key
 # list` failed, or when the key does not derive to its own .pub (checked before
-# every upload and before the manual hint for a new key). An existing key (<new> empty) is added only
-# when gh lists no authentication key with that body.
+# every upload and before the manual hint for a new key). An existing key
+# (<new> empty) is added only when gh lists no authentication key with that body.
 _ssh_keys_register_github() {
     local _pub="$1" _host="$2" _date="$3" _new="$4"
     local _gh="${_GH_BIN:-gh}" _status="" _derived _rc
@@ -195,7 +195,7 @@ _ssh_keys_register_github() {
     if [[ -n "${_new}" || "${_status}" == *admin:public_key* ]]; then
         if ! _derived="$(_ssh_keys_derive_pub "${_pub%.pub}")" \
             || [[ "$(awk '{print $1, $2}' <<< "${_derived}")" != "$(awk 'NR==1{print $1, $2}' "${_pub}")" ]]; then
-            log_warn "${_pub} cannot be verified against its private key; not uploading"
+            log_warn "${_pub} cannot be verified against its private key; not uploading or suggesting it"
             return 2
         fi
     fi

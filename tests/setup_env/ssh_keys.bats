@@ -602,6 +602,7 @@ STUB
 }
 
 @test "ssh-keys reports a key file it cannot open as unreadable" {
+  [ "$(id -u)" -ne 0 ] || skip "root reads everything"
   # A mode-000 key cannot be read to see its header; its .pub marks it a key.
   _fixture locked000
   chmod 000 "${_SSH_KEYS_HOME}/locked000"
@@ -610,6 +611,16 @@ STUB
   [ "$status" -eq 0 ]
   [[ "$output" == *"locked000  unreadable  pub: unchecked"* ]]
   [[ "$output" != *"Permission denied"* ]]
+}
+
+@test "ssh-keys leaves an unreadable file without a .pub out of the inventory" {
+  [ "$(id -u)" -ne 0 ] || skip "root reads everything"
+  printf 'not a key\n' > "${_SSH_KEYS_HOME}/opaque"
+  chmod 000 "${_SSH_KEYS_HOME}/opaque"
+  run _ssh_keys_inventory "${_SSH_KEYS_HOME}"
+  chmod 600 "${_SSH_KEYS_HOME}/opaque"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"opaque"* ]]
 }
 
 @test "ssh-keys labels a corrupt key file unreadable" {
