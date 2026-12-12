@@ -1538,3 +1538,27 @@ CFG
   [ "${_AUDIT_ROUTE}" = "${want}" ]
   [ "${_AUDIT_VIA}" = "jump1.example,jump2.example" ]
 }
+
+@test "SIGTERM to the script forwards to the audit subshell: no later connections, temp dir removed" {
+  _runner_setup
+  printf 'a 192.0.2.1 22 bruce fleet kex\nb 192.0.2.2 22 bruce fleet kex\nc 192.0.2.3 22 bruce fleet kex\nd 192.0.2.4 22 bruce fleet kex\n' > "${TARGETS}"
+  export MOCK_SLEEP=1
+  _SSH_BIN="${_SSH_BIN}" _PING_BIN="${_PING_BIN}" _AUDIT_UNAME=Linux \
+    "${AUDIT}" --targets "${TARGETS}" > "${BATS_TEST_TMPDIR}/out" 2>&1 < /dev/null 3>&- &
+  pid=$!
+  n=0
+  while [ "${n}" -lt 50 ] && [ -z "$(_connections)" ]; do
+    sleep 0.1
+    n=$((n + 1))
+  done
+  [ -n "$(_connections)" ]
+  kill -TERM "${pid}"
+  rc=0
+  wait "${pid}" || rc=$?
+  [ "${rc}" -eq 143 ]
+  before="$(_connections | wc -l)"
+  sleep 3
+  after="$(_connections | wc -l)"
+  [ "${after}" -eq "${before}" ]
+  [ -z "$(ls -A "${TMPDIR}")" ]
+}

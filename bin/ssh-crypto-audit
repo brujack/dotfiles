@@ -750,7 +750,7 @@ audit_run_targets() {
 }
 
 main() {
-  local targets="" only="" check="" tsv=0 only_set=0 check_set=0 tmp
+  local targets="" only="" check="" tsv=0 only_set=0 check_set=0 rc
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --targets | --only | --check)
@@ -798,6 +798,13 @@ main() {
     return 2
   }
   audit_load_targets "${targets:-$(audit_targets_file)}" || return 2
+  # The audit runs in a background subshell so this shell can catch a signal
+  # sent to its own pid, forward it and wait: without that the parent dies and
+  # the subshell goes on connecting to the remaining targets.
+  _AUDIT_SUB=""
+  trap '_audit_forward 129' HUP
+  trap '_audit_forward 130' INT
+  trap '_audit_forward 143' TERM
   (
     tmp="$(mktemp -d "${TMPDIR:-/tmp}/ssh-audit.XXXXXX")" || exit 2
     trap 'rm -rf -- "${tmp}"' EXIT
@@ -806,7 +813,23 @@ main() {
     trap 'exit 143' TERM
     audit_run_targets "${tmp}" "${only}" "${check}" "${tsv}"
     exit $?
-  )
+  ) &
+  _AUDIT_SUB=$!
+  wait "${_AUDIT_SUB}"
+  rc=$?
+  _AUDIT_SUB=""
+  trap - HUP INT TERM
+  return "${rc}"
+}
+
+# _audit_forward <exit status>: forward TERM to the audit subshell, let it run
+# its own cleanup, then exit with 128 plus the signal.
+_audit_forward() {
+  if [[ -n "${_AUDIT_SUB:-}" ]]; then
+    kill -TERM "${_AUDIT_SUB}" 2> /dev/null
+    wait "${_AUDIT_SUB}" 2> /dev/null
+  fi
+  exit "$1"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
