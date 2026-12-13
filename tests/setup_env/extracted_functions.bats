@@ -53,6 +53,7 @@ _make_fake_dotfiles() {
   touch "${FAKE_DOTFILES_SRC}/.zprofile"
   touch "${FAKE_DOTFILES_SRC}/.zshenv"
   touch "${FAKE_DOTFILES_SRC}/.ssh/config"
+  touch "${FAKE_DOTFILES_SRC}/.ssh/known_hosts_fleet"
   # .cursor/ and .claude/ items sourced from AI_CONFIG_DIR (ai-config repo)
   mkdir -p "${FAKE_AI_CONFIG_SRC}/.claude/projects"
   mkdir -p "${FAKE_AI_CONFIG_SRC}/.cursor/User/snippets"
@@ -112,6 +113,83 @@ _make_fake_dotfiles() {
   [ "$status" -eq 0 ]
   [[ -L "${FAKE_HOME}/.gitconfig" ]]
   [[ "$(readlink "${FAKE_HOME}/.gitconfig")" == "${FAKE_DOTFILES_SRC}/.gitconfig_linux" ]]
+}
+
+@test "setup_dotfile_symlinks links .ssh/known_hosts_fleet on macOS" {
+  _make_fake_dotfiles
+  export MACOS=1
+  unset LINUX
+  run setup_dotfile_symlinks
+  [ "$status" -eq 0 ]
+  [[ "$(readlink "${FAKE_HOME}/.ssh/known_hosts_fleet")" == "${FAKE_DOTFILES_SRC}/.ssh/known_hosts_fleet" ]]
+}
+
+@test "setup_dotfile_symlinks links .ssh/known_hosts_fleet on Linux" {
+  _make_fake_dotfiles
+  export LINUX=1
+  unset MACOS
+  run setup_dotfile_symlinks
+  [ "$status" -eq 0 ]
+  [[ "$(readlink "${FAKE_HOME}/.ssh/known_hosts_fleet")" == "${FAKE_DOTFILES_SRC}/.ssh/known_hosts_fleet" ]]
+}
+
+@test "setup_dotfile_symlinks removes a known_hosts_home link into the repo" {
+  _make_fake_dotfiles
+  export LINUX=1
+  unset MACOS
+  mkdir -p "${FAKE_HOME}/.ssh"
+  ln -s "${FAKE_DOTFILES_SRC}/.ssh/known_hosts_home" "${FAKE_HOME}/.ssh/known_hosts_home"
+  run setup_dotfile_symlinks
+  [ "$status" -eq 0 ]
+  [ ! -e "${FAKE_HOME}/.ssh/known_hosts_home" ]
+  [ ! -L "${FAKE_HOME}/.ssh/known_hosts_home" ]
+}
+
+@test "setup_dotfile_symlinks keeps a regular known_hosts_home file and warns" {
+  _make_fake_dotfiles
+  export LINUX=1
+  unset MACOS
+  mkdir -p "${FAKE_HOME}/.ssh"
+  printf 'x' > "${FAKE_HOME}/.ssh/known_hosts_home"
+  run setup_dotfile_symlinks
+  [ "$status" -eq 0 ]
+  [ "$(cat "${FAKE_HOME}/.ssh/known_hosts_home")" = "x" ]
+  [[ "${output}" == *"known_hosts_home"* ]]
+  [[ "${output}" == *"not this repo's link"* ]]
+}
+
+@test "setup_dotfile_symlinks keeps a known_hosts_home link elsewhere and warns" {
+  _make_fake_dotfiles
+  export LINUX=1
+  unset MACOS
+  mkdir -p "${FAKE_HOME}/.ssh"
+  ln -s "${BATS_TEST_TMPDIR}/other" "${FAKE_HOME}/.ssh/known_hosts_home"
+  run setup_dotfile_symlinks
+  [ "$status" -eq 0 ]
+  [ "$(readlink "${FAKE_HOME}/.ssh/known_hosts_home")" = "${BATS_TEST_TMPDIR}/other" ]
+  [[ "${output}" == *"known_hosts_home"* ]]
+  [[ "${output}" == *"not this repo's link"* ]]
+}
+
+@test "setup_dotfile_symlinks warns when it cannot remove a known_hosts_home link into the repo" {
+  _make_fake_dotfiles
+  export LINUX=1 MOCK_RM_EXIT=1
+  unset MACOS
+  mkdir -p "${FAKE_HOME}/.ssh"
+  ln -s "${FAKE_DOTFILES_SRC}/.ssh/known_hosts_home" "${FAKE_HOME}/.ssh/known_hosts_home"
+  run setup_dotfile_symlinks
+  unset MOCK_RM_EXIT # teardown's own rm must not fail
+  [[ "${output}" == *"cannot remove"*"remove it by hand"* ]]
+  [ -L "${FAKE_HOME}/.ssh/known_hosts_home" ]
+}
+
+@test "setup_dotfile_symlinks with no known_hosts_home prints nothing about it" {
+  _make_fake_dotfiles
+  export LINUX=1
+  unset MACOS
+  run setup_dotfile_symlinks
+  [ "$status" -eq 0 ]
+  [[ "${output}" != *"known_hosts_home"* ]]
 }
 
 @test "setup_dotfile_symlinks links .warp/settings.toml" {

@@ -2599,6 +2599,19 @@ setup_dotfile_symlinks() {
   fi
 
   safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.ssh/config" "${HOME}/.ssh/config"
+  safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.ssh/known_hosts_fleet" "${HOME}/.ssh/known_hosts_fleet"
+  # known_hosts_fleet replaced known_hosts_home: drop the old link only when it is
+  # ours, so a file or link someone else made is never removed.
+  local _old_kh="${HOME}/.ssh/known_hosts_home"
+  if [[ -L "${_old_kh}" && "$(readlink "${_old_kh}")" == "${PERSONAL_GITREPOS}/${DOTFILES}/.ssh/known_hosts_home" ]]; then
+    if rm -f "${_old_kh}"; then
+      log_info "Removed stale link ${_old_kh}"
+    else
+      log_warn "cannot remove ${_old_kh}: remove it by hand"
+    fi
+  elif [[ -e "${_old_kh}" || -L "${_old_kh}" ]]; then
+    log_warn "${_old_kh} is not this repo's link; left in place (known_hosts_fleet replaces it; remove it by hand if unwanted)"
+  fi
 
   if [[ -n ${MACOS} ]]; then
     CURSOR_USER_DIR="${HOME}/Library/Application Support/Cursor/User"

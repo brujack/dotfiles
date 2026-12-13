@@ -138,12 +138,13 @@ _set_sessions() { printf '%s\n' "$@" > "${STUB_DIR}/sessions"; }
 
 # ── installer ────────────────────────────────────────────────────────────────
 
-@test "install: macOS links only home-lan-probe and known_hosts_home" {
+@test "install: macOS links only home-lan-probe" {
   export MACOS=1
   run install_repo_sessions
   [ "$status" -eq 0 ]
   [ "$(readlink "${HOME}/.local/bin/home-lan-probe")" = "${REPO_ROOT}/bin/home-lan-probe" ]
-  [ "$(readlink "${HOME}/.ssh/known_hosts_home")" = "${REPO_ROOT}/.ssh/known_hosts_home" ]
+  [ ! -e "${HOME}/.ssh/known_hosts_home" ]
+  [ ! -L "${HOME}/.ssh/known_hosts_home" ]
   [ ! -e "${HOME}/.local/bin/repo-session" ]
   [ ! -e "${_SYSTEMD_USER_DIR}" ]
   run ! grep -qE '^(systemctl|loginctl|sudo) ' "${MOCK_CALLS_FILE}"
@@ -310,33 +311,12 @@ _set_sessions() { printf '%s\n' "$@" > "${STUB_DIR}/sessions"; }
   [[ "${output}" == *"home-lan-probe"* ]]
 }
 
-@test "install: failed macOS known_hosts_home link returns 1 naming the step" {
-  export MACOS=1
-  safe_link() { [[ "$2" == *known_hosts_home ]] && return 1; return 0; }
-  run install_repo_sessions
-  [ "$status" -eq 1 ]
-  [[ "${output}" == *"known_hosts_home"* ]]
-}
-
 @test "install: macOS cannot create ~/.local/bin returns 1" {
   export MACOS=1
   : > "${HOME}/.local"
   run install_repo_sessions
   [ "$status" -eq 1 ]
   [[ "${output}" == *"mkdir"* ]]
-}
-
-@test "install: macOS cannot create ~/.ssh returns 1" {
-  export MACOS=1
-  mkdir -p "${HOME}/.local/bin"
-  : > "${HOME}/.ssh"
-  run install_repo_sessions
-  [ "$status" -eq 1 ]
-  [[ "${output}" == *"mkdir"* ]]
-  # The ~/.ssh failure returns at once: nothing is linked, and the later
-  # known_hosts_home mkdir is never reached.
-  [[ "${output}" != *"(known_hosts_home)"* ]]
-  [ ! -e "${HOME}/.local/bin/home-lan-probe" ]
 }
 
 @test "install: Linux cannot create ~/.local/bin returns 1" {
@@ -515,15 +495,6 @@ _healthy() {
 }
 
 # ── review round: ~/.ssh mode, enabled word, linger predicate, load_mocks seams ──
-
-@test "install: macOS creates a missing ~/.ssh with mode 700" {
-  export MACOS=1
-  umask 022
-  [ ! -e "${HOME}/.ssh" ]
-  run install_repo_sessions
-  [ "$status" -eq 0 ]
-  [ -n "$(find "${HOME}/.ssh" -maxdepth 0 -perm 700)" ]
-}
 
 @test "install: macOS never changes the mode of an existing ~/.ssh" {
   export MACOS=1

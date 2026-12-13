@@ -16,7 +16,7 @@ scope: PR5a
 - `known_hosts_fleet` is plain text (no `|1|` hashed names), one line per host and key type: an RSA line for each of claude, workstation, studio, laptop and ratna, and an ed25519 line for claude and workstation only (their `home-lan-probe` `Match` lines still pin ed25519 fingerprints until PR5b, R23). Plan-time amendment to R26 below.
 - Infrastructure hosts (bind-master, bind-slave, bastion, TrueNAS) are not in this file yet: their RSA keys are rotated by terraform_ansible phase 3 and added by a later change. R26's test covers pinned hosts, that is the hosts with a line.
 - Every `UserKnownHostsFile` in `.ssh/config` is exactly `~/.ssh/known_hosts ~/.ssh/known_hosts_fleet`, personal file first, set once in the final `Host *` block, outside any `Match ... Darwin` block (R25, R36).
-- No tracked file except dated specs and plans and `docs/adr/` names `known_hosts_home` after Task 3 (R22, amended below).
+- After Task 3, the only tracked files outside dated specs, plans and `docs/adr/` that name `known_hosts_home` are `lib/helpers.sh` (the stale-link removal in `setup_dotfile_symlinks`), `tests/setup_env/extracted_functions.bats` and `tests/setup_env/repo_sessions.bats` (R22, amended twice below).
 - `setup_dotfile_symlinks` removes `~/.ssh/known_hosts_home` only when it is a symlink whose target is exactly `${PERSONAL_GITREPOS}/${DOTFILES}/.ssh/known_hosts_home`; a regular file or any other link is left in place with one `log_warn` naming it.
 - Keys are data measured by the orchestrator, never typed by an executor: Task 1 copies the measured file in.
 - `make test` runs several minutes: Tasks 2 and 3 gate on their own bats files and `make lint`; the orchestrator runs `make test` after Task 3.
@@ -148,8 +148,9 @@ acceptance:
     exit_code: 0
   - cmd: 'make lint'
     exit_code: 0
-  - cmd: 'bash -c "! git grep -l known_hosts_home -- . \":(exclude)docs/superpowers/specs/20*\" \":(exclude)docs/superpowers/plans/20*\" \":(exclude)docs/adr/\""'
+  - cmd: 'git grep -l known_hosts_home -- . ":(exclude)docs/superpowers/specs/20*" ":(exclude)docs/superpowers/plans/20*" ":(exclude)docs/adr/" | tr "\n" " "'
     exit_code: 0
+    stdout_match: '^lib/helpers.sh tests/setup_env/extracted_functions.bats tests/setup_env/repo_sessions.bats $'
 max_retries: 3
 files_touched: [lib/helpers.sh, lib/repo_sessions.sh, tests/setup_env/extracted_functions.bats, tests/setup_env/repo_sessions.bats]
 depends_on: [2]
@@ -195,3 +196,7 @@ Appended to the spec's `## Amendments` with this plan:
 ## Non-goal check
 
 Fresh reviewer, 2026-12-12: N1-N8 all CLEAR, none CONFLICT or UNCLEAR. N1: only public host keys are copied. N2: `UserKnownHostsFile` becomes `~/.ssh/known_hosts ~/.ssh/known_hosts_fleet`, with no `/dev/null`, `accept-new` or `StrictHostKeyChecking no`. N3: no host stops offering ed25519. N4: nothing is revoked and no `authorized_keys` changes. N5: no key is generated. N6-N8: sshd configuration and password login are untouched. No plan revision needed.
+
+## Re-plan (Phase 2)
+
+Task 3's third gate required zero mentions of `known_hosts_home`, which the plan's own stale-link removal and its tests contradict (helpers.sh 3, extracted_functions.bats 14, repo_sessions.bats 1). Before: `! git grep -l known_hosts_home ...` exit 0. After: the same listing equals exactly those three files. R22 amended on the branch to match. The implementer also deleted `install: macOS creates a missing ~/.ssh with mode 700`, which covered the removed `~/.ssh` mkdir.

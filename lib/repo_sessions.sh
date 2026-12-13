@@ -40,17 +40,8 @@ _repo_sessions_link() {
 
 _repo_sessions_install_macos() {
     local _root="$1"
-    # A fresh ~/.ssh must not be group- or world-readable; an existing one is left alone.
-    if [[ ! -d "${HOME}/.ssh" ]]; then
-        run_cmd mkdir -m 700 "${HOME}/.ssh" || {
-            log_warn "repo-sessions: mkdir failed for ${HOME}/.ssh"
-            return 1
-        }
-    fi
     _repo_sessions_link "${_root}/bin/home-lan-probe" \
         "${HOME}/.local/bin/home-lan-probe" "home-lan-probe" || return 1
-    _repo_sessions_link "${_root}/.ssh/known_hosts_home" \
-        "${HOME}/.ssh/known_hosts_home" "known_hosts_home" || return 1
 }
 
 _repo_sessions_install_linux() {
