@@ -754,6 +754,8 @@ Stopped: reviewer recommended stopping in round 2
 - R22 -> `.ssh/known_hosts_fleet` replaces `.ssh/known_hosts_home`, and no tracked file other than dated specs and plans and `docs/adr/` names `known_hosts_home` (`.ssh/config`'s `UserKnownHostsFile` lines and `lib/repo_sessions.sh` included). — ADR-0059 records the decision that introduced `known_hosts_home`, and an ADR is a dated decision record that is not rewritten (PR5a plan, 2026-12-12).
 - R26 -> `known_hosts_fleet` is plain text, one line per host and key type (an RSA line for every pinned host, and an ed25519 line for claude and workstation until PR5b moves `home-lan-probe` to RSA keys), each listing every `Host`, `HostName` and `HostKeyAlias` literal in `.ssh/config` that reaches the host plus its inventory name and address (192.168.51.40 and 192.168.51.41 for bind-master and bind-slave, `home-secure.conecrazy.ca` for bastion), and a test fails when any such literal for a pinned host is not found by `ssh-keygen -F`. — claude's and workstation's `home-lan-probe` `Match` lines pin ed25519 fingerprints until R23, and a routing test compares them with the tracked ed25519 keys (PR5a plan, 2026-12-12).
 - R22 -> `.ssh/known_hosts_fleet` replaces `.ssh/known_hosts_home`, and no tracked file other than dated specs and plans and `docs/adr/` names `known_hosts_home` (`.ssh/config`'s `UserKnownHostsFile` lines and `lib/repo_sessions.sh` included), except the `setup_dotfile_symlinks` step that removes a stale `~/.ssh/known_hosts_home` link into this repo and the tests of that step and of `lib/repo_sessions.sh` no longer linking it. — Removing the old link needs its name, so zero mentions was unreachable; found by PR5a Task 3 (2026-12-12).
+- finding R26 (2026-12-13, PR5a, reviewer both): DIFFERS — The file is plain text and has RSA lines only for claude, workstation, studio, laptop and ratna, plus ed25519 lines for claude and workstation. It has no line for bind-master (192.168.51.40), bind-slave (192.168.51.41) or bastion (home-secure.conecrazy.ca), although the requirement names those addresses. The ssh-keygen -F test takes its pinned-host set from the file itself, so it cannot fail when a host is missing from the file.
+- R26 -> `known_hosts_fleet` is plain text, one line per host and key type (an RSA line for every pinned host, and an ed25519 line for claude and workstation until PR5b moves `home-lan-probe` to RSA keys), each listing every `Host`, `HostName` and `HostKeyAlias` literal in `.ssh/config` that reaches the host plus its inventory name and address; the pinned hosts are claude, workstation, studio, laptop and ratna, and bind-master (192.168.51.40), bind-slave (192.168.51.41), bastion (`home-secure.conecrazy.ca`) and TrueNAS join, with those names, when terraform_ansible phase 3 rotates their RSA host keys; a test fails when any such literal for a pinned host is not found by `ssh-keygen -F`, and a hand-typed host-to-fingerprint list fails when a pinned host's line is missing. — Infrastructure host keys are rotated by terraform_ansible phase 3, so PR5a pins only the five dotfiles-owned machines; PR5a plan Global Constraints (2026-12-13, spec alignment).
 
 ## Spec alignment (2026-12-12, PR1)
 
@@ -840,6 +842,37 @@ Stopped: reviewer recommended stopping in round 2
 - V1: no evidence recorded
 - V2: no evidence recorded
 - V3: Met 2026-12-12 on laptop, workstation, studio, claude and ratna: bin/ssh-crypto-audit --only github.com --check userkey shows USERKEY PASS from each after -t ssh-keys and registration (claude with the agent after the R27 legacy-key unload; ratna after dotfiles#535, KEX via sntrup761x25519-sha512@openssh.com).
+- V4: no evidence recorded
+- V5: no evidence recorded
+- V6: no evidence recorded
+- V7: no evidence recorded
+- V8: no evidence recorded
+- V9: no evidence recorded
+- V10: no evidence recorded
+- V11: no evidence recorded
+
+## Spec alignment (2026-12-13, PR5a)
+
+- spec: docs/superpowers/specs/2026-12-11-pq-ssh-dotfiles-design.md
+- anchor: 1943d827e4c3530150b9f32bad286d90502856cc
+- in scope: R22, R25, R26, R36
+- out of scope: R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11, R12, R13, R14, R15, R16, R17, R18, R19, R20, R21, R23, R24, R27, R28, R29, R30, R31, R32, R33, R34, R35
+
+### Findings
+
+| ID | Reviewer | Verdict | Reason | Amendment |
+| --- | --- | --- | --- | --- |
+| R26 | both | DIFFERS | The file is plain text and has RSA lines only for claude, workstation, studio, laptop and ratna, plus ed25519 lines for claude and workstation. It has no line for bind-master (192.168.51.40), bind-slave (192.168.51.41) or bastion (home-secure.conecrazy.ca), although the requirement names those addresses. The ssh-keygen -F test takes its pinned-host set from the file itself, so it cannot fail when a host is missing from the file. | - R26 -> `known_hosts_fleet` is plain text, one line per host and key type (an RSA line for every pinned host, and an ed25519 line for claude and workstation until PR5b moves `home-lan-probe` to RSA keys), each listing every `Host`, `HostName` and `HostKeyAlias` literal in `.ssh/config` that reaches the host plus its inventory name and address; the pinned hosts are claude, workstation, studio, laptop and ratna, and bind-master (192.168.51.40), bind-slave (192.168.51.41), bastion (`home-secure.conecrazy.ca`) and TrueNAS join, with those names, when terraform_ansible phase 3 rotates their RSA host keys; a test fails when any such literal for a pinned host is not found by `ssh-keygen -F`, and a hand-typed host-to-fingerprint list fails when a pinned host's line is missing. — Infrastructure host keys are rotated by terraform_ansible phase 3, so PR5a pins only the five dotfiles-owned machines; PR5a plan Global Constraints (2026-12-13, spec alignment). |
+
+### Reviewed
+
+- none
+
+### Verifications
+
+- V1: no evidence recorded
+- V2: no evidence recorded
+- V3: no evidence recorded
 - V4: no evidence recorded
 - V5: no evidence recorded
 - V6: no evidence recorded
