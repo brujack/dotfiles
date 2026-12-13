@@ -6,11 +6,11 @@
 # beyond `ssh-add -l`. Never revokes or removes a legacy key. Never commits: it
 # prints the `git add` line for the operator.
 
-# Host name used in comments and registry names: `hostname -s` less a trailing -1
-# (the wireless-interface name of the same machine).
+# Host name used in comments and registry names: fleet_registry_name
+# (lib/fleet_host_name.sh), shared with bin/ssh-crypto-audit so the two agree.
 _ssh_keys_host() {
     local _host="${_SSH_KEYS_HOST:-$(hostname -s)}"
-    printf '%s' "${_host%-1}"
+    printf '%s' "$(fleet_registry_name "${_host}" "${DOTFILES_REPO_ROOT}/config/profiles.sh")"
     return 0
 }
 
