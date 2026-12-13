@@ -4,8 +4,8 @@
 # never writes known_hosts and never calls sudo. bash 3.2 compatible.
 #
 # Seams (production default in brackets, resolved at use so a test can set them
-# after sourcing): _AUDIT_REGISTRY_DIR [<repo>/keys/ssh], _AUDIT_HOST [hostname -s
-# minus a trailing -1], _AUDIT_SELFCHECK_FILE [the embedded classical transcript],
+# after sourcing): _AUDIT_REGISTRY_DIR [<repo>/keys/ssh], _AUDIT_HOST [fleet_registry_name
+# of hostname -s, lib/fleet_host_name.sh], _AUDIT_SELFCHECK_FILE [the embedded classical transcript],
 # _AUDIT_TARGETS [<repo>/config/ssh-audit-targets], _AUDIT_UNAME [uname -s],
 # _SSH_BIN [ssh], _PING_BIN [ping].
 
@@ -25,6 +25,11 @@ _audit_script_dir() {
 }
 
 _AUDIT_SELF_DIR="$(_audit_script_dir)"
+# shellcheck source=lib/fleet_host_name.sh
+. "${_AUDIT_SELF_DIR}/../lib/fleet_host_name.sh" || {
+  printf 'ssh-crypto-audit: cannot load %s\n' "${_AUDIT_SELF_DIR}/../lib/fleet_host_name.sh" >&2
+  exit 2
+}
 
 audit_registry_dir() {
   printf '%s\n' "${_AUDIT_REGISTRY_DIR:-${_AUDIT_SELF_DIR}/../keys/ssh}"
@@ -34,7 +39,7 @@ audit_host() {
   if [[ -n "${_AUDIT_HOST:-}" ]]; then
     printf '%s\n' "${_AUDIT_HOST}"
   else
-    hostname -s | sed 's/-1$//'
+    fleet_registry_name "$(hostname -s)" "${_AUDIT_SELF_DIR}/../config/profiles.sh"
   fi
 }
 

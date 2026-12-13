@@ -499,6 +499,16 @@ _assert_unmeasured() {
   [ "${output}" = "claude" ]
 }
 
+@test "default host keeps home-1, a literal hostname in the identity table" {
+  mkdir -p "${BATS_TEST_TMPDIR}/stub"
+  printf '#!/usr/bin/env bash\nprintf "home-1\\n"\n' > "${BATS_TEST_TMPDIR}/stub/hostname"
+  chmod +x "${BATS_TEST_TMPDIR}/stub/hostname"
+  unset _AUDIT_HOST
+  PATH="${BATS_TEST_TMPDIR}/stub:${PATH}" run audit_host
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "home-1" ]
+}
+
 @test "default host keeps a name with no -1 suffix" {
   mkdir -p "${BATS_TEST_TMPDIR}/stub"
   printf '#!/usr/bin/env bash\nprintf "workstation\\n"\n' > "${BATS_TEST_TMPDIR}/stub/hostname"

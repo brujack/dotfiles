@@ -403,6 +403,22 @@ STUB
   [ "$output" = "box-11" ]
 }
 
+@test "ssh-keys host keeps home-1 through the production path (hostname -s, real table)" {
+  # No PROFILE_MAP is loaded here: detect_env keeps it function-local, so the
+  # name must come from config/profiles.sh itself.
+  unset _SSH_KEYS_HOST
+  hostname() { printf 'home-1\n'; }
+  run _ssh_keys_host
+  [ "$output" = "home-1" ]
+}
+
+@test "ssh-keys host still strips a wifi twin through the production path" {
+  unset _SSH_KEYS_HOST
+  hostname() { printf 'laptop-1\n'; }
+  run _ssh_keys_host
+  [ "$output" = "laptop" ]
+}
+
 @test "ssh-keys forces an existing key dir to 0700" {
   chmod 755 "${_SSH_KEYS_HOME}"
   _both_exist

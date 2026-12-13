@@ -3691,7 +3691,8 @@ _tracked_lib_count() {
 # defined in exactly one lib; constants.sh defines no function, so GO_VER.
 @test "setup_env.sh sourced by a relative path defines a marker from every lib" {
   local -a _markers=(constants.sh:GO_VER detect_env.sh:detect_env
-    developer.sh:clone_or_update_dotfiles git_hooks.sh:install_git_hooks_all_repos
+    developer.sh:clone_or_update_dotfiles fleet_host_name.sh:fleet_registry_name
+    git_hooks.sh:install_git_hooks_all_repos
     git_sync.sh:sync_git_repos helpers.sh:log_info
     launch_agents.sh:install_renovate_held_agent legacy_rsync.sh:sync_legacy_dirs
     linux_shared.sh:install_git_linux linux_ubuntu.sh:install_ubuntu_packages
