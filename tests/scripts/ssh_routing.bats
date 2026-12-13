@@ -222,15 +222,18 @@ fleet_ids() {
   [ "${n}" -gt 0 ]
 }
 
-@test "updatehostkeys stays on for every host despite the custom UserKnownHostsFile" {
-  local lit plat
-  for lit in github.com claude; do
+@test "updatehostkeys is off for every host, so no client learns a host key outside known_hosts_fleet" {
+  local lit plat n=0
+  for lit in $(config_literals) github.com example.org; do
     for plat in Darwin Linux; do
       resolve "${plat}" "${lit}"
       [ "${status}" -eq 0 ]
-      [[ "${output}" == *$'\nupdatehostkeys true\n'* ]] || { printf 'updatehostkeys off: %s (%s)\n' "${lit}" "${plat}"; return 1; }
+      [[ "${output}" == *$'\nupdatehostkeys false\n'* ]] \
+        || { printf 'updatehostkeys not off: %s (%s)\n' "${lit}" "${plat}"; return 1; }
+      n=$((n + 1))
     done
   done
+  [ "${n}" -gt 4 ]
 }
 
 @test "Darwin direct blocks refuse an unknown host key; Linux and the jump hop are unchanged" {
