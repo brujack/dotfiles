@@ -1,5 +1,7 @@
 # Post-quantum ssh PR5a: tracked known_hosts_fleet Implementation Plan
 
+> **Status: DONE** — merged as dotfiles#540 (7e9173dc) 2026-12-13.
+
 spec: docs/superpowers/specs/2026-12-11-pq-ssh-dotfiles-design.md
 scope: PR5a
 
