@@ -346,7 +346,7 @@ _fp() {
 }
 
 @test "authorized-keys refuses an empty registry" {
-  rm -f "${_SSH_KEYS_REGISTRY}"/*
+  rm -f "${_SSH_KEYS_REGISTRY:?}"/*
   run run_authorized_keys
   [ "${status}" -eq 1 ]
   [ ! -e "$(_ak)" ]
