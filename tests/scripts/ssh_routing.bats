@@ -207,6 +207,9 @@ fleet_ids() {
   local lit plat n=0 nl=$'\n'
   # ssh expands ~ from the passwd entry, not $HOME, so match the home as a pattern.
   local re="${nl}userknownhostsfile [^${nl} ]*/.ssh/known_hosts [^${nl} ]*/.ssh/known_hosts_fleet${nl}"
+  # Both parser arms must yield names, or the loop silently skips a block:
+  # claude and workstation come only from Match lines, studio only from Host.
+  [ "$(config_literals | command grep -cxE 'claude|workstation|studio')" -eq 3 ]
   for lit in $(config_literals) github.com example.org; do
     for plat in Darwin Linux; do
       resolve "${plat}" "${lit}"
