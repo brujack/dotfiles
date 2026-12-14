@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # bin/home-lan-probe: succeeds only when the host at <ip> presents the expected
-# ed25519 host key. ssh-keyscan is a stub reached through _SSH_KEYSCAN_BIN, so no
+# RSA host key. ssh-keyscan is a stub reached through _SSH_KEYSCAN_BIN, so no
 # test touches the network; the real ssh-keygen parses the stub's output.
 
 setup() {
@@ -8,8 +8,8 @@ setup() {
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   SCRIPT="${REPO_ROOT}/bin/home-lan-probe"
 
-  ssh-keygen -q -t ed25519 -N '' -f "${BATS_TEST_TMPDIR}/k"
-  ssh-keygen -q -t ed25519 -N '' -f "${BATS_TEST_TMPDIR}/other"
+  ssh-keygen -q -t rsa -b 2048 -N '' -f "${BATS_TEST_TMPDIR}/k"
+  ssh-keygen -q -t rsa -b 2048 -N '' -f "${BATS_TEST_TMPDIR}/other"
   FPR="$(ssh-keygen -lf "${BATS_TEST_TMPDIR}/k.pub" | awk '{print $2}')"
   OTHER_FPR="$(ssh-keygen -lf "${BATS_TEST_TMPDIR}/other.pub" | awk '{print $2}')"
 
@@ -74,12 +74,12 @@ STUBEOF
 }
 
 @test "stub output parses through real ssh-keygen and field 2 is what is compared" {
-  out="$("${STUB}" -T 1 -t ed25519 192.0.2.10 | ssh-keygen -lf - 2> /dev/null)"
+  out="$("${STUB}" -T 1 -t rsa 192.0.2.10 | ssh-keygen -lf - 2> /dev/null)"
   [ "$(printf '%s\n' "${out}" | awk '{print $2}')" = "${FPR}" ]
   run "${SCRIPT}" 192.0.2.10 "${FPR}"
   [ "${status}" -eq 0 ]
   # Field 1 (key size) and the comment must not count as a match.
-  run "${SCRIPT}" 192.0.2.10 "256"
+  run "${SCRIPT}" 192.0.2.10 "2048"
   [ "${status}" -eq 1 ]
 }
 
@@ -103,10 +103,10 @@ STUBEOF
   [ "${status}" -eq 1 ]
 }
 
-@test "keyscan is called with exactly -T 1 -t ed25519 <ip>" {
+@test "keyscan is called with exactly -T 1 -t rsa <ip>" {
   run "${SCRIPT}" 192.0.2.10 "${FPR}"
   [ "${status}" -eq 0 ]
-  [ "$(cat "${BATS_TEST_TMPDIR}/argv")" = "-T 1 -t ed25519 192.0.2.10" ]
+  [ "$(cat "${BATS_TEST_TMPDIR}/argv")" = "-T 1 -t rsa 192.0.2.10" ]
 }
 
 @test "empty keyscan output with an empty fingerprint exits 1" {
@@ -119,6 +119,29 @@ STUBEOF
   cat > "${STUB}" << STUBEOF
 #!/usr/bin/env bash
 printf '%s %s\n' "\${!#}" "\$(cut -d' ' -f1,2 "${BATS_TEST_TMPDIR}/other.pub")"
+printf '%s %s\n' "\${!#}" "\$(cut -d' ' -f1,2 "${BATS_TEST_TMPDIR}/k.pub")"
+STUBEOF
+  run "${SCRIPT}" 192.0.2.10 "${FPR}"
+  [ "${status}" -eq 1 ]
+}
+
+@test "an ed25519 key at the right IP is not accepted" {
+  # Fixed public-key literal: no ed25519 key is generated anywhere in the suite.
+  cat > "${STUB}" << STUBEOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" > "${BATS_TEST_TMPDIR}/argv"
+printf '%s\n' 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINO7q0osgW75UMDI/oPQHwNKfVSb6mdefwN4zEQA7LIe'
+STUBEOF
+  run "${SCRIPT}" 192.0.2.10 "SHA256:ng/HWNyh2AZ1gm9iMy1Vd59+VFq8Sx00SJ6Uh3a7qfY"
+  [ "${status}" -eq 1 ]
+  [ "$(cat "${BATS_TEST_TMPDIR}/argv")" = "-T 1 -t rsa 192.0.2.10" ]
+}
+
+@test "a non-RSA first line with the matching RSA key second exits 1" {
+  # Fixed public-key literal: no ed25519 key is generated anywhere in the suite.
+  cat > "${STUB}" << STUBEOF
+#!/usr/bin/env bash
+printf '%s\n' 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINO7q0osgW75UMDI/oPQHwNKfVSb6mdefwN4zEQA7LIe'
 printf '%s %s\n' "\${!#}" "\$(cut -d' ' -f1,2 "${BATS_TEST_TMPDIR}/k.pub")"
 STUBEOF
   run "${SCRIPT}" 192.0.2.10 "${FPR}"
