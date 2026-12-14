@@ -881,3 +881,33 @@ Stopped: reviewer recommended stopping in round 2
 - V9: no evidence recorded
 - V10: no evidence recorded
 - V11: no evidence recorded
+
+## Spec alignment (2026-12-14, PR5b)
+
+- spec: docs/superpowers/specs/2026-12-11-pq-ssh-dotfiles-design.md
+- anchor: 1943d827e4c3530150b9f32bad286d90502856cc
+- in scope: R23, R24
+- out of scope: R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11, R12, R13, R14, R15, R16, R17, R18, R19, R20, R21, R22, R25, R26, R27, R28, R29, R30, R31, R32, R33, R34, R35, R36
+
+### Findings
+
+| ID | Reviewer | Verdict | Reason | Amendment |
+| --- | --- | --- | --- | --- |
+
+### Reviewed
+
+- none
+
+### Verifications
+
+- V1: no evidence recorded
+- V2: no evidence recorded
+- V3: no evidence recorded
+- V4: no evidence recorded
+- V5: no evidence recorded
+- V6: no evidence recorded
+- V7: no evidence recorded
+- V8: no evidence recorded
+- V9: no evidence recorded
+- V10: no evidence recorded
+- V11: no evidence recorded
