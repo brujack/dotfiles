@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # home-lan-probe <ip> <fingerprint>
-# Exit 0 only when the host at <ip> presents an ed25519 host key whose
+# Exit 0 only when the host at <ip> presents an RSA host key whose
 # fingerprint equals <fingerprint>. Exit 1 on any mismatch or failure, 2 on bad usage.
 
 usage() {
@@ -17,7 +17,7 @@ main() {
   fingerprint="$2"
   # A missing keyscan binary or a failing ssh-keygen leaves seen empty; the pipeline
   # status is deliberately ignored because the empty-or-mismatch check below covers it.
-  seen="$("${keyscan_bin}" -T 1 -t ed25519 "${ip}" 2> /dev/null | ssh-keygen -lf - 2> /dev/null | awk 'NR == 1 {print $2}')"
+  seen="$("${keyscan_bin}" -T 1 -t rsa "${ip}" 2> /dev/null | ssh-keygen -lf - 2> /dev/null | awk 'NR == 1 && $4 == "(RSA)" {print $2}')"
   [[ -n "${seen}" && "${seen}" == "${fingerprint}" ]] || return 1
 }
 
