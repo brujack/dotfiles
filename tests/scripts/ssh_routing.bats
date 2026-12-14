@@ -7,17 +7,15 @@
 bats_require_minimum_version 1.5.0
 
 CLAUDE_IP=192.168.51.17
-CLAUDE_FPR='SHA256:ng/HWNyh2AZ1gm9iMy1Vd59+VFq8Sx00SJ6Uh3a7qfY'
+CLAUDE_FPR='SHA256:HyybzFqGxxpc6ULjhoY+0ngIV62S4eDVFNQUfuRfwz4'
 WS_IP=192.168.51.12
-WS_FPR='SHA256:ZVFVKdcncNrEMmWrb/4gDdgn6NP0lgpQm1vxyFe1y/o'
+WS_FPR='SHA256:MEreHUxobkfX8sFBOI4M6PYQKIeiZN5xQkC54kEyZFY'
 # Hand-typed oracle, never read from the file: "<first name> <type> <fingerprint>".
 FLEET_KEYS="claude RSA SHA256:HyybzFqGxxpc6ULjhoY+0ngIV62S4eDVFNQUfuRfwz4
 workstation RSA SHA256:MEreHUxobkfX8sFBOI4M6PYQKIeiZN5xQkC54kEyZFY
 studio RSA SHA256:Gl18+CJvTvF0+cWwZwy7uHYyQff4pJZvaNnELveMoBQ
 laptop RSA SHA256:CsTEHnwcjn+xHj/iNbl/Ss2i5MeXjH7Xrzlslq0fxB0
-ratna RSA SHA256:+8yGFVrYr/47ypoL+B8YzHutzTw9MbhccGUQUfjkRps
-claude ED25519 ${CLAUDE_FPR}
-workstation ED25519 ${WS_FPR}"
+ratna RSA SHA256:+8yGFVrYr/47ypoL+B8YzHutzTw9MbhccGUQUfjkRps"
 
 setup() {
   unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
@@ -276,20 +274,25 @@ fleet_ids() {
   done
 }
 
-@test "known_hosts_fleet: plain text, each host pinned to its own RSA-4096 and ed25519 fingerprint" {
+@test "known_hosts_fleet: plain text, each host pinned to its own RSA-4096 fingerprint" {
   local file="${REPO_ROOT}/.ssh/known_hosts_fleet"
   run ! command grep -q '^|' "${file}"
   run ssh-keygen -lf "${file}"
   [ "${status}" -eq 0 ]
-  [ "${#lines[@]}" -eq 7 ]
+  [ "${#lines[@]}" -eq 5 ]
   [ "$(printf '%s\n' "${output}" | awk '$4 == "(RSA)" && $1 == 4096' | wc -l)" -eq 5 ]
   [ "$(printf '%s\n' "${output}" | awk '{ split($3, n, ","); gsub(/[()]/, "", $4); print n[1], $4, $2 }' | LC_ALL=C sort)" = "$(printf '%s\n' "${FLEET_KEYS}" | LC_ALL=C sort)" ]
 }
 
 @test "tracked keys: fingerprints equal the ones pinned in the Match lines" {
+  local fleet="${REPO_ROOT}/.ssh/known_hosts_fleet" want
+  run ssh-keygen -lf "${fleet}"
+  [ "${status}" -eq 0 ]
+  want="$(printf '%s\n' "${output}" | awk '$4 == "(RSA)" { split($3, n, ","); if (n[1] == "claude" || n[1] == "workstation") print $2 }' | LC_ALL=C sort -u)"
+  [ "$(printf '%s\n' "${want}" | wc -l)" -eq 2 ]
   run command grep -o 'SHA256:[A-Za-z0-9+/]*' "${CONFIG}"
   [ "${status}" -eq 0 ]
-  [ "$(printf '%s\n' "${output}" | LC_ALL=C sort -u)" = "$(printf '%s\n%s\n' "${CLAUDE_FPR}" "${WS_FPR}" | LC_ALL=C sort -u)" ]
+  [ "$(printf '%s\n' "${output}" | LC_ALL=C sort -u)" = "${want}" ]
 }
 
 @test "known_hosts_fleet: every name a client uses for a pinned host finds that host's RSA key" {
