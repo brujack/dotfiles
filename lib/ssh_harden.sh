@@ -134,7 +134,7 @@ _harden_fleet_check() {
 }
 
 # _harden_sshd_check <hostkey> [users]: sshd -t must pass and sshd -T must show the
-# settings in force: exactly one hostkey line equal to `hostkey <hostkey>`, a
+# settings in force (keywords matched case-insensitively): exactly one hostkey line equal to `hostkey <hostkey>`, a
 # kexalgorithms list with no curve25519, ecdh or diffie-hellman entry,
 # hostkeyalgorithms rsa-sha2-512,rsa-sha2-256 and, with `users`,
 # pubkeyacceptedalgorithms rsa-sha2-512,rsa-sha2-256. Prints the reason on failure.
@@ -150,6 +150,9 @@ _harden_sshd_check() {
         log_error "ssh-harden: sshd -T failed"
         return 1
     fi
+    # Apple's OpenSSH prints sshd -T keywords in CamelCase (HostKey, KexAlgorithms),
+    # Linux OpenSSH in lowercase; compare keywords lowercased, values untouched.
+    _out="$(printf '%s\n' "${_out}" | awk '{ k = tolower($1); sub(/^[^ \t]+/, k); print }')"
     while IFS= read -r _line; do
         case "${_line}" in
             hostkey\ *)
