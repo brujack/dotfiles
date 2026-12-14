@@ -136,3 +136,14 @@ STUBEOF
   [ "${status}" -eq 1 ]
   [ "$(cat "${BATS_TEST_TMPDIR}/argv")" = "-T 1 -t rsa 192.0.2.10" ]
 }
+
+@test "a non-RSA first line with the matching RSA key second exits 1" {
+  # Fixed public-key literal: no ed25519 key is generated anywhere in the suite.
+  cat > "${STUB}" << STUBEOF
+#!/usr/bin/env bash
+printf '%s\n' 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINO7q0osgW75UMDI/oPQHwNKfVSb6mdefwN4zEQA7LIe'
+printf '%s %s\n' "\${!#}" "\$(cut -d' ' -f1,2 "${BATS_TEST_TMPDIR}/k.pub")"
+STUBEOF
+  run "${SCRIPT}" 192.0.2.10 "${FPR}"
+  [ "${status}" -eq 1 ]
+}
