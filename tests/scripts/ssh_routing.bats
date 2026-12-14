@@ -234,6 +234,28 @@ fleet_ids() {
   [ "${n}" -gt 4 ]
 }
 
+@test "hostkeyalgorithms is pinned to RSA exactly for names in known_hosts_fleet" {
+  local fleet="${REPO_ROOT}/.ssh/known_hosts_fleet" lit plat name pin=0 free=0
+  local want=$'\nhostkeyalgorithms rsa-sha2-512,rsa-sha2-256\n'
+  for lit in $(config_literals) github.com example.org; do
+    for plat in Darwin Linux; do
+      resolve "${plat}" "${lit}"
+      [ "${status}" -eq 0 ]
+      # The name ssh looks the key up by: hostkeyalias if set, else hostname.
+      name="$(printf '%s' "${output}" | awk '$1 == "hostkeyalias" {a = $2} $1 == "hostname" {h = $2} END {print (a != "" ? a : h)}')"
+      if ssh-keygen -F "${name}" -f "${fleet}" > /dev/null; then
+        [[ "${output}" == *"${want}"* ]] || { printf 'not pinned: %s (%s, %s)\n' "${lit}" "${name}" "${plat}"; return 1; }
+        pin=$((pin + 1))
+      else
+        [[ "${output}" != *"${want}"* ]] || { printf 'pinned without a fleet key: %s (%s)\n' "${lit}" "${plat}"; return 1; }
+        free=$((free + 1))
+      fi
+    done
+  done
+  [ "${pin}" -ge 10 ]
+  [ "${free}" -ge 4 ]
+}
+
 @test "Darwin direct blocks refuse an unknown host key; Linux and the jump hop are unchanged" {
   local host
   for host in claude workstation; do
