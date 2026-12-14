@@ -237,7 +237,7 @@ fleet_ids() {
 @test "hostkeyalgorithms is pinned to RSA exactly for names in known_hosts_fleet" {
   local fleet="${REPO_ROOT}/.ssh/known_hosts_fleet" lit plat name pin=0 free=0
   local want=$'\nhostkeyalgorithms rsa-sha2-512,rsa-sha2-256\n'
-  for lit in $(config_literals) github.com example.org; do
+  for lit in $(config_literals) github.com example.org 192.168.51.17 192.168.51.12 192.168.51.20; do
     for plat in Darwin Linux; do
       resolve "${plat}" "${lit}"
       [ "${status}" -eq 0 ]
