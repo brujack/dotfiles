@@ -1,5 +1,7 @@
 # Post-quantum ssh PR5b: RSA host-key pin and RSA LAN probe Implementation Plan
 
+> **Status: DONE** — merged as dotfiles#547 (39eccea5) 2026-12-14.
+
 spec: docs/superpowers/specs/2026-12-11-pq-ssh-dotfiles-design.md
 scope: PR5b
 

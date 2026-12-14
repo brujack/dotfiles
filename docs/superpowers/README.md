@@ -222,7 +222,7 @@ Master status index for all specs and implementation plans in this directory.
 | 2026-12-11 | [pq-ssh-pr2-keys](plans/2026-12-11-pq-ssh-pr2-keys.md) | [spec](specs/2026-12-11-pq-ssh-dotfiles-design.md) | Done |
 | 2026-12-12 | [pq-ssh-pr3-sshd](plans/2026-12-12-pq-ssh-pr3-sshd.md) | [spec](specs/2026-12-11-pq-ssh-dotfiles-design.md) | Done — merged as dotfiles#537 (f793363b) 2026-12-12 |
 | 2026-12-12 | [pq-ssh-pr5a-fleet-known-hosts](plans/2026-12-12-pq-ssh-pr5a-fleet-known-hosts.md) | [spec](specs/2026-12-11-pq-ssh-dotfiles-design.md) | Done — merged as dotfiles#540 (7e9173dc) 2026-12-13 |
-| 2026-12-13 | [pq-ssh-pr5b-rsa-pin](plans/2026-12-13-pq-ssh-pr5b-rsa-pin.md) | [spec](specs/2026-12-11-pq-ssh-dotfiles-design.md) | Planned — merges after the work Macs pass V9 |
+| 2026-12-13 | [pq-ssh-pr5b-rsa-pin](plans/2026-12-13-pq-ssh-pr5b-rsa-pin.md) | [spec](specs/2026-12-11-pq-ssh-dotfiles-design.md) | Done — merged as dotfiles#547 (39eccea5) 2026-12-14 |
 
 ---
 
