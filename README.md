@@ -288,7 +288,7 @@ Each repo under active work has a tmux session running `claude --remote-control`
   (`home` on the Studio, `genexxe_centrepointe` on reception). None runs an update or `make`
   at launch.
 - From a Mac, `ssh claude` and `ssh workstation` go direct on the home LAN and through
-  Cloudflare elsewhere. The route comes from `home-lan-probe`, which compares the ed25519
+  Cloudflare elsewhere. The route comes from `home-lan-probe`, which compares the RSA host-key
   fingerprint the LAN IP offers with the pinned one; the security boundary is the pinned
   host key itself (`HostKeyAlias` with `StrictHostKeyChecking yes`), so an impostor is
   refused rather than prompted. The host keys are pinned in `.ssh/known_hosts_fleet`,
