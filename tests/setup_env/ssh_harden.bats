@@ -293,6 +293,44 @@ EOF
   [ ! -e "${DROPIN}" ]
 }
 
+# _sshd_out_camel: rewrite the sshd -T fixture's keywords the way Apple's OpenSSH
+# prints them (HostKey, KexAlgorithms, ...); Linux OpenSSH prints them lowercase.
+_sshd_out_camel() {
+  sed -e 's/^hostkey /HostKey /' -e 's/^kexalgorithms /KexAlgorithms /' \
+    -e 's/^hostkeyalgorithms /HostKeyAlgorithms /' \
+    -e 's/^pubkeyacceptedalgorithms /PubkeyAcceptedAlgorithms /' \
+    "${STUB_DIR}/sshd_dump_out" > "${STUB_DIR}/sshd_dump_camel"
+  mv "${STUB_DIR}/sshd_dump_camel" "${STUB_DIR}/sshd_dump_out"
+}
+
+@test "ssh-harden pin accepts sshd -T keywords printed in CamelCase (macOS)" {
+  _sshd_out_camel
+  run ! command grep -q '^hostkey ' "${STUB_DIR}/sshd_dump_out"
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  _expected_pin
+  diff "${BATS_TEST_TMPDIR}/expected" "${DROPIN}"
+}
+
+@test "ssh-harden users accepts sshd -T keywords printed in CamelCase (macOS)" {
+  _sshd_out_camel
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  export SSH_HARDEN_STAGE=users
+  run run_ssh_harden
+  [ "$status" -eq 0 ]
+  [ "$(tail -n 1 "${DROPIN}")" = "PubkeyAcceptedAlgorithms rsa-sha2-512,rsa-sha2-256" ]
+}
+
+@test "ssh-harden pin removes the drop-in when CamelCase sshd -T lists another HostKey" {
+  printf 'hostkey /etc/ssh/ssh_host_ed25519_key\n' >> "${STUB_DIR}/sshd_dump_out"
+  _sshd_out_camel
+  run run_ssh_harden
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"2 hostkey line(s)"* ]]
+  [ ! -e "${DROPIN}" ]
+}
+
 @test "ssh-harden pin reloads with try-reload-or-restart on linux" {
   run run_ssh_harden
   [ "$status" -eq 0 ]
