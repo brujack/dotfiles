@@ -237,7 +237,13 @@ fleet_ids() {
 @test "hostkeyalgorithms is pinned to RSA exactly for names in known_hosts_fleet" {
   local fleet="${REPO_ROOT}/.ssh/known_hosts_fleet" lit plat name pin=0 free=0
   local want=$'\nhostkeyalgorithms rsa-sha2-512,rsa-sha2-256\n'
-  for lit in $(config_literals) github.com example.org 192.168.51.17 192.168.51.12 192.168.51.20; do
+  local full
+  for full in claude workstation studio studio-1 laptop laptop-1 ratna ratna-1; do
+    full="${full}.home.conecrazy.ca"
+    ssh-keygen -F "${full}" -f "${fleet}" > /dev/null || { printf 'not in known_hosts_fleet: %s\n' "${full}"; return 1; }
+  done
+  for lit in $(config_literals) github.com example.org 192.168.51.17 192.168.51.12 192.168.51.20 \
+    {claude,workstation,studio,studio-1,laptop,laptop-1,ratna,ratna-1}.home.conecrazy.ca; do
     for plat in Darwin Linux; do
       resolve "${plat}" "${lit}"
       [ "${status}" -eq 0 ]
@@ -334,6 +340,18 @@ fleet_ids() {
     done
   done
   [ "${n}" -ge 20 ]
+}
+
+@test "known_hosts_fleet: every short host name has its full name on the same line" {
+  local fleet="${REPO_ROOT}/.ssh/known_hosts_fleet" names short n=0
+  while read -r names; do
+    for short in $(printf '%s\n' "${names}" | tr ',' '\n' | command grep -vE '[.]|-home$'); do
+      [[ ",${names}," == *",${short}.home.conecrazy.ca,"* ]] || { printf 'no full name: %s\n' "${short}"; return 1; }
+      n=$((n + 1))
+    done
+  done < <(awk '!/^#/ && NF { print $1 }' "${fleet}")
+  # claude, workstation, studio, studio-1, laptop, laptop-1, ratna, ratna-1
+  [ "${n}" -eq 8 ]
 }
 
 # The fleet hostnames other than claude and workstation (which route through the
