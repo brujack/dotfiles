@@ -2743,9 +2743,12 @@ Describe "OpenSSH server install" {
       $saved = $ErrorActionPreference
       try {
         $ErrorActionPreference = 'Stop'
+        $savedNative = $PSNativeCommandUseErrorActionPreference
+        $PSNativeCommandUseErrorActionPreference = $true
         $result = Invoke-OpenSshTool -Tool (Split-Path -Leaf $exe) -ArgumentList @('-NoProfile', '-Command', "[Console]::Error.WriteLine('OpenSSH_for_Windows_10.4p1'); exit 1")
       } finally {
         $ErrorActionPreference = $saved
+        $PSNativeCommandUseErrorActionPreference = $savedNative
       }
       $result.Output | Should -BeLike '*OpenSSH_for_Windows_10.4p1*'
       $result.ExitCode | Should -Be 1
@@ -2842,6 +2845,29 @@ Describe "OpenSSH server install" {
       Should -Invoke Invoke-WebRequest -Times 0 -Exactly
       Should -Invoke Invoke-Msiexec -Times 0 -Exactly
       Should -Invoke Write-Output -ParameterFilter { $InputObject -eq "OpenSSH server $OpenSshTargetVersion already installed" } -Times 1 -Exactly
+    }
+
+    It "reinstalls when sshd is one minor below the pinned version" {
+      $below = [version]"$($OpenSshTargetVersion.Major).$($OpenSshTargetVersion.Minor - 1)"
+      $script:versions = @($below, $OpenSshTargetVersion)
+      Install-OpenSshServer
+      Should -Invoke Invoke-Msiexec -Times 1 -Exactly
+    }
+
+    It "warns but does not uninstall when sshd is current and choco still lists openssh" {
+      $script:versions = @($OpenSshTargetVersion)
+      $script:chocoNames = @('openssh')
+      Mock Write-Warning { }
+      Install-OpenSshServer
+      Should -Invoke Write-Warning -ParameterFilter { $Message -like "*'openssh'*choco uninstall openssh*sshd service*" } -Times 1 -Exactly
+      Should -Invoke choco -Times 0 -Exactly
+    }
+
+    It "does not warn when sshd is current and choco has no openssh" {
+      $script:versions = @($OpenSshTargetVersion)
+      Mock Write-Warning { }
+      Install-OpenSshServer
+      Should -Invoke Write-Warning -Times 0 -Exactly
     }
 
     It "reinstalls when sshd is older than the pinned major.minor" {
