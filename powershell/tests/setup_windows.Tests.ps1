@@ -47,6 +47,7 @@ BeforeAll {
   function global:shutdown.exe { throw "unmocked call: shutdown.exe $args" }
   function global:git          { throw "unmocked call: git $args" }
   function global:npm          { throw "unmocked call: npm $args" }
+  function global:msiexec.exe  { throw "unmocked call: msiexec.exe $args" }
   . "$PSScriptRoot/../setup_windows.ps1"
 
   # Home guard (R9): every function below resolves its paths through Get-DotfilesHome and
@@ -166,7 +167,7 @@ AfterAll {
     (Get-PSProvider FileSystem).Home = $script:savedProviderHome
   }
   Remove-Variable -Name RealUpdateWrapper -Scope Global -ErrorAction SilentlyContinue
-  foreach ($name in @($script:stubbedNames) + @('choco', 'wsl', 'shutdown.exe', 'git', 'npm')) {
+  foreach ($name in @($script:stubbedNames) + @('choco', 'wsl', 'shutdown.exe', 'git', 'npm', 'msiexec.exe')) {
     Remove-Item -LiteralPath "function:$name" -ErrorAction SilentlyContinue
   }
 }
@@ -2676,6 +2677,214 @@ Describe "setup and update order and failure paths" {
       } finally {
         $script:DocumentsOverride = $savedDocs
         if ($script:joinStandIn) { Remove-Item -Path function:Join-Path }
+      }
+    }
+  }
+}
+
+Describe "OpenSSH server install" {
+  BeforeEach {
+    $global:LASTEXITCODE = 0
+    $script:RebootRequired = $false
+    $script:OpenSshInstallDirOverride = Join-Path $TestDrive 'openssh-install'
+    $script:OpenSshDownloadDirOverride = Join-Path $TestDrive 'openssh-download'
+    foreach ($d in @($script:OpenSshInstallDirOverride, $script:OpenSshDownloadDirOverride)) {
+      if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force }
+      $null = New-Item -ItemType Directory -Path $d
+    }
+  }
+  AfterAll {
+    Remove-Variable -Name OpenSshInstallDirOverride, OpenSshDownloadDirOverride -Scope Script -ErrorAction SilentlyContinue
+  }
+
+  Context "pins" {
+    It "pins the MSI to one version, URL and sha256" {
+      $OpenSshMsiVersion | Should -Be '10.4.0.0'
+      $OpenSshMsiUrl | Should -Be 'https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64-v10.4.0.0.msi'
+      $OpenSshMsiSha256 | Should -Be '788d8643464a01eb63640a2fd746f9ed23d106b5a901a35f88dc8cd40e446ac9'
+      $OpenSshMinVersion | Should -Be ([version]'9.0')
+    }
+  }
+
+  Context "Get-OpenSshInstallDir" {
+    It "returns the override when set" {
+      Get-OpenSshInstallDir | Should -Be $script:OpenSshInstallDirOverride
+    }
+    It "falls back to OpenSSH under ProgramFiles" {
+      $saved = $env:ProgramFiles
+      $savedOverride = $script:OpenSshInstallDirOverride
+      try {
+        $env:ProgramFiles = Join-Path $TestDrive 'pf'
+        $script:OpenSshInstallDirOverride = $null
+        Get-OpenSshInstallDir | Should -Be (Join-Path $env:ProgramFiles 'OpenSSH')
+      } finally {
+        $script:OpenSshInstallDirOverride = $savedOverride
+        if ($null -eq $saved) { Remove-Item Env:ProgramFiles -ErrorAction SilentlyContinue } else { $env:ProgramFiles = $saved }
+      }
+    }
+  }
+
+  Context "Invoke-OpenSshTool" {
+    It "runs the tool from the install dir, joins output with LF and returns the exit code" {
+      # pwsh stands in for an OpenSSH binary: a real native process, run from its own directory.
+      $exe = [Environment]::ProcessPath
+      $script:OpenSshInstallDirOverride = Split-Path -Parent $exe
+      $result = Invoke-OpenSshTool -Tool (Split-Path -Leaf $exe) -ArgumentList @('-NoProfile', '-Command', "'one'; 'two'; exit 3")
+      $result.Output | Should -Be "one`ntwo"
+      $result.ExitCode | Should -Be 3
+    }
+  }
+
+  Context "Get-OpenSshServerVersion" {
+    It "returns null when sshd.exe is absent" {
+      Mock Invoke-OpenSshTool { throw 'unexpected Invoke-OpenSshTool' }
+      Get-OpenSshServerVersion | Should -BeNullOrEmpty
+      Should -Invoke Invoke-OpenSshTool -Times 0 -Exactly
+    }
+    It "parses the major and minor version from sshd -V" {
+      Set-Content -LiteralPath (Join-Path $script:OpenSshInstallDirOverride 'sshd.exe') -Value 'x'
+      Mock Invoke-OpenSshTool { [pscustomobject]@{ Output = 'OpenSSH_for_Windows_10.4p1, LibreSSL 3.8.2'; ExitCode = 0 } }
+      Get-OpenSshServerVersion | Should -Be ([version]'10.4')
+      Should -Invoke Invoke-OpenSshTool -ParameterFilter { $Tool -eq 'sshd.exe' -and $ArgumentList -contains '-V' } -Times 1 -Exactly
+    }
+    It "returns null for unparseable output" {
+      Set-Content -LiteralPath (Join-Path $script:OpenSshInstallDirOverride 'sshd.exe') -Value 'x'
+      Mock Invoke-OpenSshTool { [pscustomobject]@{ Output = 'garbage'; ExitCode = 1 } }
+      Get-OpenSshServerVersion | Should -BeNullOrEmpty
+    }
+  }
+
+  Context "Invoke-Msiexec" {
+    It "returns 0 on success and does not request a reboot" {
+      Mock Start-Process { [pscustomobject]@{ ExitCode = 0 } }
+      Invoke-Msiexec -Path 'C:\x.msi' | Should -Be 0
+      $script:RebootRequired | Should -BeFalse
+      Should -Invoke Start-Process -ParameterFilter { $FilePath -eq 'msiexec.exe' -and $ArgumentList -contains '/qn' -and $ArgumentList -contains '/norestart' } -Times 1 -Exactly
+    }
+    It "treats 3010 as success and sets RebootRequired" {
+      Mock Start-Process { [pscustomobject]@{ ExitCode = 3010 } }
+      Invoke-Msiexec -Path 'C:\x.msi' | Should -Be 3010
+      $script:RebootRequired | Should -BeTrue
+    }
+    It "throws on any other exit code" {
+      Mock Start-Process { [pscustomobject]@{ ExitCode = 1603 } }
+      { Invoke-Msiexec -Path 'C:\x.msi' } | Should -Throw '*msiexec exit 1603*'
+    }
+  }
+
+  Context "Install-OpenSshServer" {
+    BeforeEach {
+      $script:chocoNames = @()
+      $script:chocoUninstallExit = 0
+      $script:versions = @($null, [version]'10.4')
+      $script:versionCalls = 0
+      $script:hash = $OpenSshMsiSha256.ToUpper()
+      $script:calls = [System.Collections.Generic.List[string]]::new()
+      Mock Get-ChocoInstalledName { $script:chocoNames }
+      Mock choco { $script:calls.Add('choco'); $global:LASTEXITCODE = $script:chocoUninstallExit }
+      Mock Get-OpenSshServerVersion {
+        $i = [Math]::Min($script:versionCalls, $script:versions.Count - 1)
+        $script:versionCalls++
+        $script:versions[$i]
+      }
+      Mock Invoke-WebRequest { $script:calls.Add('download'); Set-Content -LiteralPath $OutFile -Value 'msi' }
+      Mock Get-FileHash { [pscustomobject]@{ Hash = $script:hash } }
+      Mock Invoke-Msiexec { $script:calls.Add('msiexec'); 0 }
+      Mock Write-Output { }
+    }
+
+    It "downloads the pinned URL, verifies, installs and removes the MSI" {
+      Install-OpenSshServer
+      Should -Invoke Invoke-WebRequest -ParameterFilter { $Uri -eq $OpenSshMsiUrl } -Times 1 -Exactly
+      Should -Invoke Invoke-Msiexec -Times 1 -Exactly
+      Get-ChildItem -LiteralPath $script:OpenSshDownloadDirOverride | Should -BeNullOrEmpty
+      $script:calls | Should -Be @('download', 'msiexec')
+    }
+
+    It "compares the hash case-insensitively" {
+      $script:hash = $OpenSshMsiSha256.ToLower()
+      { Install-OpenSshServer } | Should -Not -Throw
+      Should -Invoke Invoke-Msiexec -Times 1 -Exactly
+    }
+
+    It "throws on a sha256 mismatch, deletes the file and never runs msiexec" {
+      $script:hash = 'AB' * 32
+      { Install-OpenSshServer } | Should -Throw '*OpenSSH MSI sha256 mismatch*'
+      Should -Invoke Invoke-Msiexec -Times 0 -Exactly
+      Get-ChildItem -LiteralPath $script:OpenSshDownloadDirOverride | Should -BeNullOrEmpty
+    }
+
+    It "does nothing when sshd is already at 10.4" {
+      $script:versions = @([version]'10.4')
+      Install-OpenSshServer
+      Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+      Should -Invoke Invoke-Msiexec -Times 0 -Exactly
+      Should -Invoke Write-Output -ParameterFilter { $InputObject -like 'OpenSSH server 10.4* already installed' } -Times 1 -Exactly
+    }
+
+    It "reinstalls when sshd is older than 10.4" {
+      $script:versions = @([version]'9.5', [version]'10.4')
+      Install-OpenSshServer
+      Should -Invoke Invoke-Msiexec -Times 1 -Exactly
+    }
+
+    It "uninstalls Chocolatey openssh once, before the download" {
+      $script:chocoNames = @('git', 'openssh')
+      Install-OpenSshServer
+      Should -Invoke choco -ParameterFilter { $args[0] -eq 'uninstall' -and $args[1] -eq 'openssh' -and $args -contains '-y' } -Times 1 -Exactly
+      $script:calls | Should -Be @('choco', 'download', 'msiexec')
+    }
+
+    It "does not call choco when openssh is not a Chocolatey package" {
+      $script:chocoNames = @('git')
+      Install-OpenSshServer
+      Should -Invoke choco -Times 0 -Exactly
+    }
+
+    It "throws when the Chocolatey uninstall fails, before any download" {
+      $script:chocoNames = @('openssh')
+      $script:chocoUninstallExit = 1
+      { Install-OpenSshServer } | Should -Throw '*choco uninstall openssh failed: exit 1*'
+      Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+    }
+
+    It "throws when the installed sshd is below 9.0" {
+      $script:versions = @($null, [version]'8.1')
+      { Install-OpenSshServer } | Should -Throw '*sshd 8.1 is below 9.0*'
+    }
+
+    It "throws when sshd cannot be read after install" {
+      $script:versions = @($null)
+      { Install-OpenSshServer } | Should -Throw '*is below 9.0*'
+    }
+
+    It "accepts a post-install sshd at the 9.0 floor" {
+      $script:versions = @($null, [version]'9.0')
+      { Install-OpenSshServer } | Should -Not -Throw
+    }
+
+    It "records a reboot when msiexec exits 3010" {
+      Mock Invoke-Msiexec { $script:RebootRequired = $true; 3010 }
+      Install-OpenSshServer
+      $script:RebootRequired | Should -BeTrue
+    }
+
+    It "propagates a msiexec failure and still removes the MSI" {
+      Mock Invoke-Msiexec { throw 'msiexec exit 1603' }
+      { Install-OpenSshServer } | Should -Throw '*msiexec exit 1603*'
+      Get-ChildItem -LiteralPath $script:OpenSshDownloadDirOverride | Should -BeNullOrEmpty
+    }
+
+    It "downloads to the system temp dir when no override is set" {
+      $saved = $script:OpenSshDownloadDirOverride
+      try {
+        $script:OpenSshDownloadDirOverride = $null
+        Mock Invoke-WebRequest { $script:calls.Add($OutFile) }
+        Mock Get-FileHash { throw 'stop after download' }
+        { Install-OpenSshServer } | Should -Throw '*stop after download*'
+        $script:calls[0] | Should -BeLike ((Join-Path ([IO.Path]::GetTempPath()) 'OpenSSH-Win64-v10.4.0.0.msi'))
+      } finally {
+        $script:OpenSshDownloadDirOverride = $saved
       }
     }
   }

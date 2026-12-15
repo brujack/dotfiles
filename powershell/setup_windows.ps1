@@ -28,6 +28,14 @@ param(
 # tests/scripts/windows_npm_pins.bats fails if the two differ.
 $FirecrawlCliVersion = '1.26.3'
 
+# Win32-OpenSSH MSI for cruncher's sshd. The version, URL and sha256 describe one release asset
+# and are bumped together; the sha256 is verified before msiexec runs.
+$OpenSshMsiVersion = '10.4.0.0'
+$OpenSshMsiUrl = 'https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64-v10.4.0.0.msi'
+$OpenSshMsiSha256 = '788d8643464a01eb63640a2fd746f9ed23d106b5a901a35f88dc8cd40e446ac9'
+# Floor for the post-install check: below this the PQ key exchange the config relies on is absent.
+$OpenSshMinVersion = [version]'9.0'
+
 # Single source of the home directory; tests set $script:DotfilesHomeOverride so no
 # test resolves to the real profile.
 function Get-DotfilesHome {
@@ -249,6 +257,75 @@ function Set-NpmGlobalPackages {
   $global:LASTEXITCODE = 0
   npm install -g "firecrawl-cli@$FirecrawlCliVersion"
   if ($LASTEXITCODE -ne 0) { throw "npm install failed with exit code $LASTEXITCODE" }
+}
+
+# Tests set $script:OpenSshInstallDirOverride so nothing reaches the real Program Files.
+function Get-OpenSshInstallDir {
+  if ($script:OpenSshInstallDirOverride) { $script:OpenSshInstallDirOverride } else { Join-Path $env:ProgramFiles 'OpenSSH' }
+}
+
+# Thin wrapper so Pester can mock the OpenSSH binaries (it cannot mock an Application).
+function Invoke-OpenSshTool {
+  param(
+    [Parameter(Mandatory)][string]$Tool,
+    [string[]]$ArgumentList = @()
+  )
+  $global:LASTEXITCODE = 0
+  $output = & (Join-Path (Get-OpenSshInstallDir) $Tool) @ArgumentList 2>&1
+  $code = $LASTEXITCODE
+  [pscustomobject]@{ Output = (@($output | ForEach-Object { [string]$_ }) -join "`n"); ExitCode = $code }
+}
+
+# major.minor of the installed Win32-OpenSSH sshd, or $null when it is absent or unreadable.
+function Get-OpenSshServerVersion {
+  if (-Not (Test-Path -LiteralPath (Join-Path (Get-OpenSshInstallDir) 'sshd.exe'))) { return $null }
+  $result = Invoke-OpenSshTool -Tool 'sshd.exe' -ArgumentList @('-V')
+  if ($result.Output -match 'OpenSSH_for_Windows_(\d+)\.(\d+)') { return [version]"$($Matches[1]).$($Matches[2])" }
+  $null
+}
+
+# Thin wrapper so Pester can mock the installer. 3010 means installed, reboot pending.
+function Invoke-Msiexec {
+  param([Parameter(Mandatory)][string]$Path)
+  $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i', "`"$Path`"", '/qn', '/norestart' -Wait -PassThru
+  $code = [int]$process.ExitCode
+  if ($code -eq 3010) { $script:RebootRequired = $true }
+  elseif ($code -ne 0) { throw "msiexec exit $code" }
+  $code
+}
+
+function Install-OpenSshServer {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode')]
+  [CmdletBinding()]
+  param()
+  # Chocolatey's openssh package is 8.0 and would own the same service and files as the MSI.
+  if ((Get-ChocoInstalledName) -contains 'openssh') {
+    $global:LASTEXITCODE = 0
+    choco uninstall openssh -y
+    if ($LASTEXITCODE -ne 0) { throw "choco uninstall openssh failed: exit $LASTEXITCODE" }
+  }
+  $current = Get-OpenSshServerVersion
+  if ($null -ne $current -and $current -ge [version]'10.4') {
+    Write-Output "OpenSSH server $current already installed"
+    return
+  }
+  $dir = if ($script:OpenSshDownloadDirOverride) { $script:OpenSshDownloadDirOverride } else { [IO.Path]::GetTempPath() }
+  $msi = Join-Path $dir "OpenSSH-Win64-v$OpenSshMsiVersion.msi"
+  try {
+    $ProgressPreference = 'SilentlyContinue'
+    Invoke-WebRequest -Uri $OpenSshMsiUrl -OutFile $msi
+    $actual = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash
+    if ($actual -ne $OpenSshMsiSha256) { throw 'OpenSSH MSI sha256 mismatch' }
+    $null = Invoke-Msiexec -Path $msi
+  }
+  finally {
+    Remove-Item -LiteralPath $msi -Force -ErrorAction SilentlyContinue
+  }
+  $installed = Get-OpenSshServerVersion
+  if ($null -eq $installed -or $installed -lt $OpenSshMinVersion) {
+    $shown = if ($null -eq $installed) { 'not found' } else { "$installed" }
+    throw "sshd $shown is below $OpenSshMinVersion"
+  }
 }
 
 function Get-ChocoPackageListPath {
