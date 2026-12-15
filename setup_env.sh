@@ -58,6 +58,7 @@ source "${_SETUP_ENV_DIR}/lib/fleet_host_name.sh"
 source "${_SETUP_ENV_DIR}/lib/ssh_keys.sh"
 source "${_SETUP_ENV_DIR}/lib/ssh_authorized_keys.sh"
 source "${_SETUP_ENV_DIR}/lib/ssh_harden.sh"
+source "${_SETUP_ENV_DIR}/lib/ssh_wsl.sh"
 # Unset so no lib reuses it: its value depends on how the caller named this
 # file ("." for ./setup_env.sh, absolute when tests source it by full path).
 unset _SETUP_ENV_DIR

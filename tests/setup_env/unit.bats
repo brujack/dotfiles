@@ -3698,7 +3698,7 @@ _tracked_lib_count() {
     linux_shared.sh:install_git_linux linux_ubuntu.sh:install_ubuntu_packages
     macos.sh:install_rosetta repo_sessions.sh:install_repo_sessions ssh_keys.sh:run_ssh_keys
     ssh_authorized_keys.sh:run_authorized_keys ssh_harden.sh:run_ssh_harden
-    update_summary.sh:_update_summary
+    ssh_wsl.sh:run_wsl_sshd_dropin update_summary.sh:_update_summary
     workflows.sh:setup_claude_plugins)
   [ "${#_markers[@]}" -eq "$(_tracked_lib_count)" ]
   run env -u GO_VER bash -c '

@@ -112,6 +112,7 @@ tests/setup_env/shellcheck_pin.bats
 tests/setup_env/ssh_authorized_keys.bats
 tests/setup_env/ssh_harden.bats
 tests/setup_env/ssh_keys.bats
+tests/setup_env/ssh_wsl.bats
 tests/setup_env/tfenv.bats
 tests/setup_env/unit.bats
 tests/setup_env/update_apt.bats
