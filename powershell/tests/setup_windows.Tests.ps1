@@ -838,7 +838,7 @@ Describe "setup marker in the registry" {
     It "creates an absent key with -Force and -ErrorAction Stop first" {
       Mock Test-Path { $false }
       Write-SetupMarker
-      Should -Invoke New-Item -Times 1 -Exactly -ParameterFilter { $Path -eq 'HKLM:\Test\dotfiles' -and $Force  }
+      Should -Invoke New-Item -Times 1 -Exactly -ParameterFilter { $Path -eq 'HKLM:\Test\dotfiles' -and $Force -and $ErrorAction -eq 'Stop' }
       Should -Invoke Set-ItemProperty -Times 1 -Exactly
     }
     It "fails when the key cannot be created, and writes no value" {
@@ -2752,7 +2752,7 @@ Describe "Set-ExplorerOption" {
     Mock Test-Path { $false }
     Mock New-Item { }
     Set-ExplorerOption
-    Should -Invoke New-Item -Times 2 -Exactly -ParameterFilter { $Force  }
+    Should -Invoke New-Item -Times 2 -Exactly -ParameterFilter { $Force -and $ErrorAction -eq 'Stop' }
   }
   It "creates nothing when the keys exist" {
     Set-ExplorerOption
