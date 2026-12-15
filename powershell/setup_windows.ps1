@@ -623,6 +623,127 @@ function Set-OpenSshServerConfig {
   Remove-OpenSshStrayHostKey
 }
 
+# The Windows sshd and WSL networking steps are for one machine. Tests set
+# $script:ComputerNameOverride so no test depends on the real computer name.
+function Test-IsCruncher {
+  $name = if ($script:ComputerNameOverride) { $script:ComputerNameOverride } else { $env:COMPUTERNAME }
+  "$name" -eq 'cruncher'
+}
+
+# Tests set $script:WslConfigPathOverride so nothing reaches the real profile.
+function Get-WslConfigPath {
+  if ($script:WslConfigPathOverride) { $script:WslConfigPathOverride } else { Join-Path $env:USERPROFILE '.wslconfig' }
+}
+
+# Returns Line with Key=Value set in [Section]: the first matching key line is replaced (left as is
+# when it already holds Value), else the key goes after the section's last non-blank line, else the
+# section is appended after a blank line. Section and key names compare case-insensitively. Callers wrap the call in @() because PowerShell unrolls the result.
+function Set-IniValue {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Pure function over an in-memory array; it changes no state')]
+  [CmdletBinding()]
+  [OutputType([string[]])]
+  param(
+    [string[]]$Line,
+    [Parameter(Mandatory)][string]$Section,
+    [Parameter(Mandatory)][string]$Key,
+    [Parameter(Mandatory)][string]$Value
+  )
+  $out = [System.Collections.Generic.List[string]]::new()
+  foreach ($item in @($Line)) { $out.Add($item) }
+  $inSection = $false
+  $sectionFound = $false
+  $lastInSection = -1
+  for ($i = 0; $i -lt $out.Count; $i++) {
+    $text = $out[$i].Trim()
+    if ($text -match '^\[(.+)\]$') {
+      $inSection = ($Matches[1].Trim() -eq $Section)
+      if ($inSection -and -Not $sectionFound) { $sectionFound = $true; $lastInSection = $i }
+      continue
+    }
+    if (-Not $inSection) { continue }
+    if ($text -match '^([^=;#\s][^=]*?)\s*=\s*(.*)$' -and $Matches[1] -eq $Key) {
+      if ($Matches[2] -cne $Value) { $out[$i] = "$Key=$Value" }
+      return $out.ToArray()
+    }
+    if ($text -ne '') { $lastInSection = $i }
+  }
+  if ($sectionFound) {
+    $out.Insert($lastInSection + 1, "$Key=$Value")
+  } else {
+    if ($out.Count -gt 0 -and $out[$out.Count - 1].Trim() -ne '') { $out.Add('') }
+    $out.Add("[$Section]")
+    $out.Add("$Key=$Value")
+  }
+  $out.ToArray()
+}
+
+# Mirrored networking lets Windows sshd and WSL sshd share the host's addresses; the idle timeouts
+# keep the WSL VM running after its last session closes. Nothing here runs wsl --shutdown.
+function Set-WslConfig {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it writes only when the file would change')]
+  [CmdletBinding()]
+  param()
+  $path = Get-WslConfigPath
+  $original = ''
+  if (Test-Path -LiteralPath $path) { $original = [IO.File]::ReadAllText($path) }
+  $old = @()
+  if ($original -ne '') {
+    $old = @($original -split "\r?\n")
+    if ($old[$old.Count - 1] -eq '') { $old = @($old[0..($old.Count - 2)]) }
+  }
+  $new = $old
+  foreach ($setting in @(
+      @('wsl2', 'networkingMode', 'mirrored'),
+      @('wsl2', 'vmIdleTimeout', '-1'),
+      @('general', 'instanceIdleTimeout', '-1'))) {
+    $new = @(Set-IniValue -Line $new -Section $setting[0] -Key $setting[1] -Value $setting[2])
+  }
+  if (($new -join "`n") -ne ($old -join "`n")) {
+    $newline = if ($original -eq '' -or $original.Contains("`r`n")) { "`r`n" } else { "`n" }
+    [IO.File]::WriteAllText($path, (($new -join $newline) + $newline), [Text.UTF8Encoding]::new($false))
+  }
+  Write-Information 'WSL networking changes apply after: wsl --shutdown' -InformationAction Continue
+}
+
+# Name of the distribution WSL starts by default, from the per-user Lxss registry key.
+function Get-WslDefaultDistro {
+  $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
+  try {
+    $default = (Get-ItemProperty -Path $key -Name 'DefaultDistribution' -ErrorAction Stop).DefaultDistribution
+  }
+  catch {
+    throw "could not read the default WSL distribution from ${key}: $($_.Exception.Message)"
+  }
+  if (-Not $default) { throw "no DefaultDistribution value under $key" }
+  try {
+    (Get-ItemProperty -Path "$key\$default" -Name 'DistributionName' -ErrorAction Stop).DistributionName
+  }
+  catch {
+    throw "could not read DistributionName from $key\${default}: $($_.Exception.Message)"
+  }
+}
+
+# Starts the default distribution at boot, so its sshd runs without anyone logging in.
+function Register-WslBootTask {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it skips when the task already matches')]
+  [CmdletBinding()]
+  param()
+  $taskName = 'dotfiles-wsl-boot'
+  $distro = Get-WslDefaultDistro
+  $arguments = "-d $distro --exec /bin/true"
+  $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+  foreach ($current in @($existing.Actions)) {
+    if ($current.Execute -eq 'wsl.exe' -and $current.Arguments -eq $arguments) {
+      Write-Information "skip: scheduled task $taskName already runs wsl.exe $arguments" -InformationAction Continue
+      return
+    }
+  }
+  $action = New-ScheduledTaskAction -Execute 'wsl.exe' -Argument $arguments
+  $trigger = New-ScheduledTaskTrigger -AtStartup
+  $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType S4U
+  $null = Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Force -ErrorAction Stop
+}
+
 function Get-ChocoPackageListPath {
   Join-Path -Path $PSScriptRoot -ChildPath 'choco_packages.psd1'
 }
@@ -962,6 +1083,17 @@ function Invoke-DotfilesSetup {
   Invoke-Step -Name 'Set-ExplorerOption' -Action { Set-ExplorerOption }
   Invoke-Step -Name 'Set-UserExecutionPolicy' -Action { Set-UserExecutionPolicy }
   Invoke-Step -Name 'Install-WSL' -Action { Install-WSL }
+  if (Test-IsCruncher) {
+    $sshdFailedBefore = $script:FailedSteps.Count
+    Invoke-Step -Name 'Install-OpenSshServer' -Action { Install-OpenSshServer }
+    if ($script:FailedSteps.Count -eq $sshdFailedBefore) {
+      Invoke-Step -Name 'Set-OpenSshServerConfig' -Action { Set-OpenSshServerConfig }
+    }
+    Invoke-Step -Name 'Set-WslConfig' -Action { Set-WslConfig }
+    Invoke-Step -Name 'Register-WslBootTask' -Action { Register-WslBootTask }
+  } else {
+    Write-Information 'skip: OpenSSH server and WSL networking run on cruncher only' -InformationAction Continue
+  }
   Invoke-Step -Name 'New-DirectoryStructure' -Action { New-DirectoryStructure }
   Invoke-Step -Name 'Set-GitConfigLink' -Action { Set-GitConfigLink }
   Invoke-Step -Name 'Install-AiConfig' -Action { Install-AiConfig }

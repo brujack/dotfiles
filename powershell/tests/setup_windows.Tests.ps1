@@ -12,7 +12,8 @@ BeforeAll {
   # file defines are recorded and removed again in AfterAll.
   $script:stubbedNames = @('Get-WindowsOptionalFeature', 'Enable-WindowsOptionalFeature',
     'Set-NetFirewallProfile', 'Get-NetFirewallProfile', 'Install-Module', 'Update-Module',
-    'Set-PSRepository') | Where-Object { -Not (Get-Command $_ -ErrorAction SilentlyContinue) }
+    'Set-PSRepository', 'Get-ScheduledTask', 'New-ScheduledTaskAction', 'New-ScheduledTaskTrigger',
+    'New-ScheduledTaskPrincipal', 'Register-ScheduledTask') | Where-Object { -Not (Get-Command $_ -ErrorAction SilentlyContinue) }
   if (-Not (Get-Command Get-WindowsOptionalFeature -ErrorAction SilentlyContinue)) {
     function global:Get-WindowsOptionalFeature { [CmdletBinding()] param([switch]$Online, [string]$FeatureName) }
   }
@@ -38,6 +39,22 @@ BeforeAll {
     if (-Not (Get-Command $name -ErrorAction SilentlyContinue)) {
       Set-Item -Path "function:global:$name" -Value { param($Name, $RequiredVersion, $Repository, $Scope, [switch]$Force) }
     }
+  }
+  # ScheduledTasks module cmdlets exist only on Windows; stubs carry the parameters production binds.
+  if (-Not (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue)) {
+    function global:Get-ScheduledTask { [CmdletBinding()] param([string]$TaskName) }
+  }
+  if (-Not (Get-Command New-ScheduledTaskAction -ErrorAction SilentlyContinue)) {
+    function global:New-ScheduledTaskAction { [CmdletBinding()] param([string]$Execute, [string]$Argument) }
+  }
+  if (-Not (Get-Command New-ScheduledTaskTrigger -ErrorAction SilentlyContinue)) {
+    function global:New-ScheduledTaskTrigger { [CmdletBinding()] param([switch]$AtStartup) }
+  }
+  if (-Not (Get-Command New-ScheduledTaskPrincipal -ErrorAction SilentlyContinue)) {
+    function global:New-ScheduledTaskPrincipal { [CmdletBinding()] param([string]$UserId, [string]$LogonType) }
+  }
+  if (-Not (Get-Command Register-ScheduledTask -ErrorAction SilentlyContinue)) {
+    function global:Register-ScheduledTask { [CmdletBinding()] param([string]$TaskName, $Action, $Trigger, $Principal, [switch]$Force) }
   }
   # Native commands are shadowed by throwing global functions, always: a function outranks an
   # Application or ExternalScript (npm.ps1) in command resolution, and Pester cannot mock
@@ -80,6 +97,9 @@ BeforeAll {
   $env:APPDATA = Join-Path $TestDrive 'appdata'
   $script:DocumentsOverride = Join-Path $TestDrive 'documents'
   Assert-TestDriveHome
+  # Not cruncher: a test that runs the real Invoke-DotfilesSetup must never reach the sshd or WSL steps.
+  $script:ComputerNameOverride = 'test-host'
+  $script:WslConfigPathOverride = Join-Path $TestDrive 'wslconfig-guard'
   $script:aiConfigPath = Join-Segment (Get-DotfilesHome) 'git-repos/personal/ai-config'
 
   # Real-effect helpers. Every one re-checks the TestDrive guard before it deletes or writes
@@ -151,6 +171,8 @@ BeforeAll {
   Mock Update-Module                  { throw "unmocked call: Update-Module $args" }
   Mock Set-PSRepository               { throw "unmocked call: Set-PSRepository $args" }
   Mock Update-PowerShellModule        { throw "unmocked call: Update-PowerShellModule $args" }
+  Mock Get-ScheduledTask              { throw "unmocked call: Get-ScheduledTask $args" }
+  Mock Register-ScheduledTask         { throw "unmocked call: Register-ScheduledTask $args" }
 
 }
 
@@ -1299,6 +1321,249 @@ Describe "Invoke-DotfilesSetup" {
       Invoke-DotfilesSetup
       $script:seq -join ',' | Should -Be 'marker,choco'
     }
+  }
+}
+
+Describe "Test-IsCruncher" {
+  AfterEach { $script:ComputerNameOverride = 'test-host' }
+
+  It "is true for cruncher in any case" {
+    foreach ($name in 'cruncher', 'CRUNCHER', 'Cruncher') {
+      $script:ComputerNameOverride = $name
+      Test-IsCruncher | Should -BeTrue
+    }
+  }
+  It "is false for another name, including one that merely contains cruncher" {
+    foreach ($name in 'workstation', 'cruncher2', 'xcruncher') {
+      $script:ComputerNameOverride = $name
+      Test-IsCruncher | Should -BeFalse
+    }
+  }
+  It "reads COMPUTERNAME when no override is set" {
+    $saved = $env:COMPUTERNAME
+    try {
+      $script:ComputerNameOverride = $null
+      $env:COMPUTERNAME = 'CRUNCHER'
+      Test-IsCruncher | Should -BeTrue
+      $env:COMPUTERNAME = 'laptop'
+      Test-IsCruncher | Should -BeFalse
+    }
+    finally {
+      $script:ComputerNameOverride = 'test-host'
+      if ($null -eq $saved) { Remove-Item -LiteralPath 'Env:COMPUTERNAME' -ErrorAction SilentlyContinue } else { $env:COMPUTERNAME = $saved }
+    }
+  }
+}
+
+Describe "Get-WslConfigPath" {
+  It "uses the override when set" {
+    $script:WslConfigPathOverride = Join-Path $TestDrive 'override-wslconfig'
+    Get-WslConfigPath | Should -Be (Join-Path $TestDrive 'override-wslconfig')
+  }
+  It "falls back to .wslconfig under USERPROFILE" {
+    $saved = $env:USERPROFILE
+    $savedOverride = $script:WslConfigPathOverride
+    try {
+      $script:WslConfigPathOverride = $null
+      $env:USERPROFILE = Join-Path $TestDrive 'profile'
+      Get-WslConfigPath | Should -Be (Join-Path (Join-Path $TestDrive 'profile') '.wslconfig')
+    }
+    finally {
+      $env:USERPROFILE = $saved
+      $script:WslConfigPathOverride = $savedOverride
+    }
+  }
+}
+
+Describe "Set-IniValue" {
+  It "appends the section and key to an empty file" {
+    $r = @(Set-IniValue -Line @() -Section 'wsl2' -Key 'vmIdleTimeout' -Value '-1')
+    $r | Should -Be @('[wsl2]', 'vmIdleTimeout=-1')
+  }
+  It "replaces an existing key in place, matching section and key case-insensitively" {
+    $in = @('[general]', 'a=1', '[WSL2]', 'x=1', 'VMIDLETIMEOUT = 5', 'y=2')
+    $r = @(Set-IniValue -Line $in -Section 'wsl2' -Key 'vmIdleTimeout' -Value '-1')
+    $r | Should -Be @('[general]', 'a=1', '[WSL2]', 'x=1', 'vmIdleTimeout=-1', 'y=2')
+  }
+  It "leaves a line that already has the value untouched, spacing included" {
+    $in = @('[wsl2]', 'vmIdleTimeout = -1')
+    @(Set-IniValue -Line $in -Section 'wsl2' -Key 'vmIdleTimeout' -Value '-1') | Should -Be $in
+  }
+  It "appends a missing key after the last line of its section, before the next section" {
+    $in = @('[wsl2]', 'memory=8GB', '', '[general]', 'g=1')
+    $r = @(Set-IniValue -Line $in -Section 'wsl2' -Key 'vmIdleTimeout' -Value '-1')
+    $r | Should -Be @('[wsl2]', 'memory=8GB', 'vmIdleTimeout=-1', '', '[general]', 'g=1')
+  }
+  It "appends a missing section after a blank line and keeps every other line" {
+    $in = @('# comment', '[wsl2]', 'memory=8GB')
+    $r = @(Set-IniValue -Line $in -Section 'general' -Key 'instanceIdleTimeout' -Value '-1')
+    $r | Should -Be @('# comment', '[wsl2]', 'memory=8GB', '', '[general]', 'instanceIdleTimeout=-1')
+  }
+  It "does not treat a commented-out key as the key" {
+    $in = @('[wsl2]', '# vmIdleTimeout=5')
+    $r = @(Set-IniValue -Line $in -Section 'wsl2' -Key 'vmIdleTimeout' -Value '-1')
+    $r | Should -Be @('[wsl2]', '# vmIdleTimeout=5', 'vmIdleTimeout=-1')
+  }
+}
+
+Describe "Set-WslConfig" {
+  BeforeEach {
+    $script:wslConfig = Join-Path $TestDrive 'wslconfig'
+    if (Test-Path -LiteralPath $script:wslConfig) { Remove-Item -LiteralPath $script:wslConfig -Force }
+    $script:WslConfigPathOverride = $script:wslConfig
+    $script:info = [System.Collections.Generic.List[string]]::new()
+    Mock Write-Information { $script:info.Add("$MessageData") }
+    Mock wsl { throw "unmocked call: wsl $args" }
+  }
+  AfterEach { $script:WslConfigPathOverride = Join-Path $TestDrive 'wslconfig-guard' }
+
+  It "creates the file with the three keys when it is absent, as UTF-8 without a BOM" {
+    Set-WslConfig
+    [IO.File]::ReadAllLines($script:wslConfig) | Should -Be @(
+      '[wsl2]', 'networkingMode=mirrored', 'vmIdleTimeout=-1', '', '[general]', 'instanceIdleTimeout=-1')
+    ([IO.File]::ReadAllBytes($script:wslConfig))[0] | Should -Not -Be 0xEF
+  }
+  It "keeps other keys, other sections and comments" {
+    [IO.File]::WriteAllText($script:wslConfig, "# mine`r`n[wsl2]`r`nmemory=8GB`r`n[interop]`r`nenabled=true`r`n")
+    Set-WslConfig
+    $lines = [IO.File]::ReadAllLines($script:wslConfig)
+    $lines | Should -Contain '# mine'
+    $lines | Should -Contain 'memory=8GB'
+    $lines | Should -Contain '[interop]'
+    $lines | Should -Contain 'enabled=true'
+    $lines | Should -Contain 'networkingMode=mirrored'
+    $lines | Should -Contain 'vmIdleTimeout=-1'
+    $lines | Should -Contain 'instanceIdleTimeout=-1'
+  }
+  It "replaces a differing value in place" {
+    [IO.File]::WriteAllText($script:wslConfig, "[wsl2]`r`nnetworkingMode=nat`r`nmemory=8GB`r`nvmIdleTimeout=-1`r`n[general]`r`ninstanceIdleTimeout=-1`r`n")
+    Set-WslConfig
+    [IO.File]::ReadAllLines($script:wslConfig) | Should -Be @(
+      '[wsl2]', 'networkingMode=mirrored', 'memory=8GB', 'vmIdleTimeout=-1', '[general]', 'instanceIdleTimeout=-1')
+  }
+  It "does not write when the file already holds the three values" {
+    $text = "[wsl2]`r`nnetworkingMode=mirrored`r`nvmIdleTimeout=-1`r`n`r`n[general]`r`ninstanceIdleTimeout=-1`r`n"
+    [IO.File]::WriteAllText($script:wslConfig, $text)
+    $old = [DateTime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    (Get-Item -LiteralPath $script:wslConfig).LastWriteTimeUtc = $old
+    Set-WslConfig
+    (Get-Item -LiteralPath $script:wslConfig).LastWriteTimeUtc | Should -Be $old
+    [IO.File]::ReadAllText($script:wslConfig) | Should -Be $text
+  }
+  It "says the change applies after wsl --shutdown and never calls wsl" {
+    Set-WslConfig
+    $script:info | Should -Contain 'WSL networking changes apply after: wsl --shutdown'
+    Should -Invoke wsl -Times 0 -Exactly
+  }
+}
+
+Describe "Get-WslDefaultDistro" {
+  BeforeEach {
+    $script:lxss = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
+  }
+  It "returns the DistributionName of the key named by DefaultDistribution" {
+    Mock Get-ItemProperty { [pscustomobject]@{ DefaultDistribution = '{abc}' } } -ParameterFilter { $Path -eq $script:lxss }
+    Mock Get-ItemProperty { [pscustomobject]@{ DistributionName = 'Ubuntu-26.04' } } -ParameterFilter { $Path -eq "$($script:lxss)\{abc}" }
+    Get-WslDefaultDistro | Should -Be 'Ubuntu-26.04'
+  }
+  It "throws naming the key when the Lxss key cannot be read" {
+    Mock Get-ItemProperty { throw 'no such key' } -ParameterFilter { $Path -eq $script:lxss }
+    { Get-WslDefaultDistro } | Should -Throw '*Lxss*'
+  }
+  It "throws naming the key when no default distribution is set" {
+    Mock Get-ItemProperty { [pscustomobject]@{ DefaultDistribution = $null } } -ParameterFilter { $Path -eq $script:lxss }
+    { Get-WslDefaultDistro } | Should -Throw '*DefaultDistribution*'
+  }
+}
+
+Describe "Register-WslBootTask" {
+  BeforeEach {
+    $script:registered = [System.Collections.Generic.List[object]]::new()
+    $script:existing = $null
+    Mock Get-WslDefaultDistro { 'Ubuntu-26.04' }
+    Mock Get-ScheduledTask { $script:existing }
+    Mock New-ScheduledTaskAction { [pscustomobject]@{ Execute = $Execute; Argument = $Argument } }
+    Mock New-ScheduledTaskTrigger { [pscustomobject]@{ AtStartup = [bool]$AtStartup } }
+    Mock New-ScheduledTaskPrincipal { [pscustomobject]@{ UserId = $UserId; LogonType = "$LogonType" } }
+    Mock Register-ScheduledTask { $script:registered.Add([pscustomobject]@{ TaskName = $TaskName; Action = $Action; Trigger = $Trigger; Principal = $Principal; Force = [bool]$Force }) }
+    Mock Write-Information { }
+  }
+
+  It "registers dotfiles-wsl-boot with wsl.exe, an at-startup trigger and an S4U principal" {
+    Register-WslBootTask
+    $script:registered.Count | Should -Be 1
+    $t = $script:registered[0]
+    $t.TaskName | Should -Be 'dotfiles-wsl-boot'
+    $t.Action.Execute | Should -Be 'wsl.exe'
+    $t.Action.Argument | Should -Be '-d Ubuntu-26.04 --exec /bin/true'
+    $t.Trigger.AtStartup | Should -BeTrue
+    $t.Principal.LogonType | Should -Be 'S4U'
+    $t.Principal.UserId | Should -Be "$($env:USERDOMAIN)\$($env:USERNAME)"
+    $t.Force | Should -BeTrue
+  }
+  It "does not register when a task with the same execute and arguments exists" {
+    $script:existing = [pscustomobject]@{ Actions = @([pscustomobject]@{ Execute = 'wsl.exe'; Arguments = '-d Ubuntu-26.04 --exec /bin/true' }) }
+    Register-WslBootTask
+    Should -Invoke Register-ScheduledTask -Times 0 -Exactly
+  }
+  It "registers again when the existing task points at another distribution" {
+    $script:existing = [pscustomobject]@{ Actions = @([pscustomobject]@{ Execute = 'wsl.exe'; Arguments = '-d Debian --exec /bin/true' }) }
+    Register-WslBootTask
+    Should -Invoke Register-ScheduledTask -Times 1 -Exactly
+  }
+  It "registers nothing and fails when the default distribution is unknown" {
+    Mock Get-WslDefaultDistro { throw 'no default distribution' }
+    { Register-WslBootTask } | Should -Throw '*no default distribution*'
+    Should -Invoke Register-ScheduledTask -Times 0 -Exactly
+  }
+}
+
+Describe "Invoke-DotfilesSetup on cruncher" {
+  BeforeEach {
+    $script:FailedSteps = [System.Collections.Generic.List[string]]::new()
+    $script:order = [System.Collections.Generic.List[string]]::new()
+    $script:info = [System.Collections.Generic.List[string]]::new()
+    Mock Write-Information { $script:info.Add("$MessageData") }
+    Mock Test-SetupMarker { $false }
+    foreach ($name in @('Set-MachineSetting', 'Write-SetupMarker', 'Install-ChocolateyPackage', 'Update-SessionPath',
+        'Set-ExplorerOption', 'Set-UserExecutionPolicy', 'Install-WSL', 'Install-OpenSshServer', 'Set-OpenSshServerConfig',
+        'Set-WslConfig', 'Register-WslBootTask', 'New-DirectoryStructure', 'Set-GitConfigLink', 'Install-AiConfig',
+        'Set-ClaudeConfig', 'Set-CursorConfig', 'Set-PowerShellProfile', 'Set-NpmGlobalPackages')) {
+      Mock $name ([scriptblock]::Create("`$script:order.Add('$name')"))
+    }
+  }
+  AfterEach { $script:ComputerNameOverride = 'test-host' }
+
+  It "runs the four steps right after Install-WSL, in order" {
+    $script:ComputerNameOverride = 'cruncher'
+    Invoke-DotfilesSetup
+    $script:order -join ',' | Should -Be ('Set-MachineSetting,Write-SetupMarker,Install-ChocolateyPackage,Update-SessionPath,' +
+      'Set-ExplorerOption,Set-UserExecutionPolicy,Install-WSL,Install-OpenSshServer,Set-OpenSshServerConfig,Set-WslConfig,' +
+      'Register-WslBootTask,New-DirectoryStructure,Set-GitConfigLink,Install-AiConfig,Set-ClaudeConfig,' +
+      'Set-CursorConfig,Set-PowerShellProfile,Set-NpmGlobalPackages')
+  }
+  It "runs none of the four on another machine and says why" {
+    $script:ComputerNameOverride = 'workstation'
+    Invoke-DotfilesSetup
+    foreach ($name in 'Install-OpenSshServer', 'Set-OpenSshServerConfig', 'Set-WslConfig', 'Register-WslBootTask') {
+      Should -Invoke $name -Times 0 -Exactly
+    }
+    $script:info | Should -Contain 'skip: OpenSSH server and WSL networking run on cruncher only'
+  }
+  It "skips the sshd configuration after the install step failed and still runs the WSL steps" {
+    $script:ComputerNameOverride = 'cruncher'
+    Mock Install-OpenSshServer { throw 'msi boom' }
+    Invoke-DotfilesSetup
+    Should -Invoke Set-OpenSshServerConfig -Times 0 -Exactly
+    Should -Invoke Set-WslConfig -Times 1 -Exactly
+    Should -Invoke Register-WslBootTask -Times 1 -Exactly
+    $script:FailedSteps | Should -Be @('Install-OpenSshServer')
+  }
+  It "configures sshd when an earlier unrelated step had already failed" {
+    $script:ComputerNameOverride = 'cruncher'
+    $script:FailedSteps.Add('Set-ExplorerOption')
+    Invoke-DotfilesSetup
+    Should -Invoke Set-OpenSshServerConfig -Times 1 -Exactly
   }
 }
 
@@ -2551,7 +2816,7 @@ Describe "Update-SessionPath" {
 
 Describe "setup and update order and failure paths" {
   Context "Invoke-DotfilesSetup call order" {
-    It "calls its 13 steps in source order" {
+    It "calls its 13 steps in source order on a machine that is not cruncher" {
       $script:order = [System.Collections.Generic.List[string]]::new()
       foreach ($name in @('Set-MachineSetting', 'Install-ChocolateyPackage', 'Update-SessionPath',
           'Set-ExplorerOption', 'Set-UserExecutionPolicy', 'Install-WSL', 'New-DirectoryStructure', 'Set-GitConfigLink', 'Install-AiConfig', 'Set-ClaudeConfig',
