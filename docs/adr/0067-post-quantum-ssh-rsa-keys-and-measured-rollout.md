@@ -46,6 +46,8 @@ only `workstation`, and only with a password, so a key is never left on the bast
    - terraform_ansible owns the infrastructure hosts.
    - TrueNAS is configured by hand.
    - cruncher runs Windows sshd on port 2222, key-only, with its firewall left off; port 22 belongs to WSL2.
+     Windows sshd comes from the pinned, sha256-verified Win32-OpenSSH MSI (10.4.0.0), not the
+     Windows capability, which fails on cruncher's 26H2 build (measured 2026-12-15).
    - Password login stays on `workstation` and `claude` for the bastion path.
 5. **The rollout is measured, not asserted.** `bin/ssh-crypto-audit` (dotfiles#532) is the instrument.
    - Each phase's done-check is an audit run, and a PASS requires a completed connection.
