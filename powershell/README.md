@@ -60,6 +60,23 @@ Output lines:
 
 Exit code is 0 when every step succeeded, 1 on any failed step or a restart that cut the run short.
 
+## cruncher sshd
+
+On a machine whose computer name is `cruncher` only, `setup_windows.ps1 -setup` also sets up Windows sshd and WSL networking; any other machine prints `skip: OpenSSH server and WSL networking run on cruncher only` and changes nothing. In order:
+
+- `Install-OpenSshServer` installs Win32-OpenSSH 10.4.0.0 from the pinned MSI, checked against its sha256 (`sha256 mismatch` throws). Chocolatey's `openssh` is uninstalled only after that check passes. An sshd at or above the target version is left alone.
+- `Set-OpenSshServerConfig` renders `sshd_config`: `Port 2222`, key-only (`PasswordAuthentication no`, `KbdInteractiveAuthentication no`), RSA-only `HostKeyAlgorithms`, and the one `HostKey` `ssh_host_rsa_key`, regenerated at 4096 bits when smaller. It renders `administrators_authorized_keys` from `keys/ssh` and sets SYSTEM and Administrators only, protected ACLs on it and on the private host key, read back and verified. `sshd -t` must pass or both files and the host key are restored. It then sets sshd to Automatic, restarts it when something changed, and deletes every non-RSA host key (`ssh_host_*_key`, `.pub`). A missing `C:\ProgramData\ssh` throws: install the MSI first.
+- `Set-WslConfig` sets `networkingMode=mirrored` under `[wsl2]`, `vmIdleTimeout=-1` under `[wsl2]` and `instanceIdleTimeout=-1` under `[general]` in `%USERPROFILE%\.wslconfig`. Apply with `wsl --shutdown`; the script never runs it.
+- `Register-WslBootTask` registers `dotfiles-wsl-boot` (at startup, S4U, `wsl.exe -d <default distro> --exec /bin/true`) on every run with `-Force`.
+
+First trust (spec section 7): at the cruncher console run `ssh-keygen -lf C:\ProgramData\ssh\ssh_host_rsa_key.pub`, then from `claude` run `ssh-keyscan -t rsa -p 2222 cruncher | ssh-keygen -lf -` and compare the fingerprints before trusting it.
+
+After the first run, check the ACL: `(Get-Acl C:\ProgramData\ssh\administrators_authorized_keys).Sddl` should hold only SYSTEM and Administrators.
+
+Boot caveat (V12): S4U tasks are reported not to start Store WSL (microsoft/WSL#8835, #10732). Reboot cruncher with nobody logged in and check that sshd on port 22 in WSL answers; if it does not, switch the task to a Password logon or a long-running action.
+
+Bumping the MSI means editing `$OpenSshMsiVersion`, `$OpenSshMsiUrl` and `$OpenSshMsiSha256` together in `setup_windows.ps1`.
+
 ## Refreshing the Chocolatey pin
 
 `bootstrap.ps1` pins `$script:ChocolateyVersion`, `$script:ChocolateyNupkgUrl` and `$script:ChocolateyNupkgSha256`.
