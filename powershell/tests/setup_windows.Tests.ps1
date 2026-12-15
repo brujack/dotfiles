@@ -47,7 +47,6 @@ BeforeAll {
   function global:shutdown.exe { throw "unmocked call: shutdown.exe $args" }
   function global:git          { throw "unmocked call: git $args" }
   function global:npm          { throw "unmocked call: npm $args" }
-  function global:icacls.exe   { throw "unmocked call: icacls.exe $args" }
   . "$PSScriptRoot/../setup_windows.ps1"
 
   # Home guard (R9): every function below resolves its paths through Get-DotfilesHome and
@@ -148,7 +147,6 @@ BeforeAll {
   Mock wsl                            { throw "unmocked call: wsl $args" }
   Mock git                            { throw "unmocked call: git $args" }
   Mock npm                            { throw "unmocked call: npm $args" }
-  Mock 'icacls.exe'                   { throw "unmocked call: icacls.exe $args" }
   Mock Install-Module                 { throw "unmocked call: Install-Module $args" }
   Mock Update-Module                  { throw "unmocked call: Update-Module $args" }
   Mock Set-PSRepository               { throw "unmocked call: Set-PSRepository $args" }
@@ -168,7 +166,7 @@ AfterAll {
     (Get-PSProvider FileSystem).Home = $script:savedProviderHome
   }
   Remove-Variable -Name RealUpdateWrapper -Scope Global -ErrorAction SilentlyContinue
-  foreach ($name in @($script:stubbedNames) + @('choco', 'wsl', 'shutdown.exe', 'git', 'npm', 'icacls.exe')) {
+  foreach ($name in @($script:stubbedNames) + @('choco', 'wsl', 'shutdown.exe', 'git', 'npm')) {
     Remove-Item -LiteralPath "function:$name" -ErrorAction SilentlyContinue
   }
 }
@@ -2961,10 +2959,13 @@ Describe "OpenSSH server configuration" {
   BeforeAll {
     # Windows-only service cmdlets are absent on Linux pwsh; stubs let Pester mock them. The ones
     # defined here are removed again in AfterAll.
-    $script:sshStubbed = @('Set-Service', 'Restart-Service', 'Get-Service') | Where-Object { -Not (Get-Command $_ -ErrorAction SilentlyContinue) }
+    $script:sshStubbed = @('Set-Service', 'Restart-Service', 'Get-Service', 'Get-Acl', 'Set-Acl') | Where-Object { -Not (Get-Command $_ -ErrorAction SilentlyContinue) }
     foreach ($name in $script:sshStubbed) {
-      Set-Item -Path "function:global:$name" -Value { param($Name, $StartupType, $InputObject) }
+      Set-Item -Path "function:global:$name" -Value { param($Name, $StartupType, $InputObject, $LiteralPath, $AclObject) }
     }
+    # Resolved before any Mock exists: a mocked cmdlet's default body calls the real one through these.
+    $script:realCopyItem = Get-Command Copy-Item -CommandType Cmdlet
+    $script:realMoveItem = Get-Command Move-Item -CommandType Cmdlet
     $script:expectedConfig = @(
       '# Rendered by dotfiles setup_windows.ps1 (Set-OpenSshServerConfig); local edits are overwritten.'
       'Port 2222'
@@ -3013,7 +3014,9 @@ Describe "OpenSSH server configuration" {
     $script:keygenOutput = ''
     $script:sshdTestExit = 0
     $script:sshdTestOutput = ''
-    $script:icaclsExit = 0
+    $script:aclOwner = 'S-1-5-32-544'
+    $script:aclSids = @('S-1-5-18', 'S-1-5-32-544')
+    $script:aclProtected = $true
     $script:serviceStatus = 'Running'
     $script:restartCreates = $null
     $script:keygenArgs = $null
@@ -3041,7 +3044,8 @@ Describe "OpenSSH server configuration" {
       }
       throw "unexpected Invoke-OpenSshTool $Tool"
     }
-    Mock Invoke-Icacls { $script:calls.Add('icacls'); [pscustomobject]@{ Output = 'icacls says no'; ExitCode = $script:icaclsExit } }
+    Mock Set-OpenSshAcl { $script:calls.Add("acl:$(Split-Path -Leaf $Path)"); $script:aclSddl = $Sddl }
+    Mock Get-OpenSshAclSummary { [pscustomobject]@{ Owner = $script:aclOwner; Sid = $script:aclSids; Protected = $script:aclProtected } }
     Mock Set-Service { $script:calls.Add('set-service') }
     Mock Restart-Service {
       $script:calls.Add('restart')
@@ -3097,7 +3101,8 @@ Describe "OpenSSH server configuration" {
       Set-Content -LiteralPath $script:rsaKey -Value 'old private'
       Set-Content -LiteralPath "$($script:rsaKey).pub" -Value 'old public'
       $script:lfBits = '3072'
-      New-OpenSshHostKey
+      $record = New-OpenSshHostKey
+      $record.Backups.Count | Should -Be 2
       $script:keygenArgs | Should -Be @('-q', '-t', 'rsa', '-b', '4096', '-N', '', '-f', $script:rsaKey)
       (Get-Content -LiteralPath $script:rsaKey -Raw).Trim() | Should -Be 'new private'
       $backups = @(Get-ChildItem -LiteralPath $script:dataDir -Filter 'ssh_host_rsa_key*.bak-*')
@@ -3105,16 +3110,26 @@ Describe "OpenSSH server configuration" {
       ($backups | Where-Object Name -Match '^ssh_host_rsa_key\.bak-\d{8}T\d{6}Z$' | Get-Content -Raw).Trim() | Should -Be 'old private'
       ($backups | Where-Object Name -Match '^ssh_host_rsa_key\.pub\.bak-\d{8}T\d{6}Z$' | Get-Content -Raw).Trim() | Should -Be 'old public'
     }
+    It "regenerates a 4096-bit public key whose private key is missing" {
+      Set-Content -LiteralPath "$($script:rsaKey).pub" -Value 'old public'
+      New-OpenSshHostKey | Should -Not -BeNullOrEmpty
+      $script:calls | Should -Contain 'keygen'
+    }
     It "leaves a 4096-bit key alone" {
       Set-Content -LiteralPath $script:rsaKey -Value 'old private'
       Set-Content -LiteralPath "$($script:rsaKey).pub" -Value 'old public'
-      New-OpenSshHostKey
+      New-OpenSshHostKey | Should -BeNullOrEmpty
       $script:calls | Should -Not -Contain 'keygen'
       @(Get-ChildItem -LiteralPath $script:dataDir -Filter '*.bak-*').Count | Should -Be 0
       (Get-Content -LiteralPath $script:rsaKey -Raw).Trim() | Should -Be 'old private'
     }
-    It "generates a key without backups when none exists, creating the data directory" {
+    It "throws naming the directory when the data directory is missing" {
       Remove-Item -LiteralPath $script:dataDir -Recurse -Force
+      { New-OpenSshHostKey } | Should -Throw "*OpenSSH data dir $($script:dataDir) missing: install the OpenSSH MSI first*"
+      $script:calls.Count | Should -Be 0
+      Test-Path -LiteralPath $script:dataDir | Should -BeFalse
+    }
+    It "generates a key without backups when none exists" {
       New-OpenSshHostKey
       $script:calls | Should -Contain 'keygen'
       (Get-Content -LiteralPath $script:rsaKey -Raw).Trim() | Should -Be 'new private'
@@ -3130,6 +3145,25 @@ Describe "OpenSSH server configuration" {
       (Get-Content -LiteralPath $script:rsaKey -Raw).Trim() | Should -Be 'old private'
       (Get-Content -LiteralPath "$($script:rsaKey).pub" -Raw).Trim() | Should -Be 'old public'
       @(Get-ChildItem -LiteralPath $script:dataDir -Filter '*.bak-*').Count | Should -Be 0
+    }
+    It "reports a failed restore after a keygen failure" {
+      Set-Content -LiteralPath $script:rsaKey -Value 'old private'
+      Set-Content -LiteralPath "$($script:rsaKey).pub" -Value 'old public'
+      $script:lfBits = '3072'
+      $script:keygenExit = 1
+      Mock Move-Item { & $script:realMoveItem -LiteralPath $LiteralPath -Destination $Destination }
+      Mock Move-Item { throw 'locked' } -ParameterFilter { $Destination -eq $script:rsaKey }
+      { New-OpenSshHostKey } | Should -Throw '*ssh-keygen failed*rollback also failed: could not restore*locked*'
+    }
+    It "undoes the first move when the second move fails" {
+      Set-Content -LiteralPath $script:rsaKey -Value 'old private'
+      Set-Content -LiteralPath "$($script:rsaKey).pub" -Value 'old public'
+      $script:lfBits = '3072'
+      Mock Move-Item { & $script:realMoveItem -LiteralPath $LiteralPath -Destination $Destination }
+      Mock Move-Item { throw 'pub locked' } -ParameterFilter { $LiteralPath -eq "$($script:rsaKey).pub" }
+      { New-OpenSshHostKey } | Should -Throw '*pub locked*'
+      (Get-Content -LiteralPath $script:rsaKey -Raw).Trim() | Should -Be 'old private'
+      $script:calls | Should -Not -Contain 'keygen'
     }
     It "removes a partial key when ssh-keygen fails with no previous key" {
       $script:keygenExit = 1
@@ -3194,6 +3228,7 @@ Describe "OpenSSH server configuration" {
         @(Get-OpenSshAdminKeyLine) | Should -Be @('ssh-ed25519 DEFAULT d')
       } finally {
         $script:SshKeysRegistryOverride = $saved
+        Assert-TestDriveHome
         Remove-Item -LiteralPath (Join-Path (Get-DotfilesHome) 'git-repos') -Recurse -Force -ErrorAction SilentlyContinue
       }
     }
@@ -3244,11 +3279,10 @@ Describe "OpenSSH server configuration" {
       $bytes[0] | Should -Not -Be 0xEF
       $keysBytes = [IO.File]::ReadAllBytes($script:adminKeys)
       $keysBytes | Should -Be $script:utf8.GetBytes("ssh-ed25519 AAA a`nssh-ed25519 BBB b`n")
-      Should -Invoke Invoke-Icacls -ParameterFilter { $Path -eq $script:adminKeys } -Times 1 -Exactly
       $script:sshdArgs | Should -Be @('-t', '-f', $script:sshdConfig)
       Should -Invoke Set-Service -ParameterFilter { $Name -eq 'sshd' -and $StartupType -eq 'Automatic' } -Times 1 -Exactly
       Should -Invoke Restart-Service -ParameterFilter { $Name -eq 'sshd' } -Times 1 -Exactly
-      $script:calls | Should -Be @('keygen-lf', 'icacls', 'sshd', 'set-service', 'restart')
+      $script:calls | Should -Be @('keygen-lf', 'acl:administrators_authorized_keys', 'acl:ssh_host_rsa_key', 'sshd', 'set-service', 'restart')
     }
 
     It "backs up and replaces a changed sshd_config" {
@@ -3285,7 +3319,7 @@ Describe "OpenSSH server configuration" {
       [IO.File]::WriteAllBytes($script:sshdConfig, $script:utf8.GetBytes("Port 22`n"))
       $script:sshdTestExit = 1
       $script:sshdTestOutput = 'bad config line 3'
-      { Set-OpenSshServerConfig } | Should -Throw '*sshd -t failed: bad config line 3*'
+      { Set-OpenSshServerConfig } | Should -Throw "*sshd -t failed on $($script:sshdConfig): exit 1: bad config line 3*"
       [IO.File]::ReadAllBytes($script:sshdConfig) | Should -Be $script:utf8.GetBytes("Port 22`n")
       Test-Path -LiteralPath $script:adminKeys | Should -BeFalse
       $script:calls | Should -Not -Contain 'restart'
@@ -3305,12 +3339,52 @@ Describe "OpenSSH server configuration" {
       Test-Path -LiteralPath $script:sshdConfig | Should -BeFalse
     }
 
-    It "throws naming the path and exit code when icacls fails, leaving no new admin keys file and not running sshd" {
-      $script:icaclsExit = 5
-      { Set-OpenSshServerConfig } | Should -Throw "*icacls failed on $($script:adminKeys): exit 5*icacls says no*"
+    It "applies the protected ACL to the admin keys file and the private host key, not the public key" {
+      Set-OpenSshServerConfig
+      Should -Invoke Set-OpenSshAcl -ParameterFilter { $Path -eq $script:adminKeys -and $Sddl -eq 'O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)' } -Times 1 -Exactly
+      Should -Invoke Set-OpenSshAcl -ParameterFilter { $Path -eq $script:rsaKey -and $Sddl -eq 'O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)' } -Times 1 -Exactly
+      Should -Invoke Set-OpenSshAcl -Times 2 -Exactly
+    }
+
+    It "throws naming the path when the ACL read-back holds a third SID, removing the new admin keys file and not running sshd" {
+      $script:aclSids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-11')
+      { Set-OpenSshServerConfig } | Should -Throw "*ACL on $($script:adminKeys) is not SYSTEM and Administrators only*S-1-5-11*"
       Test-Path -LiteralPath $script:adminKeys | Should -BeFalse
+      Test-Path -LiteralPath $script:sshdConfig | Should -BeFalse
       $script:calls | Should -Not -Contain 'sshd'
       $script:calls | Should -Not -Contain 'restart'
+    }
+
+    It "restores the previous host key pair when validation fails after regeneration" {
+      $script:lfBits = '3072'
+      $script:sshdTestExit = 1
+      { Set-OpenSshServerConfig } | Should -Throw '*sshd -t failed*'
+      (Get-Content -LiteralPath $script:rsaKey -Raw).Trim() | Should -Be 'old private'
+      (Get-Content -LiteralPath "$($script:rsaKey).pub" -Raw).Trim() | Should -Be 'old public'
+      @(Get-ChildItem -LiteralPath $script:dataDir -Filter '*.bak-*' | Where-Object Name -Like 'ssh_host_rsa_key*').Count | Should -Be 0
+    }
+
+    It "restarts when only the host key was regenerated and sshd is running" {
+      Set-OpenSshServerConfig
+      $script:calls.Clear()
+      $script:lfBits = '3072'
+      Set-OpenSshServerConfig
+      $script:calls | Should -Contain 'keygen'
+      $script:calls | Should -Contain 'restart'
+    }
+
+    It "appends a rollback failure to the original error" {
+      [IO.File]::WriteAllBytes($script:sshdConfig, $script:utf8.GetBytes("Port 22`n"))
+      $script:sshdTestExit = 1
+      Mock Copy-Item { & $script:realCopyItem -LiteralPath $LiteralPath -Destination $Destination -Force:$Force }
+      Mock Copy-Item { throw 'disk full' } -ParameterFilter { $Destination -eq $script:sshdConfig }
+      { Set-OpenSshServerConfig } | Should -Throw "*sshd -t failed on*rollback also failed: could not restore $($script:sshdConfig): disk full*"
+    }
+
+    It "throws before touching anything when the data directory is missing" {
+      Remove-Item -LiteralPath $script:dataDir -Recurse -Force
+      { Set-OpenSshServerConfig } | Should -Throw '*install the OpenSSH MSI first*'
+      $script:calls.Count | Should -Be 0
     }
 
     It "throws on an empty registry before writing or generating anything" {
@@ -3321,7 +3395,7 @@ Describe "OpenSSH server configuration" {
       $script:calls.Count | Should -Be 0
     }
 
-    It "removes stray host keys before the restart and again after it" {
+    It "removes stray host keys, including one created by the restart, after the restart" {
       Set-Content -LiteralPath (Join-Path $script:dataDir 'ssh_host_ed25519_key') -Value 'x'
       Set-Content -LiteralPath (Join-Path $script:dataDir 'ssh_host_ecdsa_key.pub') -Value 'x'
       $script:restartCreates = 'ssh_host_ecdsa_key'
@@ -3337,19 +3411,89 @@ Describe "OpenSSH server configuration" {
   }
 }
 
-Describe "Invoke-Icacls" {
-  It "removes inheritance and grants SYSTEM and Administrators only" {
-    Mock 'icacls.exe' { $global:LASTEXITCODE = 0; 'processed file' }
-    $result = Invoke-Icacls -Path 'C:\ProgramData\ssh\administrators_authorized_keys'
-    $result.ExitCode | Should -Be 0
-    $result.Output | Should -Be 'processed file'
-    Should -Invoke 'icacls.exe' -ParameterFilter {
-      $args[0] -eq 'C:\ProgramData\ssh\administrators_authorized_keys' -and $args[1] -eq '/inheritance:r' -and
-      $args[2] -eq '/grant' -and $args[3] -eq '*S-1-5-18:F' -and $args[4] -eq '/grant' -and $args[5] -eq '*S-1-5-32-544:F'
-    } -Times 1 -Exactly
+Describe "OpenSSH ACL helpers" {
+  BeforeAll {
+    $script:aclStubbed = @('Get-Acl', 'Set-Acl') | Where-Object { -Not (Get-Command $_ -ErrorAction SilentlyContinue) }
+    foreach ($name in $script:aclStubbed) {
+      Set-Item -Path "function:global:$name" -Value { param($LiteralPath, $AclObject) }
+    }
+    $script:sddl = 'O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)'
   }
-  It "returns the native exit code" {
-    Mock 'icacls.exe' { $global:LASTEXITCODE = 5; 'denied' }
-    (Invoke-Icacls -Path 'x').ExitCode | Should -Be 5
+  AfterAll {
+    foreach ($name in $script:aclStubbed) { Remove-Item -LiteralPath "function:$name" -ErrorAction SilentlyContinue }
+  }
+  BeforeEach {
+    $script:aclOwner = 'S-1-5-32-544'
+    $script:aclSids = @('S-1-5-18', 'S-1-5-32-544')
+    $script:aclProtected = $true
+    Mock Set-OpenSshAcl { }
+    Mock Get-OpenSshAclSummary { [pscustomobject]@{ Owner = $script:aclOwner; Sid = $script:aclSids; Protected = $script:aclProtected } }
+  }
+
+  Context "Set-OpenSshProtectedAcl" {
+    It "applies the SDDL and accepts SYSTEM and Administrators only" {
+      { Set-OpenSshProtectedAcl -Path 'p' } | Should -Not -Throw
+      Should -Invoke Set-OpenSshAcl -ParameterFilter { $Path -eq 'p' -and $Sddl -eq $script:sddl } -Times 1 -Exactly
+    }
+    It "accepts SYSTEM as owner" {
+      $script:aclOwner = 'S-1-5-18'
+      { Set-OpenSshProtectedAcl -Path 'p' } | Should -Not -Throw
+    }
+    It "throws naming the path when the read-back holds a third SID" {
+      $script:aclSids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-1-0')
+      { Set-OpenSshProtectedAcl -Path 'the-path' } | Should -Throw '*ACL on the-path is not SYSTEM and Administrators only*S-1-1-0*'
+    }
+    It "throws when the owner is neither Administrators nor SYSTEM" {
+      $script:aclOwner = 'S-1-5-21-1-2-3-1001'
+      { Set-OpenSshProtectedAcl -Path 'the-path' } | Should -Throw '*ACL on the-path*owner S-1-5-21-1-2-3-1001*'
+    }
+    It "throws when the access rules are not protected from inheritance" {
+      $script:aclProtected = $false
+      { Set-OpenSshProtectedAcl -Path 'the-path' } | Should -Throw '*ACL on the-path*protected False*'
+    }
+  }
+
+  Context "Set-OpenSshAcl and Get-OpenSshAclSummary" {
+    It "passes a FileSecurity built from the SDDL to Set-Acl" {
+      Mock New-OpenSshFileSecurity { [pscustomobject]@{ BuiltFrom = $Sddl } }
+      Mock Set-Acl { $script:applied = $AclObject }
+      $real = ${function:Set-OpenSshAcl}
+      & $real -Path 'x' -Sddl $script:sddl
+      Should -Invoke Set-Acl -ParameterFilter { $LiteralPath -eq 'x' } -Times 1 -Exactly
+      $script:applied.BuiltFrom | Should -Be $script:sddl
+    }
+    It "summarises owner, SIDs and protection from Get-Acl" {
+      $security = [pscustomobject]@{ AreAccessRulesProtected = $true }
+      $security | Add-Member -MemberType ScriptMethod -Name GetOwner -Value { param($type) [pscustomobject]@{ Value = 'S-1-5-32-544' } }
+      $security | Add-Member -MemberType ScriptMethod -Name GetAccessRules -Value {
+        param($inherited, $explicit, $type)
+        foreach ($sid in @('S-1-5-18', 'S-1-1-0')) { [pscustomobject]@{ IdentityReference = [pscustomobject]@{ Value = $sid } } }
+      }
+      Mock Get-Acl { $security }
+      $summary = & ${function:Get-OpenSshAclSummary} -Path 'x'
+      Should -Invoke Get-Acl -ParameterFilter { $LiteralPath -eq 'x' } -Times 1 -Exactly
+      $summary.Owner | Should -Be 'S-1-5-32-544'
+      @($summary.Sid | Sort-Object) | Should -Be @('S-1-1-0', 'S-1-5-18')
+      $summary.Protected | Should -BeTrue
+    }
+  }
+}
+
+Describe "Invoke-OpenSshTool argument passing" {
+  It "delivers an empty argument to the tool even when the caller set Legacy passing" -Skip:($PSVersionTable.PSVersion.Major -lt 6 -or $IsWindows) {
+    $script:OpenSshInstallDirOverride = Join-Path $TestDrive 'argv-install'
+    $null = New-Item -ItemType Directory -Path $script:OpenSshInstallDirOverride -Force
+    $stub = Join-Path $script:OpenSshInstallDirOverride 'ssh-keygen.exe'
+    # A shell script standing in for the binary: prints each argv entry between brackets.
+    Set-Content -LiteralPath $stub -Value "#!/bin/sh`nfor a in `"`$@`"; do printf '[%s]\n' `"`$a`"; done"
+    chmod +x $stub
+    try {
+      $PSNativeCommandArgumentPassing = 'Legacy'
+      $result = Invoke-OpenSshTool -Tool 'ssh-keygen.exe' -ArgumentList @('-N', '', '-f', 'k')
+    } finally {
+      $PSNativeCommandArgumentPassing = 'Standard'
+      Remove-Variable -Name OpenSshInstallDirOverride -Scope Script -ErrorAction SilentlyContinue
+    }
+    $result.Output | Should -Be "[-N]`n[]`n[-f]`n[k]"
   }
 }

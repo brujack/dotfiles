@@ -274,6 +274,8 @@ function Invoke-OpenSshTool {
   )
   # sshd -V prints its version on stderr and older builds exit non-zero doing so; neither may throw.
   $PSNativeCommandUseErrorActionPreference = $false
+  # `-N ''` must reach ssh-keygen as an empty argv entry; the Legacy mode a caller may have set drops it.
+  $PSNativeCommandArgumentPassing = 'Standard'
   $global:LASTEXITCODE = 0
   $output = & (Join-Path (Get-OpenSshInstallDir) $Tool) @ArgumentList 2>&1
   $code = $LASTEXITCODE
@@ -363,30 +365,66 @@ function Get-OpenSshRsaBits {
   0
 }
 
-# Ensures ssh_host_rsa_key is RSA-4096. A smaller key is moved to .bak-<UTC> first; if ssh-keygen
-# fails the backups are put back, so the host never ends with no key it had before.
+# The data directory is created by the MSI; a missing one means the install did not happen, and
+# creating it here would hide that.
+function Confirm-OpenSshDataDir {
+  $dir = Get-OpenSshDataDir
+  if (-Not (Test-Path -LiteralPath $dir)) { throw "OpenSSH data dir $dir missing: install the OpenSSH MSI first" }
+}
+
+# Undoes New-OpenSshHostKey from its record: removes the new pair and moves the .bak-<UTC> pair
+# back. Every step is attempted; the failures are returned as strings, none thrown.
+function Undo-OpenSshHostKey {
+  param([Parameter(Mandatory)]$Record)
+  $failures = [System.Collections.Generic.List[string]]::new()
+  foreach ($path in @($Record.Key, "$($Record.Key).pub")) {
+    try {
+      if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
+    }
+    catch { $failures.Add("could not remove ${path}: $($_.Exception.Message)") }
+  }
+  foreach ($moved in $Record.Backups) {
+    try { Move-Item -LiteralPath $moved.Backup -Destination $moved.Path -ErrorAction Stop }
+    catch { $failures.Add("could not restore $($moved.Path) from $($moved.Backup): $($_.Exception.Message)") }
+  }
+  , $failures.ToArray()
+}
+
+# Ensures ssh_host_rsa_key is RSA-4096. A smaller or missing key is moved to .bak-<UTC> and
+# regenerated. Returns $null when the key was already good, else a record of what was moved so a
+# later failure can undo it (Undo-OpenSshHostKey). If ssh-keygen fails the backups are put back.
 function New-OpenSshHostKey {
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; the replaced key is kept as a .bak-<UTC> copy')]
   [CmdletBinding()]
   param()
-  $dir = Get-OpenSshDataDir
-  $key = Join-Path $dir 'ssh_host_rsa_key'
-  if ((Get-OpenSshRsaBits -Path "$key.pub") -ge 4096) { return }
-  if (-Not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Path $dir -Force }
+  Confirm-OpenSshDataDir
+  $key = Join-Path (Get-OpenSshDataDir) 'ssh_host_rsa_key'
+  if ((Get-OpenSshRsaBits -Path "$key.pub") -ge 4096 -and (Test-Path -LiteralPath $key)) { return $null }
   $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
-  $moved = [System.Collections.Generic.List[string]]::new()
-  foreach ($path in @($key, "$key.pub")) {
-    if (Test-Path -LiteralPath $path) {
-      Move-Item -LiteralPath $path -Destination "$path.bak-$stamp"
-      $moved.Add($path)
+  $backups = [System.Collections.Generic.List[object]]::new()
+  $record = [pscustomobject]@{ Key = $key; Backups = $backups }
+  try {
+    foreach ($path in @($key, "$key.pub")) {
+      if (Test-Path -LiteralPath $path) {
+        Move-Item -LiteralPath $path -Destination "$path.bak-$stamp" -ErrorAction Stop
+        $backups.Add([pscustomobject]@{ Path = $path; Backup = "$path.bak-$stamp" })
+      }
     }
+  }
+  catch {
+    $original = $_
+    $failures = @(Undo-OpenSshHostKey -Record $record)[0]
+    if ($failures.Count -gt 0) { throw "$($original.Exception.Message); rollback also failed: $($failures -join '; ')" }
+    throw $original
   }
   $result = Invoke-OpenSshTool -Tool 'ssh-keygen.exe' -ArgumentList @('-q', '-t', 'rsa', '-b', '4096', '-N', '', '-f', $key)
   if ($result.ExitCode -ne 0) {
-    Remove-Item -LiteralPath $key, "$key.pub" -Force -ErrorAction SilentlyContinue
-    foreach ($path in $moved) { Move-Item -LiteralPath "$path.bak-$stamp" -Destination $path }
-    throw "ssh-keygen failed generating ${key}: exit $($result.ExitCode): $($result.Output)"
+    $failures = @(Undo-OpenSshHostKey -Record $record)[0]
+    $message = "ssh-keygen failed generating ${key}: exit $($result.ExitCode): $($result.Output)"
+    if ($failures.Count -gt 0) { $message = "$message; rollback also failed: $($failures -join '; ')" }
+    throw $message
   }
+  $record
 }
 
 # The public keys allowed to log in as an administrator: every keys/ssh/*.fleet.pub plus the two
@@ -456,14 +494,52 @@ function Remove-OpenSshStrayHostKey {
   }
 }
 
-# Thin wrapper so Pester can mock icacls. Leaves only SYSTEM and Administrators (by SID) on the file.
-function Invoke-Icacls {
-  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Icacls is the name of the native tool this wraps')]
+# Thin wrappers so Pester can mock the ACL cmdlets, which Linux pwsh lacks.
+function Get-OpenSshAclSummary {
   param([Parameter(Mandatory)][string]$Path)
-  $global:LASTEXITCODE = 0
-  $output = icacls.exe $Path /inheritance:r /grant '*S-1-5-18:F' /grant '*S-1-5-32-544:F' 2>&1
-  $code = $LASTEXITCODE
-  [pscustomobject]@{ Output = (@($output | ForEach-Object { [string]$_ }) -join "`n"); ExitCode = $code }
+  $acl = Get-Acl -LiteralPath $Path
+  [pscustomobject]@{
+    Owner     = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    Sid       = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value })
+    Protected = $acl.AreAccessRulesProtected
+  }
+}
+
+function New-OpenSshFileSecurity {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an in-memory object only')]
+  [OutputType([Security.AccessControl.FileSecurity])]
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][string]$Sddl)
+  $security = [Security.AccessControl.FileSecurity]::new()
+  $security.SetSecurityDescriptorSddlForm($Sddl)
+  $security
+}
+
+function Set-OpenSshAcl {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; the result is read back and verified by Set-OpenSshProtectedAcl')]
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)][string]$Path,
+    [Parameter(Mandatory)][string]$Sddl
+  )
+  Set-Acl -LiteralPath $Path -AclObject (New-OpenSshFileSecurity -Sddl $Sddl)
+}
+
+# Owner Administrators, access rules protected from inheritance, SYSTEM and Administrators with
+# full control and no one else. The result is read back and any other owner or SID throws, so a
+# Set-Acl that silently left a different ACL is caught here, not trusted.
+function Set-OpenSshProtectedAcl {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; the result is read back and verified')]
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][string]$Path)
+  $system = 'S-1-5-18'
+  $administrators = 'S-1-5-32-544'
+  Set-OpenSshAcl -Path $Path -Sddl 'O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)'
+  $actual = Get-OpenSshAclSummary -Path $Path
+  $stray = @($actual.Sid | Where-Object { $_ -notin @($system, $administrators) })
+  if ($actual.Owner -notin @($system, $administrators) -or $stray.Count -gt 0 -or -Not $actual.Protected) {
+    throw "ACL on $Path is not SYSTEM and Administrators only: owner $($actual.Owner), SIDs $(@($actual.Sid) -join ','), protected $($actual.Protected)"
+  }
 }
 
 # Writes $Text to $Path as UTF-8 without BOM when the bytes differ, copying the old file to .bak-<UTC>.
@@ -484,48 +560,58 @@ function Write-OpenSshManagedFile {
   $backup = $null
   if ($existed) {
     $backup = "$Path.bak-$((Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ'))"
-    Copy-Item -LiteralPath $Path -Destination $backup
+    Copy-Item -LiteralPath $Path -Destination $backup -ErrorAction Stop
   }
   [IO.File]::WriteAllBytes($Path, $bytes)
   [pscustomobject]@{ Path = $Path; Backup = $backup }
 }
 
 function Set-OpenSshServerConfig {
-  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; replaced files are kept as .bak-<UTC> copies and restored if sshd -t fails')]
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; replaced files and keys are kept as .bak-<UTC> copies and restored if validation fails')]
   [CmdletBinding()]
   param()
   # Both texts are built first: an empty key registry must throw before anything is written.
   $configText = Get-OpenSshConfigText
   $keysText = ((Get-OpenSshAdminKeyLine) -join "`n") + "`n"
+  Confirm-OpenSshDataDir
   $dir = Get-OpenSshDataDir
   $configPath = Join-Path $dir 'sshd_config'
   $keysPath = Join-Path $dir 'administrators_authorized_keys'
-
-  New-OpenSshHostKey
-  Remove-OpenSshStrayHostKey
+  $keyPath = Join-Path $dir 'ssh_host_rsa_key'
 
   $written = [System.Collections.Generic.List[object]]::new()
+  $hostKey = $null
   try {
+    $hostKey = New-OpenSshHostKey
     foreach ($item in @(@($configPath, $configText), @($keysPath, $keysText))) {
       $record = Write-OpenSshManagedFile -Path $item[0] -Text $item[1]
       if ($null -ne $record) { $written.Add($record) }
     }
-    $acl = Invoke-Icacls -Path $keysPath
-    if ($acl.ExitCode -ne 0) { throw "icacls failed on ${keysPath}: exit $($acl.ExitCode): $($acl.Output)" }
+    Set-OpenSshProtectedAcl -Path $keysPath
+    Set-OpenSshProtectedAcl -Path $keyPath
     $check = Invoke-OpenSshTool -Tool 'sshd.exe' -ArgumentList @('-t', '-f', $configPath)
-    if ($check.ExitCode -ne 0) { throw "sshd -t failed: $($check.Output)" }
+    if ($check.ExitCode -ne 0) { throw "sshd -t failed on ${configPath}: exit $($check.ExitCode): $($check.Output)" }
   }
   catch {
-    # Put back what was there before this run; a file with no predecessor is removed.
+    # Put back what was there before this run; a file with no predecessor is removed. Every
+    # step is attempted and any failure is appended to the original error.
+    $original = $_
+    $failures = [System.Collections.Generic.List[string]]::new()
     foreach ($record in $written) {
-      if ($null -ne $record.Backup) { Copy-Item -LiteralPath $record.Backup -Destination $record.Path -Force }
-      else { Remove-Item -LiteralPath $record.Path -Force -ErrorAction SilentlyContinue }
+      try {
+        if ($null -ne $record.Backup) { Copy-Item -LiteralPath $record.Backup -Destination $record.Path -Force -ErrorAction Stop }
+        else { Remove-Item -LiteralPath $record.Path -Force -ErrorAction Stop }
+      }
+      catch { $failures.Add("could not restore $($record.Path): $($_.Exception.Message)") }
     }
-    throw
+    if ($null -ne $hostKey) { foreach ($failure in @(Undo-OpenSshHostKey -Record $hostKey)[0]) { $failures.Add($failure) } }
+    if ($failures.Count -gt 0) { throw "$($original.Exception.Message); rollback also failed: $($failures -join '; ')" }
+    throw $original
   }
 
   Set-Service -Name sshd -StartupType Automatic
-  if ($written.Count -gt 0 -or (Get-Service -Name sshd).Status -ne 'Running') {
+  # A regenerated host key changes what sshd serves, so it counts as a write.
+  if ($written.Count -gt 0 -or $null -ne $hostKey -or (Get-Service -Name sshd).Status -ne 'Running') {
     Restart-Service -Name sshd
   }
   # sshd's first start can create default host keys; none is served, so none is kept.
