@@ -133,7 +133,6 @@ STUB
 
 @test "a failed restore returns 1 and says not to restart sshd" {
   printf 'previous bytes\n' > "${DROPIN}"
-  printf '1\n' > "${STUB_DIR}/sshd_check_rc"
   export MOCK_TEE_EXIT=1
   run run_wsl_sshd_dropin
   [ "$status" -eq 1 ]
@@ -150,4 +149,8 @@ STUB
   [[ "$output" == *"could not read ${DROPIN}"* ]]
   [ "$(cat "${DROPIN}")" = "previous bytes" ]
   [ "$(command grep -c 'tee' "${MOCK_CALLS_FILE}")" -eq 0 ]
+}
+
+teardown() {
+  assert_no_real_root_paths || return 1
 }

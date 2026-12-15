@@ -54,7 +54,7 @@ run_wsl_sshd_dropin() {
     rm -f "${_want}"
 
     if [[ "${_ok}" -ne 1 ]]; then
-        log_error "ssh: sshd rejected ${_dropin}; restoring the previous state"
+        log_error "ssh: could not install or sshd rejected ${_dropin}; restoring the previous state"
         _harden_restore_or_warn "${_dropin}" "${_saved}"
         [[ -n "${_saved}" ]] && rm -f "${_saved}"
         return 1
