@@ -635,9 +635,11 @@ function Get-WslConfigPath {
   if ($script:WslConfigPathOverride) { $script:WslConfigPathOverride } else { Join-Path $env:USERPROFILE '.wslconfig' }
 }
 
-# Returns Line with Key=Value set in [Section]: the first matching key line is replaced (left as is
-# when it already holds Value), else the key goes after the section's last non-blank line, else the
-# section is appended after a blank line. Section and key names compare case-insensitively. Callers wrap the call in @() because PowerShell unrolls the result.
+# Returns Line with Key=Value set in [Section]: every matching key line in every occurrence of the
+# section is replaced (left as is when it already holds Value); when none matched, the key goes after
+# the last non-blank line of the section's last occurrence, else the section is appended after a blank
+# line. Section and key names compare case-insensitively, the value case-sensitively. A header may
+# carry a trailing # or ; comment. Callers wrap the call in @() because PowerShell unrolls the result.
 function Set-IniValue {
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Pure function over an in-memory array; it changes no state')]
   [CmdletBinding()]
@@ -652,27 +654,30 @@ function Set-IniValue {
   foreach ($item in @($Line)) { $out.Add($item) }
   $inSection = $false
   $sectionFound = $false
+  $keyFound = $false
   $lastInSection = -1
   for ($i = 0; $i -lt $out.Count; $i++) {
     $text = $out[$i].Trim()
-    if ($text -match '^\[(.+)\]$') {
+    if ($text -match '^\s*\[(.+?)\]\s*([#;].*)?$') {
       $inSection = ($Matches[1].Trim() -eq $Section)
-      if ($inSection -and -Not $sectionFound) { $sectionFound = $true; $lastInSection = $i }
+      if ($inSection) { $sectionFound = $true; $lastInSection = $i }
       continue
     }
     if (-Not $inSection) { continue }
     if ($text -match '^([^=;#\s][^=]*?)\s*=\s*(.*)$' -and $Matches[1] -eq $Key) {
+      $keyFound = $true
       if ($Matches[2] -cne $Value) { $out[$i] = "$Key=$Value" }
-      return $out.ToArray()
     }
     if ($text -ne '') { $lastInSection = $i }
   }
-  if ($sectionFound) {
-    $out.Insert($lastInSection + 1, "$Key=$Value")
-  } else {
-    if ($out.Count -gt 0 -and $out[$out.Count - 1].Trim() -ne '') { $out.Add('') }
-    $out.Add("[$Section]")
-    $out.Add("$Key=$Value")
+  if (-Not $keyFound) {
+    if ($sectionFound) {
+      $out.Insert($lastInSection + 1, "$Key=$Value")
+    } else {
+      if ($out.Count -gt 0 -and $out[$out.Count - 1].Trim() -ne '') { $out.Add('') }
+      $out.Add("[$Section]")
+      $out.Add("$Key=$Value")
+    }
   }
   $out.ToArray()
 }
@@ -698,7 +703,7 @@ function Set-WslConfig {
       @('general', 'instanceIdleTimeout', '-1'))) {
     $new = @(Set-IniValue -Line $new -Section $setting[0] -Key $setting[1] -Value $setting[2])
   }
-  if (($new -join "`n") -ne ($old -join "`n")) {
+  if (($new -join "`n") -cne ($old -join "`n")) {
     $newline = if ($original -eq '' -or $original.Contains("`r`n")) { "`r`n" } else { "`n" }
     [IO.File]::WriteAllText($path, (($new -join $newline) + $newline), [Text.UTF8Encoding]::new($false))
   }
@@ -725,23 +730,17 @@ function Get-WslDefaultDistro {
 
 # Starts the default distribution at boot, so its sshd runs without anyone logging in.
 function Register-WslBootTask {
-  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it skips when the task already matches')]
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; it re-registers the task with -Force each run, which replaces any earlier definition')]
   [CmdletBinding()]
   param()
   $taskName = 'dotfiles-wsl-boot'
   $distro = Get-WslDefaultDistro
   $arguments = "-d $distro --exec /bin/true"
-  $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-  foreach ($current in @($existing.Actions)) {
-    if ($current.Execute -eq 'wsl.exe' -and $current.Arguments -eq $arguments) {
-      Write-Information "skip: scheduled task $taskName already runs wsl.exe $arguments" -InformationAction Continue
-      return
-    }
-  }
   $action = New-ScheduledTaskAction -Execute 'wsl.exe' -Argument $arguments
   $trigger = New-ScheduledTaskTrigger -AtStartup
   $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType S4U
-  $null = Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Force -ErrorAction Stop
+  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+  $null = Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force -ErrorAction Stop
 }
 
 function Get-ChocoPackageListPath {
@@ -1088,6 +1087,8 @@ function Invoke-DotfilesSetup {
     Invoke-Step -Name 'Install-OpenSshServer' -Action { Install-OpenSshServer }
     if ($script:FailedSteps.Count -eq $sshdFailedBefore) {
       Invoke-Step -Name 'Set-OpenSshServerConfig' -Action { Set-OpenSshServerConfig }
+    } else {
+      Write-Information 'skip: Set-OpenSshServerConfig after Install-OpenSshServer failed' -InformationAction Continue
     }
     Invoke-Step -Name 'Set-WslConfig' -Action { Set-WslConfig }
     Invoke-Step -Name 'Register-WslBootTask' -Action { Register-WslBootTask }

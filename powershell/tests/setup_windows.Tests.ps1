@@ -12,8 +12,8 @@ BeforeAll {
   # file defines are recorded and removed again in AfterAll.
   $script:stubbedNames = @('Get-WindowsOptionalFeature', 'Enable-WindowsOptionalFeature',
     'Set-NetFirewallProfile', 'Get-NetFirewallProfile', 'Install-Module', 'Update-Module',
-    'Set-PSRepository', 'Get-ScheduledTask', 'New-ScheduledTaskAction', 'New-ScheduledTaskTrigger',
-    'New-ScheduledTaskPrincipal', 'Register-ScheduledTask') | Where-Object { -Not (Get-Command $_ -ErrorAction SilentlyContinue) }
+    'Set-PSRepository', 'New-ScheduledTaskAction', 'New-ScheduledTaskTrigger',
+    'New-ScheduledTaskPrincipal', 'New-ScheduledTaskSettingsSet', 'Register-ScheduledTask') | Where-Object { -Not (Get-Command $_ -ErrorAction SilentlyContinue) }
   if (-Not (Get-Command Get-WindowsOptionalFeature -ErrorAction SilentlyContinue)) {
     function global:Get-WindowsOptionalFeature { [CmdletBinding()] param([switch]$Online, [string]$FeatureName) }
   }
@@ -41,9 +41,6 @@ BeforeAll {
     }
   }
   # ScheduledTasks module cmdlets exist only on Windows; stubs carry the parameters production binds.
-  if (-Not (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue)) {
-    function global:Get-ScheduledTask { [CmdletBinding()] param([string]$TaskName) }
-  }
   if (-Not (Get-Command New-ScheduledTaskAction -ErrorAction SilentlyContinue)) {
     function global:New-ScheduledTaskAction { [CmdletBinding()] param([string]$Execute, [string]$Argument) }
   }
@@ -53,8 +50,11 @@ BeforeAll {
   if (-Not (Get-Command New-ScheduledTaskPrincipal -ErrorAction SilentlyContinue)) {
     function global:New-ScheduledTaskPrincipal { [CmdletBinding()] param([string]$UserId, [string]$LogonType) }
   }
+  if (-Not (Get-Command New-ScheduledTaskSettingsSet -ErrorAction SilentlyContinue)) {
+    function global:New-ScheduledTaskSettingsSet { [CmdletBinding()] param([switch]$AllowStartIfOnBatteries, [switch]$DontStopIfGoingOnBatteries) }
+  }
   if (-Not (Get-Command Register-ScheduledTask -ErrorAction SilentlyContinue)) {
-    function global:Register-ScheduledTask { [CmdletBinding()] param([string]$TaskName, $Action, $Trigger, $Principal, [switch]$Force) }
+    function global:Register-ScheduledTask { [CmdletBinding()] param([string]$TaskName, $Action, $Trigger, $Principal, $Settings, [switch]$Force) }
   }
   # Native commands are shadowed by throwing global functions, always: a function outranks an
   # Application or ExternalScript (npm.ps1) in command resolution, and Pester cannot mock
@@ -171,7 +171,6 @@ BeforeAll {
   Mock Update-Module                  { throw "unmocked call: Update-Module $args" }
   Mock Set-PSRepository               { throw "unmocked call: Set-PSRepository $args" }
   Mock Update-PowerShellModule        { throw "unmocked call: Update-PowerShellModule $args" }
-  Mock Get-ScheduledTask              { throw "unmocked call: Get-ScheduledTask $args" }
   Mock Register-ScheduledTask         { throw "unmocked call: Register-ScheduledTask $args" }
 
 }
@@ -1399,6 +1398,20 @@ Describe "Set-IniValue" {
     $r = @(Set-IniValue -Line $in -Section 'general' -Key 'instanceIdleTimeout' -Value '-1')
     $r | Should -Be @('# comment', '[wsl2]', 'memory=8GB', '', '[general]', 'instanceIdleTimeout=-1')
   }
+  It "replaces the key in every occurrence of a duplicated section" {
+    $in = @('[wsl2]', 'vmIdleTimeout=5', '[x]', 'a=1', '[wsl2]', 'vmIdleTimeout=7')
+    $r = @(Set-IniValue -Line $in -Section 'wsl2' -Key 'vmIdleTimeout' -Value '-1')
+    $r | Should -Be @('[wsl2]', 'vmIdleTimeout=-1', '[x]', 'a=1', '[wsl2]', 'vmIdleTimeout=-1')
+  }
+  It "recognises a section header with a trailing comment" {
+    $in = @('[wsl2] # networking', 'vmIdleTimeout=5', '[general]')
+    $r = @(Set-IniValue -Line $in -Section 'wsl2' -Key 'vmIdleTimeout' -Value '-1')
+    $r | Should -Be @('[wsl2] # networking', 'vmIdleTimeout=-1', '[general]')
+  }
+  It "treats a value that differs only in case as different" {
+    $r = @(Set-IniValue -Line @('[wsl2]', 'networkingMode=Mirrored') -Section 'wsl2' -Key 'networkingMode' -Value 'mirrored')
+    $r | Should -Be @('[wsl2]', 'networkingMode=mirrored')
+  }
   It "does not treat a commented-out key as the key" {
     $in = @('[wsl2]', '# vmIdleTimeout=5')
     $r = @(Set-IniValue -Line $in -Section 'wsl2' -Key 'vmIdleTimeout' -Value '-1')
@@ -1450,6 +1463,24 @@ Describe "Set-WslConfig" {
     (Get-Item -LiteralPath $script:wslConfig).LastWriteTimeUtc | Should -Be $old
     [IO.File]::ReadAllText($script:wslConfig) | Should -Be $text
   }
+  It "rewrites a value that differs only in case" {
+    [IO.File]::WriteAllText($script:wslConfig, "[wsl2]`r`nnetworkingMode=Mirrored`r`nvmIdleTimeout=-1`r`n[general]`r`ninstanceIdleTimeout=-1`r`n")
+    Set-WslConfig
+    [IO.File]::ReadAllLines($script:wslConfig) | Should -Contain 'networkingMode=mirrored'
+  }
+  It "keeps LF line endings for an LF file" {
+    [IO.File]::WriteAllText($script:wslConfig, "[wsl2]`nmemory=8GB`n")
+    Set-WslConfig
+    $raw = [IO.File]::ReadAllText($script:wslConfig)
+    $raw | Should -Not -Match "`r"
+    $raw | Should -Be "[wsl2]`nmemory=8GB`nnetworkingMode=mirrored`nvmIdleTimeout=-1`n`n[general]`ninstanceIdleTimeout=-1`n"
+  }
+  It "keeps CRLF line endings for a CRLF file" {
+    [IO.File]::WriteAllText($script:wslConfig, "[wsl2]`r`nmemory=8GB`r`n")
+    Set-WslConfig
+    $raw = [IO.File]::ReadAllText($script:wslConfig)
+    $raw | Should -Be "[wsl2]`r`nmemory=8GB`r`nnetworkingMode=mirrored`r`nvmIdleTimeout=-1`r`n`r`n[general]`r`ninstanceIdleTimeout=-1`r`n"
+  }
   It "says the change applies after wsl --shutdown and never calls wsl" {
     Set-WslConfig
     $script:info | Should -Contain 'WSL networking changes apply after: wsl --shutdown'
@@ -1460,6 +1491,12 @@ Describe "Set-WslConfig" {
 Describe "Get-WslDefaultDistro" {
   BeforeEach {
     $script:lxss = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
+    Mock Get-ItemProperty { throw "unmocked Get-ItemProperty $Path" }
+  }
+  It "throws naming the key when DistributionName cannot be read" {
+    Mock Get-ItemProperty { [pscustomobject]@{ DefaultDistribution = '{abc}' } } -ParameterFilter { $Path -eq $script:lxss }
+    Mock Get-ItemProperty { throw 'no such value' } -ParameterFilter { $Path -eq "$($script:lxss)\{abc}" }
+    { Get-WslDefaultDistro } | Should -Throw '*DistributionName*{abc}*'
   }
   It "returns the DistributionName of the key named by DefaultDistribution" {
     Mock Get-ItemProperty { [pscustomobject]@{ DefaultDistribution = '{abc}' } } -ParameterFilter { $Path -eq $script:lxss }
@@ -1479,17 +1516,16 @@ Describe "Get-WslDefaultDistro" {
 Describe "Register-WslBootTask" {
   BeforeEach {
     $script:registered = [System.Collections.Generic.List[object]]::new()
-    $script:existing = $null
     Mock Get-WslDefaultDistro { 'Ubuntu-26.04' }
-    Mock Get-ScheduledTask { $script:existing }
     Mock New-ScheduledTaskAction { [pscustomobject]@{ Execute = $Execute; Argument = $Argument } }
     Mock New-ScheduledTaskTrigger { [pscustomobject]@{ AtStartup = [bool]$AtStartup } }
     Mock New-ScheduledTaskPrincipal { [pscustomobject]@{ UserId = $UserId; LogonType = "$LogonType" } }
-    Mock Register-ScheduledTask { $script:registered.Add([pscustomobject]@{ TaskName = $TaskName; Action = $Action; Trigger = $Trigger; Principal = $Principal; Force = [bool]$Force }) }
+    Mock New-ScheduledTaskSettingsSet { [pscustomobject]@{ Battery = [bool]$AllowStartIfOnBatteries; NoStop = [bool]$DontStopIfGoingOnBatteries } }
+    Mock Register-ScheduledTask { $script:registered.Add([pscustomobject]@{ TaskName = $TaskName; Action = $Action; Trigger = $Trigger; Principal = $Principal; Settings = $Settings; Force = [bool]$Force }) }
     Mock Write-Information { }
   }
 
-  It "registers dotfiles-wsl-boot with wsl.exe, an at-startup trigger and an S4U principal" {
+  It "registers dotfiles-wsl-boot with wsl.exe, an at-startup trigger, an S4U principal and battery-safe settings, forced" {
     Register-WslBootTask
     $script:registered.Count | Should -Be 1
     $t = $script:registered[0]
@@ -1499,17 +1535,9 @@ Describe "Register-WslBootTask" {
     $t.Trigger.AtStartup | Should -BeTrue
     $t.Principal.LogonType | Should -Be 'S4U'
     $t.Principal.UserId | Should -Be "$($env:USERDOMAIN)\$($env:USERNAME)"
+    $t.Settings.Battery | Should -BeTrue
+    $t.Settings.NoStop | Should -BeTrue
     $t.Force | Should -BeTrue
-  }
-  It "does not register when a task with the same execute and arguments exists" {
-    $script:existing = [pscustomobject]@{ Actions = @([pscustomobject]@{ Execute = 'wsl.exe'; Arguments = '-d Ubuntu-26.04 --exec /bin/true' }) }
-    Register-WslBootTask
-    Should -Invoke Register-ScheduledTask -Times 0 -Exactly
-  }
-  It "registers again when the existing task points at another distribution" {
-    $script:existing = [pscustomobject]@{ Actions = @([pscustomobject]@{ Execute = 'wsl.exe'; Arguments = '-d Debian --exec /bin/true' }) }
-    Register-WslBootTask
-    Should -Invoke Register-ScheduledTask -Times 1 -Exactly
   }
   It "registers nothing and fails when the default distribution is unknown" {
     Mock Get-WslDefaultDistro { throw 'no default distribution' }
@@ -1558,6 +1586,7 @@ Describe "Invoke-DotfilesSetup on cruncher" {
     Should -Invoke Set-WslConfig -Times 1 -Exactly
     Should -Invoke Register-WslBootTask -Times 1 -Exactly
     $script:FailedSteps | Should -Be @('Install-OpenSshServer')
+    $script:info | Should -Contain 'skip: Set-OpenSshServerConfig after Install-OpenSshServer failed'
   }
   It "configures sshd when an earlier unrelated step had already failed" {
     $script:ComputerNameOverride = 'cruncher'
