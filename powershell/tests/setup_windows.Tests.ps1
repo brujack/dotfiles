@@ -1410,7 +1410,8 @@ Describe "Set-IniValue" {
   }
   It "treats a value that differs only in case as different" {
     $r = @(Set-IniValue -Line @('[wsl2]', 'networkingMode=Mirrored') -Section 'wsl2' -Key 'networkingMode' -Value 'mirrored')
-    $r | Should -Be @('[wsl2]', 'networkingMode=mirrored')
+    # -BeExactly on the joined text: Should -Be compares strings case-insensitively.
+    ($r -join "`n") | Should -BeExactly (@('[wsl2]', 'networkingMode=mirrored') -join "`n")
   }
   It "does not treat a commented-out key as the key" {
     $in = @('[wsl2]', '# vmIdleTimeout=5')
@@ -1466,7 +1467,10 @@ Describe "Set-WslConfig" {
   It "rewrites a value that differs only in case" {
     [IO.File]::WriteAllText($script:wslConfig, "[wsl2]`r`nnetworkingMode=Mirrored`r`nvmIdleTimeout=-1`r`n[general]`r`ninstanceIdleTimeout=-1`r`n")
     Set-WslConfig
-    [IO.File]::ReadAllLines($script:wslConfig) | Should -Contain 'networkingMode=mirrored'
+    # -ccontains: Should -Contain compares case-insensitively and would accept the old value.
+    $lines = [IO.File]::ReadAllLines($script:wslConfig)
+    ($lines -ccontains 'networkingMode=mirrored') | Should -BeTrue
+    ($lines -ccontains 'networkingMode=Mirrored') | Should -BeFalse
   }
   It "keeps LF line endings for an LF file" {
     [IO.File]::WriteAllText($script:wslConfig, "[wsl2]`nmemory=8GB`n")
@@ -3620,6 +3624,15 @@ Describe "OpenSSH server configuration" {
       Test-Path -LiteralPath $script:adminKeys | Should -BeFalse
       $script:calls | Should -Not -Contain 'restart'
       $script:calls | Should -Not -Contain 'set-service'
+    }
+
+    It "stops before overwriting sshd_config when its backup copy fails" {
+      [IO.File]::WriteAllBytes($script:sshdConfig, $script:utf8.GetBytes("Port 22`n"))
+      Mock Copy-Item { & $script:realCopyItem -LiteralPath $LiteralPath -Destination $Destination }
+      Mock Copy-Item { Write-Error 'backup disk full' } -ParameterFilter { $Destination -like '*.bak-*' }
+      { Set-OpenSshServerConfig } | Should -Throw '*backup disk full*'
+      [IO.File]::ReadAllBytes($script:sshdConfig) | Should -Be $script:utf8.GetBytes("Port 22`n")
+      $script:calls | Should -Not -Contain 'sshd'
     }
 
     It "restores a previous admin keys file when sshd -t fails" {
