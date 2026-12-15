@@ -33,6 +33,8 @@ $FirecrawlCliVersion = '1.26.3'
 $OpenSshMsiVersion = '10.4.0.0'
 $OpenSshMsiUrl = 'https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64-v10.4.0.0.msi'
 $OpenSshMsiSha256 = '788d8643464a01eb63640a2fd746f9ed23d106b5a901a35f88dc8cd40e446ac9'
+# major.minor of the pinned MSI: a host at or above it is current, so a pin bump upgrades older hosts.
+$OpenSshTargetVersion = [version]($OpenSshMsiVersion -replace '^(\d+\.\d+).*$', '$1')
 # Floor for the post-install check: below this the PQ key exchange the config relies on is absent.
 $OpenSshMinVersion = [version]'9.0'
 
@@ -270,6 +272,8 @@ function Invoke-OpenSshTool {
     [Parameter(Mandatory)][string]$Tool,
     [string[]]$ArgumentList = @()
   )
+  # sshd -V prints its version on stderr and older builds exit non-zero doing so; neither may throw.
+  $PSNativeCommandUseErrorActionPreference = $false
   $global:LASTEXITCODE = 0
   $output = & (Join-Path (Get-OpenSshInstallDir) $Tool) @ArgumentList 2>&1
   $code = $LASTEXITCODE
@@ -290,7 +294,7 @@ function Invoke-Msiexec {
   $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i', "`"$Path`"", '/qn', '/norestart' -Wait -PassThru
   $code = [int]$process.ExitCode
   if ($code -eq 3010) { $script:RebootRequired = $true }
-  elseif ($code -ne 0) { throw "msiexec exit $code" }
+  elseif ($code -ne 0) { throw "msiexec /i '$Path' failed: exit $code" }
   $code
 }
 
@@ -298,14 +302,8 @@ function Install-OpenSshServer {
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode')]
   [CmdletBinding()]
   param()
-  # Chocolatey's openssh package is 8.0 and would own the same service and files as the MSI.
-  if ((Get-ChocoInstalledName) -contains 'openssh') {
-    $global:LASTEXITCODE = 0
-    choco uninstall openssh -y
-    if ($LASTEXITCODE -ne 0) { throw "choco uninstall openssh failed: exit $LASTEXITCODE" }
-  }
   $current = Get-OpenSshServerVersion
-  if ($null -ne $current -and $current -ge [version]'10.4') {
+  if ($null -ne $current -and $current -ge $OpenSshTargetVersion) {
     Write-Output "OpenSSH server $current already installed"
     return
   }
@@ -315,16 +313,28 @@ function Install-OpenSshServer {
     $ProgressPreference = 'SilentlyContinue'
     Invoke-WebRequest -Uri $OpenSshMsiUrl -OutFile $msi
     $actual = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash
-    if ($actual -ne $OpenSshMsiSha256) { throw 'OpenSSH MSI sha256 mismatch' }
+    if ($actual -ne $OpenSshMsiSha256) {
+      throw "OpenSSH MSI sha256 mismatch for ${msi} from ${OpenSshMsiUrl}: expected $OpenSshMsiSha256, got $actual"
+    }
+    # Only now remove Chocolatey's openssh (8.0, same service and files as the MSI): a failed
+    # download or bad hash must not leave the host with no sshd.
+    if ((Get-ChocoInstalledName) -contains 'openssh') {
+      $global:LASTEXITCODE = 0
+      choco uninstall openssh -y
+      if ($LASTEXITCODE -ne 0) { throw "choco uninstall openssh failed: exit $LASTEXITCODE" }
+    }
     $null = Invoke-Msiexec -Path $msi
   }
   finally {
     Remove-Item -LiteralPath $msi -Force -ErrorAction SilentlyContinue
   }
   $installed = Get-OpenSshServerVersion
-  if ($null -eq $installed -or $installed -lt $OpenSshMinVersion) {
-    $shown = if ($null -eq $installed) { 'not found' } else { "$installed" }
-    throw "sshd $shown is below $OpenSshMinVersion"
+  $installDir = Get-OpenSshInstallDir
+  if ($null -eq $installed) {
+    throw "sshd.exe not found or its version unreadable in $installDir after install"
+  }
+  if ($installed -lt $OpenSshMinVersion) {
+    throw "sshd $installed in $installDir is below $OpenSshMinVersion"
   }
 }
 
