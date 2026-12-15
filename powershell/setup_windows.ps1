@@ -305,8 +305,14 @@ function Install-OpenSshServer {
   $current = Get-OpenSshServerVersion
   if ($null -ne $current -and $current -ge $OpenSshTargetVersion) {
     Write-Output "OpenSSH server $current already installed"
-    if ((Get-ChocoInstalledName) -contains 'openssh') {
-      Write-Warning "Chocolatey package 'openssh' is still installed alongside sshd $current; 'choco uninstall openssh' would remove the sshd service, so it was left alone"
+    # Advisory only: an already-current host must not fail because choco is absent or errors.
+    try {
+      if ((Get-ChocoInstalledName) -contains 'openssh') {
+        Write-Warning "Chocolatey package 'openssh' is still installed alongside sshd $current; its uninstall script has not been checked against the MSI's sshd service, so it is left installed"
+      }
+    }
+    catch {
+      Write-Warning "could not check Chocolatey for openssh: $($_.Exception.Message)"
     }
     return
   }
@@ -319,8 +325,8 @@ function Install-OpenSshServer {
     if ($actual -ne $OpenSshMsiSha256) {
       throw "OpenSSH MSI sha256 mismatch for ${msi} from ${OpenSshMsiUrl}: expected $OpenSshMsiSha256, got $actual"
     }
-    # Only now remove Chocolatey's openssh (8.0; like the MSI it registers a service named sshd): a failed
-    # download or bad hash must not leave the host with no sshd.
+    # Only now remove Chocolatey's openssh (8.0.0.1 on cruncher; it registers sshd only when installed
+    # with /SSHServerFeature): a failed download or bad hash must not leave the host with no sshd.
     if ((Get-ChocoInstalledName) -contains 'openssh') {
       $global:LASTEXITCODE = 0
       choco uninstall openssh -y

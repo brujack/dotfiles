@@ -2859,8 +2859,17 @@ Describe "OpenSSH server install" {
       $script:chocoNames = @('openssh')
       Mock Write-Warning { }
       Install-OpenSshServer
-      Should -Invoke Write-Warning -ParameterFilter { $Message -like "*'openssh'*choco uninstall openssh*sshd service*" } -Times 1 -Exactly
+      Should -Invoke Write-Warning -ParameterFilter { $Message -like "*'openssh'*uninstall script has not been checked*left installed*" } -Times 1 -Exactly
       Should -Invoke choco -Times 0 -Exactly
+    }
+
+    It "warns once and does not throw when the Chocolatey check fails on the skip path" {
+      $script:versions = @($OpenSshTargetVersion)
+      Mock Get-ChocoInstalledName { throw 'choco list failed: exit 1' }
+      Mock Write-Warning { }
+      { Install-OpenSshServer } | Should -Not -Throw
+      Should -Invoke Write-Warning -ParameterFilter { $Message -eq 'could not check Chocolatey for openssh: choco list failed: exit 1' } -Times 1 -Exactly
+      Should -Invoke Write-Warning -Times 1 -Exactly
     }
 
     It "does not warn when sshd is current and choco has no openssh" {
