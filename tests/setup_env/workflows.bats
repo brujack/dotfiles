@@ -300,6 +300,25 @@ _cheat_seed() {
   [ "$(grep -n -e symlinks -e authkeys "${BATS_TEST_TMPDIR}/order" | tr '\n' ' ')" = "1:symlinks 2:authkeys " ]
 }
 
+@test "setup_user runs the WSL sshd drop-in after authorized-keys" {
+  export MACOS=1
+  unset LINUX UBUNTU
+  run_authorized_keys() { printf 'authkeys\n' >> "${BATS_TEST_TMPDIR}/order"; return 0; }
+  run_wsl_sshd_dropin() { printf 'dropin\n' >> "${BATS_TEST_TMPDIR}/order"; return 0; }
+  run run_setup_user
+  [ "$status" -eq 0 ]
+  [ "$(grep -n -e authkeys -e dropin "${BATS_TEST_TMPDIR}/order" | tr '\n' ' ')" = "1:authkeys 2:dropin " ]
+}
+
+@test "setup_user fails when the WSL sshd drop-in returns 1" {
+  export MACOS=1
+  unset LINUX UBUNTU
+  run_wsl_sshd_dropin() { return 1; }
+  run run_setup_user
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"Setting up cheat.sh"* ]]
+}
+
 @test "run_setup_user stops when install_bats returns 1" {
   export MACOS=1
   unset LINUX UBUNTU

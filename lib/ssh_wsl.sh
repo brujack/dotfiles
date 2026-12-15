@@ -6,6 +6,8 @@
 #
 # Reuses lib/ssh_harden.sh (path/binary seams, reload, restore) and
 # lib/ssh_authorized_keys.sh (_authkeys_sshd_enabled); setup_env.sh sources both first.
+# A reload lost after a successful write is not retried on the next unchanged run; run
+# `sudo systemctl try-reload-or-restart ssh.service` by hand.
 
 # run_wsl_sshd_dropin: rc 0 written, unchanged or skipped; rc 1 failed (previous
 # state restored when sshd -t rejected the new drop-in).
@@ -24,7 +26,7 @@ run_wsl_sshd_dropin() {
         return 1
     }
 
-    if sudo test -f "${_dropin}"; then
+    if [[ -f "${_dropin}" ]]; then
         _cur="$(mktemp "${TMPDIR:-/tmp}/wsl-dropin.XXXXXX")" || {
             rm -f "${_want}"
             return 1

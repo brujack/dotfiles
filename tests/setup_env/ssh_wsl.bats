@@ -39,6 +39,7 @@ case "\$1" in
   is-enabled) exit "\$(cat "${STUB_DIR}/enabled_rc")" ;;
 esac
 printf 'systemctl %s\n' "\$*" >> "${CALLS}"
+[ -f "${STUB_DIR}/reload_rc" ] && exit "\$(cat "${STUB_DIR}/reload_rc")"
 exit 0
 STUB
   printf '0\n' > "${STUB_DIR}/enabled_rc"
@@ -49,7 +50,7 @@ STUB
   run run_wsl_sshd_dropin
   [ "$status" -eq 0 ]
   [ "$(cat "${DROPIN}"; printf x)" = "${WANT}x" ]
-  [ "$(stat -c '%a' "${DROPIN}")" = "644" ]
+  [ "$(stat -c %a "${DROPIN}" 2> /dev/null || stat -f %Lp "${DROPIN}")" = "644" ]
   [ "$(grep -c 'try-reload-or-restart ssh.service' "${CALLS}")" -eq 1 ]
   [ "$(grep -c '^sshd -t' "${CALLS}")" -eq 1 ]
   [[ "$output" == *"ssh: wrote ${DROPIN}"* ]]
@@ -93,7 +94,7 @@ STUB
   printf '1\n' > "${STUB_DIR}/enabled_rc"
   run run_wsl_sshd_dropin
   [ "$status" -eq 0 ]
-  [[ "$output" == *"sshd"* ]]
+  [[ "$output" == *"ssh: sshd is not enabled; not writing the WSL drop-in"* ]]
   [ ! -e "${DROPIN}" ]
   [ ! -s "${CALLS}" ]
 }
@@ -113,4 +114,40 @@ STUB
   [ "$status" -eq 1 ]
   [ "$(cat "${DROPIN}")" = "previous bytes" ]
   [ "$(command grep -c 'try-reload-or-restart' "${CALLS}")" -eq 0 ]
+}
+
+@test "a failing write fails, leaves no file and runs neither sshd -t nor a reload" {
+  export MOCK_TEE_EXIT=1
+  run run_wsl_sshd_dropin
+  [ "$status" -eq 1 ]
+  [ ! -e "${DROPIN}" ]
+  [ "$(command grep -c -e '^sshd' -e 'try-reload' "${CALLS}")" -eq 0 ]
+}
+
+@test "a failing reload returns 1 and keeps the written file" {
+  printf '1\n' > "${STUB_DIR}/reload_rc"
+  run run_wsl_sshd_dropin
+  [ "$status" -eq 1 ]
+  [ "$(cat "${DROPIN}"; printf x)" = "${WANT}x" ]
+}
+
+@test "a failed restore returns 1 and says not to restart sshd" {
+  printf 'previous bytes\n' > "${DROPIN}"
+  printf '1\n' > "${STUB_DIR}/sshd_check_rc"
+  export MOCK_TEE_EXIT=1
+  run run_wsl_sshd_dropin
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"do not restart sshd until ${DROPIN} is fixed or removed"* ]]
+}
+
+@test "an unreadable existing drop-in returns 1 and writes nothing" {
+  [ "$(id -u)" -ne 0 ] || skip "root reads a mode-000 file"
+  printf 'previous bytes\n' > "${DROPIN}"
+  chmod 000 "${DROPIN}"
+  run run_wsl_sshd_dropin
+  chmod 644 "${DROPIN}"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not read ${DROPIN}"* ]]
+  [ "$(cat "${DROPIN}")" = "previous bytes" ]
+  [ "$(command grep -c 'tee' "${MOCK_CALLS_FILE}")" -eq 0 ]
 }
