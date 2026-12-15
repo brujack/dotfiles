@@ -347,6 +347,191 @@ function Install-OpenSshServer {
   }
 }
 
+# Tests set $script:OpenSshDataDirOverride so nothing reaches the real ProgramData.
+function Get-OpenSshDataDir {
+  if ($script:OpenSshDataDirOverride) { $script:OpenSshDataDirOverride } else { Join-Path $env:ProgramData 'ssh' }
+}
+
+# Bits of an RSA public key from `ssh-keygen -lf` (first field of its output); 0 when the file is
+# absent, ssh-keygen fails or the output does not start with a number.
+function Get-OpenSshRsaBits {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Bits is the unit of key size, not a count of objects')]
+  param([Parameter(Mandatory)][string]$Path)
+  if (-Not (Test-Path -LiteralPath $Path)) { return 0 }
+  $result = Invoke-OpenSshTool -Tool 'ssh-keygen.exe' -ArgumentList @('-lf', $Path)
+  if ($result.ExitCode -eq 0 -and $result.Output -match '^\s*(\d+)\s') { return [int]$Matches[1] }
+  0
+}
+
+# Ensures ssh_host_rsa_key is RSA-4096. A smaller key is moved to .bak-<UTC> first; if ssh-keygen
+# fails the backups are put back, so the host never ends with no key it had before.
+function New-OpenSshHostKey {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; the replaced key is kept as a .bak-<UTC> copy')]
+  [CmdletBinding()]
+  param()
+  $dir = Get-OpenSshDataDir
+  $key = Join-Path $dir 'ssh_host_rsa_key'
+  if ((Get-OpenSshRsaBits -Path "$key.pub") -ge 4096) { return }
+  if (-Not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Path $dir -Force }
+  $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
+  $moved = [System.Collections.Generic.List[string]]::new()
+  foreach ($path in @($key, "$key.pub")) {
+    if (Test-Path -LiteralPath $path) {
+      Move-Item -LiteralPath $path -Destination "$path.bak-$stamp"
+      $moved.Add($path)
+    }
+  }
+  $result = Invoke-OpenSshTool -Tool 'ssh-keygen.exe' -ArgumentList @('-q', '-t', 'rsa', '-b', '4096', '-N', '', '-f', $key)
+  if ($result.ExitCode -ne 0) {
+    Remove-Item -LiteralPath $key, "$key.pub" -Force -ErrorAction SilentlyContinue
+    foreach ($path in $moved) { Move-Item -LiteralPath "$path.bak-$stamp" -Destination $path }
+    throw "ssh-keygen failed generating ${key}: exit $($result.ExitCode): $($result.Output)"
+  }
+}
+
+# The public keys allowed to log in as an administrator: every keys/ssh/*.fleet.pub plus the two
+# legacy shared keys when present, first line of each, ordinal file-name order, a repeated key
+# (type and base64, comment ignored) kept at its first file.
+function Get-OpenSshAdminKeyLine {
+  $dir = if ($script:SshKeysRegistryOverride) { $script:SshKeysRegistryOverride } else { Join-DotfilesPath (Get-DotfilesRepoPath) 'keys', 'ssh' }
+  $names = [System.Collections.Generic.List[string]]::new()
+  if (Test-Path -LiteralPath $dir) {
+    foreach ($file in Get-ChildItem -LiteralPath $dir -Filter '*.fleet.pub' -File) { $names.Add($file.Name) }
+    foreach ($legacy in @('legacy-shared.home.pub', 'legacy-shared.fleet-ed25519.pub')) {
+      if (Test-Path -LiteralPath (Join-Path $dir $legacy)) { $names.Add($legacy) }
+    }
+  }
+  $sorted = $names.ToArray()
+  [Array]::Sort($sorted, [StringComparer]::Ordinal)
+  $seen = @{}
+  $lines = [System.Collections.Generic.List[string]]::new()
+  foreach ($name in $sorted) {
+    $head = @(Get-Content -LiteralPath (Join-Path $dir $name) -TotalCount 1)
+    $first = if ($head.Count -gt 0) { [string]$head[0] } else { '' }
+    if ($first.Trim() -notmatch '^(ssh-|ecdsa-|sk-)\S* \S+') {
+      throw "first line of $(Join-Path $dir $name) is not an ssh public key (must start with ssh-, ecdsa- or sk-)"
+    }
+    $line = $first.Trim()
+    $identity = ($line -split '\s+')[0, 1] -join ' '
+    if ($seen.ContainsKey($identity)) { continue }
+    $seen[$identity] = $true
+    $lines.Add($line)
+  }
+  if ($lines.Count -eq 0) { throw "no ssh public keys found in $dir (expected *.fleet.pub)" }
+  $lines.ToArray()
+}
+
+# __PROGRAMDATA__ is sshd's own token for the ProgramData directory, so it stays literal.
+function Get-OpenSshConfigText {
+  $lines = @(
+    '# Rendered by dotfiles setup_windows.ps1 (Set-OpenSshServerConfig); local edits are overwritten.'
+    'Port 2222'
+    'HostKey __PROGRAMDATA__/ssh/ssh_host_rsa_key'
+    'KexAlgorithms -curve25519-sha256*,ecdh-*,diffie-hellman-*'
+    'HostKeyAlgorithms rsa-sha2-512,rsa-sha2-256'
+    'PubkeyAuthentication yes'
+    'PasswordAuthentication no'
+    'KbdInteractiveAuthentication no'
+    'AuthorizedKeysFile .ssh/authorized_keys'
+    'Subsystem sftp sftp-server.exe'
+    'Match Group administrators'
+    '       AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys'
+  )
+  ($lines -join "`n") + "`n"
+}
+
+# Deletes every host key that is not the RSA one (the installer or sshd's first start may create
+# ecdsa/ed25519 defaults). The config's only HostKey is RSA, so they are never served.
+function Remove-OpenSshStrayHostKey {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; deletes only unserved host keys')]
+  [CmdletBinding()]
+  param()
+  $dir = Get-OpenSshDataDir
+  if (-Not (Test-Path -LiteralPath $dir)) { return }
+  foreach ($file in Get-ChildItem -LiteralPath $dir -File) {
+    if ($file.Name -match '^ssh_host_.+_key(\.pub)?$' -and $file.Name -notmatch '^ssh_host_rsa_key(\.pub)?$') {
+      Remove-Item -LiteralPath $file.FullName -Force
+      Write-Output "Removed unserved host key $($file.FullName)"
+    }
+  }
+}
+
+# Thin wrapper so Pester can mock icacls. Leaves only SYSTEM and Administrators (by SID) on the file.
+function Invoke-Icacls {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Icacls is the name of the native tool this wraps')]
+  param([Parameter(Mandatory)][string]$Path)
+  $global:LASTEXITCODE = 0
+  $output = icacls.exe $Path /inheritance:r /grant '*S-1-5-18:F' /grant '*S-1-5-32-544:F' 2>&1
+  $code = $LASTEXITCODE
+  [pscustomobject]@{ Output = (@($output | ForEach-Object { [string]$_ }) -join "`n"); ExitCode = $code }
+}
+
+# Writes $Text to $Path as UTF-8 without BOM when the bytes differ, copying the old file to .bak-<UTC>.
+# Returns a record the caller uses to undo the write, or $null when nothing changed.
+function Write-OpenSshManagedFile {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; the replaced file is kept as a .bak-<UTC> copy')]
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)][string]$Path,
+    [Parameter(Mandatory)][string]$Text
+  )
+  $bytes = [Text.UTF8Encoding]::new($false).GetBytes($Text)
+  $existed = Test-Path -LiteralPath $Path
+  if ($existed) {
+    $old = [IO.File]::ReadAllBytes($Path)
+    if ($old.Length -eq $bytes.Length -and -Not (Compare-Object $old $bytes -SyncWindow 0)) { return $null }
+  }
+  $backup = $null
+  if ($existed) {
+    $backup = "$Path.bak-$((Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ'))"
+    Copy-Item -LiteralPath $Path -Destination $backup
+  }
+  [IO.File]::WriteAllBytes($Path, $bytes)
+  [pscustomobject]@{ Path = $Path; Backup = $backup }
+}
+
+function Set-OpenSshServerConfig {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Operator-run provisioning step with no dry-run mode; replaced files are kept as .bak-<UTC> copies and restored if sshd -t fails')]
+  [CmdletBinding()]
+  param()
+  # Both texts are built first: an empty key registry must throw before anything is written.
+  $configText = Get-OpenSshConfigText
+  $keysText = ((Get-OpenSshAdminKeyLine) -join "`n") + "`n"
+  $dir = Get-OpenSshDataDir
+  $configPath = Join-Path $dir 'sshd_config'
+  $keysPath = Join-Path $dir 'administrators_authorized_keys'
+
+  New-OpenSshHostKey
+  Remove-OpenSshStrayHostKey
+
+  $written = [System.Collections.Generic.List[object]]::new()
+  try {
+    foreach ($item in @(@($configPath, $configText), @($keysPath, $keysText))) {
+      $record = Write-OpenSshManagedFile -Path $item[0] -Text $item[1]
+      if ($null -ne $record) { $written.Add($record) }
+    }
+    $acl = Invoke-Icacls -Path $keysPath
+    if ($acl.ExitCode -ne 0) { throw "icacls failed on ${keysPath}: exit $($acl.ExitCode): $($acl.Output)" }
+    $check = Invoke-OpenSshTool -Tool 'sshd.exe' -ArgumentList @('-t', '-f', $configPath)
+    if ($check.ExitCode -ne 0) { throw "sshd -t failed: $($check.Output)" }
+  }
+  catch {
+    # Put back what was there before this run; a file with no predecessor is removed.
+    foreach ($record in $written) {
+      if ($null -ne $record.Backup) { Copy-Item -LiteralPath $record.Backup -Destination $record.Path -Force }
+      else { Remove-Item -LiteralPath $record.Path -Force -ErrorAction SilentlyContinue }
+    }
+    throw
+  }
+
+  Set-Service -Name sshd -StartupType Automatic
+  if ($written.Count -gt 0 -or (Get-Service -Name sshd).Status -ne 'Running') {
+    Restart-Service -Name sshd
+  }
+  # sshd's first start can create default host keys; none is served, so none is kept.
+  Remove-OpenSshStrayHostKey
+}
+
 function Get-ChocoPackageListPath {
   Join-Path -Path $PSScriptRoot -ChildPath 'choco_packages.psd1'
 }

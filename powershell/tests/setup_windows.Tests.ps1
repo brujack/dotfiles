@@ -47,6 +47,7 @@ BeforeAll {
   function global:shutdown.exe { throw "unmocked call: shutdown.exe $args" }
   function global:git          { throw "unmocked call: git $args" }
   function global:npm          { throw "unmocked call: npm $args" }
+  function global:icacls.exe   { throw "unmocked call: icacls.exe $args" }
   . "$PSScriptRoot/../setup_windows.ps1"
 
   # Home guard (R9): every function below resolves its paths through Get-DotfilesHome and
@@ -147,6 +148,7 @@ BeforeAll {
   Mock wsl                            { throw "unmocked call: wsl $args" }
   Mock git                            { throw "unmocked call: git $args" }
   Mock npm                            { throw "unmocked call: npm $args" }
+  Mock 'icacls.exe'                   { throw "unmocked call: icacls.exe $args" }
   Mock Install-Module                 { throw "unmocked call: Install-Module $args" }
   Mock Update-Module                  { throw "unmocked call: Update-Module $args" }
   Mock Set-PSRepository               { throw "unmocked call: Set-PSRepository $args" }
@@ -166,7 +168,7 @@ AfterAll {
     (Get-PSProvider FileSystem).Home = $script:savedProviderHome
   }
   Remove-Variable -Name RealUpdateWrapper -Scope Global -ErrorAction SilentlyContinue
-  foreach ($name in @($script:stubbedNames) + @('choco', 'wsl', 'shutdown.exe', 'git', 'npm')) {
+  foreach ($name in @($script:stubbedNames) + @('choco', 'wsl', 'shutdown.exe', 'git', 'npm', 'icacls.exe')) {
     Remove-Item -LiteralPath "function:$name" -ErrorAction SilentlyContinue
   }
 }
@@ -2952,5 +2954,402 @@ Describe "OpenSSH server install" {
         $script:OpenSshDownloadDirOverride = $saved
       }
     }
+  }
+}
+
+Describe "OpenSSH server configuration" {
+  BeforeAll {
+    # Windows-only service cmdlets are absent on Linux pwsh; stubs let Pester mock them. The ones
+    # defined here are removed again in AfterAll.
+    $script:sshStubbed = @('Set-Service', 'Restart-Service', 'Get-Service') | Where-Object { -Not (Get-Command $_ -ErrorAction SilentlyContinue) }
+    foreach ($name in $script:sshStubbed) {
+      Set-Item -Path "function:global:$name" -Value { param($Name, $StartupType, $InputObject) }
+    }
+    $script:expectedConfig = @(
+      '# Rendered by dotfiles setup_windows.ps1 (Set-OpenSshServerConfig); local edits are overwritten.'
+      'Port 2222'
+      'HostKey __PROGRAMDATA__/ssh/ssh_host_rsa_key'
+      'KexAlgorithms -curve25519-sha256*,ecdh-*,diffie-hellman-*'
+      'HostKeyAlgorithms rsa-sha2-512,rsa-sha2-256'
+      'PubkeyAuthentication yes'
+      'PasswordAuthentication no'
+      'KbdInteractiveAuthentication no'
+      'AuthorizedKeysFile .ssh/authorized_keys'
+      'Subsystem sftp sftp-server.exe'
+      'Match Group administrators'
+      '       AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys'
+    ) -join "`n"
+    $script:expectedConfig += "`n"
+  }
+  BeforeAll {
+    function Add-RegistryKey {
+      param([string]$Name, [string]$Content)
+      Set-Content -LiteralPath (Join-Path $script:SshKeysRegistryOverride $Name) -Value $Content
+    }
+  }
+  AfterAll {
+    foreach ($name in $script:sshStubbed) { Remove-Item -LiteralPath "function:$name" -ErrorAction SilentlyContinue }
+    Remove-Variable -Name OpenSshInstallDirOverride, OpenSshDataDirOverride, SshKeysRegistryOverride -Scope Script -ErrorAction SilentlyContinue
+  }
+  BeforeEach {
+    $global:LASTEXITCODE = 0
+    $script:OpenSshInstallDirOverride = Join-Path $TestDrive 'ssh-install'
+    $script:OpenSshDataDirOverride = Join-Path $TestDrive 'ssh-data'
+    $script:SshKeysRegistryOverride = Join-Path $TestDrive 'ssh-registry'
+    foreach ($d in @($script:OpenSshInstallDirOverride, $script:OpenSshDataDirOverride, $script:SshKeysRegistryOverride)) {
+      if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force }
+      $null = New-Item -ItemType Directory -Path $d
+    }
+    $script:dataDir = $script:OpenSshDataDirOverride
+    $script:rsaKey = Join-Path $script:dataDir 'ssh_host_rsa_key'
+    $script:sshdConfig = Join-Path $script:dataDir 'sshd_config'
+    $script:adminKeys = Join-Path $script:dataDir 'administrators_authorized_keys'
+    $script:utf8 = [Text.UTF8Encoding]::new($false)
+
+    $script:calls = [System.Collections.Generic.List[string]]::new()
+    $script:lfBits = '4096'
+    $script:lfExit = 0
+    $script:keygenExit = 0
+    $script:keygenOutput = ''
+    $script:sshdTestExit = 0
+    $script:sshdTestOutput = ''
+    $script:icaclsExit = 0
+    $script:serviceStatus = 'Running'
+    $script:restartCreates = $null
+    $script:keygenArgs = $null
+    Mock Invoke-OpenSshTool {
+      if ($Tool -eq 'ssh-keygen.exe' -and $ArgumentList -contains '-lf') {
+        $script:calls.Add('keygen-lf')
+        return [pscustomobject]@{ Output = "$($script:lfBits) SHA256:abc comment (RSA)"; ExitCode = $script:lfExit }
+      }
+      if ($Tool -eq 'ssh-keygen.exe') {
+        $script:calls.Add('keygen')
+        $script:keygenArgs = $ArgumentList
+        $path = $ArgumentList[($ArgumentList.IndexOf('-f') + 1)]
+        if ($script:keygenExit -eq 0) {
+          Set-Content -LiteralPath $path -Value 'new private'
+          Set-Content -LiteralPath "$path.pub" -Value 'new public'
+        } else {
+          Set-Content -LiteralPath $path -Value 'partial private'
+        }
+        return [pscustomobject]@{ Output = $script:keygenOutput; ExitCode = $script:keygenExit }
+      }
+      if ($Tool -eq 'sshd.exe') {
+        $script:calls.Add('sshd')
+        $script:sshdArgs = $ArgumentList
+        return [pscustomobject]@{ Output = $script:sshdTestOutput; ExitCode = $script:sshdTestExit }
+      }
+      throw "unexpected Invoke-OpenSshTool $Tool"
+    }
+    Mock Invoke-Icacls { $script:calls.Add('icacls'); [pscustomobject]@{ Output = 'icacls says no'; ExitCode = $script:icaclsExit } }
+    Mock Set-Service { $script:calls.Add('set-service') }
+    Mock Restart-Service {
+      $script:calls.Add('restart')
+      if ($script:restartCreates) { Set-Content -LiteralPath (Join-Path $script:dataDir $script:restartCreates) -Value 'default key' }
+    }
+    Mock Get-Service { [pscustomobject]@{ Status = $script:serviceStatus } }
+    Mock Write-Output { }
+  }
+
+  Context "Get-OpenSshDataDir" {
+    It "returns the override when set" {
+      Get-OpenSshDataDir | Should -Be $script:OpenSshDataDirOverride
+    }
+    It "falls back to ssh under ProgramData" {
+      $saved = $env:ProgramData
+      $savedOverride = $script:OpenSshDataDirOverride
+      try {
+        $env:ProgramData = Join-Path $TestDrive 'pd'
+        $script:OpenSshDataDirOverride = $null
+        Get-OpenSshDataDir | Should -Be (Join-Path $env:ProgramData 'ssh')
+      } finally {
+        $script:OpenSshDataDirOverride = $savedOverride
+        if ($null -eq $saved) { Remove-Item Env:ProgramData -ErrorAction SilentlyContinue } else { $env:ProgramData = $saved }
+      }
+    }
+  }
+
+  Context "Get-OpenSshRsaBits" {
+    It "returns 0 without running ssh-keygen when the key is absent" {
+      Get-OpenSshRsaBits -Path (Join-Path $script:dataDir 'missing.pub') | Should -Be 0
+      Should -Invoke Invoke-OpenSshTool -Times 0 -Exactly
+    }
+    It "returns the first field of ssh-keygen -lf" {
+      Set-Content -LiteralPath "$($script:rsaKey).pub" -Value 'x'
+      $script:lfBits = '3072'
+      Get-OpenSshRsaBits -Path "$($script:rsaKey).pub" | Should -Be 3072
+      Should -Invoke Invoke-OpenSshTool -ParameterFilter { $Tool -eq 'ssh-keygen.exe' -and $ArgumentList -contains '-lf' -and $ArgumentList -contains "$($script:rsaKey).pub" } -Times 1 -Exactly
+    }
+    It "returns 0 when ssh-keygen fails" {
+      Set-Content -LiteralPath "$($script:rsaKey).pub" -Value 'x'
+      $script:lfExit = 1
+      Get-OpenSshRsaBits -Path "$($script:rsaKey).pub" | Should -Be 0
+    }
+    It "returns 0 when the output is unparseable" {
+      Set-Content -LiteralPath "$($script:rsaKey).pub" -Value 'x'
+      $script:lfBits = 'not-a-number'
+      Get-OpenSshRsaBits -Path "$($script:rsaKey).pub" | Should -Be 0
+    }
+  }
+
+  Context "New-OpenSshHostKey" {
+    It "backs up a 3072-bit pair and generates a 4096-bit key" {
+      Set-Content -LiteralPath $script:rsaKey -Value 'old private'
+      Set-Content -LiteralPath "$($script:rsaKey).pub" -Value 'old public'
+      $script:lfBits = '3072'
+      New-OpenSshHostKey
+      $script:keygenArgs | Should -Be @('-q', '-t', 'rsa', '-b', '4096', '-N', '', '-f', $script:rsaKey)
+      (Get-Content -LiteralPath $script:rsaKey -Raw).Trim() | Should -Be 'new private'
+      $backups = @(Get-ChildItem -LiteralPath $script:dataDir -Filter 'ssh_host_rsa_key*.bak-*')
+      $backups.Count | Should -Be 2
+      ($backups | Where-Object Name -Match '^ssh_host_rsa_key\.bak-\d{8}T\d{6}Z$' | Get-Content -Raw).Trim() | Should -Be 'old private'
+      ($backups | Where-Object Name -Match '^ssh_host_rsa_key\.pub\.bak-\d{8}T\d{6}Z$' | Get-Content -Raw).Trim() | Should -Be 'old public'
+    }
+    It "leaves a 4096-bit key alone" {
+      Set-Content -LiteralPath $script:rsaKey -Value 'old private'
+      Set-Content -LiteralPath "$($script:rsaKey).pub" -Value 'old public'
+      New-OpenSshHostKey
+      $script:calls | Should -Not -Contain 'keygen'
+      @(Get-ChildItem -LiteralPath $script:dataDir -Filter '*.bak-*').Count | Should -Be 0
+      (Get-Content -LiteralPath $script:rsaKey -Raw).Trim() | Should -Be 'old private'
+    }
+    It "generates a key without backups when none exists, creating the data directory" {
+      Remove-Item -LiteralPath $script:dataDir -Recurse -Force
+      New-OpenSshHostKey
+      $script:calls | Should -Contain 'keygen'
+      (Get-Content -LiteralPath $script:rsaKey -Raw).Trim() | Should -Be 'new private'
+      @(Get-ChildItem -LiteralPath $script:dataDir -Filter '*.bak-*').Count | Should -Be 0
+    }
+    It "restores the backups and throws when ssh-keygen fails" {
+      Set-Content -LiteralPath $script:rsaKey -Value 'old private'
+      Set-Content -LiteralPath "$($script:rsaKey).pub" -Value 'old public'
+      $script:lfBits = '3072'
+      $script:keygenExit = 1
+      $script:keygenOutput = 'keygen exploded'
+      { New-OpenSshHostKey } | Should -Throw "*ssh-keygen failed generating $($script:rsaKey): exit 1*keygen exploded*"
+      (Get-Content -LiteralPath $script:rsaKey -Raw).Trim() | Should -Be 'old private'
+      (Get-Content -LiteralPath "$($script:rsaKey).pub" -Raw).Trim() | Should -Be 'old public'
+      @(Get-ChildItem -LiteralPath $script:dataDir -Filter '*.bak-*').Count | Should -Be 0
+    }
+    It "removes a partial key when ssh-keygen fails with no previous key" {
+      $script:keygenExit = 1
+      { New-OpenSshHostKey } | Should -Throw '*ssh-keygen failed*'
+      Test-Path -LiteralPath $script:rsaKey | Should -BeFalse
+    }
+  }
+
+  Context "Get-OpenSshAdminKeyLine" {
+    It "reads fleet and the two legacy files, first line of each, in ordinal file-name order" {
+      Add-RegistryKey 'b.fleet.pub' "ssh-ed25519 BBBB b-comment`nssh-ed25519 SECONDLINE x"
+      Add-RegistryKey 'B.fleet.pub' 'ssh-ed25519 UPPER upper-comment'
+      Add-RegistryKey 'legacy-shared.home.pub' 'ssh-rsa HOME home'
+      Add-RegistryKey 'legacy-shared.fleet-ed25519.pub' 'ssh-ed25519 LEGACY legacy'
+      Add-RegistryKey 'laptop.github.pub' 'ssh-ed25519 GITHUB gh'
+      Add-RegistryKey 'other.pub' 'ssh-ed25519 OTHER o'
+      @(Get-OpenSshAdminKeyLine) | Should -Be @(
+        'ssh-ed25519 UPPER upper-comment',
+        'ssh-ed25519 BBBB b-comment',
+        'ssh-ed25519 LEGACY legacy',
+        'ssh-rsa HOME home')
+    }
+    It "accepts ecdsa- and sk- key types" {
+      Add-RegistryKey 'a.fleet.pub' 'ecdsa-sha2-nistp256 AAA a'
+      Add-RegistryKey 'b.fleet.pub' 'sk-ssh-ed25519@openssh.com BBB b'
+      @(Get-OpenSshAdminKeyLine).Count | Should -Be 2
+    }
+    It "works with only fleet files when the legacy files are absent" {
+      Add-RegistryKey 'a.fleet.pub' 'ssh-ed25519 AAA a'
+      @(Get-OpenSshAdminKeyLine) | Should -Be @('ssh-ed25519 AAA a')
+    }
+    It "keeps the first of a duplicate key, whatever its comment" {
+      Add-RegistryKey 'a.fleet.pub' 'ssh-ed25519 SAMEKEY first'
+      Add-RegistryKey 'b.fleet.pub' 'ssh-ed25519 SAMEKEY second'
+      Add-RegistryKey 'c.fleet.pub' 'ssh-ed25519 OTHERKEY third'
+      @(Get-OpenSshAdminKeyLine) | Should -Be @('ssh-ed25519 SAMEKEY first', 'ssh-ed25519 OTHERKEY third')
+    }
+    It "throws naming the file when the first line is not a public key" {
+      Add-RegistryKey 'bad.fleet.pub' '# a comment, not a key'
+      { Get-OpenSshAdminKeyLine } | Should -Throw "*first line of*bad.fleet.pub*"
+    }
+    It "throws naming the file when a key file is empty" {
+      Set-Content -LiteralPath (Join-Path $script:SshKeysRegistryOverride 'empty.fleet.pub') -Value $null
+      { Get-OpenSshAdminKeyLine } | Should -Throw '*empty.fleet.pub*'
+    }
+    It "throws when no key file matches" {
+      Add-RegistryKey 'laptop.github.pub' 'ssh-ed25519 GITHUB gh'
+      { Get-OpenSshAdminKeyLine } | Should -Throw "*no ssh public keys found in $($script:SshKeysRegistryOverride)*"
+    }
+    It "throws when the registry directory is missing" {
+      Remove-Item -LiteralPath $script:SshKeysRegistryOverride -Recurse -Force
+      { Get-OpenSshAdminKeyLine } | Should -Throw "*no ssh public keys found in $($script:SshKeysRegistryOverride)*"
+    }
+    It "defaults to keys/ssh in the dotfiles checkout" {
+      $saved = $script:SshKeysRegistryOverride
+      try {
+        $script:SshKeysRegistryOverride = $null
+        $dir = Join-Path (Get-DotfilesRepoPath) 'keys'
+        $dir = Join-Path $dir 'ssh'
+        $null = New-Item -ItemType Directory -Path $dir -Force
+        Set-Content -LiteralPath (Join-Path $dir 'x.fleet.pub') -Value 'ssh-ed25519 DEFAULT d'
+        @(Get-OpenSshAdminKeyLine) | Should -Be @('ssh-ed25519 DEFAULT d')
+      } finally {
+        $script:SshKeysRegistryOverride = $saved
+        Remove-Item -LiteralPath (Join-Path (Get-DotfilesHome) 'git-repos') -Recurse -Force -ErrorAction SilentlyContinue
+      }
+    }
+  }
+
+  Context "Get-OpenSshConfigText" {
+    It "equals the specified config byte for byte" {
+      Get-OpenSshConfigText | Should -BeExactly $script:expectedConfig
+    }
+    It "uses LF line ends and ends with one LF" {
+      $text = Get-OpenSshConfigText
+      $text | Should -Not -Match "`r"
+      $text.EndsWith("`n") | Should -BeTrue
+      $text.EndsWith("`n`n") | Should -BeFalse
+    }
+  }
+
+  Context "Remove-OpenSshStrayHostKey" {
+    It "deletes non-RSA host keys and keeps the RSA pair and other files" {
+      foreach ($n in @('ssh_host_rsa_key', 'ssh_host_rsa_key.pub', 'ssh_host_ed25519_key', 'ssh_host_ed25519_key.pub',
+          'ssh_host_ecdsa_key', 'ssh_host_ecdsa_key.pub', 'ssh_host_dsa_key', 'ssh_host_rsa_key.bak-20260101T000000Z',
+          'sshd_config', 'ssh_host_ed25519_key.notakey')) {
+        Set-Content -LiteralPath (Join-Path $script:dataDir $n) -Value 'x'
+      }
+      Remove-OpenSshStrayHostKey
+      @(Get-ChildItem -LiteralPath $script:dataDir | Sort-Object Name | ForEach-Object Name) | Should -Be @(
+        'ssh_host_ed25519_key.notakey', 'ssh_host_rsa_key', 'ssh_host_rsa_key.bak-20260101T000000Z', 'ssh_host_rsa_key.pub', 'sshd_config')
+      Should -Invoke Write-Output -ParameterFilter { $InputObject -like '*ssh_host_ed25519_key.pub*' } -Times 1 -Exactly
+    }
+    It "does nothing when the data directory is absent" {
+      Remove-Item -LiteralPath $script:dataDir -Recurse -Force
+      { Remove-OpenSshStrayHostKey } | Should -Not -Throw
+    }
+  }
+
+  Context "Set-OpenSshServerConfig" {
+    BeforeEach {
+      Add-RegistryKey 'a.fleet.pub' 'ssh-ed25519 AAA a'
+      Add-RegistryKey 'b.fleet.pub' 'ssh-ed25519 BBB b'
+      Set-Content -LiteralPath $script:rsaKey -Value 'old private'
+      Set-Content -LiteralPath "$($script:rsaKey).pub" -Value 'old public'
+    }
+
+    It "writes both files as BOM-less UTF-8, restricts the ACL, checks sshd, enables and restarts" {
+      Set-OpenSshServerConfig
+      $bytes = [IO.File]::ReadAllBytes($script:sshdConfig)
+      $bytes | Should -Be $script:utf8.GetBytes($script:expectedConfig)
+      $bytes[0] | Should -Not -Be 0xEF
+      $keysBytes = [IO.File]::ReadAllBytes($script:adminKeys)
+      $keysBytes | Should -Be $script:utf8.GetBytes("ssh-ed25519 AAA a`nssh-ed25519 BBB b`n")
+      Should -Invoke Invoke-Icacls -ParameterFilter { $Path -eq $script:adminKeys } -Times 1 -Exactly
+      $script:sshdArgs | Should -Be @('-t', '-f', $script:sshdConfig)
+      Should -Invoke Set-Service -ParameterFilter { $Name -eq 'sshd' -and $StartupType -eq 'Automatic' } -Times 1 -Exactly
+      Should -Invoke Restart-Service -ParameterFilter { $Name -eq 'sshd' } -Times 1 -Exactly
+      $script:calls | Should -Be @('keygen-lf', 'icacls', 'sshd', 'set-service', 'restart')
+    }
+
+    It "backs up and replaces a changed sshd_config" {
+      [IO.File]::WriteAllBytes($script:sshdConfig, $script:utf8.GetBytes("Port 22`n"))
+      Set-OpenSshServerConfig
+      [IO.File]::ReadAllBytes($script:sshdConfig) | Should -Be $script:utf8.GetBytes($script:expectedConfig)
+      $backup = @(Get-ChildItem -LiteralPath $script:dataDir -Filter 'sshd_config.bak-*')
+      $backup.Count | Should -Be 1
+      [IO.File]::ReadAllBytes($backup[0].FullName) | Should -Be $script:utf8.GetBytes("Port 22`n")
+    }
+
+    It "writes nothing and does not restart when both files are unchanged and sshd is running" {
+      Set-OpenSshServerConfig
+      $old = [DateTime]::new(2020, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+      foreach ($f in @($script:sshdConfig, $script:adminKeys)) { (Get-Item -LiteralPath $f).LastWriteTimeUtc = $old }
+      $script:calls.Clear()
+      Set-OpenSshServerConfig
+      foreach ($f in @($script:sshdConfig, $script:adminKeys)) { (Get-Item -LiteralPath $f).LastWriteTimeUtc | Should -Be $old }
+      @(Get-ChildItem -LiteralPath $script:dataDir -Filter '*.bak-*').Count | Should -Be 0
+      $script:calls | Should -Not -Contain 'restart'
+      $script:calls | Should -Contain 'sshd'
+      $script:calls | Should -Contain 'set-service'
+    }
+
+    It "restarts unchanged files when the service is not running" {
+      Set-OpenSshServerConfig
+      $script:calls.Clear()
+      $script:serviceStatus = 'Stopped'
+      Set-OpenSshServerConfig
+      $script:calls | Should -Contain 'restart'
+    }
+
+    It "restores the previous sshd_config and removes a new admin keys file when sshd -t fails" {
+      [IO.File]::WriteAllBytes($script:sshdConfig, $script:utf8.GetBytes("Port 22`n"))
+      $script:sshdTestExit = 1
+      $script:sshdTestOutput = 'bad config line 3'
+      { Set-OpenSshServerConfig } | Should -Throw '*sshd -t failed: bad config line 3*'
+      [IO.File]::ReadAllBytes($script:sshdConfig) | Should -Be $script:utf8.GetBytes("Port 22`n")
+      Test-Path -LiteralPath $script:adminKeys | Should -BeFalse
+      $script:calls | Should -Not -Contain 'restart'
+      $script:calls | Should -Not -Contain 'set-service'
+    }
+
+    It "restores a previous admin keys file when sshd -t fails" {
+      [IO.File]::WriteAllBytes($script:adminKeys, $script:utf8.GetBytes("ssh-ed25519 OLD old`n"))
+      $script:sshdTestExit = 1
+      { Set-OpenSshServerConfig } | Should -Throw '*sshd -t failed*'
+      [IO.File]::ReadAllBytes($script:adminKeys) | Should -Be $script:utf8.GetBytes("ssh-ed25519 OLD old`n")
+    }
+
+    It "removes a new sshd_config that had no predecessor when sshd -t fails" {
+      $script:sshdTestExit = 1
+      { Set-OpenSshServerConfig } | Should -Throw '*sshd -t failed*'
+      Test-Path -LiteralPath $script:sshdConfig | Should -BeFalse
+    }
+
+    It "throws naming the path and exit code when icacls fails, leaving no new admin keys file and not running sshd" {
+      $script:icaclsExit = 5
+      { Set-OpenSshServerConfig } | Should -Throw "*icacls failed on $($script:adminKeys): exit 5*icacls says no*"
+      Test-Path -LiteralPath $script:adminKeys | Should -BeFalse
+      $script:calls | Should -Not -Contain 'sshd'
+      $script:calls | Should -Not -Contain 'restart'
+    }
+
+    It "throws on an empty registry before writing or generating anything" {
+      Get-ChildItem -LiteralPath $script:SshKeysRegistryOverride | Remove-Item
+      Remove-Item -LiteralPath $script:rsaKey, "$($script:rsaKey).pub"
+      { Set-OpenSshServerConfig } | Should -Throw '*no ssh public keys found*'
+      @(Get-ChildItem -LiteralPath $script:dataDir).Count | Should -Be 0
+      $script:calls.Count | Should -Be 0
+    }
+
+    It "removes stray host keys before the restart and again after it" {
+      Set-Content -LiteralPath (Join-Path $script:dataDir 'ssh_host_ed25519_key') -Value 'x'
+      Set-Content -LiteralPath (Join-Path $script:dataDir 'ssh_host_ecdsa_key.pub') -Value 'x'
+      $script:restartCreates = 'ssh_host_ecdsa_key'
+      Set-OpenSshServerConfig
+      @(Get-ChildItem -LiteralPath $script:dataDir -Filter 'ssh_host_*' | ForEach-Object Name | Sort-Object) | Should -Be @('ssh_host_rsa_key', 'ssh_host_rsa_key.pub')
+    }
+
+    It "removes a stray key created by the restart even when it is the only one" {
+      $script:restartCreates = 'ssh_host_ed25519_key'
+      Set-OpenSshServerConfig
+      Test-Path -LiteralPath (Join-Path $script:dataDir 'ssh_host_ed25519_key') | Should -BeFalse
+    }
+  }
+}
+
+Describe "Invoke-Icacls" {
+  It "removes inheritance and grants SYSTEM and Administrators only" {
+    Mock 'icacls.exe' { $global:LASTEXITCODE = 0; 'processed file' }
+    $result = Invoke-Icacls -Path 'C:\ProgramData\ssh\administrators_authorized_keys'
+    $result.ExitCode | Should -Be 0
+    $result.Output | Should -Be 'processed file'
+    Should -Invoke 'icacls.exe' -ParameterFilter {
+      $args[0] -eq 'C:\ProgramData\ssh\administrators_authorized_keys' -and $args[1] -eq '/inheritance:r' -and
+      $args[2] -eq '/grant' -and $args[3] -eq '*S-1-5-18:F' -and $args[4] -eq '/grant' -and $args[5] -eq '*S-1-5-32-544:F'
+    } -Times 1 -Exactly
+  }
+  It "returns the native exit code" {
+    Mock 'icacls.exe' { $global:LASTEXITCODE = 5; 'denied' }
+    (Invoke-Icacls -Path 'x').ExitCode | Should -Be 5
   }
 }
