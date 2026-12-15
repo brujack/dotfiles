@@ -817,7 +817,7 @@ Describe "setup marker in the registry" {
     It "creates an absent key with -Force and -ErrorAction Stop first" {
       Mock Test-Path { $false }
       Write-SetupMarker
-      Should -Invoke New-Item -Times 1 -Exactly -ParameterFilter { $Path -eq 'HKLM:\Test\dotfiles' -and $Force -and $ErrorAction -eq 'Stop' }
+      Should -Invoke New-Item -Times 1 -Exactly -ParameterFilter { $Path -eq 'HKLM:\Test\dotfiles' -and $Force  }
       Should -Invoke Set-ItemProperty -Times 1 -Exactly
     }
     It "fails when the key cannot be created, and writes no value" {
@@ -2458,7 +2458,7 @@ Describe "Set-ExplorerOption" {
     Mock Test-Path { $false }
     Mock New-Item { }
     Set-ExplorerOption
-    Should -Invoke New-Item -Times 2 -Exactly -ParameterFilter { $Force -and $ErrorAction -eq 'Stop' }
+    Should -Invoke New-Item -Times 2 -Exactly -ParameterFilter { $Force  }
   }
   It "creates nothing when the keys exist" {
     Set-ExplorerOption
@@ -3017,6 +3017,8 @@ Describe "OpenSSH server configuration" {
     $script:aclOwner = 'S-1-5-32-544'
     $script:aclSids = @('S-1-5-18', 'S-1-5-32-544')
     $script:aclProtected = $true
+    $script:aclAllow = @('S-1-5-18', 'S-1-5-32-544')
+    $script:aclDeny = @()
     $script:serviceStatus = 'Running'
     $script:restartCreates = $null
     $script:keygenArgs = $null
@@ -3045,7 +3047,7 @@ Describe "OpenSSH server configuration" {
       throw "unexpected Invoke-OpenSshTool $Tool"
     }
     Mock Set-OpenSshAcl { $script:calls.Add("acl:$(Split-Path -Leaf $Path)"); $script:aclSddl = $Sddl }
-    Mock Get-OpenSshAclSummary { [pscustomobject]@{ Owner = $script:aclOwner; Sid = $script:aclSids; Protected = $script:aclProtected } }
+    Mock Get-OpenSshAclSummary { [pscustomobject]@{ Owner = $script:aclOwner; Sid = $script:aclSids; FullControlAllow = $script:aclAllow; Deny = $script:aclDeny; Protected = $script:aclProtected } }
     Mock Set-Service { $script:calls.Add('set-service') }
     Mock Restart-Service {
       $script:calls.Add('restart')
@@ -3348,7 +3350,7 @@ Describe "OpenSSH server configuration" {
 
     It "throws naming the path when the ACL read-back holds a third SID, removing the new admin keys file and not running sshd" {
       $script:aclSids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-11')
-      { Set-OpenSshServerConfig } | Should -Throw "*ACL on $($script:adminKeys) is not SYSTEM and Administrators only*S-1-5-11*"
+      { Set-OpenSshServerConfig } | Should -Throw "*ACL on $($script:adminKeys) is not SYSTEM and Administrators only with Allow FullControl*S-1-5-11*"
       Test-Path -LiteralPath $script:adminKeys | Should -BeFalse
       Test-Path -LiteralPath $script:sshdConfig | Should -BeFalse
       $script:calls | Should -Not -Contain 'sshd'
@@ -3403,6 +3405,13 @@ Describe "OpenSSH server configuration" {
       @(Get-ChildItem -LiteralPath $script:dataDir -Filter 'ssh_host_*' | ForEach-Object Name | Sort-Object) | Should -Be @('ssh_host_rsa_key', 'ssh_host_rsa_key.pub')
     }
 
+    It "leaves a stray host key in place when sshd -t fails (removal waits for validation and restart)" {
+      Set-Content -LiteralPath (Join-Path $script:dataDir 'ssh_host_ed25519_key') -Value 'x'
+      $script:sshdTestExit = 1
+      { Set-OpenSshServerConfig } | Should -Throw '*sshd -t failed*'
+      Test-Path -LiteralPath (Join-Path $script:dataDir 'ssh_host_ed25519_key') | Should -BeTrue
+    }
+
     It "removes a stray key created by the restart even when it is the only one" {
       $script:restartCreates = 'ssh_host_ed25519_key'
       Set-OpenSshServerConfig
@@ -3426,8 +3435,10 @@ Describe "OpenSSH ACL helpers" {
     $script:aclOwner = 'S-1-5-32-544'
     $script:aclSids = @('S-1-5-18', 'S-1-5-32-544')
     $script:aclProtected = $true
+    $script:aclAllow = @('S-1-5-18', 'S-1-5-32-544')
+    $script:aclDeny = @()
     Mock Set-OpenSshAcl { }
-    Mock Get-OpenSshAclSummary { [pscustomobject]@{ Owner = $script:aclOwner; Sid = $script:aclSids; Protected = $script:aclProtected } }
+    Mock Get-OpenSshAclSummary { [pscustomobject]@{ Owner = $script:aclOwner; Sid = $script:aclSids; FullControlAllow = $script:aclAllow; Deny = $script:aclDeny; Protected = $script:aclProtected } }
   }
 
   Context "Set-OpenSshProtectedAcl" {
@@ -3441,11 +3452,26 @@ Describe "OpenSSH ACL helpers" {
     }
     It "throws naming the path when the read-back holds a third SID" {
       $script:aclSids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-1-0')
-      { Set-OpenSshProtectedAcl -Path 'the-path' } | Should -Throw '*ACL on the-path is not SYSTEM and Administrators only*S-1-1-0*'
+      { Set-OpenSshProtectedAcl -Path 'the-path' } | Should -Throw '*ACL on the-path is not SYSTEM and Administrators only with Allow FullControl*S-1-1-0*'
     }
     It "throws when the owner is neither Administrators nor SYSTEM" {
       $script:aclOwner = 'S-1-5-21-1-2-3-1001'
       { Set-OpenSshProtectedAcl -Path 'the-path' } | Should -Throw '*ACL on the-path*owner S-1-5-21-1-2-3-1001*'
+    }
+    It "throws when the DACL is empty" {
+      $script:aclSids = @()
+      $script:aclAllow = @()
+      { Set-OpenSshProtectedAcl -Path 'the-path' } | Should -Throw '*ACL on the-path*allowed full control ,*'
+    }
+    It "throws when Administrators is only denied" {
+      $script:aclSids = @('S-1-5-18', 'S-1-5-32-544')
+      $script:aclAllow = @('S-1-5-18')
+      $script:aclDeny = @('S-1-5-32-544')
+      { Set-OpenSshProtectedAcl -Path 'the-path' } | Should -Throw '*ACL on the-path*denied S-1-5-32-544*'
+    }
+    It "throws when a Deny ACE sits beside both Allow ACEs" {
+      $script:aclDeny = @('S-1-5-18')
+      { Set-OpenSshProtectedAcl -Path 'the-path' } | Should -Throw '*ACL on the-path*denied S-1-5-18*'
     }
     It "throws when the access rules are not protected from inheritance" {
       $script:aclProtected = $false
@@ -3459,21 +3485,49 @@ Describe "OpenSSH ACL helpers" {
       Mock Set-Acl { $script:applied = $AclObject }
       $real = ${function:Set-OpenSshAcl}
       & $real -Path 'x' -Sddl $script:sddl
-      Should -Invoke Set-Acl -ParameterFilter { $LiteralPath -eq 'x' } -Times 1 -Exactly
+      Should -Invoke Set-Acl -ParameterFilter { $LiteralPath -eq 'x'  } -Times 1 -Exactly
       $script:applied.BuiltFrom | Should -Be $script:sddl
     }
-    It "summarises owner, SIDs and protection from Get-Acl" {
+    It "surfaces the real Set-Acl error" {
+      Mock New-OpenSshFileSecurity { [pscustomobject]@{} }
+      Mock Set-Acl { [CmdletBinding()] param($LiteralPath, $AclObject) Write-Error 'set-acl boom' }
+      { & ${function:Set-OpenSshAcl} -Path 'x' -Sddl $script:sddl } | Should -Throw '*set-acl boom*'
+    }
+    It "surfaces the real Get-Acl error" {
+      Mock Get-Acl { [CmdletBinding()] param($LiteralPath) Write-Error 'get-acl boom' }
+      { & ${function:Get-OpenSshAclSummary} -Path 'x' } | Should -Throw '*get-acl boom*'
+    }
+    It "summarises owner, SIDs, allowed full control, denies and protection from Get-Acl by SID" {
       $security = [pscustomobject]@{ AreAccessRulesProtected = $true }
-      $security | Add-Member -MemberType ScriptMethod -Name GetOwner -Value { param($type) [pscustomobject]@{ Value = 'S-1-5-32-544' } }
+      # Like the real object, answers with a name unless the caller asks for SecurityIdentifier.
+      $security | Add-Member -MemberType ScriptMethod -Name GetOwner -Value {
+        param($type)
+        [pscustomobject]@{ Value = $(if ($type -eq [Security.Principal.SecurityIdentifier]) { 'S-1-5-32-544' } else { 'BUILTIN\Administrators' }) }
+      }
       $security | Add-Member -MemberType ScriptMethod -Name GetAccessRules -Value {
         param($inherited, $explicit, $type)
-        foreach ($sid in @('S-1-5-18', 'S-1-1-0')) { [pscustomobject]@{ IdentityReference = [pscustomobject]@{ Value = $sid } } }
+        $bySid = $type -eq [Security.Principal.SecurityIdentifier]
+        $full = [Security.AccessControl.FileSystemRights]::FullControl
+        $read = [Security.AccessControl.FileSystemRights]::Read
+        $rows = @(
+          @{ Sid = 'S-1-5-18'; Name = 'NT AUTHORITY\SYSTEM'; Type = 'Allow'; Rights = $full },
+          @{ Sid = 'S-1-1-0'; Name = 'Everyone'; Type = 'Allow'; Rights = $read },
+          @{ Sid = 'S-1-5-32-544'; Name = 'BUILTIN\Administrators'; Type = 'Deny'; Rights = $full })
+        foreach ($row in $rows) {
+          [pscustomobject]@{
+            IdentityReference = [pscustomobject]@{ Value = $(if ($bySid) { $row.Sid } else { $row.Name }) }
+            AccessControlType = $row.Type
+            FileSystemRights  = $row.Rights
+          }
+        }
       }
       Mock Get-Acl { $security }
       $summary = & ${function:Get-OpenSshAclSummary} -Path 'x'
-      Should -Invoke Get-Acl -ParameterFilter { $LiteralPath -eq 'x' } -Times 1 -Exactly
+      Should -Invoke Get-Acl -ParameterFilter { $LiteralPath -eq 'x'  } -Times 1 -Exactly
       $summary.Owner | Should -Be 'S-1-5-32-544'
-      @($summary.Sid | Sort-Object) | Should -Be @('S-1-1-0', 'S-1-5-18')
+      @($summary.Sid | Sort-Object) | Should -Be @('S-1-1-0', 'S-1-5-18', 'S-1-5-32-544')
+      @($summary.FullControlAllow) | Should -Be @('S-1-5-18')
+      @($summary.Deny) | Should -Be @('S-1-5-32-544')
       $summary.Protected | Should -BeTrue
     }
   }

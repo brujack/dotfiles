@@ -497,11 +497,15 @@ function Remove-OpenSshStrayHostKey {
 # Thin wrappers so Pester can mock the ACL cmdlets, which Linux pwsh lacks.
 function Get-OpenSshAclSummary {
   param([Parameter(Mandatory)][string]$Path)
-  $acl = Get-Acl -LiteralPath $Path
+  $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
+  $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+  $full = [Security.AccessControl.FileSystemRights]::FullControl
   [pscustomobject]@{
-    Owner     = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
-    Sid       = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value })
-    Protected = $acl.AreAccessRulesProtected
+    Owner            = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    Sid              = @($rules | ForEach-Object { $_.IdentityReference.Value })
+    FullControlAllow = @($rules | Where-Object { $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band $full) -eq $full } | ForEach-Object { $_.IdentityReference.Value })
+    Deny             = @($rules | Where-Object { $_.AccessControlType -eq 'Deny' } | ForEach-Object { $_.IdentityReference.Value })
+    Protected        = $acl.AreAccessRulesProtected
   }
 }
 
@@ -522,7 +526,7 @@ function Set-OpenSshAcl {
     [Parameter(Mandatory)][string]$Path,
     [Parameter(Mandatory)][string]$Sddl
   )
-  Set-Acl -LiteralPath $Path -AclObject (New-OpenSshFileSecurity -Sddl $Sddl)
+  Set-Acl -LiteralPath $Path -AclObject (New-OpenSshFileSecurity -Sddl $Sddl) -ErrorAction Stop
 }
 
 # Owner Administrators, access rules protected from inheritance, SYSTEM and Administrators with
@@ -537,8 +541,9 @@ function Set-OpenSshProtectedAcl {
   Set-OpenSshAcl -Path $Path -Sddl 'O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)'
   $actual = Get-OpenSshAclSummary -Path $Path
   $stray = @($actual.Sid | Where-Object { $_ -notin @($system, $administrators) })
-  if ($actual.Owner -notin @($system, $administrators) -or $stray.Count -gt 0 -or -Not $actual.Protected) {
-    throw "ACL on $Path is not SYSTEM and Administrators only: owner $($actual.Owner), SIDs $(@($actual.Sid) -join ','), protected $($actual.Protected)"
+  $missing = @(@($system, $administrators) | Where-Object { $_ -notin @($actual.FullControlAllow) })
+  if ($actual.Owner -notin @($system, $administrators) -or $stray.Count -gt 0 -or $missing.Count -gt 0 -or @($actual.Deny).Count -gt 0 -or -Not $actual.Protected) {
+    throw "ACL on $Path is not SYSTEM and Administrators only with Allow FullControl: owner $($actual.Owner), SIDs $(@($actual.Sid) -join ','), allowed full control $(@($actual.FullControlAllow) -join ','), denied $(@($actual.Deny) -join ','), protected $($actual.Protected)"
   }
 }
 
