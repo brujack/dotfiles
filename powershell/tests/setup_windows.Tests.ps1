@@ -1525,7 +1525,8 @@ Describe "Register-WslBootTask" {
     Mock New-ScheduledTaskTrigger { [pscustomobject]@{ AtStartup = [bool]$AtStartup } }
     Mock New-ScheduledTaskPrincipal { [pscustomobject]@{ UserId = $UserId; LogonType = "$LogonType" } }
     Mock New-ScheduledTaskSettingsSet { [pscustomobject]@{ Battery = [bool]$AllowStartIfOnBatteries; NoStop = [bool]$DontStopIfGoingOnBatteries } }
-    Mock Register-ScheduledTask { $script:registered.Add([pscustomobject]@{ TaskName = $TaskName; Action = $Action; Trigger = $Trigger; Principal = $Principal; Settings = $Settings; Force = [bool]$Force }) }
+    # On Windows the real cmdlet types these as CimInstance; the pscustomobject doubles above need the types removed.
+    Mock Register-ScheduledTask { $script:registered.Add([pscustomobject]@{ TaskName = $TaskName; Action = $Action; Trigger = $Trigger; Principal = $Principal; Settings = $Settings; Force = [bool]$Force }) } -RemoveParameterType 'Action', 'Trigger', 'Principal', 'Settings'
     Mock Write-Information { }
   }
 
@@ -3474,8 +3475,9 @@ Describe "OpenSSH server configuration" {
 
   Context "Get-OpenSshAdminKeyLine" {
     It "reads fleet and the two legacy files, first line of each, in ordinal file-name order" {
-      Add-RegistryKey 'b.fleet.pub' "ssh-ed25519 BBBB b-comment`nssh-ed25519 SECONDLINE x"
-      Add-RegistryKey 'B.fleet.pub' 'ssh-ed25519 UPPER upper-comment'
+      # Names differ by more than case (Windows and APFS fold case): ordinal puts Z before a, culture order a before Z.
+      Add-RegistryKey 'a.fleet.pub' "ssh-ed25519 BBBB b-comment`nssh-ed25519 SECONDLINE x"
+      Add-RegistryKey 'Z.fleet.pub' 'ssh-ed25519 UPPER upper-comment'
       Add-RegistryKey 'legacy-shared.home.pub' 'ssh-rsa HOME home'
       Add-RegistryKey 'legacy-shared.fleet-ed25519.pub' 'ssh-ed25519 LEGACY legacy'
       Add-RegistryKey 'laptop.github.pub' 'ssh-ed25519 GITHUB gh'
