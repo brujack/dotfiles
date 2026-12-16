@@ -652,7 +652,7 @@ Describe "Set-MachineSetting" {
       $script:eaps.Add("Enable-WindowsOptionalFeature=$ErrorActionPreference")
       [PSCustomObject]@{ RestartNeeded = $script:restartNeeded }
     } -ParameterFilter { $Online -and $FeatureName -in @('Microsoft-Hyper-V', 'Containers-DisposableClientVM') }
-    Mock Import-DismModule { $script:eaps.Add("Import-DismModule=Stop") }
+    Mock Import-DismModule { }
   }
 
   Context "DISM module" {
