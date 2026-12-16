@@ -106,8 +106,8 @@ _job_count() {
 @test "powershell-windows runs bootstrap tests and the setup refusal under Windows PowerShell 5.1" {
   # R25: only a real 5.1 run guards 5.1-only parse and runtime breaks that the analyzer misses.
   [ "$(_job_count powershell-windows '^        shell: powershell$')" -eq 2 ]
-  [ "$(_job_count powershell-windows 'Import-Module Pester -RequiredVersion')" -eq 1 ]
-  [ "$(_job_count powershell-windows 'Import-PowerShellDataFile \.\.\\powershell_module_pins\.psd1')" -eq 1 ]
+  [ "$(_job_count powershell-windows 'Import-Module Pester -RequiredVersion')" -eq 2 ]
+  [ "$(_job_count powershell-windows 'Import-PowerShellDataFile \.\.\\powershell_module_pins\.psd1')" -eq 2 ]
   [ "$(_job_count powershell-windows 'tests/bootstrap\.Tests\.ps1')" -eq 1 ]
   [ "$(_job_count powershell-windows 'FailedCount -gt 0')" -eq 1 ]
   [ "$(_job_count powershell-windows 'PassedCount -eq 0')" -eq 1 ]

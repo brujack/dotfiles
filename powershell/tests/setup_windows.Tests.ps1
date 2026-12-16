@@ -102,6 +102,18 @@ BeforeAll {
   $script:WslConfigPathOverride = Join-Path $TestDrive 'wslconfig-guard'
   $script:aiConfigPath = Join-Segment (Get-DotfilesHome) 'git-repos/personal/ai-config'
 
+  # Writes a key-file fixture: openssh-key-v1 magic, then the big-endian length-prefixed cipher
+  # name, base64-wrapped between the armour lines. No real key material (R21 needs only the header).
+  function New-SshKeyFileFixture {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Test helper writing only the path it is given, under TestDrive')]
+    param([string]$Path, [string]$Cipher = 'none')
+    $cipherBytes = [Text.Encoding]::ASCII.GetBytes($Cipher)
+    $length = [byte[]]@(0, 0, 0, [byte]$cipherBytes.Length)
+    $body = [Text.Encoding]::ASCII.GetBytes("openssh-key-v1`0") + $length + $cipherBytes + [byte[]](1..16)
+    $b64 = [Convert]::ToBase64String($body)
+    Set-Content -LiteralPath $Path -Value @(('-----BEGIN OPENSSH ' + 'PRIVATE KEY-----'), $b64, ('-----END OPENSSH ' + 'PRIVATE KEY-----'))
+  }
+
   # Real-effect helpers. Every one re-checks the TestDrive guard before it deletes or writes
   # anything, so a stray override fails before a single path under it is touched.
   function Reset-TestHome {
@@ -146,6 +158,10 @@ BeforeAll {
   $global:RealUpdatePowerShellModule = ${function:Update-PowerShellModule}
   $global:RealInvokeDotfilesSetup = ${function:Invoke-DotfilesSetup}
   $global:RealInvokeDotfilesUpdate = ${function:Invoke-DotfilesUpdate}
+  # Invoke-SshKeygen is mocked below, so keep its real body for its own test.
+  $global:RealInvokeSshKeygen = ${function:Invoke-SshKeygen}
+  # Invoke-Gh is mocked below, so keep its real body for its own test.
+  $global:RealInvokeGh = ${function:Invoke-Gh}
 
   # Fail closed: every command that changes the machine throws unless a test mocks it with a
   # -ParameterFilter that matches the call. An unfiltered inner mock would replace these
@@ -173,6 +189,8 @@ BeforeAll {
   Mock Set-PSRepository               { throw "unmocked call: Set-PSRepository $args" }
   Mock Update-PowerShellModule        { throw "unmocked call: Update-PowerShellModule $args" }
   Mock Register-ScheduledTask         { throw "unmocked call: Register-ScheduledTask $args" }
+  Mock Invoke-SshKeygen               { throw "unmocked call: Invoke-SshKeygen $ArgumentList" }
+  Mock Invoke-Gh                      { throw "unmocked call: Invoke-Gh $ArgumentList" }
 
 }
 
@@ -187,7 +205,7 @@ AfterAll {
     }
     (Get-PSProvider FileSystem).Home = $script:savedProviderHome
   }
-  Remove-Variable -Name RealUpdateWrapper -Scope Global -ErrorAction SilentlyContinue
+  Remove-Variable -Name RealUpdateWrapper, RealInvokeSshKeygen, RealInvokeGh -Scope Global -ErrorAction SilentlyContinue
   foreach ($name in @($script:stubbedNames) + @('choco', 'wsl', 'shutdown.exe', 'git', 'npm')) {
     Remove-Item -LiteralPath "function:$name" -ErrorAction SilentlyContinue
   }
@@ -1251,6 +1269,7 @@ Describe "Invoke-DotfilesSetup" {
     Mock Set-UserExecutionPolicy               { }
     Mock New-DirectoryStructure                { }
     Mock Set-GitConfigLink                        { }
+    Mock Initialize-SshUserKey                 { }
     Mock Install-AiConfig                      { }
     Mock Set-ClaudeConfig                      { }
     Mock Set-CursorConfig                      { }
@@ -1304,6 +1323,10 @@ Describe "Invoke-DotfilesSetup" {
   It "calls Set-GitConfigLink" {
     Invoke-DotfilesSetup
     Should -Invoke Set-GitConfigLink -Times 1 -Exactly
+  }
+  It "calls Initialize-SshUserKey" {
+    Invoke-DotfilesSetup
+    Should -Invoke Initialize-SshUserKey -Times 1 -Exactly
   }
   It "calls Install-AiConfig" {
     Invoke-DotfilesSetup
@@ -1636,7 +1659,7 @@ Describe "Invoke-DotfilesSetup on cruncher" {
     Mock Test-SetupMarker { $false }
     foreach ($name in @('Set-MachineSetting', 'Write-SetupMarker', 'Install-ChocolateyPackage', 'Update-SessionPath',
         'Set-ExplorerOption', 'Set-UserExecutionPolicy', 'Install-WSL', 'Install-OpenSshServer', 'Set-OpenSshServerConfig',
-        'Set-WslConfig', 'Register-WslBootTask', 'New-DirectoryStructure', 'Set-GitConfigLink', 'Install-AiConfig',
+        'Set-WslConfig', 'Register-WslBootTask', 'New-DirectoryStructure', 'Set-GitConfigLink', 'Initialize-SshUserKey', 'Install-AiConfig',
         'Set-ClaudeConfig', 'Set-CursorConfig', 'Set-PowerShellProfile', 'Set-NpmGlobalPackages')) {
       Mock $name ([scriptblock]::Create("`$script:order.Add('$name')"))
     }
@@ -1648,7 +1671,7 @@ Describe "Invoke-DotfilesSetup on cruncher" {
     Invoke-DotfilesSetup
     $script:order -join ',' | Should -Be ('Set-MachineSetting,Write-SetupMarker,Install-ChocolateyPackage,Update-SessionPath,' +
       'Set-ExplorerOption,Set-UserExecutionPolicy,Install-WSL,Install-OpenSshServer,Set-OpenSshServerConfig,Set-WslConfig,' +
-      'Register-WslBootTask,New-DirectoryStructure,Set-GitConfigLink,Install-AiConfig,Set-ClaudeConfig,' +
+      'Register-WslBootTask,New-DirectoryStructure,Set-GitConfigLink,Initialize-SshUserKey,Install-AiConfig,Set-ClaudeConfig,' +
       'Set-CursorConfig,Set-PowerShellProfile,Set-NpmGlobalPackages')
   }
   It "runs none of the four on another machine and says why" {
@@ -2037,7 +2060,7 @@ Describe "Install-AiConfig" {
   It "throws when git clone fails" {
     Mock Test-Path { $false } -ParameterFilter { $Path -eq $script:aiConfigPath }
     Mock git { $global:LASTEXITCODE = 1 } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'clone' -and $args[1] -eq 'git@github.com:brujack/ai-config' -and $args[2] -eq $script:aiConfigPath }
-    { Install-AiConfig } | Should -Throw '*git clone failed*'
+    { Install-AiConfig } | Should -Throw -ExpectedMessage 'git clone failed with exit code 1: register %USERPROFILE%\.ssh\github_rsa.pub on GitHub (see Initialize-SshUserKey), then re-run'
     Should -Invoke git -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'clone' -and $args[1] -eq 'git@github.com:brujack/ai-config' -and $args[2] -eq $script:aiConfigPath } -Times 1 -Exactly
   }
 
@@ -2477,6 +2500,7 @@ Describe "Invoke-Main" {
       Mock Install-WSL { }
       Mock New-DirectoryStructure { }
       Mock Set-GitConfigLink { }
+      Mock Initialize-SshUserKey { }
       Mock Install-AiConfig { }
       Mock Set-ClaudeConfig { }
       Mock Set-CursorConfig { }
@@ -2486,8 +2510,8 @@ Describe "Invoke-Main" {
       Invoke-Main -Setup -Enforce -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 1
       $i = $script:out.IndexOf('reboot required: restart in progress')
       $i | Should -BeGreaterOrEqual 0
-      $script:out[$i + 1] | Should -Be ('11 step(s) not run: Update-SessionPath, Set-ExplorerOption, Set-UserExecutionPolicy, Install-WSL, ' +
-        'New-DirectoryStructure, Set-GitConfigLink, Install-AiConfig, Set-ClaudeConfig, Set-CursorConfig, Set-PowerShellProfile, Set-NpmGlobalPackages')
+      $script:out[$i + 1] | Should -Be ('12 step(s) not run: Update-SessionPath, Set-ExplorerOption, Set-UserExecutionPolicy, Install-WSL, ' +
+        'New-DirectoryStructure, Set-GitConfigLink, Initialize-SshUserKey, Install-AiConfig, Set-ClaudeConfig, Set-CursorConfig, Set-PowerShellProfile, Set-NpmGlobalPackages')
     }
     It "returns 1 and names every later step as not run when choco upgrade hits 1641 in -update" {
       Mock Invoke-DotfilesUpdate { & $global:RealInvokeDotfilesUpdate @PesterBoundParameters }
@@ -2926,10 +2950,10 @@ Describe "Update-SessionPath" {
 
 Describe "setup and update order and failure paths" {
   Context "Invoke-DotfilesSetup call order" {
-    It "calls its 13 steps in source order on a machine that is not cruncher" {
+    It "calls its 14 steps in source order on a machine that is not cruncher" {
       $script:order = [System.Collections.Generic.List[string]]::new()
       foreach ($name in @('Set-MachineSetting', 'Install-ChocolateyPackage', 'Update-SessionPath',
-          'Set-ExplorerOption', 'Set-UserExecutionPolicy', 'Install-WSL', 'New-DirectoryStructure', 'Set-GitConfigLink', 'Install-AiConfig', 'Set-ClaudeConfig',
+          'Set-ExplorerOption', 'Set-UserExecutionPolicy', 'Install-WSL', 'New-DirectoryStructure', 'Set-GitConfigLink', 'Initialize-SshUserKey', 'Install-AiConfig', 'Set-ClaudeConfig',
           'Set-CursorConfig', 'Set-PowerShellProfile', 'Set-NpmGlobalPackages')) {
         $sb = [scriptblock]::Create("`$script:order.Add('$name')")
         Mock $name $sb
@@ -2940,7 +2964,7 @@ Describe "setup and update order and failure paths" {
       Invoke-DotfilesSetup
 
       $script:order -join ',' | Should -Be ('Set-MachineSetting,Install-ChocolateyPackage,Update-SessionPath,' +
-        'Set-ExplorerOption,Set-UserExecutionPolicy,Install-WSL,New-DirectoryStructure,Set-GitConfigLink,Install-AiConfig,Set-ClaudeConfig,' +
+        'Set-ExplorerOption,Set-UserExecutionPolicy,Install-WSL,New-DirectoryStructure,Set-GitConfigLink,Initialize-SshUserKey,Install-AiConfig,Set-ClaudeConfig,' +
         'Set-CursorConfig,Set-PowerShellProfile,Set-NpmGlobalPackages')
     }
   }
@@ -2951,7 +2975,7 @@ Describe "setup and update order and failure paths" {
       $script:RestartInProgress = $false
       $script:order = [System.Collections.Generic.List[string]]::new()
       foreach ($name in @('Set-MachineSetting', 'Write-SetupMarker', 'Update-SessionPath', 'Set-ExplorerOption',
-          'Set-UserExecutionPolicy', 'Install-WSL', 'New-DirectoryStructure', 'Set-GitConfigLink', 'Install-AiConfig', 'Set-ClaudeConfig', 'Set-CursorConfig',
+          'Set-UserExecutionPolicy', 'Install-WSL', 'New-DirectoryStructure', 'Set-GitConfigLink', 'Initialize-SshUserKey', 'Install-AiConfig', 'Set-ClaudeConfig', 'Set-CursorConfig',
           'Set-PowerShellProfile', 'Set-NpmGlobalPackages')) {
         $sb = [scriptblock]::Create("`$script:order.Add('$name')")
         Mock $name $sb
@@ -3882,7 +3906,7 @@ Describe "OpenSSH ACL helpers" {
       Mock Get-Acl { [CmdletBinding()] param($LiteralPath) Write-Error 'get-acl boom' }
       { & ${function:Get-OpenSshAclSummary} -Path 'x' } | Should -Throw '*get-acl boom*'
     }
-    It "summarises owner, SIDs, allowed full control, denies and protection from Get-Acl by SID" {
+    It "summarises owner, SIDs, allow-rule SIDs, allowed full control, denies and protection from Get-Acl by SID" {
       $security = [pscustomobject]@{ AreAccessRulesProtected = $true }
       # Like the real object, answers with a name unless the caller asks for SecurityIdentifier.
       $security | Add-Member -MemberType ScriptMethod -Name GetOwner -Value {
@@ -3911,6 +3935,7 @@ Describe "OpenSSH ACL helpers" {
       Should -Invoke Get-Acl -ParameterFilter { $LiteralPath -eq 'x'  } -Times 1 -Exactly
       $summary.Owner | Should -Be 'S-1-5-32-544'
       @($summary.Sid | Sort-Object) | Should -Be @('S-1-1-0', 'S-1-5-18', 'S-1-5-32-544')
+      @($summary.AllowSid | Sort-Object) | Should -Be @('S-1-1-0', 'S-1-5-18')
       @($summary.FullControlAllow) | Should -Be @('S-1-5-18')
       @($summary.Deny) | Should -Be @('S-1-5-32-544')
       $summary.Protected | Should -BeTrue
@@ -3934,5 +3959,621 @@ Describe "Invoke-OpenSshTool argument passing" {
       Remove-Variable -Name OpenSshInstallDirOverride -Scope Script -ErrorAction SilentlyContinue
     }
     $result.Output | Should -Be "[-N]`n[]`n[-f]`n[k]"
+  }
+}
+
+Describe "Get-SshUserKeyName" {
+  AfterEach { $script:ComputerNameOverride = 'test-host' }
+  It "lower-cases the computer name and appends -win" {
+    $script:ComputerNameOverride = 'CRUNCHER'
+    Get-SshUserKeyName | Should -Be 'cruncher-win'
+  }
+  It "reads COMPUTERNAME when no override is set" {
+    $saved = $env:COMPUTERNAME
+    try {
+      $script:ComputerNameOverride = $null
+      $env:COMPUTERNAME = 'Some-PC'
+      Get-SshUserKeyName | Should -Be 'some-pc-win'
+    } finally {
+      if ($null -eq $saved) { Remove-Item Env:COMPUTERNAME -ErrorAction SilentlyContinue } else { $env:COMPUTERNAME = $saved }
+    }
+  }
+}
+
+Describe "Get-SshKeyFileCipher" {
+  BeforeEach { $script:keyPath = Join-Path $TestDrive 'cipher_key' }
+  It "returns none for an unencrypted key" {
+    New-SshKeyFileFixture -Path $script:keyPath -Cipher 'none'
+    Get-SshKeyFileCipher -Path $script:keyPath | Should -Be 'none'
+  }
+  It "returns the cipher name of an encrypted key" {
+    New-SshKeyFileFixture -Path $script:keyPath -Cipher 'aes256-ctr'
+    Get-SshKeyFileCipher -Path $script:keyPath | Should -Be 'aes256-ctr'
+  }
+  It "refuses a PEM key without the openssh armour" {
+    Set-Content -LiteralPath $script:keyPath -Value @(('-----BEGIN RSA ' + 'PRIVATE KEY-----'), 'AAAA', ('-----END RSA ' + 'PRIVATE KEY-----'))
+    { Get-SshKeyFileCipher -Path $script:keyPath } | Should -Throw "$($script:keyPath) is not an openssh-key-v1 key"
+  }
+  It "refuses a wrong magic even when the length-prefixed cipher after it is valid" {
+    # Only the magic check can reject this body: the rest is a well-formed "none" cipher field.
+    $body = [Text.Encoding]::ASCII.GetBytes("openssh-key-v2`0") + [byte[]]@(0, 0, 0, 4) + [Text.Encoding]::ASCII.GetBytes('none') + [byte[]](1..16)
+    Set-Content -LiteralPath $script:keyPath -Value @(('-----BEGIN OPENSSH ' + 'PRIVATE KEY-----'), [Convert]::ToBase64String($body), ('-----END OPENSSH ' + 'PRIVATE KEY-----'))
+    { Get-SshKeyFileCipher -Path $script:keyPath } | Should -Throw "$($script:keyPath) is not an openssh-key-v1 key"
+  }
+  It "refuses a body that is not base64" {
+    Set-Content -LiteralPath $script:keyPath -Value @(('-----BEGIN OPENSSH ' + 'PRIVATE KEY-----'), '!!!not base64!!!', ('-----END OPENSSH ' + 'PRIVATE KEY-----'))
+    { Get-SshKeyFileCipher -Path $script:keyPath } | Should -Throw "$($script:keyPath) is not an openssh-key-v1 key"
+  }
+  It "reads the length big-endian: an upper byte of 1 means 256, which overruns the body" {
+    # Reading only the low byte would give length 0 and return an empty cipher name.
+    $body = [Text.Encoding]::ASCII.GetBytes("openssh-key-v1`0") + [byte[]]@(0, 0, 1, 0) + [byte[]](1..16)
+    Set-Content -LiteralPath $script:keyPath -Value @(('-----BEGIN OPENSSH ' + 'PRIVATE KEY-----'), [Convert]::ToBase64String($body), ('-----END OPENSSH ' + 'PRIVATE KEY-----'))
+    { Get-SshKeyFileCipher -Path $script:keyPath } | Should -Throw "$($script:keyPath) is not an openssh-key-v1 key"
+  }
+  It "refuses a length whose low byte is a valid 4 but whose big-endian value is 65540" {
+    $body = [Text.Encoding]::ASCII.GetBytes("openssh-key-v1`0") + [byte[]]@(0, 1, 0, 4) + [Text.Encoding]::ASCII.GetBytes('none') + [byte[]](1..16)
+    Set-Content -LiteralPath $script:keyPath -Value @(('-----BEGIN OPENSSH ' + 'PRIVATE KEY-----'), [Convert]::ToBase64String($body), ('-----END OPENSSH ' + 'PRIVATE KEY-----'))
+    { Get-SshKeyFileCipher -Path $script:keyPath } | Should -Throw "$($script:keyPath) is not an openssh-key-v1 key"
+  }
+  It "refuses a length with the high bit set instead of throwing ArgumentOutOfRange" {
+    $body = [Text.Encoding]::ASCII.GetBytes("openssh-key-v1`0") + [byte[]]@(0x80, 0, 0, 4) + [Text.Encoding]::ASCII.GetBytes('none') + [byte[]](1..16)
+    Set-Content -LiteralPath $script:keyPath -Value @(('-----BEGIN OPENSSH ' + 'PRIVATE KEY-----'), [Convert]::ToBase64String($body), ('-----END OPENSSH ' + 'PRIVATE KEY-----'))
+    { Get-SshKeyFileCipher -Path $script:keyPath } | Should -Throw "$($script:keyPath) is not an openssh-key-v1 key"
+  }
+  It "refuses a body shorter than the magic plus the length field" {
+    $body = [Text.Encoding]::ASCII.GetBytes("openssh-key-v1`0") + [byte[]]@(0, 0)
+    Set-Content -LiteralPath $script:keyPath -Value @(('-----BEGIN OPENSSH ' + 'PRIVATE KEY-----'), [Convert]::ToBase64String($body), ('-----END OPENSSH ' + 'PRIVATE KEY-----'))
+    { Get-SshKeyFileCipher -Path $script:keyPath } | Should -Throw "$($script:keyPath) is not an openssh-key-v1 key"
+  }
+  It "refuses a body truncated inside the cipher field" {
+    $body = [Text.Encoding]::ASCII.GetBytes("openssh-key-v1`0") + [byte[]]@(0, 0, 0, 10) + [byte[]]@(65, 66)
+    Set-Content -LiteralPath $script:keyPath -Value @(('-----BEGIN OPENSSH ' + 'PRIVATE KEY-----'), [Convert]::ToBase64String($body), ('-----END OPENSSH ' + 'PRIVATE KEY-----'))
+    { Get-SshKeyFileCipher -Path $script:keyPath } | Should -Throw "$($script:keyPath) is not an openssh-key-v1 key"
+  }
+}
+
+Describe "Get-SshKeygenPath and Invoke-SshKeygen" {
+  AfterEach { $script:SshKeygenPathOverride = $null }
+  It "returns the override when set" {
+    $script:SshKeygenPathOverride = Join-Path $TestDrive 'fake-ssh-keygen'
+    Get-SshKeygenPath | Should -Be $script:SshKeygenPathOverride
+  }
+  It "falls back to Git's bundled ssh-keygen under ProgramFiles" {
+    $saved = $env:ProgramFiles
+    try {
+      $env:ProgramFiles = Join-Path $TestDrive 'pf'
+      Get-SshKeygenPath | Should -Be (Join-Path $env:ProgramFiles 'Git\usr\bin\ssh-keygen.exe')
+    } finally {
+      if ($null -eq $saved) { Remove-Item Env:ProgramFiles -ErrorAction SilentlyContinue } else { $env:ProgramFiles = $saved }
+    }
+  }
+  It "runs the resolved binary, joins output with LF, returns the exit code and keeps an empty argument under Legacy" {
+    # pwsh stands in for ssh-keygen: a real native process that reports how many arguments reached it.
+    $script:SshKeygenPathOverride = [Environment]::ProcessPath
+    $probe = Join-Path $TestDrive 'argc.ps1'
+    Set-Content -LiteralPath $probe -Value '"argc=$($args.Count)"; "first=[$($args[0])]"; exit 3'
+    $PSNativeCommandArgumentPassing = 'Legacy'
+    $result = & $global:RealInvokeSshKeygen -ArgumentList @('-NoProfile', '-File', $probe, '', 'x')
+    $result.Output | Should -Be "argc=2`nfirst=[]"
+    $result.ExitCode | Should -Be 3
+  }
+}
+
+Describe "Get-SshUserKeyInstallLine" {
+  AfterEach { $script:DotfilesHomeOverride = Join-Path $TestDrive 'home' }
+  It "escapes a single quote in the profile path for the printed shell line" {
+    $script:DotfilesHomeOverride = Join-Path $TestDrive "O'Brien"
+    $line = Get-SshUserKeyInstallLine -Purpose 'github' -Name 'cruncher-win'
+    $line | Should -BeLike "*wslpath -u '*O'\''Brien'*"
+    $line | Should -Not -BeLike "*O'Brien*"
+  }
+  It "builds the install command from the profile, purpose and registry name" {
+    $line = Get-SshUserKeyInstallLine -Purpose 'fleet' -Name 'cruncher-win'
+    $line | Should -Be "install -m 644 `"`$(wslpath -u '$(Get-DotfilesHome)')/.ssh/fleet_rsa.pub`" keys/ssh/cruncher-win.fleet.pub"
+  }
+}
+
+Describe "Invoke-SshUserKeyPurpose" {
+  BeforeAll {
+    function Invoke-Purpose {
+      param([string]$Purpose = 'github')
+      $captured = @(Invoke-SshUserKeyPurpose -Purpose $Purpose -Name $script:name -SshDir $script:sshDir -Registry $script:registry 6>&1)
+      $script:info = @($captured | Where-Object { $_ -is [Management.Automation.InformationRecord] } | ForEach-Object { [string]$_.MessageData })
+      $captured | Where-Object { $_ -isnot [Management.Automation.InformationRecord] } | Select-Object -Last 1
+    }
+    function New-ExistingKey {
+      [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Test helper writing only under TestDrive')]
+      param([string]$Purpose = 'github', [string]$Cipher = 'none', [string]$PubLine = $script:derivedLine)
+      New-SshKeyFileFixture -Path (Join-Path $script:sshDir "${Purpose}_rsa") -Cipher $Cipher
+      if ($PubLine) { Set-Content -LiteralPath (Join-Path $script:sshDir "${Purpose}_rsa.pub") -Value $PubLine }
+    }
+  }
+  BeforeEach {
+    $global:LASTEXITCODE = 0
+    $script:name = 'cruncher-win'
+    $script:sshDir = Join-Path $TestDrive 'purpose-ssh'
+    $script:registry = Join-Path $TestDrive 'purpose-registry'
+    foreach ($d in @($script:sshDir, $script:registry)) {
+      if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force }
+      $null = New-Item -ItemType Directory -Path $d
+    }
+    $script:derivedLine = 'ssh-rsa AAAAderivedbody derived-comment'
+    $script:keygenState = @{ GenerateExit = 0; DeriveExit = 0; DeriveOutput = $script:derivedLine }
+    # Generation writes a key-file fixture and a .pub, as the real ssh-keygen does.
+    Mock Invoke-SshKeygen {
+      $key = $ArgumentList[[array]::IndexOf($ArgumentList, '-f') + 1]
+      if ($keygenState.GenerateExit -eq 0) {
+        New-SshKeyFileFixture -Path $key -Cipher 'none'
+        Set-Content -LiteralPath "$key.pub" -Value $derivedLine
+      }
+      [pscustomobject]@{ Output = 'generate output'; ExitCode = $keygenState.GenerateExit }
+    } -ParameterFilter { $ArgumentList -contains '-t' }
+    Mock Invoke-SshKeygen {
+      [pscustomobject]@{ Output = $keygenState.DeriveOutput; ExitCode = $keygenState.DeriveExit }
+    } -ParameterFilter { $ArgumentList -contains '-y' }
+  }
+  Context "generation" {
+    It "generates with the exact argument list when key, .pub and registry file are all absent" {
+      $result = Invoke-Purpose -Purpose 'github'
+      $key = Join-Path $script:sshDir 'github_rsa'
+      $date = Get-Date -Format 'yyyy-MM-dd'
+      Should -Invoke Invoke-SshKeygen -Times 1 -Exactly -ParameterFilter {
+        ($ArgumentList -join '|') -eq (@('-q', '-t', 'rsa', '-b', '4096', '-N', '', '-f', $key, '-C', "bruce@cruncher-win github $date") -join '|') -and $ArgumentList[5] -ceq '-N' -and $ArgumentList[6] -ceq ''
+      }
+      $result.Ok | Should -BeTrue
+      $result.Generated | Should -BeTrue
+      $result.Purpose | Should -Be 'github'
+      $result.PubLine | Should -Be $script:derivedLine
+    }
+    It "proves the generated key with -y -P '' -f <key>" {
+      $null = Invoke-Purpose -Purpose 'fleet'
+      $key = Join-Path $script:sshDir 'fleet_rsa'
+      Should -Invoke Invoke-SshKeygen -Times 1 -Exactly -ParameterFilter {
+        ($ArgumentList -join '|') -eq (@('-y', '-P', '', '-f', $key) -join '|')
+      }
+    }
+    It "fails the purpose when ssh-keygen exits non-zero" {
+      $script:keygenState.GenerateExit = 1
+      $result = Invoke-Purpose
+      $result.Ok | Should -BeFalse
+      $result.Generated | Should -BeFalse
+      $result.Error | Should -BeLike "*ssh-keygen*github_rsa*generate output*"
+    }
+    It "never regenerates an existing key" {
+      New-ExistingKey
+      $result = Invoke-Purpose
+      Should -Invoke Invoke-SshKeygen -Times 0 -Exactly -ParameterFilter { $ArgumentList -contains '-t' }
+      $result.Ok | Should -BeTrue
+      $result.Generated | Should -BeFalse
+    }
+  }
+
+  Context "refusals" {
+    It "refuses a .pub without its private key and runs nothing" {
+      Set-Content -LiteralPath (Join-Path $script:sshDir 'github_rsa.pub') -Value $script:derivedLine
+      $result = Invoke-Purpose
+      $result.Ok | Should -BeFalse
+      $result.Error | Should -Be "$(Join-Path $script:sshDir 'github_rsa').pub exists without its private key; move it aside, then re-run"
+      Should -Invoke Invoke-SshKeygen -Times 0 -Exactly
+    }
+    It "refuses a registered github .pub with no private key, naming the GitHub step" {
+      Set-Content -LiteralPath (Join-Path $script:registry 'cruncher-win.github.pub') -Value $script:derivedLine
+      $result = Invoke-Purpose -Purpose 'github'
+      $result.Ok | Should -BeFalse
+      $result.Error | Should -Be 'keys/ssh/cruncher-win.github.pub already exists; not generating; to rotate: git rm and commit keys/ssh/cruncher-win.github.pub from a Linux or WSL checkout, git pull this checkout, delete the old key at https://github.com/settings/keys, then re-run'
+      Should -Invoke Invoke-SshKeygen -Times 0 -Exactly
+    }
+    It "omits the GitHub sentence for fleet" {
+      Set-Content -LiteralPath (Join-Path $script:registry 'cruncher-win.fleet.pub') -Value $script:derivedLine
+      $result = Invoke-Purpose -Purpose 'fleet'
+      $result.Error | Should -Be 'keys/ssh/cruncher-win.fleet.pub already exists; not generating; to rotate: git rm and commit keys/ssh/cruncher-win.fleet.pub from a Linux or WSL checkout, git pull this checkout, then re-run'
+    }
+    It "fails a PEM key as not an openssh-key-v1 key" {
+      Set-Content -LiteralPath (Join-Path $script:sshDir 'github_rsa') -Value @(('-----BEGIN RSA ' + 'PRIVATE KEY-----'), 'AAAA', ('-----END RSA ' + 'PRIVATE KEY-----'))
+      Set-Content -LiteralPath (Join-Path $script:sshDir 'github_rsa.pub') -Value $script:derivedLine
+      $result = Invoke-Purpose
+      $result.Ok | Should -BeFalse
+      $result.Error | Should -Be "$(Join-Path $script:sshDir 'github_rsa') is not an openssh-key-v1 key"
+    }
+    It "fails an encrypted key and names the rotation" {
+      New-ExistingKey -Cipher 'aes256-ctr'
+      $result = Invoke-Purpose
+      $result.Ok | Should -BeFalse
+      $result.Error | Should -Be "$(Join-Path $script:sshDir 'github_rsa') is encrypted (cipher aes256-ctr); delete it and its .pub by hand, rotate keys/ssh/cruncher-win.github.pub, then re-run"
+      Should -Invoke Invoke-SshKeygen -Times 0 -Exactly
+    }
+    It "fails when the -y derivation exits non-zero" {
+      New-ExistingKey
+      $script:keygenState.DeriveExit = 1
+      $result = Invoke-Purpose
+      $result.Ok | Should -BeFalse
+      $key = Join-Path $script:sshDir 'github_rsa'
+      $result.Error | Should -Be "$key.pub is missing or does not match its private key; rewrite it with ssh-keygen -y -f $key, then re-run"
+    }
+    It "fails when -y exits 0 with no output and the .pub is absent" {
+      New-ExistingKey -PubLine ''
+      $script:keygenState.DeriveOutput = ''
+      $result = Invoke-Purpose
+      $result.Ok | Should -BeFalse
+      $result.Error | Should -BeLike '*github_rsa.pub is missing or does not match its private key*'
+    }
+    It "takes the key line from -y output that begins with a stderr line" {
+      New-ExistingKey
+      $script:keygenState.DeriveOutput = "Warning: something on stderr`n$($script:derivedLine)"
+      $result = Invoke-Purpose
+      $result.Error | Should -BeNullOrEmpty
+      $result.Ok | Should -BeTrue
+    }
+    It "fails when the .pub is absent for an existing key" {
+      New-ExistingKey -PubLine ''
+      $result = Invoke-Purpose
+      $result.Ok | Should -BeFalse
+      $result.Error | Should -BeLike '*github_rsa.pub is missing or does not match its private key*'
+    }
+    It "fails when the .pub differs from the derived key" {
+      New-ExistingKey -PubLine 'ssh-rsa AAAAotherbody other'
+      $result = Invoke-Purpose
+      $result.Ok | Should -BeFalse
+      $result.Error | Should -BeLike '*github_rsa.pub is missing or does not match its private key*'
+    }
+    It "fails a registry file holding a foreign key with R5's rotation text" {
+      New-ExistingKey
+      Set-Content -LiteralPath (Join-Path $script:registry 'cruncher-win.github.pub') -Value 'ssh-rsa AAAAforeign wsl-cruncher'
+      $result = Invoke-Purpose
+      $result.Ok | Should -BeFalse
+      $result.Error | Should -Be 'keys/ssh/cruncher-win.github.pub already exists; not generating; to rotate: git rm and commit keys/ssh/cruncher-win.github.pub from a Linux or WSL checkout, git pull this checkout, delete the old key at https://github.com/settings/keys, then re-run'
+    }
+  }
+
+  Context "registry instruction" {
+    It "prints the .pub line and the install command when the registry file is absent" {
+      New-ExistingKey
+      $result = Invoke-Purpose
+      $result.Ok | Should -BeTrue
+      $script:info | Should -Contain $script:derivedLine
+      $script:info | Should -Contain (Get-SshUserKeyInstallLine -Purpose 'github' -Name 'cruncher-win')
+    }
+    It "prints nothing when the registry file already holds this key" {
+      New-ExistingKey
+      Set-Content -LiteralPath (Join-Path $script:registry 'cruncher-win.github.pub') -Value 'ssh-rsa AAAAderivedbody a-different-comment'
+      $result = Invoke-Purpose
+      $result.Ok | Should -BeTrue
+      $script:info.Count | Should -Be 0
+    }
+    It "prints nothing for a purpose that failed" {
+      New-ExistingKey -Cipher 'aes256-ctr'
+      $null = Invoke-Purpose
+      $script:info.Count | Should -Be 0
+    }
+    It "never writes under the registry directory" {
+      New-ExistingKey
+      $before = @(Get-ChildItem -LiteralPath $script:registry -Recurse -Force | ForEach-Object { $_.FullName })
+      $null = Invoke-Purpose
+      $null = Invoke-Purpose -Purpose 'fleet'
+      $after = @(Get-ChildItem -LiteralPath $script:registry -Recurse -Force | ForEach-Object { $_.FullName })
+      $after.Count | Should -Be $before.Count
+    }
+  }
+}
+
+Describe "Initialize-SshUserKey" {
+  BeforeAll {
+    # Runs the step and splits its information stream from its output; returns the error text or $null.
+    function Invoke-InitStep {
+      $script:thrown = $null
+      $script:info = @()
+      try {
+        $captured = @(Initialize-SshUserKey 6>&1)
+        $script:info = @($captured | Where-Object { $_ -is [Management.Automation.InformationRecord] } | ForEach-Object { [string]$_.MessageData })
+      } catch {
+        $script:thrown = $_.Exception.Message
+      }
+    }
+  }
+  BeforeEach {
+    Reset-TestHome
+    $script:CurrentUserSidOverride = 'S-1-5-21-1-2-3-1001'
+    $script:ComputerNameOverride = 'cruncher'
+    $script:userHome = Get-DotfilesHome
+    $script:sshDir = Join-Path $script:userHome '.ssh'
+    $repoSsh = Join-Segment (Get-DotfilesRepoPath) '.ssh'
+    $null = New-Item -ItemType Directory -Path $repoSsh -Force
+    Set-Content -LiteralPath (Join-Path $repoSsh 'config') -Value 'tracked config'
+    Set-Content -LiteralPath (Join-Path $repoSsh 'known_hosts_fleet') -Value 'tracked fleet hosts'
+    $script:registry = Join-Path $TestDrive 'init-registry'
+    if (Test-Path -LiteralPath $script:registry) { Remove-Item -LiteralPath $script:registry -Recurse -Force }
+    $null = New-Item -ItemType Directory -Path $script:registry
+    $script:SshKeysRegistryOverride = $script:registry
+    # Per-purpose outcomes the mocked rule function returns; every purpose, passing or failed, gets a key and a .pub on disk.
+    $script:purposes = @{
+      github = @{ Ok = $true; Generated = $false; Error = $null }
+      fleet  = @{ Ok = $true; Generated = $false; Error = $null }
+    }
+    $script:ran = [System.Collections.Generic.List[string]]::new()
+    Mock Invoke-SshUserKeyPurpose {
+      $script:ran.Add($Purpose)
+      $outcome = $script:purposes[$Purpose]
+      # The key and .pub stay on disk even for a failed purpose, so only R23's Ok check (not a missing file) can skip later steps.
+      $null = New-Item -ItemType Directory -Path $SshDir -Force
+      Set-Content -LiteralPath (Join-Path $SshDir "${Purpose}_rsa") -Value 'key'
+      Set-Content -LiteralPath (Join-Path $SshDir "${Purpose}_rsa.pub") -Value "ssh-rsa AAAA$Purpose comment"
+      [pscustomobject]@{ Purpose = $Purpose; Ok = $outcome.Ok; Generated = $outcome.Generated; Error = $outcome.Error; PubLine = "ssh-rsa AAAA$Purpose comment" }
+    }
+    $script:aclSummary = [pscustomobject]@{ Owner = $script:CurrentUserSidOverride; AllowSid = @($script:CurrentUserSidOverride, 'S-1-5-18') }
+    Mock Get-OpenSshAclSummary { $script:aclSummary }
+    # gh absent unless a Context says otherwise.
+    Mock Invoke-Gh { $null } -ParameterFilter { $ArgumentList[0] -eq 'ssh-key' -and $ArgumentList[1] -eq 'list' }
+  }
+  AfterEach {
+    $script:SshKeysRegistryOverride = $null
+    $script:CurrentUserSidOverride = $null
+    $script:ComputerNameOverride = 'test-host'
+  }
+
+  Context "config and known_hosts_fleet" {
+    It "creates .ssh and copies the tracked config when the destination is absent" {
+      Invoke-InitStep
+      Get-Content -LiteralPath (Join-Path $script:sshDir 'config') | Should -Be 'tracked config'
+    }
+    It "never overwrites an existing config" {
+      $null = New-Item -ItemType Directory -Path $script:sshDir
+      Set-Content -LiteralPath (Join-Path $script:sshDir 'config') -Value 'operator config'
+      Invoke-InitStep
+      Get-Content -LiteralPath (Join-Path $script:sshDir 'config') | Should -Be 'operator config'
+    }
+    It "copies known_hosts_fleet when the destination is absent" {
+      Invoke-InitStep
+      Get-Content -LiteralPath (Join-Path $script:sshDir 'known_hosts_fleet') | Should -Be 'tracked fleet hosts'
+    }
+    It "replaces known_hosts_fleet when its bytes differ" {
+      $null = New-Item -ItemType Directory -Path $script:sshDir
+      Set-Content -LiteralPath (Join-Path $script:sshDir 'known_hosts_fleet') -Value 'stale hosts'
+      Invoke-InitStep
+      Get-Content -LiteralPath (Join-Path $script:sshDir 'known_hosts_fleet') | Should -Be 'tracked fleet hosts'
+    }
+    It "leaves known_hosts_fleet untouched when the bytes are equal" {
+      $null = New-Item -ItemType Directory -Path $script:sshDir
+      $dest = Join-Path $script:sshDir 'known_hosts_fleet'
+      Copy-Item -LiteralPath (Join-Segment (Get-DotfilesRepoPath) '.ssh/known_hosts_fleet') -Destination $dest
+      $stamp = [datetime]::new(2020, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+      (Get-Item -LiteralPath $dest).LastWriteTimeUtc = $stamp
+      Invoke-InitStep
+      (Get-Item -LiteralPath $dest).LastWriteTimeUtc.Ticks | Should -Be $stamp.Ticks
+    }
+    It "records a missing tracked file as a failure and still runs both purposes" {
+      Remove-Item -LiteralPath (Join-Segment (Get-DotfilesRepoPath) '.ssh/known_hosts_fleet')
+      Invoke-InitStep
+      $script:ran -join ',' | Should -Be 'github,fleet'
+      $script:thrown | Should -BeLike '*known_hosts_fleet*'
+    }
+  }
+
+  Context "purposes" {
+    It "runs github then fleet with the key name, .ssh directory and registry" {
+      Invoke-InitStep
+      $script:ran -join ',' | Should -Be 'github,fleet'
+      $script:thrown | Should -BeNullOrEmpty
+      Should -Invoke Invoke-SshUserKeyPurpose -Times 2 -Exactly -ParameterFilter { $Name -eq 'cruncher-win' -and $SshDir -eq $script:sshDir -and $Registry -eq $script:registry }
+    }
+    It "runs fleet and throws once naming both when both purposes fail" {
+      $script:purposes.github = @{ Ok = $false; Generated = $false; Error = 'github boom' }
+      $script:purposes.fleet = @{ Ok = $false; Generated = $false; Error = 'fleet boom' }
+      Invoke-InitStep
+      $script:ran -join ',' | Should -Be 'github,fleet'
+      $script:thrown | Should -BeLike '*github boom*'
+      $script:thrown | Should -BeLike '*fleet boom*'
+    }
+    It "continues to fleet when the rule function throws for github" {
+      Mock Invoke-SshUserKeyPurpose { if ($Purpose -eq 'github') { throw 'github exploded' }; [pscustomobject]@{ Purpose = $Purpose; Ok = $true; Generated = $false; Error = $null; PubLine = 'x y' } }
+      Invoke-InitStep
+      Should -Invoke Invoke-SshUserKeyPurpose -Times 1 -Exactly -ParameterFilter { $Purpose -eq 'fleet' }
+      $script:thrown | Should -BeLike '*github exploded*'
+    }
+  }
+
+  Context "GitHub registration" {
+    BeforeEach {
+      $script:ghCalls = [System.Collections.Generic.List[string]]::new()
+      $script:ghList = [pscustomobject]@{ Output = ''; ExitCode = 0 }
+      $script:ghAdd = [pscustomobject]@{ Output = 'added'; ExitCode = 0 }
+      Mock Invoke-Gh { $script:ghCalls.Add($ArgumentList -join ' '); $script:ghList } -ParameterFilter { $ArgumentList[0] -eq 'ssh-key' -and $ArgumentList[1] -eq 'list' }
+      Mock Invoke-Gh { $script:ghCalls.Add($ArgumentList -join ' '); $script:ghAdd } -ParameterFilter { $ArgumentList[0] -eq 'ssh-key' -and $ArgumentList[1] -eq 'add' }
+    }
+    It "lists keys then adds github_rsa.pub with the name and date as title when it is not listed" {
+      Invoke-InitStep
+      $pub = Join-Path $script:sshDir 'github_rsa.pub'
+      $title = "cruncher-win $(Get-Date -Format 'yyyy-MM-dd')"
+      $script:ghCalls | Should -Be @('ssh-key list', "ssh-key add $pub --title $title")
+      $script:thrown | Should -BeNullOrEmpty
+    }
+    It "passes the title as one argument" {
+      Invoke-InitStep
+      Should -Invoke Invoke-Gh -Times 1 -Exactly -ParameterFilter { $ArgumentList[1] -eq 'add' -and $ArgumentList.Count -eq 5 -and $ArgumentList[3] -eq '--title' -and $ArgumentList[4] -like 'cruncher-win ????-??-??' }
+    }
+    It "does not add a key already listed as an authentication key with the same body" {
+      $script:ghList = [pscustomobject]@{ Output = "other`tssh-rsa AAAAother`t2026-01-01`t1`tauthentication`nmine`tssh-rsa AAAAgithub`t2026-01-01`t2`tauthentication"; ExitCode = 0 }
+      Invoke-InitStep
+      $script:ghCalls | Should -Be @('ssh-key list')
+      $script:thrown | Should -BeNullOrEmpty
+    }
+    It "adds when the same body is listed only as a signing key" {
+      $script:ghList = [pscustomobject]@{ Output = "mine`tssh-rsa AAAAgithub`t2026-01-01`t2`tsigning"; ExitCode = 0 }
+      Invoke-InitStep
+      $script:ghCalls.Count | Should -Be 2
+    }
+    It "fails the step when gh ssh-key add fails" {
+      $script:ghAdd = [pscustomobject]@{ Output = 'HTTP 422'; ExitCode = 1 }
+      Invoke-InitStep
+      $script:thrown | Should -BeLike '*gh ssh-key add*HTTP 422*'
+    }
+    It "fails the step when gh ssh-key add cannot run at all" {
+      Mock Invoke-Gh { $null } -ParameterFilter { $ArgumentList[0] -eq 'ssh-key' -and $ArgumentList[1] -eq 'add' }
+      Invoke-InitStep
+      $script:thrown | Should -BeLike '*gh ssh-key add*'
+    }
+    It "prints the two hint lines and does not fail when gh is absent in a run that generated github_rsa" {
+      Mock Invoke-Gh { $null } -ParameterFilter { $ArgumentList[0] -eq 'ssh-key' -and $ArgumentList[1] -eq 'list' }
+      $script:purposes.github.Generated = $true
+      Invoke-InitStep
+      $pub = Join-Path $script:sshDir 'github_rsa.pub'
+      $script:info | Should -Contain 'gh auth login -s admin:public_key'
+      $script:info | Should -Contain "then re-run, or add $pub at https://github.com/settings/ssh/new"
+      $script:thrown | Should -BeNullOrEmpty
+    }
+    It "prints the hint lines and does not fail when gh ssh-key list fails in a run that generated github_rsa" {
+      $script:ghList = [pscustomobject]@{ Output = 'missing scope'; ExitCode = 1 }
+      $script:purposes.github.Generated = $true
+      Invoke-InitStep
+      $script:info | Should -Contain 'gh auth login -s admin:public_key'
+      $script:thrown | Should -BeNullOrEmpty
+      $script:ghCalls | Should -Be @('ssh-key list')
+    }
+    It "prints nothing and does not fail when gh is absent in a later run" {
+      Mock Invoke-Gh { $null } -ParameterFilter { $ArgumentList[0] -eq 'ssh-key' -and $ArgumentList[1] -eq 'list' }
+      Invoke-InitStep
+      $script:info.Count | Should -Be 0
+      $script:thrown | Should -BeNullOrEmpty
+    }
+    It "skips registration for a failed github purpose" {
+      $script:purposes.github = @{ Ok = $false; Generated = $false; Error = 'github boom' }
+      Invoke-InitStep
+      Should -Invoke Invoke-Gh -Times 0 -Exactly
+    }
+    It "skips registration when github_rsa.pub is absent" {
+      Mock Invoke-SshUserKeyPurpose { [pscustomobject]@{ Purpose = $Purpose; Ok = $true; Generated = $false; Error = $null; PubLine = 'x y' } }
+      Invoke-InitStep
+      Should -Invoke Invoke-Gh -Times 0 -Exactly
+    }
+    It "registers github even when fleet failed, and reports fleet" {
+      $script:purposes.fleet = @{ Ok = $false; Generated = $false; Error = 'fleet boom' }
+      Invoke-InitStep
+      $script:ghCalls.Count | Should -Be 2
+      $script:thrown | Should -BeLike '*fleet boom*'
+    }
+  }
+
+
+  Context "gh throwing" {
+    It "treats a throwing gh ssh-key list like an absent gh: no failure, hint only in the generating run" {
+      Mock Invoke-Gh { throw 'gh crashed' } -ParameterFilter { $ArgumentList[0] -eq 'ssh-key' -and $ArgumentList[1] -eq 'list' }
+      $script:purposes.github.Generated = $true
+      Invoke-InitStep
+      $script:thrown | Should -BeNullOrEmpty
+      $script:info | Should -Contain 'gh auth login -s admin:public_key'
+      Should -Invoke Invoke-Gh -Times 0 -Exactly -ParameterFilter { $ArgumentList[1] -eq 'add' }
+    }
+    It "prints no hint for a throwing gh ssh-key list in a later run" {
+      Mock Invoke-Gh { throw 'gh crashed' } -ParameterFilter { $ArgumentList[0] -eq 'ssh-key' -and $ArgumentList[1] -eq 'list' }
+      Invoke-InitStep
+      $script:thrown | Should -BeNullOrEmpty
+      $script:info.Count | Should -Be 0
+    }
+    It "records a throwing gh ssh-key add as a failure and still runs the ACL check" {
+      Mock Invoke-Gh { [pscustomobject]@{ Output = ''; ExitCode = 0 } } -ParameterFilter { $ArgumentList[0] -eq 'ssh-key' -and $ArgumentList[1] -eq 'list' }
+      Mock Invoke-Gh { throw 'gh add crashed' } -ParameterFilter { $ArgumentList[0] -eq 'ssh-key' -and $ArgumentList[1] -eq 'add' }
+      Invoke-InitStep
+      $script:thrown | Should -BeLike '*gh add crashed*'
+      Should -Invoke Get-OpenSshAclSummary -Times 2 -Exactly
+    }
+  }
+
+  Context "ACL check" {
+    It "accepts keys owned by the current user, SYSTEM and Administrators with allow rules for the same set" {
+      $script:aclSummary = [pscustomobject]@{ Owner = $script:CurrentUserSidOverride; AllowSid = @($script:CurrentUserSidOverride, 'S-1-5-18', 'S-1-5-32-544') }
+      Invoke-InitStep
+      $script:thrown | Should -BeNullOrEmpty
+      Should -Invoke Get-OpenSshAclSummary -Times 1 -Exactly -ParameterFilter { $Path -eq (Join-Path $script:sshDir 'github_rsa') }
+      Should -Invoke Get-OpenSshAclSummary -Times 1 -Exactly -ParameterFilter { $Path -eq (Join-Path $script:sshDir 'fleet_rsa') }
+    }
+    It "names the file, the owner SID, /setowner and the grant repair when only the owner offends" {
+      $script:aclSummary = [pscustomobject]@{ Owner = 'S-1-5-21-9-9-9-500'; AllowSid = @($script:CurrentUserSidOverride) }
+      Invoke-InitStep
+      $key = Join-Path $script:sshDir 'github_rsa'
+      $user = [Environment]::UserName
+      $expected = "$key is accessible to SID S-1-5-21-9-9-9-500, so Windows ssh refuses it; repair with: icacls $key /setowner `"$user`"; icacls $key /inheritance:r /grant:r `"${user}:F`""
+      # Exact message, then the end or the next key's failure: a wildcard pattern hides a stray or duplicated repair.
+      $script:thrown | Should -Match ([regex]::Escape($expected) + '($|; \S+ is accessible)')
+      $script:thrown | Should -Not -BeLike '*/remove:g*'
+    }
+    It "names the allow SID and /remove:g, with no /setowner, when only an allow rule offends" {
+      $script:aclSummary = [pscustomobject]@{ Owner = $script:CurrentUserSidOverride; AllowSid = @($script:CurrentUserSidOverride, 'S-1-1-0') }
+      Invoke-InitStep
+      $key = Join-Path $script:sshDir 'fleet_rsa'
+      $user = [Environment]::UserName
+      $expected = "$key is accessible to SID S-1-1-0, so Windows ssh refuses it; repair with: icacls $key /inheritance:r /grant:r `"${user}:F`"; icacls $key /remove:g *S-1-1-0"
+      $script:thrown | Should -Match ([regex]::Escape($expected) + '($|; \S+ is accessible)')
+      $script:thrown | Should -Not -BeLike '*/setowner*'
+    }
+    It "lists the repairs in order, one /remove:g per offending allow SID, when owner and allow rules offend" {
+      $script:aclSummary = [pscustomobject]@{ Owner = 'S-1-5-21-9-9-9-500'; AllowSid = @('S-1-1-0', 'S-1-5-11', 'S-1-1-0') }
+      Invoke-InitStep
+      $key = Join-Path $script:sshDir 'github_rsa'
+      $user = [Environment]::UserName
+      $expected = "$key is accessible to SID S-1-5-21-9-9-9-500, S-1-1-0, S-1-5-11, so Windows ssh refuses it; repair with: icacls $key /setowner `"$user`"; icacls $key /inheritance:r /grant:r `"${user}:F`"; icacls $key /remove:g *S-1-1-0; icacls $key /remove:g *S-1-5-11"
+      $script:thrown | Should -Match ([regex]::Escape($expected) + '($|; \S+ is accessible)')
+    }
+    It "names an owner SID that also holds an allow rule once" {
+      $script:aclSummary = [pscustomobject]@{ Owner = 'S-1-1-0'; AllowSid = @('S-1-1-0') }
+      Invoke-InitStep
+      $key = Join-Path $script:sshDir 'github_rsa'
+      $user = [Environment]::UserName
+      $expected = "$key is accessible to SID S-1-1-0, so Windows ssh refuses it; repair with: icacls $key /setowner `"$user`"; icacls $key /inheritance:r /grant:r `"${user}:F`"; icacls $key /remove:g *S-1-1-0"
+      $script:thrown | Should -Match ([regex]::Escape($expected) + '($|; \S+ is accessible)')
+    }
+    It "ignores deny rules because only allow SIDs are reported" {
+      $script:aclSummary = [pscustomobject]@{ Owner = $script:CurrentUserSidOverride; AllowSid = @($script:CurrentUserSidOverride); Deny = @('S-1-1-0') }
+      Invoke-InitStep
+      $script:thrown | Should -BeNullOrEmpty
+    }
+    It "skips the ACL check for a failed purpose and a key it did not examine" {
+      $script:purposes.github = @{ Ok = $false; Generated = $false; Error = 'github boom' }
+      Invoke-InitStep
+      Should -Invoke Get-OpenSshAclSummary -Times 1 -Exactly
+      Should -Invoke Get-OpenSshAclSummary -Times 0 -Exactly -ParameterFilter { $Path -like '*github_rsa' }
+    }
+    It "runs the ACL check after registration, so an offending ACL never blocks it" {
+      $script:ghCalls = [System.Collections.Generic.List[string]]::new()
+      Mock Invoke-Gh { $script:ghCalls.Add($ArgumentList -join ' '); [pscustomobject]@{ Output = ''; ExitCode = 0 } } -ParameterFilter { $ArgumentList[0] -eq 'ssh-key' }
+      $script:aclSummary = [pscustomobject]@{ Owner = 'S-1-5-21-9-9-9-500'; AllowSid = @() }
+      Invoke-InitStep
+      $script:ghCalls.Count | Should -Be 2
+      $script:thrown | Should -BeLike '*S-1-5-21-9-9-9-500*'
+    }
+    It "records an unreadable ACL as a failure naming the file" {
+      Mock Get-OpenSshAclSummary { throw 'acl unreadable' }
+      Invoke-InitStep
+      $script:thrown | Should -BeLike '*github_rsa*acl unreadable*'
+    }
+  }
+
+}
+
+Describe "Invoke-Gh" {
+  It "returns null when gh does not resolve" {
+    Mock Get-Command { $null } -ParameterFilter { $Name -eq 'gh' }
+    Mock Invoke-NativeTool { throw 'unexpected native call' }
+    & $global:RealInvokeGh -ArgumentList @('ssh-key', 'list') | Should -BeNull
+    Should -Invoke Invoke-NativeTool -Times 0 -Exactly
+  }
+  It "runs the resolved gh by absolute path and returns its output and exit code" {
+    Mock Get-Command { [pscustomobject]@{ Source = '/opt/gh/gh' } } -ParameterFilter { $Name -eq 'gh' }
+    Mock Invoke-NativeTool { [pscustomobject]@{ Output = 'listed'; ExitCode = 0 } } -ParameterFilter { $Path -eq '/opt/gh/gh' -and ($ArgumentList -join '|') -eq 'ssh-key|list' }
+    $result = & $global:RealInvokeGh -ArgumentList @('ssh-key', 'list')
+    $result.Output | Should -Be 'listed'
+    $result.ExitCode | Should -Be 0
+    Should -Invoke Invoke-NativeTool -Times 1 -Exactly
+  }
+}
+
+Describe "Invoke-SshKeygen real binary" -Tag RealKeygen {
+  It "generates an unencrypted key with an empty passphrase under Standard passing" -Skip:([Environment]::OSVersion.Platform -ne 'Win32NT') {
+    $script:SshKeygenPathOverride = $null
+    $key = Join-Path $TestDrive 'real_rsa'
+    $result = & $global:RealInvokeSshKeygen -ArgumentList @('-q', '-t', 'rsa', '-b', '2048', '-N', '', '-f', $key, '-C', 'bruce@test-win github 2026-01-01')
+    $result.ExitCode | Should -Be 0
+    Get-SshKeyFileCipher -Path $key | Should -Be 'none'
+    $derived = & $global:RealInvokeSshKeygen -ArgumentList @('-y', '-P', '', '-f', $key)
+    $derived.ExitCode | Should -Be 0
+    ($derived.Output -split ' ')[1] | Should -Be ((Get-Content -LiteralPath "$key.pub" -TotalCount 1) -split ' ')[1]
   }
 }

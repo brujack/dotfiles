@@ -18,22 +18,24 @@ Windows setup scripts. `bootstrap.ps1` prepares a fresh box (Windows PowerShell 
    & "$env:ProgramFiles\Git\cmd\git.exe" clone https://github.com/brujack/dotfiles.git "$env:USERPROFILE\git-repos\personal\dotfiles"
    ```
 
-3. Put the GitHub key, without a passphrase, at `%USERPROFILE%\.ssh\github`.
-
-4. From an elevated prompt:
+3. From an elevated prompt, run bootstrap:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File <path>\bootstrap.ps1
    ```
 
-   It installs Chocolatey from a pinned, checksum-verified nupkg, installs and pins `powershell-core`, then runs `setup_windows.ps1 -setup` under pwsh.
+   It creates `%USERPROFILE%\.ssh\github_rsa` and `%USERPROFILE%\.ssh\fleet_rsa` (RSA-4096, no passphrase) and prints `github_rsa.pub`. It installs Chocolatey from a pinned, checksum-verified nupkg, installs and pins `powershell-core`, then runs `setup_windows.ps1 -setup` under pwsh.
+
+4. Register `%USERPROFILE%\.ssh\github_rsa.pub` at https://github.com/settings/ssh/new, then re-run `bootstrap.ps1` (the same command as step 3).
+
+   Bootstrap and `setup_windows.ps1 -setup` also print an `install -m 644 "$(wslpath -u '...')/.ssh/<purpose>_rsa.pub" keys/ssh/<name>.<purpose>.pub` line per key. Run each from the root of the WSL dotfiles checkout, commit there, then `git pull` the Windows checkout. The lines repeat on every run until you do. The machine name is the computer name in lower case plus `-win` (`cruncher-win` on cruncher).
 
 Bootstrap refuses, prints why and exits 1 when:
 
 - not elevated: `bootstrap.ps1 must run as Administrator`
 - the script is not in `%USERPROFILE%\git-repos\personal\dotfiles\powershell`, that directory is not a git clone, or Git is missing: it prints the winget and clone commands
 - Git's bundled ssh is missing: `Git's ssh not found at <path>`
-- the SSH check fails: `GitHub SSH check failed: put the GitHub key, without a passphrase, at %USERPROFILE%\.ssh\github, then re-run`
+- the SSH check fails: `GitHub SSH check failed: register %USERPROFILE%\.ssh\github_rsa.pub at https://github.com/settings/ssh/new, then re-run`
 - the Chocolatey nupkg SHA256 does not match the pin, or a Chocolatey or `powershell-core` step fails
 - `%ProgramData%\chocolatey` is not trustworthy. Bootstrap creates it itself, locked to Administrators and SYSTEM, when it is absent. Whether new or existing, it refuses when any item in it (apart from the contents of `logs`) is a link, is writable by anyone but Administrators or SYSTEM, or is owned by anyone else; when an item cannot be read; or when `bin\choco.exe` or `choco.exe` is not validly signed by `Chocolatey Software, Inc` or `Chocolatey Software, Inc.`. Remove the folder and re-run.
 

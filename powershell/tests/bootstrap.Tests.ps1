@@ -20,8 +20,25 @@ BeforeAll {
     param([string]$Owner = 'S-1-5-32-544', $Rules)
     [pscustomobject]@{ Owner = $Owner; Rules = @($Rules) }
   }
+  # A fake openssh-key-v1 private key (and its .pub) whose cipher name is $Cipher; the keygen stub derives
+  # `-y` output from $script:derive, which this fills in.
+  function script:New-FakeSshKey {
+    param([string]$Path, [string]$Cipher = 'none', [string]$Body = 'AAAAB3NzaC1yc2EAAAADAQABfake1', [switch]$NoPub)
+    $magic = [Text.Encoding]::ASCII.GetBytes("openssh-key-v1`0")
+    $name = [Text.Encoding]::ASCII.GetBytes($Cipher)
+    $bytes = [byte[]]($magic + [byte[]]@(0, 0, 0, [byte]$name.Length) + $name + [byte[]]@(1, 2, 3, 4))
+    Set-Content -LiteralPath $Path -Value @(('-----BEGIN OPENSSH ' + 'PRIVATE KEY-----'), [Convert]::ToBase64String($bytes), ('-----END OPENSSH ' + 'PRIVATE KEY-----'))
+    if (-not $NoPub) { Set-Content -LiteralPath "$Path.pub" -Value "ssh-rsa $Body comment" }
+    $script:derive[$Path] = "ssh-rsa $Body"
+  }
+  # Writes a private-key file whose base64 body is exactly $Bytes, to test the parser's own checks.
+  function script:Set-FakeKeyBody {
+    param([string]$Path, [byte[]]$Bytes)
+    Set-Content -LiteralPath $Path -Value @(('-----BEGIN OPENSSH ' + 'PRIVATE KEY-----'), [Convert]::ToBase64String($Bytes), ('-----END OPENSSH ' + 'PRIVATE KEY-----'))
+  }
   # The defaults, kept before BeforeEach replaces them with stubs.
   $script:realRunGit = $script:BootstrapRunGit
+  $script:realRunKeygen = $script:BootstrapRunKeygen
   $script:realIsElevated = $script:BootstrapIsElevated
   $script:realDownload = $script:BootstrapDownload
   $script:realExpand = $script:BootstrapExpand
@@ -69,6 +86,29 @@ Describe "Invoke-Bootstrap" {
     }
     $script:savedSsh = $env:GIT_SSH_COMMAND
     $env:GIT_SSH_COMMAND = 'preexisting'
+    $script:savedComputerName = $env:COMPUTERNAME
+    $env:COMPUTERNAME = 'CRUNCHER'
+    $script:registry = Join-Path (Join-Path $checkout 'keys') 'ssh'
+    $script:keygenCalls = @()
+    $script:derive = @{}
+    $script:generateExit = 0
+    $script:generateCipher = 'none'
+    $script:generated = 0
+    # A recording ssh-keygen: generation writes a fake key, -y answers from $script:derive (255 when unknown).
+    $script:BootstrapRunKeygen = {
+      param($KeygenExe, $KeygenArgs)
+      $a = @($KeygenArgs)
+      $script:keygenCalls += , @{ Exe = $KeygenExe; Args = $a }
+      $file = $a[[array]::IndexOf($a, '-f') + 1]
+      if ($a -contains '-y') {
+        if ($script:derive.ContainsKey($file)) { return [pscustomobject]@{ Output = ($script:derive[$file] + ' comment'); ExitCode = 0 } }
+        return [pscustomobject]@{ Output = 'load failed'; ExitCode = 255 }
+      }
+      if ($script:generateExit -ne 0) { return [pscustomobject]@{ Output = 'boom'; ExitCode = $script:generateExit } }
+      $script:generated++
+      New-FakeSshKey -Path $file -Cipher $script:generateCipher -Body "AAAAB3NzaC1yc2EAAAADAQABgen$($script:generated)"
+      [pscustomobject]@{ Output = ''; ExitCode = 0 }
+    }
 
     # Chocolatey and pwsh are present by default; each test removes what it wants absent. Every
     # effect is a stub that records its call, so nothing downloads, installs or runs.
@@ -183,6 +223,7 @@ Describe "Invoke-Bootstrap" {
   }
   AfterEach {
     $env:GIT_SSH_COMMAND = $script:savedSsh
+    $env:COMPUTERNAME = $script:savedComputerName
     $env:Path = $script:savedPath
     $env:ChocolateyInstall = $script:savedChoco
   }
@@ -268,13 +309,215 @@ Describe "Invoke-Bootstrap" {
     $env:GIT_SSH_COMMAND | Should -Be 'preexisting'
   }
 
-  It "prints ssh stderr and refuses with the R10 message on a non-zero ls-remote" {
+  It "prints ssh stderr and refuses with the R9 message on a non-zero ls-remote" {
     $script:gitResult = [pscustomobject]@{ Stderr = 'Permission denied (publickey).'; ExitCode = 128 }
     $r = Invoke-Captured
     $r.Rc | Should -Be 1
     $r.Text | Should -BeLike '*Permission denied (publickey).*'
-    $r.Text | Should -BeLike '*GitHub SSH check failed: put the GitHub key, without a passphrase, at*\.ssh\github, then re-run*'
+    $r.Text | Should -BeLike '*GitHub SSH check failed: register %USERPROFILE%\.ssh\github_rsa.pub at https://github.com/settings/ssh/new, then re-run*'
     $env:GIT_SSH_COMMAND | Should -Be 'preexisting'
+  }
+
+  Context "SshKey per-machine keys" {
+    BeforeEach {
+      $script:githubKey = Join-Path $script:sshDir 'github_rsa'
+      $script:fleetKey = Join-Path $script:sshDir 'fleet_rsa'
+      New-Item -ItemType Directory -Force -Path $script:sshDir | Out-Null
+    }
+
+    It "generates both keys by Git's absolute ssh-keygen with the empty passphrase as the two-character string" {
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 0
+      $gen = @($script:keygenCalls | Where-Object { $_.Args -contains '-q' })
+      $gen | Should -HaveCount 2
+      $gen[0].Exe | Should -Be (Join-Path (Join-Path (Join-Path (Join-Path $script:pf 'Git') 'usr') 'bin') 'ssh-keygen.exe')
+      $gen[0].Args[0..9] | Should -Be @('-q', '-t', 'rsa', '-b', '4096', '-N', '""', '-f', $script:githubKey, '-C')
+      $gen[0].Args[10] | Should -Be ('bruce@cruncher-win github ' + (Get-Date -Format 'yyyy-MM-dd'))
+      $gen[1].Args[8] | Should -Be $script:fleetKey
+      $gen[1].Args[10] | Should -Be ('bruce@cruncher-win fleet ' + (Get-Date -Format 'yyyy-MM-dd'))
+    }
+
+    It "derives each public key with -y and the same two-character empty passphrase" {
+      Invoke-Bootstrap 6>$null | Out-Null
+      $derived = @($script:keygenCalls | Where-Object { $_.Args -contains '-y' })
+      $derived | Should -HaveCount 2
+      $derived[0].Args | Should -Be @('-y', '-P', '""', '-f', $script:githubKey)
+    }
+
+    It "prints the registration message only in the run that generated github_rsa" {
+      (Invoke-Captured).Text | Should -BeLike '*Register %USERPROFILE%\.ssh\github_rsa.pub at https://github.com/settings/ssh/new, then re-run bootstrap.ps1*'
+      (Invoke-Captured).Text | Should -Not -BeLike '*Register %USERPROFILE%*'
+    }
+
+    It "never regenerates, overwrites or rewrites an existing valid key" {
+      New-FakeSshKey -Path $script:githubKey
+      New-FakeSshKey -Path $script:fleetKey -Body 'AAAAB3NzaC1yc2EAAAADAQABfleet'
+      $before = (Get-FileHash -LiteralPath $script:githubKey).Hash + (Get-FileHash -LiteralPath "$($script:githubKey).pub").Hash
+      (Invoke-Captured).Rc | Should -Be 0
+      @($script:keygenCalls | Where-Object { $_.Args -contains '-q' }) | Should -HaveCount 0
+      ((Get-FileHash -LiteralPath $script:githubKey).Hash + (Get-FileHash -LiteralPath "$($script:githubKey).pub").Hash) | Should -Be $before
+    }
+
+    It "prints the pub line and the WSL install command when the registry file is absent, and writes nothing under keys\ssh" {
+      $r = Invoke-Captured
+      $quote = [string][char]39
+      $r.Text | Should -BeLike '*ssh-rsa AAAAB3NzaC1yc2EAAAADAQABgen1 comment*'
+      $r.Text | Should -BeLike ('*install -m 644 "$(wslpath -u ' + $quote + $script:fakeHome + $quote + ')/.ssh/github_rsa.pub" keys/ssh/cruncher-win.github.pub*')
+      $r.Text | Should -BeLike ('*install -m 644 "$(wslpath -u ' + $quote + $script:fakeHome + $quote + ')/.ssh/fleet_rsa.pub" keys/ssh/cruncher-win.fleet.pub*')
+      Test-Path -LiteralPath $script:registry | Should -BeFalse
+    }
+
+    It "prints no install command for a purpose whose registry file already holds this key" {
+      New-FakeSshKey -Path $script:githubKey
+      New-FakeSshKey -Path $script:fleetKey -Body 'AAAAB3NzaC1yc2EAAAADAQABfleet'
+      New-Item -ItemType Directory -Force -Path $script:registry | Out-Null
+      Set-Content -LiteralPath (Join-Path $script:registry 'cruncher-win.github.pub') -Value 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABfake1 other-comment'
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 0
+      $r.Text | Should -Not -BeLike '*keys/ssh/cruncher-win.github.pub*'
+      $r.Text | Should -BeLike '*keys/ssh/cruncher-win.fleet.pub*'
+    }
+
+    It "refuses to generate a key whose registry file exists and returns 1 before ls-remote" {
+      New-Item -ItemType Directory -Force -Path $script:registry | Out-Null
+      Set-Content -LiteralPath (Join-Path $script:registry 'cruncher-win.github.pub') -Value 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABfake1 x'
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike '*keys/ssh/cruncher-win.github.pub already exists; not generating; to rotate: git rm and commit keys/ssh/cruncher-win.github.pub from a Linux or WSL checkout, git pull this checkout, delete the old key at https://github.com/settings/keys, then re-run*'
+      Test-Path -LiteralPath $script:githubKey | Should -BeFalse
+      $script:gitCalls | Should -HaveCount 0
+    }
+
+    It "leaves the GitHub deletion step out of the fleet rotation message" {
+      New-Item -ItemType Directory -Force -Path $script:registry | Out-Null
+      Set-Content -LiteralPath (Join-Path $script:registry 'cruncher-win.fleet.pub') -Value 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABfake1 x'
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike '*keys/ssh/cruncher-win.fleet.pub already exists; not generating; to rotate: git rm and commit keys/ssh/cruncher-win.fleet.pub from a Linux or WSL checkout, git pull this checkout, then re-run*'
+    }
+
+    It "fails a purpose whose pub exists without its private key and generates nothing for it" {
+      Set-Content -LiteralPath "$($script:githubKey).pub" -Value 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABold x'
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike "*$($script:githubKey).pub exists without its private key; move it aside, then re-run*"
+      Test-Path -LiteralPath $script:githubKey | Should -BeFalse
+      (Get-Content -LiteralPath "$($script:githubKey).pub" -Raw).Trim() | Should -Be 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABold x'
+    }
+
+    It "fails a key that is not an openssh-key-v1 key" {
+      Set-Content -LiteralPath $script:githubKey -Value 'not a key'
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike "*$($script:githubKey) is not an openssh-key-v1 key*"
+      $script:gitCalls | Should -HaveCount 0
+    }
+
+    It "fails an encrypted key and names its cipher" {
+      New-FakeSshKey -Path $script:githubKey -Cipher 'aes256-ctr'
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike "*$($script:githubKey) is encrypted (cipher aes256-ctr); delete it and its .pub by hand, rotate keys/ssh/cruncher-win.github.pub, then re-run*"
+    }
+
+    It "fails a key that generation just encrypted by a mangled -N argument" {
+      $script:generateCipher = 'aes256-ctr'
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike '*is encrypted (cipher aes256-ctr)*'
+    }
+
+    It "fails when ssh-keygen cannot generate" {
+      $script:generateExit = 1
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike "*ssh-keygen could not generate $($script:githubKey): boom*"
+    }
+
+    It "fails when the pub does not match the derived key" {
+      New-FakeSshKey -Path $script:githubKey
+      Set-Content -LiteralPath "$($script:githubKey).pub" -Value 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABother x'
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike "*$($script:githubKey).pub is missing or does not match its private key; rewrite it with ssh-keygen -y -f $($script:githubKey), then re-run*"
+    }
+
+    It "fails when the pub is absent" {
+      New-FakeSshKey -Path $script:githubKey -NoPub
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike '*github_rsa.pub is missing or does not match its private key*'
+    }
+
+    It "fails when the derivation fails" {
+      New-FakeSshKey -Path $script:githubKey
+      $script:derive.Remove($script:githubKey)
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike '*github_rsa.pub is missing or does not match its private key*'
+    }
+
+    It "fails a purpose whose registry file holds a foreign key" {
+      New-FakeSshKey -Path $script:githubKey
+      New-Item -ItemType Directory -Force -Path $script:registry | Out-Null
+      Set-Content -LiteralPath (Join-Path $script:registry 'cruncher-win.github.pub') -Value 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABforeign wsl'
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike '*keys/ssh/cruncher-win.github.pub already exists; not generating; to rotate:*'
+    }
+
+    It "still runs the other purpose when one fails, reports it, and runs no git" {
+      New-FakeSshKey -Path $script:fleetKey -Cipher 'aes256-ctr'
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike '*fleet_rsa is encrypted*'
+      Test-Path -LiteralPath $script:githubKey | Should -BeTrue
+      $r.Text | Should -BeLike '*Register %USERPROFILE%\.ssh\github_rsa.pub*'
+      $r.Text | Should -Not -BeLike '*install -m 644*fleet_rsa.pub*'
+      $script:gitCalls | Should -HaveCount 0
+      $script:chocoCalls | Should -HaveCount 0
+    }
+
+    It "fails a purpose whose derivation prints no public key line" {
+      New-FakeSshKey -Path $script:githubKey -NoPub
+      $script:derive[$script:githubKey] = ''
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike '*github_rsa.pub is missing or does not match its private key*'
+    }
+
+    It "takes the derived key from the first public key line, ignoring a leading warning" {
+      New-FakeSshKey -Path $script:githubKey
+      New-FakeSshKey -Path $script:fleetKey -Body 'AAAAB3NzaC1yc2EAAAADAQABfleet'
+      $script:derive[$script:githubKey] = "Warning: something on stderr`nssh-rsa AAAAB3NzaC1yc2EAAAADAQABfake1"
+      (Invoke-Captured).Rc | Should -Be 0
+    }
+
+    It "prints no registration message for a generated github key that failed its cipher check" {
+      $script:generateCipher = 'aes256-ctr'
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -Not -BeLike '*Register*'
+    }
+
+    It "escapes a single quote in the profile path of the install command" {
+      $saved = $script:BootstrapUserProfile
+      try {
+        $script:BootstrapUserProfile = "C:\Users\O'Brien"
+        $quote = [string][char]39
+        Get-BootstrapSshInstallLine -Purpose 'github' -Name 'cruncher-win' | Should -Be ('install -m 644 "$(wslpath -u ' + $quote + 'C:\Users\O' + $quote + '\' + $quote + $quote + 'Brien' + $quote + ')/.ssh/github_rsa.pub" keys/ssh/cruncher-win.github.pub')
+      }
+      finally { $script:BootstrapUserProfile = $saved }
+    }
+
+    It "reports every failed purpose" {
+      New-FakeSshKey -Path $script:githubKey -Cipher 'aes256-ctr'
+      New-FakeSshKey -Path $script:fleetKey -Cipher 'aes256-ctr'
+      $r = Invoke-Captured
+      $r.Rc | Should -Be 1
+      $r.Text | Should -BeLike '*github_rsa is encrypted*'
+      $r.Text | Should -BeLike '*fleet_rsa is encrypted*'
+    }
   }
 
   It "skips the Chocolatey download when choco.exe exists" {
@@ -950,5 +1193,91 @@ Describe "default seams" {
   It "dot-sourcing runs nothing" {
     $r = & (Get-Process -Id $PID).Path -NoProfile -Command ". '$script:bootstrapPath'; 'ok'"
     $r | Should -Be 'ok'
+  }
+}
+
+Describe "Get-BootstrapSshKeyCipher SshKey" {
+  BeforeEach {
+    $script:keyFile = Join-Path $TestDrive ('key' + [guid]::NewGuid().ToString('N'))
+    $script:derive = @{}
+  }
+  It "reads the cipher name from the openssh-key-v1 body" {
+    New-FakeSshKey -Path $script:keyFile -Cipher 'aes256-ctr'
+    Get-BootstrapSshKeyCipher -Path $script:keyFile | Should -Be 'aes256-ctr'
+    New-FakeSshKey -Path $script:keyFile -Cipher 'none'
+    Get-BootstrapSshKeyCipher -Path $script:keyFile | Should -Be 'none'
+  }
+  It "rejects a file without the armour" {
+    Set-Content -LiteralPath $script:keyFile -Value 'ssh-rsa AAAA'
+    { Get-BootstrapSshKeyCipher -Path $script:keyFile } | Should -Throw '*is not an openssh-key-v1 key'
+  }
+  It "rejects a body that is not base64" {
+    Set-Content -LiteralPath $script:keyFile -Value @(('-----BEGIN OPENSSH ' + 'PRIVATE KEY-----'), '!!!', ('-----END OPENSSH ' + 'PRIVATE KEY-----'))
+    { Get-BootstrapSshKeyCipher -Path $script:keyFile } | Should -Throw '*is not an openssh-key-v1 key'
+  }
+  It "rejects a body without the magic" {
+    $b64 = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('this is not the magic at all'))
+    Set-Content -LiteralPath $script:keyFile -Value @(('-----BEGIN OPENSSH ' + 'PRIVATE KEY-----'), $b64, ('-----END OPENSSH ' + 'PRIVATE KEY-----'))
+    { Get-BootstrapSshKeyCipher -Path $script:keyFile } | Should -Throw '*is not an openssh-key-v1 key'
+  }
+  It "rejects a cipher length that runs past the body" {
+    $magic = [Text.Encoding]::ASCII.GetBytes("openssh-key-v1`0")
+    $b64 = [Convert]::ToBase64String([byte[]]($magic + [byte[]]@(0, 0, 0, 200, 65)))
+    Set-Content -LiteralPath $script:keyFile -Value @(('-----BEGIN OPENSSH ' + 'PRIVATE KEY-----'), $b64, ('-----END OPENSSH ' + 'PRIVATE KEY-----'))
+    { Get-BootstrapSshKeyCipher -Path $script:keyFile } | Should -Throw '*is not an openssh-key-v1 key'
+  }
+  It "rejects a body with the wrong magic even when a valid cipher follows" {
+    $wrong = [Text.Encoding]::ASCII.GetBytes("openssh-key-v2`0")
+    Set-FakeKeyBody -Path $script:keyFile -Bytes ([byte[]]($wrong + [byte[]]@(0, 0, 0, 4) + [Text.Encoding]::ASCII.GetBytes('none')))
+    { Get-BootstrapSshKeyCipher -Path $script:keyFile } | Should -Throw '*is not an openssh-key-v1 key'
+  }
+  It "reads the length as four big-endian bytes (low byte and next byte both count)" {
+    $magic = [Text.Encoding]::ASCII.GetBytes("openssh-key-v1`0")
+    $low = [byte[]]($magic + [byte[]]@(0, 0, 1, 4) + [byte[]](, [byte]97 * 260))
+    Set-FakeKeyBody -Path $script:keyFile -Bytes $low
+    Get-BootstrapSshKeyCipher -Path $script:keyFile | Should -Be ('a' * 260)
+    $high = [byte[]]($magic + [byte[]]@(0, 1, 0, 4) + [byte[]](, [byte]97 * 65540))
+    Set-FakeKeyBody -Path $script:keyFile -Bytes $high
+    Get-BootstrapSshKeyCipher -Path $script:keyFile | Should -Be ('a' * 65540)
+  }
+  It "rejects a negative length" {
+    $magic = [Text.Encoding]::ASCII.GetBytes("openssh-key-v1`0")
+    Set-FakeKeyBody -Path $script:keyFile -Bytes ([byte[]]($magic + [byte[]]@(0x80, 0, 0, 4) + [Text.Encoding]::ASCII.GetBytes('none')))
+    { Get-BootstrapSshKeyCipher -Path $script:keyFile } | Should -Throw '*is not an openssh-key-v1 key'
+  }
+  It "rejects a body shorter than the length field" {
+    $magic = [Text.Encoding]::ASCII.GetBytes("openssh-key-v1`0")
+    Set-FakeKeyBody -Path $script:keyFile -Bytes ([byte[]]($magic + [byte[]]@(0, 0)))
+    { Get-BootstrapSshKeyCipher -Path $script:keyFile } | Should -Throw '*is not an openssh-key-v1 key'
+  }
+  It "accepts a cipher that ends exactly at the end of the body and rejects one byte more" {
+    $magic = [Text.Encoding]::ASCII.GetBytes("openssh-key-v1`0")
+    $none = [Text.Encoding]::ASCII.GetBytes('none')
+    Set-FakeKeyBody -Path $script:keyFile -Bytes ([byte[]]($magic + [byte[]]@(0, 0, 0, 4) + $none))
+    Get-BootstrapSshKeyCipher -Path $script:keyFile | Should -Be 'none'
+    Set-FakeKeyBody -Path $script:keyFile -Bytes ([byte[]]($magic + [byte[]]@(0, 0, 0, 5) + $none))
+    { Get-BootstrapSshKeyCipher -Path $script:keyFile } | Should -Throw '*is not an openssh-key-v1 key'
+  }
+}
+
+Describe "Get-BootstrapSshKeyName SshKey" {
+  It "lower-cases the computer name and appends -win" {
+    $saved = $env:COMPUTERNAME
+    try {
+      $env:COMPUTERNAME = 'CrUnChEr'
+      Get-BootstrapSshKeyName | Should -Be 'cruncher-win'
+    }
+    finally { $env:COMPUTERNAME = $saved }
+  }
+}
+
+Describe "real ssh-keygen SshKey" {
+  It "generates an unencrypted key through the real BootstrapRunKeygen with the two-character empty passphrase" -Tag RealKeygen -Skip:([Environment]::OSVersion.Platform -ne 'Win32NT') {
+    $exe = Join-Path $env:ProgramFiles 'Git\usr\bin\ssh-keygen.exe'
+    $key = Join-Path $TestDrive 'real_rsa'
+    $made = & $script:realRunKeygen $exe @('-q', '-t', 'rsa', '-b', '2048', '-N', '""', '-f', $key, '-C', 'bruce@test real 2026-12-16')
+    $made.ExitCode | Should -Be 0
+    Test-Path -LiteralPath $key | Should -BeTrue
+    Get-BootstrapSshKeyCipher -Path $key | Should -Be 'none'
   }
 }
