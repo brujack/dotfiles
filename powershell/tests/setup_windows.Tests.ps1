@@ -1565,6 +1565,12 @@ Describe "Invoke-RegisterScheduledTask" {
     $script:taskCall.Settings | Should -Be 's'
     $script:taskCall.Force | Should -BeTrue
   }
+  # -ErrorAction Stop is what turns a non-terminating registration error into a throw that
+  # fails the setup step; without it the step would report success.
+  It "throws when registration writes an error" -Skip:$IsWindows {
+    Mock Register-ScheduledTask { Write-Error 'access denied' }
+    { Invoke-RegisterScheduledTask -TaskName 't' -Action 'a' -Trigger 'tr' -Principal 'p' -Settings 's' } | Should -Throw '*access denied*'
+  }
 }
 
 Describe "Invoke-DotfilesSetup on cruncher" {
