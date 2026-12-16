@@ -1,6 +1,7 @@
 # Native-Windows per-machine ssh keys (cruncher-win)
 
-- **Status:** Draft
+- **Status:** Approved
+- **Approved:** 2026-12-16, operator: "yes"
 - **Date:** 2026-12-16
 - **Amends:** `2026-11-29-powershell-worldclass-design.md` (R10, R26, V4) and
   `2026-12-11-pq-ssh-dotfiles-design.md` (section 2 gains a Windows counterpart)
@@ -250,7 +251,7 @@ or a system gitconfig sets `core.sshCommand`. Settled on cruncher by `echo $env:
 Disposition: (1) Addressed: V2 names Git's `ssh.exe` and both algorithm spellings. (2)
 Accepted, operator 2026-12-16: "keep". (3) Accepted, reason: bootstrap's unconditional
 `choco install powershell-core` would add a second pwsh on cruncher (section "Rejected").
-Assumption: pending the operator's cruncher measurement.
+Assumption: open; settled by the cruncher measurement or Phase 2's first Windows run.
 
 ### Ergonomics
 
@@ -276,8 +277,7 @@ Assumption: Git's msys `ssh-keygen.exe` from an elevated session writes a key wh
 and Win32-OpenSSH accept (Git mounts `noacl`); settled on cruncher by generating a scratch key
 and reading `icacls` and Win32 `ssh-keygen -y`.
 Disposition: (1)(2)(4) Addressed as above. (3) Addressed: R12 checks the owner and allow-rule
-SIDs only, and the design states its scope. Assumption: pending the operator's cruncher
-measurement.
+SIDs only, and the design states its scope. Assumption: open; settled by the cruncher measurement or Phase 2's first Windows run.
 
 ### Adversarial Spec Review (comparison/judge designs only)
 
@@ -302,7 +302,7 @@ by PowerShell; R19 forces `Legacy` passing in bootstrap's keygen scriptblock; R1
 binary under both editions; R5 names the Linux-side rotation and GitHub deletion; R7 derives the
 WSL path from `%USERPROFILE%`; R20 defines per-purpose failure; R12 runs last and names an
 `icacls` repair.
-Disposition: pending operator review at Step 9.
+Disposition: Accepted, operator 2026-12-16: "yes".
 
 ### Round 3 (Risk, scoped to the round-2 diff `852b1698..4b5caeb9`)
 
@@ -324,7 +324,7 @@ with a `try`/`catch` per purpose; R7 prints `"$(wslpath -u '<profile>')"`; R6 pl
 Stop: the round-3 findings were ordering, test-guard and printed-text precision on the round-2
 additions; the remaining open assumptions are measurements on cruncher and the Windows runner,
 which Phase 2's first CI run and the operator's cruncher commands settle, not another lens.
-Disposition: pending operator review at Step 9.
+Disposition: Accepted, operator 2026-12-16: "yes".
 
 ## External Review
 
@@ -336,13 +336,13 @@ Report: [round1.md](2026-12-16-windows-per-machine-ssh-keys-design.external-revi
 
 | finding | disposition | evidence | reviewer verdict | operator (Step 9) |
 | ------- | ----------- | -------- | ---------------- | ----------------- |
-| F1.1 | Fixed | Rule 1 now verifies every existing key every run (format, cipher, `-y` derivation against `.pub`, registry comparison), ported from `_ssh_keys_verify_pub` and `_ssh_keys_registry_copy`; R6 runs every run; new R22 (registry comparison, with a foreign-key Pester case) and R23 (later steps only for a passing purpose); R4 refuses a `.pub` without its key | unjudged | |
-| F1.2 | Fixed | R21 adds `<key> is not an openssh-key-v1 key` when the armour or magic is missing | unjudged | |
-| F1.3 | Fixed | V3 uses `bruce@claude` and states why | unjudged | |
-| F1.4 | Fixed | R7 and rule 4 print `install -m 644 …`, run from the root of the WSL dotfiles checkout | unjudged | |
-| F1.5 | Fixed | R18 accepts `[Environment]::OSVersion.Platform -ne 'Win32NT'` or an equivalent that never skips by edition | unjudged | |
-| F1.6 | Fixed | R18's pwsh step adds a real-binary `Invoke-SshKeygen` test asserting cipher `none` | unjudged | |
-| F1.7 | Fixed | New section "Deliberate departure: GitHub before the registry" | unjudged | |
-| F1.8 | Fixed | A missing `.pub` now fails the purpose with the `ssh-keygen -y` rewrite instruction (rule 1, R6) instead of being skipped silently | unjudged | |
+| F1.1 | Fixed | Rule 1 now verifies every existing key every run (format, cipher, `-y` derivation against `.pub`, registry comparison), ported from `_ssh_keys_verify_pub` and `_ssh_keys_registry_copy`; R6 runs every run; new R22 (registry comparison, with a foreign-key Pester case) and R23 (later steps only for a passing purpose); R4 refuses a `.pub` without its key | unjudged | accepted, "yes" (2026-12-16) |
+| F1.2 | Fixed | R21 adds `<key> is not an openssh-key-v1 key` when the armour or magic is missing | unjudged | accepted, "yes" (2026-12-16) |
+| F1.3 | Fixed | V3 uses `bruce@claude` and states why | unjudged | accepted, "yes" (2026-12-16) |
+| F1.4 | Fixed | R7 and rule 4 print `install -m 644 …`, run from the root of the WSL dotfiles checkout | unjudged | accepted, "yes" (2026-12-16) |
+| F1.5 | Fixed | R18 accepts `[Environment]::OSVersion.Platform -ne 'Win32NT'` or an equivalent that never skips by edition | unjudged | accepted, "yes" (2026-12-16) |
+| F1.6 | Fixed | R18's pwsh step adds a real-binary `Invoke-SshKeygen` test asserting cipher `none` | unjudged | accepted, "yes" (2026-12-16) |
+| F1.7 | Fixed | New section "Deliberate departure: GitHub before the registry" | unjudged | accepted, "yes" (2026-12-16) |
+| F1.8 | Fixed | A missing `.pub` now fails the purpose with the `ssh-keygen -y` rewrite instruction (rule 1, R6) instead of being skipped silently | unjudged | accepted, "yes" (2026-12-16) |
 
 Stopped: reviewer recommended stopping in round 1
