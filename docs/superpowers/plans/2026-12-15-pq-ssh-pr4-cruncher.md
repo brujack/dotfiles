@@ -1,5 +1,7 @@
 # Post-quantum ssh PR4: cruncher split-port sshd Implementation Plan
 
+> **Status: DONE** — merged as dotfiles#551 (4fd0e45a), 2026-12-15.
+
 spec: docs/superpowers/specs/2026-12-11-pq-ssh-dotfiles-design.md
 scope: PR4
 
