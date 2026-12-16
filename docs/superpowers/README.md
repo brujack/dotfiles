@@ -543,6 +543,7 @@ None open.
 | `lib/ssh_wsl.sh` repeats `_harden_stage_pin`'s write sequence | `run_wsl_sshd_dropin` repeats the save, write, chmod, `sshd -t`, restore and reload sequence of `_harden_stage_pin`; extract a shared `_harden_write_dropin` helper. |
 | V12 boot-task fallback if S4U cannot start WSL on cruncher | `Register-WslBootTask` uses an S4U principal, which is reported not to start Store WSL (microsoft/WSL#8835, #10732); if a reboot with nobody logged in leaves WSL sshd down, switch to a Password logon or a long-running action. |
 | `ssh_crypto_audit.bats` "runner HUP leaves no temp directory" races on macOS | Failed once on the macOS shard (dotfiles#551 CI, run 49675832016): `pkill -HUP -P "${pid}"` failed, likely because the audit had no live child at that instant (the wait loop checks only the mock argv file), so the test fails before checking the temp dir. Signal the runner's process group or tolerate pkill rc 1 after confirming the child is gone. |
+| `setup_windows.Tests.ps1` unfiltered fail-closed mocks | The two `Invoke-RegisterScheduledTask` tests (dotfiles#551) mock `Register-ScheduledTask` with no `-ParameterFilter`, against the file's own fail-closed rule (Tests.ps1:150-152); some older inner mocks of fail-closed commands are unfiltered too (choco near 266-280, also near 798 and 851). branch-code-review scored it 25, below its 60 cutoff. Audit the file and filter every inner mock of a fail-closed command. |
 
 ### P3 — docs
 
