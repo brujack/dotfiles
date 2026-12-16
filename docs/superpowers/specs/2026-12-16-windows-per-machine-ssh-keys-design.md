@@ -233,6 +233,10 @@ is past bootstrap.
 - **N4.** Neither script overwrites an existing `%USERPROFILE%\.ssh\config`.
 - **N5.** The legacy `~/.ssh/github` key is neither deleted nor revoked by this change.
 
+## Amendments
+
+- N1 -> No per-machine private key (`github_rsa`, `fleet_rsa`) is copied between machines or written anywhere except `%USERPROFILE%\.ssh`; throwaway keys a test generates in Pester's `TestDrive` are outside this non-goal. — plan non-goal check 2026-12-16: the RealKeygen tests write a real throwaway key to `TestDrive`.
+
 ## Multi-Lens Review
 
 Reviewed at commit: `455fe813` (Step 7 self-review commit, before Step 8 dispatch)
