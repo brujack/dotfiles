@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Inert sshd for load_mocks: accepts every config (sshd -t) and prints nothing.
+exit 0

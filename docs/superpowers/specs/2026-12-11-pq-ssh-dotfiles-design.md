@@ -760,6 +760,10 @@ Stopped: reviewer recommended stopping in round 2
 - R21 -> cruncher's WSL setup writes `networkingMode=mirrored` and `vmIdleTimeout=-1` under `[wsl2]` and `instanceIdleTimeout=-1` under `[general]` in `.wslconfig`, keeping every other key in that file; registers a boot task that starts the distribution; adds no Hyper-V firewall rule; and writes `/etc/ssh/sshd_config.d/20-dotfiles-cruncher.conf` with `PasswordAuthentication no` and `KbdInteractiveAuthentication no`. — measured 2026-12-15 on cruncher: the Hyper-V firewall is disabled for the WSL VM and for all three profiles, so a rule would be inert; operator kept cruncher's firewalls off as ADR-0067 records.
 - adds V12 [PR4]: After a cruncher reboot with no user logged in, `ssh cruncher true` and `ssh -p 2222 cruncher true` from claude both succeed. — the boot task's ability to start WSL with no interactive logon is unmeasured.
 - N5 reviewed: the Win32-OpenSSH MSI or the sshd service's first start may create default ecdsa/ed25519 host keys that dotfiles does not generate; PR4 deletes every non-RSA host key file after configuring and after the restart, and the only HostKey line is RSA, so none is served. — PR4 non-goal check, 2026-12-15.
+- finding R21 (2026-12-15, PR4, reviewer both): DIFFERS — The .wslconfig keys (Set-WslConfig, setup_windows.ps1:598-622, other keys kept via Set-IniValue), the boot task (Register-WslBootTask 643-655, default distro) and the absence of any Hyper-V firewall rule match, but run_wsl_sshd_dropin writes 20-dotfiles-cruncher.conf only when _authkeys_sshd_enabled is true and otherwise returns 0 with 'ssh: sshd is not enabled; not writing the WSL drop-in', a condition R21 does not have (N7 explicitly exempts R21 from the no-enable rule, so the spec contemplates the drop-in on a host where WSL sshd is not yet enabled); it is also scoped by PROFILE=wsl2_workstation rather than by cruncher.
+- R21 -> cruncher's WSL setup writes `networkingMode=mirrored` and `vmIdleTimeout=-1` under `[wsl2]` and `instanceIdleTimeout=-1` under `[general]` in `.wslconfig`, keeping every other key in that file; registers a boot task that starts the distribution; adds no Hyper-V firewall rule; and, on the `wsl2_workstation` profile where sshd is already enabled (`systemctl is-enabled ssh.service` or `ssh.socket`), writes `/etc/ssh/sshd_config.d/20-dotfiles-cruncher.conf` with `PasswordAuthentication no` and `KbdInteractiveAuthentication no`. — the drop-in follows the authorized_keys step's rule (R15, R31) that dotfiles writes sshd config only where sshd is already enabled; cruncher's WSL ssh.socket is enabled (measured 2026-12-15), so the condition holds there and nothing enables sshd.
+- finding N3 (2026-12-15, PR4, reviewer A): VIOLATED — Set-OpenSshServerConfig makes cruncher's Windows sshd serve RSA only and deletes every ssh_host_ed25519_key/.pub with no check that cruncher's RSA host key is in known_hosts_fleet on master (unlike the Linux pin stage, which README.md:7 says refuses until it is), so if cruncher's Windows sshd offered an ed25519 host key before this run it stops doing so ungated; RESPECTED only if no Windows sshd on cruncher ever served one, which the diff does not establish.
+- N3 reviewed: cruncher's Windows sshd is a new endpoint (sshd.exe absent and no sshd service before PR4, measured 2026-12-15), so it never offered an ed25519 host key to any client, and section 7 has first trust read at the console before its RSA line enters known_hosts_fleet; PR4 does not touch the WSL sshd's host keys, which change only through `-t ssh-harden --stage keys|pin` and its known_hosts_fleet check.
 
 ## Spec alignment (2026-12-12, PR1)
 
@@ -915,3 +919,37 @@ Stopped: reviewer recommended stopping in round 2
 - V9: no evidence recorded
 - V10: no evidence recorded
 - V11: no evidence recorded
+
+## Spec alignment (2026-12-15, PR4)
+
+- spec: docs/superpowers/specs/2026-12-11-pq-ssh-dotfiles-design.md
+- anchor: 1943d827e4c3530150b9f32bad286d90502856cc
+- in scope: R20, R21, R33
+- out of scope: R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11, R12, R13, R14, R15, R16, R17, R18, R19, R22, R23, R24, R25, R26, R27, R28, R29, R30, R31, R32, R34, R35, R36
+
+### Findings
+
+| ID | Reviewer | Verdict | Reason | Amendment |
+| --- | --- | --- | --- | --- |
+| R21 | both | DIFFERS | The .wslconfig keys (Set-WslConfig, setup_windows.ps1:598-622, other keys kept via Set-IniValue), the boot task (Register-WslBootTask 643-655, default distro) and the absence of any Hyper-V firewall rule match, but run_wsl_sshd_dropin writes 20-dotfiles-cruncher.conf only when _authkeys_sshd_enabled is true and otherwise returns 0 with 'ssh: sshd is not enabled; not writing the WSL drop-in', a condition R21 does not have (N7 explicitly exempts R21 from the no-enable rule, so the spec contemplates the drop-in on a host where WSL sshd is not yet enabled); it is also scoped by PROFILE=wsl2_workstation rather than by cruncher. | - R21 -> cruncher's WSL setup writes `networkingMode=mirrored` and `vmIdleTimeout=-1` under `[wsl2]` and `instanceIdleTimeout=-1` under `[general]` in `.wslconfig`, keeping every other key in that file; registers a boot task that starts the distribution; adds no Hyper-V firewall rule; and, on the `wsl2_workstation` profile where sshd is already enabled (`systemctl is-enabled ssh.service` or `ssh.socket`), writes `/etc/ssh/sshd_config.d/20-dotfiles-cruncher.conf` with `PasswordAuthentication no` and `KbdInteractiveAuthentication no`. — the drop-in follows the authorized_keys step's rule (R15, R31) that dotfiles writes sshd config only where sshd is already enabled; cruncher's WSL ssh.socket is enabled (measured 2026-12-15), so the condition holds there and nothing enables sshd. |
+| N3 | A | VIOLATED | Set-OpenSshServerConfig makes cruncher's Windows sshd serve RSA only and deletes every ssh_host_ed25519_key/.pub with no check that cruncher's RSA host key is in known_hosts_fleet on master (unlike the Linux pin stage, which README.md:7 says refuses until it is), so if cruncher's Windows sshd offered an ed25519 host key before this run it stops doing so ungated; RESPECTED only if no Windows sshd on cruncher ever served one, which the diff does not establish. | - N3 reviewed: cruncher's Windows sshd is a new endpoint (sshd.exe absent and no sshd service before PR4, measured 2026-12-15), so it never offered an ed25519 host key to any client, and section 7 has first trust read at the console before its RSA line enters known_hosts_fleet; PR4 does not touch the WSL sshd's host keys, which change only through `-t ssh-harden --stage keys\|pin` and its known_hosts_fleet check. |
+
+### Reviewed
+
+- N5 reviewed: the Win32-OpenSSH MSI or the sshd service's first start may create default ecdsa/ed25519 host keys that dotfiles does not generate; PR4 deletes every non-RSA host key file after configuring and after the restart, and the only HostKey line is RSA, so none is served. — PR4 non-goal check, 2026-12-15.
+- N3 reviewed: cruncher's Windows sshd is a new endpoint (sshd.exe absent and no sshd service before PR4, measured 2026-12-15), so it never offered an ed25519 host key to any client, and section 7 has first trust read at the console before its RSA line enters known_hosts_fleet; PR4 does not touch the WSL sshd's host keys, which change only through `-t ssh-harden --stage keys|pin` and its known_hosts_fleet check.
+
+### Verifications
+
+- V1: no evidence recorded
+- V2: no evidence recorded
+- V3: no evidence recorded
+- V4: no evidence recorded
+- V5: no evidence recorded
+- V6: no evidence recorded
+- V7: no evidence recorded
+- V8: no evidence recorded
+- V9: no evidence recorded
+- V10: no evidence recorded
+- V11: no evidence recorded
+- V12: no evidence recorded

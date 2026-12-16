@@ -518,6 +518,8 @@ run_setup_user() {
     log_warn "authorized_keys has keys outside the registry; review the list above and re-run with --prune"
   fi
 
+  run_wsl_sshd_dropin || return 1
+
   # rc 2: an existing non-checkout was left alone and warned about; keep going.
   local _tf_skill_rc=0
   install_terraform_skill || _tf_skill_rc=$?

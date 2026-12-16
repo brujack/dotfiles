@@ -223,6 +223,7 @@ Master status index for all specs and implementation plans in this directory.
 | 2026-12-12 | [pq-ssh-pr3-sshd](plans/2026-12-12-pq-ssh-pr3-sshd.md) | [spec](specs/2026-12-11-pq-ssh-dotfiles-design.md) | Done — merged as dotfiles#537 (f793363b) 2026-12-12 |
 | 2026-12-12 | [pq-ssh-pr5a-fleet-known-hosts](plans/2026-12-12-pq-ssh-pr5a-fleet-known-hosts.md) | [spec](specs/2026-12-11-pq-ssh-dotfiles-design.md) | Done — merged as dotfiles#540 (7e9173dc) 2026-12-13 |
 | 2026-12-13 | [pq-ssh-pr5b-rsa-pin](plans/2026-12-13-pq-ssh-pr5b-rsa-pin.md) | [spec](specs/2026-12-11-pq-ssh-dotfiles-design.md) | Done — merged as dotfiles#547 (39eccea5) 2026-12-14 |
+| 2026-12-15 | [pq-ssh-pr4-cruncher](plans/2026-12-15-pq-ssh-pr4-cruncher.md) | [spec](specs/2026-12-11-pq-ssh-dotfiles-design.md) | In Progress |
 
 ---
 
@@ -539,6 +540,10 @@ None open.
 | `_authkeys_audit` comments overstate the prune guarantee | The header of `_authkeys_audit` and of `run_authorized_keys` (`lib/ssh_authorized_keys.sh`) say every line that would not survive the rewrite byte-for-byte is reported and gated by `--prune`. A kept registry key whose comment differs, or a duplicate of a kept key, is rewritten without a report or the gate, by design (no trust change). Narrow the wording to the three gated categories: keys not in the registry, unparseable lines, dropped options. Found by dotfiles PR3 branch code review (scored 50). |
 | `process_args` SC2034 comment claims globals it does not cover | The `# shellcheck disable=SC2034` comment above `case ${arg} in` in `process_args` lists `AUTHKEYS_PRUNE` and `SSH_HARDEN_STAGE` as "set here", but both are set in the earlier long-option loop, outside the directive's scope. Move them to a note on the loop or reword. Found by dotfiles PR3 branch code review (scored 25). |
 | `_harden_restore_dropin` has one caller, its own wrapper | In `lib/ssh_harden.sh`, `_harden_restore_or_warn` is the only caller of `_harden_restore_dropin`; fold the warning into the restore function and drop a layer. Found by dotfiles PR3 maintainability review lens (S2c). |
+| `lib/ssh_wsl.sh` repeats `_harden_stage_pin`'s write sequence | `run_wsl_sshd_dropin` repeats the save, write, chmod, `sshd -t`, restore and reload sequence of `_harden_stage_pin`; extract a shared `_harden_write_dropin` helper. |
+| V12 boot-task fallback if S4U cannot start WSL on cruncher | `Register-WslBootTask` uses an S4U principal, which is reported not to start Store WSL (microsoft/WSL#8835, #10732); if a reboot with nobody logged in leaves WSL sshd down, switch to a Password logon or a long-running action. |
+| `ssh_crypto_audit.bats` "runner HUP leaves no temp directory" races on macOS | Failed once on the macOS shard (dotfiles#551 CI, run 49675832016): `pkill -HUP -P "${pid}"` failed, likely because the audit had no live child at that instant (the wait loop checks only the mock argv file), so the test fails before checking the temp dir. Signal the runner's process group or tolerate pkill rc 1 after confirming the child is gone. |
+| `setup_windows.Tests.ps1` unfiltered fail-closed mocks | The two `Invoke-RegisterScheduledTask` tests (dotfiles#551) mock `Register-ScheduledTask` with no `-ParameterFilter`, against the file's own fail-closed rule (Tests.ps1:150-152); some older inner mocks of fail-closed commands are unfiltered too (choco near 266-280, also near 798 and 851). branch-code-review scored it 25, below its 60 cutoff. Audit the file and filter every inner mock of a fail-closed command. |
 
 ### P3 — docs
 

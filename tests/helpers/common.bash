@@ -106,12 +106,17 @@ load_mocks() {
     mkdir -p "${BATS_TEST_TMPDIR}/sysctl.d" "${BATS_TEST_TMPDIR}/run-systemd" \
       "${BATS_TEST_TMPDIR}/tmp-mount.d" "${BATS_TEST_TMPDIR}/hashicorp-source" \
       "${BATS_TEST_TMPDIR}/apt-keyrings" "${BATS_TEST_TMPDIR}/tfenv-links" \
-      "${BATS_TEST_TMPDIR}/release-bin"
+      "${BATS_TEST_TMPDIR}/release-bin" "${BATS_TEST_TMPDIR}/etc-ssh/sshd_config.d"
     export _SYSCTL_CONF="${BATS_TEST_TMPDIR}/sysctl.d/90-dotfiles-inotify.conf"
     export _INOTIFY_PROC="${BATS_TEST_TMPDIR}/inotify_max_user_instances"
     printf '1024\n' > "${_INOTIFY_PROC}"
     export _SYSTEMD_RUN_DIR="${BATS_TEST_TMPDIR}/run-systemd"
     export _SYSCTL_BIN="${REPO_ROOT}/tests/stubs/sysctl-stub"
+    # run_wsl_sshd_dropin runs from run_setup_user when PROFILE is wsl2_workstation (true on
+    # cruncher). Without these it would sudo-write the real /etc/ssh and run the real sshd -t.
+    # Both are honoured only under bats (_bats_seam); files that exercise the drop-in set their own.
+    export _SSH_HARDEN_ETC="${BATS_TEST_TMPDIR}/etc-ssh"
+    export _SSHD_BIN="${REPO_ROOT}/tests/stubs/sshd-stub"
   fi
   # kernel keys step/doctor seams: procs are seeded at the floors (2000 / 500000), so
   # nothing is applied unless a test lowers one; confs start absent, so an absent

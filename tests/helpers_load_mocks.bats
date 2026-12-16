@@ -49,11 +49,11 @@ teardown() {
   [ "${MOCK_CALLS_FILE}" = "${BATS_TEST_TMPDIR}/calls" ]
 }
 
-@test "load_mocks: the five stub seams point at tracked, executable files under tests/stubs" {
+@test "load_mocks: the six stub seams point at tracked, executable files under tests/stubs" {
   local _pair _var _name _first
   load_mocks
   for _pair in _BREW_AZ_BIN:brew-az _BREW_BIN:brew-stub _SYSCTL_BIN:sysctl-stub \
-    _SYSTEMCTL_BIN:systemctl-stub _FINDMNT_BIN:findmnt-stub; do
+    _SYSTEMCTL_BIN:systemctl-stub _FINDMNT_BIN:findmnt-stub _SSHD_BIN:sshd-stub; do
     _var="${_pair%%:*}"
     _name="${_pair#*:}"
     [ "${!_var}" = "${REPO_ROOT}/tests/stubs/${_name}" ]
@@ -61,6 +61,7 @@ teardown() {
     IFS= read -r _first < "${!_var}"
     [ "${_first}" = "#!/usr/bin/env bash" ]
   done
+  [ "${_SSH_HARDEN_ETC}" = "${BATS_TEST_TMPDIR}/etc-ssh" ]
 }
 
 @test "load_mocks: the call-recording stubs append to MOCK_CALLS_FILE" {
