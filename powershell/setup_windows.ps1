@@ -902,6 +902,15 @@ function Write-SetupMarker {
   Set-ItemProperty -Path $key -Name 'SetupApplied' -Value ([DateTime]::UtcNow.ToString('yyyy-MM-dd')) -ErrorAction Stop
 }
 
+# PowerShell 7's own DISM module fails with "Class not registered" (PowerShell/PowerShell#18476,
+# measured on cruncher under pwsh 7.7); Windows PowerShell's copy works through the compatibility
+# session. Its results come back deserialized, which keeps FeatureName, State and RestartNeeded.
+function Import-DismModule {
+  param([string]$Edition = $PSVersionTable.PSEdition)
+  if ($Edition -ne 'Core') { return }
+  Import-Module -Name Dism -UseWindowsPowerShell -ErrorAction Stop -WarningAction SilentlyContinue
+}
+
 # Firewall profiles off, RDP on, Hyper-V and Sandbox features on. Reads every setting first (a read
 # failure fails the step); without -Apply it only reports drift. The caller decides apply or drift.
 function Set-MachineSetting {
@@ -917,6 +926,7 @@ function Set-MachineSetting {
   $notEnabled = [System.Collections.Generic.List[string]]::new()
   # One list call: asking DISM for a feature the edition lacks (Home has no Hyper-V) is an error,
   # so a missing one must be absent from the list, not a failed query.
+  Import-DismModule
   $allFeatures = @(Get-WindowsOptionalFeature -Online -ErrorAction Stop)
   foreach ($name in $featureNames) {
     $feature = $allFeatures | Where-Object { $_.FeatureName -eq $name } | Select-Object -First 1
