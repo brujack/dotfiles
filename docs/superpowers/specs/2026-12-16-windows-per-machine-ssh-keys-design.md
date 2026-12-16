@@ -262,7 +262,7 @@ Assumption (Goal-fit, Ergonomics, unchanged from round 1): Git's bundled ssh res
 `%USERPROFILE%` with no `HOME`, `GIT_SSH` or `core.sshCommand` override; still unmeasured.
 Assumption (Risk): under 5.1 Git's msys2 runtime turns `""` into one empty argv entry; settled by
 R18's real-binary test, which now checks the cipher name.
-Revision (`<this commit>`): V1 prints instead of writes; R6 adds a cipher-name `none` check read
+Revision (commit after `852b1698`, "revise ... round 2"): V1 prints instead of writes; R6 adds a cipher-name `none` check read
 by PowerShell; R19 forces `Legacy` passing in bootstrap's keygen scriptblock; R18 runs the real
 binary under both editions; R5 names the Linux-side rotation and GitHub deletion; R7 derives the
 WSL path from `%USERPROFILE%`; R20 defines per-purpose failure; R12 runs last and names an
