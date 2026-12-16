@@ -156,6 +156,7 @@ BeforeAll {
   Mock Set-NetFirewallProfile         { throw "unmocked call: Set-NetFirewallProfile $args" }
   Mock Get-NetFirewallProfile         { throw "unmocked call: Get-NetFirewallProfile $args" }
   Mock Get-WindowsOptionalFeature     { throw "unmocked call: Get-WindowsOptionalFeature $args" }
+  Mock Import-Module                  { throw "unmocked call: Import-Module $args" } -ParameterFilter { $Name -eq 'Dism' }
   Mock Get-ItemProperty               { throw "unmocked call: Get-ItemProperty $args" }
   Mock Get-ExecutionPolicy            { throw "unmocked call: Get-ExecutionPolicy $args" }
   Mock Get-UpdateSession              { throw "unmocked call: Get-UpdateSession $args" }
@@ -651,6 +652,30 @@ Describe "Set-MachineSetting" {
       $script:eaps.Add("Enable-WindowsOptionalFeature=$ErrorActionPreference")
       [PSCustomObject]@{ RestartNeeded = $script:restartNeeded }
     } -ParameterFilter { $Online -and $FeatureName -in @('Microsoft-Hyper-V', 'Containers-DisposableClientVM') }
+    Mock Import-DismModule { $script:eaps.Add("Import-DismModule=Stop") }
+  }
+
+  Context "DISM module" {
+    It "loads DISM before the first feature read" {
+      $script:order = [System.Collections.Generic.List[string]]::new()
+      Mock Import-DismModule { $script:order.Add('import') }
+      Mock Get-WindowsOptionalFeature {
+        $script:order.Add('read')
+        foreach ($n in $script:features.Keys) { [PSCustomObject]@{ FeatureName = $n; State = $script:features[$n] } }
+      }
+      Set-MachineSetting
+      $script:order | Should -Be @('import', 'read')
+    }
+
+    It "fails the step and changes nothing when DISM cannot be loaded" {
+      $script:rdp = 1
+      $script:features = @{ 'Microsoft-Hyper-V' = 'Disabled'; 'Containers-DisposableClientVM' = 'Enabled' }
+      Mock Import-DismModule { throw 'dism import boom' }
+      { Set-MachineSetting -Apply } | Should -Throw '*dism import boom*'
+      Should -Invoke Get-WindowsOptionalFeature -Times 0 -Exactly
+      Should -Invoke Set-ItemProperty -Times 0 -Exactly
+      Should -Invoke Enable-WindowsOptionalFeature -Times 0 -Exactly
+    }
   }
 
   Context "-Apply applies" {
@@ -787,6 +812,35 @@ Describe "Set-MachineSetting" {
       Mock Get-WindowsOptionalFeature { throw 'feature read boom' }
       { Set-MachineSetting -Apply } | Should -Throw '*feature read boom*'
     }
+  }
+}
+
+Describe "Import-DismModule" {
+  BeforeEach {
+    Mock Import-Module { } -ParameterFilter { $Name -eq 'Dism' }
+  }
+
+  It "loads DISM through Windows PowerShell on PowerShell 7 (Core)" {
+    Import-DismModule -Edition 'Core'
+    Should -Invoke Import-Module -Times 1 -Exactly -ParameterFilter {
+      $Name -eq 'Dism' -and $UseWindowsPowerShell -and $PesterBoundParameters['ErrorAction'] -eq 'Stop' -and $PesterBoundParameters['WarningAction'] -eq 'SilentlyContinue'
+    }
+  }
+
+  It "does nothing on Windows PowerShell 5.1 (Desktop), where DISM is native" {
+    Import-DismModule -Edition 'Desktop'
+    Should -Invoke Import-Module -Times 0 -Exactly
+  }
+
+  It "defaults to the running edition" {
+    Import-DismModule
+    $expected = if ($PSVersionTable.PSEdition -eq 'Core') { 1 } else { 0 }
+    Should -Invoke Import-Module -Times $expected -Exactly
+  }
+
+  It "propagates a load failure" {
+    Mock Import-Module { throw 'compat session boom' } -ParameterFilter { $Name -eq 'Dism' }
+    { Import-DismModule -Edition 'Core' } | Should -Throw '*compat session boom*'
   }
 }
 
