@@ -54,17 +54,26 @@ For `github` then `fleet`:
 
 1. `<purpose>_rsa` exists: leave it unchanged, never overwrite.
 2. `<purpose>_rsa` absent but `keys\ssh\<name>.<purpose>.pub` exists: refuse for that purpose
-   with `keys/ssh/<name>.<purpose>.pub already exists; not generating`, plus the rotation hint
-   (`git rm` the registry file, then re-run). This mirrors `_ssh_keys_generate`: a missing key
-   with a registered `.pub` means a lost or moved key, not a fresh box.
+   (a missing key with a registered `.pub` means a lost or moved key, not a fresh box, as in
+   `_ssh_keys_generate`). The message names the rotation in the order that keeps the Windows
+   checkout pullable: remove and commit the registry file from a Linux or WSL checkout, pull
+   the Windows checkout, delete the old key at https://github.com/settings/keys (for
+   `github`), then re-run.
 3. Otherwise generate it: `ssh-keygen.exe -q -t rsa -b 4096 -N <empty> -f <key> -C "<comment>"`,
-   then prove it: `ssh-keygen.exe -y -P <empty> -f <key>` must exit 0 and print the same type
-   and base64 body as the `.pub`. On a failure or mismatch the purpose fails.
+   then prove it two ways. First, independently of argument passing, PowerShell reads the key
+   file, base64-decodes the body between the `OPENSSH PRIVATE KEY` armour lines, checks the
+   `openssh-key-v1` magic and requires the cipher name (the first length-prefixed string after
+   it) to be `none`; a key encrypted by a mangled `-N` argument has `aes256-ctr` there. Second,
+   `ssh-keygen.exe -y -P <empty> -f <key>` must exit 0 and print the same type and base64 body
+   as the `.pub`. On a failure or mismatch the purpose fails.
 4. When `keys\ssh\<name>.<purpose>.pub` is absent from the checkout, print the registry
    instruction instead of writing the file (operator decision, 2026-12-16): the `.pub` line
    itself, and the command to add it from WSL,
-   `cp /mnt/c/Users/<user>/.ssh/<purpose>_rsa.pub keys/ssh/<name>.<purpose>.pub`, to be committed
-   from a Linux checkout with its hooks. Writing an untracked copy into the Windows checkout
+   `cp <wsl path of %USERPROFILE%>/.ssh/<purpose>_rsa.pub keys/ssh/<name>.<purpose>.pub`, where
+   the WSL path is `/mnt/<drive letter, lower case>/<rest of $env:USERPROFILE with / separators>`
+   (the profile folder can differ from `$env:USERNAME`), to be committed from a Linux checkout
+   with its hooks. The instruction repeats on each run until the Windows checkout is pulled,
+   since neither `-setup` nor `-update` pulls dotfiles. Writing an untracked copy into the Windows checkout
    was rejected: once the same file is committed elsewhere, that checkout's `git pull` aborts
    with `untracked working tree files would be overwritten by merge` (reproduced in a scratch
    repo by two Step 8 lenses), and committing from the Windows HTTPS checkout runs no hooks.
@@ -73,10 +82,21 @@ For `github` then `fleet`:
 PowerShell 5.1 drops an empty-string argument to a native command, so `-N ''` reaches
 ssh-keygen as `-N -f <key>`, which fails with `Too many arguments.` (the trap
 `setup_windows.ps1`'s `Invoke-OpenSshTool` already records for pwsh's Legacy mode). bootstrap
-passes the two-character string `'""'`, which 5.1 hands to the process as an empty argv entry;
-`setup_windows.ps1` passes `''` through a wrapper that sets `$PSNativeCommandArgumentPassing =
-'Standard'`, where `'""'` would arrive as two literal quote characters. Mocked Pester cannot see
-this, so a Windows CI test runs the real Git `ssh-keygen.exe` under 5.1 (R18).
+passes the two-character string `'""'` from a keygen scriptblock that sets
+`$PSNativeCommandArgumentPassing = 'Legacy'`: under Legacy (pwsh) and under 5.1 (which ignores
+the variable) `'""'` becomes an empty argv entry, while under pwsh's default `Windows` or
+`Standard` mode it would arrive as two literal quote characters and encrypt the key with the
+passphrase `""` (measured on pwsh 7.7.1 by a Step 8 lens: `ssh-keygen -N '""'` exits 0, the
+cipher reads `aes256-ctr`, and `-y -P '""'` still succeeds). bootstrap carries no edition guard,
+and cruncher has a Store pwsh, so it can be run from either edition. `setup_windows.ps1` (pwsh
+only; it refuses Desktop) passes `''` through a wrapper that sets `Standard`. The cipher-name
+check in step 3 is what catches a wrong form, because the `-y` proof receives the same
+mangling as the generation. Mocked Pester cannot see any of this, so a Windows CI test runs
+the real Git `ssh-keygen.exe` under 5.1 (R18).
+
+**A failed purpose does not stop the other.** Each purpose runs its rules independently; the
+script reports every failed purpose and then fails (bootstrap returns 1 before `ls-remote`;
+`-setup` throws from the step after both purposes and the GitHub registration have run).
 
 ### `bootstrap.ps1` (Windows PowerShell 5.1)
 
@@ -101,13 +121,7 @@ A new step, run before `Install-AiConfig` (after `Set-GitConfigLink`). It:
 ~/.ssh/known_hosts_fleet` verifies fleet hosts from Windows. This file is dotfiles-owned
    (it is a symlink to the tracked file on Linux and macOS).
 3. Runs the per-purpose rules for both purposes.
-4. Checks each `<purpose>_rsa` with `Get-OpenSshAclSummary`: it fails the step unless the
-   owner and every SID holding an allow rule are the current user's SID, `S-1-5-18` (SYSTEM)
-   or `S-1-5-32-544` (Administrators); deny rules are ignored. The check protects Windows'
-   own ssh (`C:\Windows\System32\OpenSSH`, and Win32-OpenSSH 10.4 on cruncher), which refuses
-   such a key; Git's bundled msys ssh, which the ai-config clone uses, does not read Windows
-   ACLs. It names the cause instead of a later `UNPROTECTED PRIVATE KEY FILE`.
-5. Registers `github_rsa.pub` on GitHub. If `gh` resolves and `gh ssh-key list` succeeds, it
+4. Registers `github_rsa.pub` on GitHub. If `gh` resolves and `gh ssh-key list` succeeds, it
    runs `gh ssh-key add <pub> --title "<name> <YYYY-MM-DD>"` unless the list already shows an
    authentication key with the same base64 body. If `gh` is absent or `gh ssh-key list` fails,
    it prints `gh auth login -s admin:public_key` and
@@ -115,6 +129,14 @@ A new step, run before `Install-AiConfig` (after `Set-GitConfigLink`). It:
    generated `github_rsa`, and never fails on that account; a later run prints nothing, since
    the default `gh auth login` scopes lack `read:public_key` and the hint would repeat forever
    after a web-UI registration. A failed `gh ssh-key add` fails the step.
+5. Last, checks each `<purpose>_rsa` with `Get-OpenSshAclSummary`: it fails the step unless the
+   owner and every SID holding an allow rule are the current user's SID, `S-1-5-18` (SYSTEM)
+   or `S-1-5-32-544` (Administrators); deny rules are ignored. The check protects Windows'
+   own ssh (`C:\Windows\System32\OpenSSH`, and Win32-OpenSSH 10.4 on cruncher), which refuses
+   such a key; Git's bundled msys ssh, which the ai-config clone uses, does not read Windows
+   ACLs, so the check runs after registration and never blocks it. Its error names the
+   offending SID and the repair, `icacls <key> /inheritance:r /grant:r "<user>:F"`, which
+   changes the ACL only, not the key (R4).
 
 `fleet_rsa.pub` takes effect once committed: `lib/ssh_authorized_keys.sh` and
 `Get-OpenSshAdminKeyLine` already include every `keys/ssh/*.fleet.pub`, so the key reaches each
@@ -150,21 +172,23 @@ is past bootstrap.
 - **R2.** The Windows machine name used for key comments, `gh` titles and registry files is `$env:COMPUTERNAME` in lower case followed by `-win` (`cruncher-win` on cruncher), in both `bootstrap.ps1` and `setup_windows.ps1`.
 - **R3.** For each purpose `github` then `fleet`, when `%USERPROFILE%\.ssh\<purpose>_rsa` is absent and `keys\ssh\<name>.<purpose>.pub` is absent, both scripts run `$env:ProgramFiles\Git\usr\bin\ssh-keygen.exe -q -t rsa -b 4096 -N <empty> -f %USERPROFILE%\.ssh\<purpose>_rsa -C "bruce@<name> <purpose> <YYYY-MM-DD>"` by absolute path, where `<empty>` is the PowerShell argument `'""'` in `bootstrap.ps1` and `''` (with `$PSNativeCommandArgumentPassing = 'Standard'`) in `setup_windows.ps1`.
 - **R4.** Neither script ever overwrites or deletes an existing `<purpose>_rsa` or `<purpose>_rsa.pub`.
-- **R5.** When `<purpose>_rsa` is absent but `keys\ssh\<name>.<purpose>.pub` exists, both scripts generate nothing for that purpose and fail it with `keys/ssh/<name>.<purpose>.pub already exists; not generating; to rotate: git -C <checkout> rm keys/ssh/<name>.<purpose>.pub, then re-run`.
-- **R6.** After generating a key, both scripts run `ssh-keygen.exe -y -P <empty> -f <key>` (same `<empty>` forms as R3) and fail that purpose unless it exits 0 and its first two fields equal the first two fields of `<key>.pub`.
-- **R7.** When `keys\ssh\<name>.<purpose>.pub` is absent from the checkout and `<purpose>_rsa.pub` exists, both scripts print the `.pub` line and `cp /mnt/c/Users/<user>/.ssh/<purpose>_rsa.pub keys/ssh/<name>.<purpose>.pub` (`<user>` from `$env:USERNAME`); neither script writes any file under `keys\ssh` or runs a git command that changes the checkout or a remote.
+- **R5.** When `<purpose>_rsa` is absent but `keys\ssh\<name>.<purpose>.pub` exists, both scripts generate nothing for that purpose and fail it with `keys/ssh/<name>.<purpose>.pub already exists; not generating; to rotate: git rm and commit keys/ssh/<name>.<purpose>.pub from a Linux or WSL checkout, git pull this checkout, delete the old key at https://github.com/settings/keys, then re-run` (the GitHub sentence only for `github`).
+- **R6.** After generating a key, both scripts run `ssh-keygen.exe -y -P <empty> -f <key>` (same `<empty>` forms as R3) and fail that purpose unless it exits 0 and its first two fields equal the first two fields of `<key>.pub`, and unless the key file's `openssh-key-v1` cipher name, read by PowerShell from the base64 body without any native call, is `none`.
+- **R7.** When `keys\ssh\<name>.<purpose>.pub` is absent from the checkout and `<purpose>_rsa.pub` exists, both scripts print the `.pub` line and `cp <wslprofile>/.ssh/<purpose>_rsa.pub keys/ssh/<name>.<purpose>.pub`, where `<wslprofile>` is `$env:USERPROFILE` with its drive `X:` replaced by `/mnt/x` and `\` by `/`; neither script writes any file under `keys\ssh` or runs a git command that changes the checkout or a remote.
 - **R8.** `bootstrap.ps1` runs the per-purpose key steps after the pinned GitHub host-key line and before `git ls-remote`, and when it generated `github_rsa` in this run prints `Register %USERPROFILE%\.ssh\github_rsa.pub at https://github.com/settings/ssh/new, then re-run bootstrap.ps1`.
 - **R9.** `bootstrap.ps1`'s `ls-remote` refusal message is `GitHub SSH check failed: register %USERPROFILE%\.ssh\github_rsa.pub at https://github.com/settings/ssh/new, then re-run`; the check itself (Git's bundled `ssh.exe` by absolute path, `-o BatchMode=yes`, local `Continue`) is unchanged.
 - **R10.** `Initialize-SshUserKey` creates `%USERPROFILE%\.ssh` when absent and copies the tracked `.ssh/config` to `%USERPROFILE%\.ssh\config` only when that file is absent.
 - **R11.** `Initialize-SshUserKey` copies the tracked `.ssh/known_hosts_fleet` to `%USERPROFILE%\.ssh\known_hosts_fleet` when the destination is absent or its bytes differ, and leaves it untouched when the bytes are equal.
-- **R12.** `Initialize-SshUserKey` fails unless, for each `<purpose>_rsa`, the owner and every SID holding an allow rule (from `Get-OpenSshAclSummary`, extended to report allow-rule SIDs) are the current user's SID, `S-1-5-18` or `S-1-5-32-544`, ignoring deny rules, naming the file and the offending SID in the error.
+- **R12.** As its last action, after the GitHub registration, `Initialize-SshUserKey` fails unless, for each `<purpose>_rsa`, the owner and every SID holding an allow rule (from `Get-OpenSshAclSummary`, extended to report allow-rule SIDs) are the current user's SID, `S-1-5-18` or `S-1-5-32-544`, ignoring deny rules, naming the file, the offending SID and the repair `icacls <key> /inheritance:r /grant:r "<user>:F"` in the error.
 - **R13.** When `gh ssh-key list` succeeds, `Initialize-SshUserKey` runs `gh ssh-key add <%USERPROFILE%\.ssh\github_rsa.pub> --title "<name> <YYYY-MM-DD>"` only when no listed authentication key has the same base64 body, and a failed `gh ssh-key add` fails the step.
 - **R14.** When `gh` does not resolve or `gh ssh-key list` fails, `Initialize-SshUserKey` does not fail on that account, and prints `gh auth login -s admin:public_key` and `then re-run, or add <pub> at https://github.com/settings/ssh/new` only in a run that generated `github_rsa`.
 - **R15.** `Install-AiConfig`'s clone failure message is `git clone failed with exit code <n>: register %USERPROFILE%\.ssh\github_rsa.pub on GitHub (see Initialize-SshUserKey), then re-run`.
 - **R16.** Pester tests reach the profile, registry directory, computer name, `ssh-keygen.exe` and `gh` only through seams (`$script:DotfilesHomeOverride`, `$script:SshKeysRegistryOverride`, `$script:ComputerNameOverride`, a new `$script:SshKeygenPathOverride`, a new `Invoke-Gh` wrapper; in bootstrap `$script:BootstrapUserProfile`, `$script:BootstrapProgramFiles` and a new `$script:BootstrapRunKeygen`).
-- **R17.** `powershell/README.md`'s fresh-box order replaces "copy the GitHub key to `%USERPROFILE%\.ssh\github`" with: run `bootstrap.ps1`, register the printed `github_rsa.pub` at https://github.com/settings/ssh/new, re-run `bootstrap.ps1`; and, separately, add the two printed `keys/ssh/<name>.<purpose>.pub` files from WSL or a Linux checkout and commit them there.
-- **R18.** The `powershell-windows` CI job's Windows PowerShell 5.1 step runs one test that calls bootstrap's real `$script:BootstrapRunKeygen` against `$env:ProgramFiles\Git\usr\bin\ssh-keygen.exe` into `TestDrive`, and asserts the key file exists and the `-y -P '""'` output's first two fields equal the `.pub`'s.
-- **V1.** On cruncher, `.\setup_windows.ps1 -setup` creates `github_rsa` and `fleet_rsa`, writes `keys\ssh\cruncher-win.github.pub` and `cruncher-win.fleet.pub`, and after `github_rsa.pub` is registered a re-run clones ai-config and passes `Install-AiConfig`, `Set-ClaudeConfig` and `Set-CursorConfig`.
+- **R17.** `powershell/README.md`'s fresh-box order replaces "copy the GitHub key to `%USERPROFILE%\.ssh\github`" with: run `bootstrap.ps1`, register the printed `github_rsa.pub` at https://github.com/settings/ssh/new, re-run `bootstrap.ps1`; and, separately, add the two printed `keys/ssh/<name>.<purpose>.pub` files from WSL or a Linux checkout, commit them there, and `git pull` the Windows checkout (the instruction repeats on every run until it does).
+- **R18.** The `powershell-windows` CI job's Windows PowerShell 5.1 step runs one test that calls bootstrap's real `$script:BootstrapRunKeygen` against `$env:ProgramFiles\Git\usr\bin\ssh-keygen.exe` into `TestDrive`, and asserts the key file exists and its `openssh-key-v1` cipher name is `none`; the pwsh `powershell-windows` step runs the same real-binary test, so bootstrap's argument form is proven under both editions.
+- **R19.** `$script:BootstrapRunKeygen` sets `$PSNativeCommandArgumentPassing = 'Legacy'` in its own scope before calling ssh-keygen.
+- **R20.** When one purpose fails, both scripts still run the other purpose's rules, report every failed purpose, and then fail (bootstrap returns 1 before `git ls-remote`; `Initialize-SshUserKey` throws after both purposes and the GitHub registration).
+- **V1.** On cruncher, whose `%USERPROFILE%\.ssh` holds only `known_hosts` before the run, `.\setup_windows.ps1 -setup` creates `github_rsa` and `fleet_rsa` and prints both `.pub` lines and `cp` commands without writing under `keys\ssh`; after the operator commits `keys/ssh/cruncher-win.{github,fleet}.pub` from WSL and `github_rsa.pub` is registered, a re-run clones ai-config and passes `Install-AiConfig`, `Set-ClaudeConfig` and `Set-CursorConfig`.
 - **V2.** On cruncher, `& "$env:ProgramFiles\Git\usr\bin\ssh.exe" -v -T git@github.com` (the client `git clone` uses) shows authentication with `github_rsa` in its `Offering`/`Server accepts key` lines and a post-quantum hybrid `kex: algorithm:` (`mlkem768x25519-sha256`, or `sntrup761x25519-sha512` with or without `@openssh.com`); the algorithm and client version go in the PR body.
 - **V3.** After `cruncher-win.fleet.pub` is committed and `-t ssh-harden --stage keys` runs on claude, `ssh -i $HOME\.ssh\fleet_rsa -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts_fleet claude true` from cruncher's PowerShell exits 0.
 - **N1.** No private key is copied between machines or written anywhere except `%USERPROFILE%\.ssh`.
@@ -223,3 +247,24 @@ measurement.
 ### Adversarial Spec Review (comparison/judge designs only)
 
 N/A — spec has no comparison/evaluator/ambiguous-criteria trigger.
+
+### Round 2 (all three lenses, re-run on `852b1698`)
+
+Goal-fit, Ergonomics and Risk each found that the round-1 revision left V1 contradicting R7
+(V1 still said `-setup` writes the registry files), and that R6's `-y -P <empty>` proof shares
+the generation's argument form, so a key encrypted with the literal passphrase `""` (bootstrap
+run from pwsh, whose default `Windows` mode passes `'""'` verbatim; measured on pwsh 7.7.1)
+passes R6 and R18. Ergonomics also found R5's rotation hint sends the operator back into the
+Windows checkout and omits deleting the old GitHub key; two lenses found R7's `cp` path built
+from `$env:USERNAME` instead of `%USERPROFILE%`; Risk found "fail that purpose" undefined and
+the R12 check placed before, and so blocking, the GitHub registration, with no repair path.
+Assumption (Goal-fit, Ergonomics, unchanged from round 1): Git's bundled ssh resolves `~` to
+`%USERPROFILE%` with no `HOME`, `GIT_SSH` or `core.sshCommand` override; still unmeasured.
+Assumption (Risk): under 5.1 Git's msys2 runtime turns `""` into one empty argv entry; settled by
+R18's real-binary test, which now checks the cipher name.
+Revision (`<this commit>`): V1 prints instead of writes; R6 adds a cipher-name `none` check read
+by PowerShell; R19 forces `Legacy` passing in bootstrap's keygen scriptblock; R18 runs the real
+binary under both editions; R5 names the Linux-side rotation and GitHub deletion; R7 derives the
+WSL path from `%USERPROFILE%`; R20 defines per-purpose failure; R12 runs last and names an
+`icacls` repair.
+Disposition: pending operator review at Step 9.
