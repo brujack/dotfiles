@@ -310,6 +310,8 @@ On the `wsl2_workstation` profile (cruncher's WSL distribution), `setup_user` al
 
 Interactive shells load keys through `keychain` in one call: `github_rsa` and `fleet_rsa` first, falling back to the legacy `github` and `id_rsa` while a new key is absent. A Linux host without `HAS_DEVTOOLS` loads only the fleet key. Once a replacement exists, the matching legacy key (and `gitlab`) is unloaded from the agent, so the old identity stops authenticating. `.ssh/config` sets `IdentitiesOnly yes` with the new key listed first for `github.com` and the LAN and `*-home` hosts, and ends with `Host *` / `KexAlgorithms -curve25519-sha256*,ecdh-*,diffie-hellman-*`, a removal list that drops the classical key exchanges and keeps the post-quantum ones.
 
+Native Windows has its own pair, `%USERPROFILE%\.ssh\github_rsa` and `fleet_rsa`, registered as `keys/ssh/<computername>-win.{github,fleet}.pub`. `bootstrap.ps1` and `setup_windows.ps1 -setup` (step `Initialize-SshUserKey`) create, check and print them, and never write under `keys/ssh`; commit the printed `.pub` lines from WSL. See [powershell/README.md](powershell/README.md).
+
 ### ssh crypto audit
 
 `bin/ssh-crypto-audit` reports, per ssh target, whether the connection negotiated a post-quantum key exchange, whether the host key is RSA, whether this machine's user key is the one registered for it, and whether the server refuses classical key exchanges. It is read-only: it never writes `known_hosts` and never calls `sudo`.
