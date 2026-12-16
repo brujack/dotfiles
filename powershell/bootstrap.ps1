@@ -1,4 +1,4 @@
-# Fresh-box bootstrap for Windows PowerShell 5.1: checks the checkout and GitHub SSH access, installs Chocolatey and pwsh, hands off to setup.
+# Fresh-box bootstrap for Windows PowerShell 5.1: checks the checkout, creates and verifies per-machine github and fleet ssh keys, checks GitHub SSH access, installs Chocolatey and pwsh, hands off to setup.
 # Written for 5.1 syntax (no ??, ternary, && chains, -AsUTC or multi-segment Join-Path).
 
 # Pinned GitHub ed25519 host key (from https://api.github.com/meta, 2026-11-30).
@@ -28,6 +28,20 @@ $script:BootstrapRunGit = {
     $code = $LASTEXITCODE
     $stderr = (@($output | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })) -join "`n"
     [pscustomobject]@{ Stderr = $stderr; ExitCode = $code }
+}
+
+# Runs ssh-keygen and returns its output and exit code. Windows PowerShell 5.1 drops an empty-string argument to a native
+# command, so callers pass the two-character string '""' for -N and -P: under 5.1 and under Legacy passing it reaches
+# ssh-keygen as an empty argv entry, whereas pwsh's default mode would deliver two literal quotes and encrypt the key.
+# Legacy is therefore set here, in the scriptblock's own scope, so a caller running under pwsh gets the same argv.
+$script:BootstrapRunKeygen = {
+    param($KeygenExe, $KeygenArgs)
+    $ErrorActionPreference = 'Continue'
+    $PSNativeCommandArgumentPassing = 'Legacy'
+    $PSNativeCommandUseErrorActionPreference = $false
+    $output = & $KeygenExe @KeygenArgs 2>&1
+    $code = $LASTEXITCODE
+    [pscustomobject]@{ Output = (@($output | ForEach-Object { [string]$_ }) -join "`n"); ExitCode = $code }
 }
 
 # Fixed root, never $env:ChocolateyInstall: a user-set variable could point the elevated run at a user-writable choco.exe.
@@ -319,6 +333,132 @@ function Install-BootstrapPowerShell {
     return $null
 }
 
+# The machine name used in key comments and registry files: the computer name in lower case plus -win, so the
+# Windows side of a dual-boot or WSL box never collides with WSL's own registry entries.
+function Get-BootstrapSshKeyName {
+    "$($env:COMPUTERNAME.ToLowerInvariant())-win"
+}
+
+# The cipher name of an openssh-key-v1 private key file, read in PowerShell with no native call, so an encrypted
+# key (aes256-ctr) is caught independently of how an argument reached ssh-keygen. Same parse as setup_windows.ps1's
+# Get-SshKeyFileCipher (bootstrap.ps1 must stay standalone, so it cannot share the code): change both together.
+function Get-BootstrapSshKeyCipher {
+    param([Parameter(Mandatory)][string]$Path)
+    $notOpenSsh = "$Path is not an openssh-key-v1 key"
+    $lines = @(Get-Content -LiteralPath $Path)
+    $begin = [array]::IndexOf($lines, ('-----BEGIN OPENSSH ' + 'PRIVATE KEY-----'))
+    $end = [array]::IndexOf($lines, ('-----END OPENSSH ' + 'PRIVATE KEY-----'))
+    if ($begin -lt 0 -or $end -le $begin) { throw $notOpenSsh }
+    try {
+        $bytes = [Convert]::FromBase64String((@($lines[($begin + 1)..($end - 1)]) -join '').Trim())
+    }
+    catch [System.FormatException] {
+        throw $notOpenSsh
+    }
+    $magic = [Text.Encoding]::ASCII.GetBytes("openssh-key-v1`0")
+    for ($i = 0; $i -lt $magic.Length; $i++) {
+        if ($bytes[$i] -ne $magic[$i]) { throw $notOpenSsh }
+    }
+    # A body shorter than the length field reads missing bytes as $null (0), so the bounds check below refuses it.
+    $offset = $magic.Length
+    $length = ([int]$bytes[$offset] -shl 24) -bor ([int]$bytes[$offset + 1] -shl 16) -bor ([int]$bytes[$offset + 2] -shl 8) -bor [int]$bytes[$offset + 3]
+    if ($length -lt 0 -or $offset + 4 + $length -gt $bytes.Length) { throw $notOpenSsh }
+    [Text.Encoding]::ASCII.GetString($bytes, $offset + 4, $length)
+}
+
+# The first two fields (type and base64 body) of a .pub line, comment ignored; $null when absent.
+function Get-BootstrapSshPublicKeyIdentity {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    $fields = @(($Text.Trim() -split '\s+') | Where-Object { $_ })
+    if ($fields.Count -lt 2) { return $null }
+    "$($fields[0]) $($fields[1])"
+}
+
+# The command, run from the root of the WSL dotfiles checkout, that registers a purpose's public key. WSL resolves
+# the drive and any space in the profile name; install -m 644 because drvfs files read as 0777 and cp would give
+# git mode 100755 where every registry file is 100644.
+function Get-BootstrapSshInstallLine {
+    param(
+        [Parameter(Mandatory)][string]$Purpose,
+        [Parameter(Mandatory)][string]$Name
+    )
+    # Single quotes in the profile path are closed, escaped and reopened so the printed line stays one shell word.
+    $profilePath = $script:BootstrapUserProfile -replace "'", "'\''"
+    "install -m 644 `"`$(wslpath -u '$profilePath')/.ssh/${Purpose}_rsa.pub`" keys/ssh/$Name.$Purpose.pub"
+}
+
+# The rotation text, used both when the key is absent but registered and when the registry file holds another key.
+function Get-BootstrapSshRotationMessage {
+    param(
+        [Parameter(Mandatory)][string]$Purpose,
+        [Parameter(Mandatory)][string]$Name
+    )
+    $registered = "keys/ssh/$Name.$Purpose.pub"
+    $githubStep = ''
+    if ($Purpose -eq 'github') { $githubStep = ' delete the old key at https://github.com/settings/keys,' }
+    "$registered already exists; not generating; to rotate: git rm and commit $registered from a Linux or WSL checkout, git pull this checkout,$githubStep then re-run"
+}
+
+# Runs the per-purpose rules for one of github or fleet and never throws: the result's Error carries the failure so
+# the other purpose still runs. Never overwrites, rewrites or deletes a key or .pub, and never writes under
+# $Registry. Same rules as setup_windows.ps1's Invoke-SshUserKeyPurpose; '""' is bootstrap's empty-passphrase form.
+function Invoke-BootstrapSshKeyPurpose {
+    param(
+        [Parameter(Mandatory)][ValidateSet('github', 'fleet')][string]$Purpose,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$SshDir,
+        [Parameter(Mandatory)][string]$Registry
+    )
+    $result = [pscustomobject]@{ Purpose = $Purpose; Ok = $false; Generated = $false; Error = $null; PubLine = $null }
+    $key = Join-Path $SshDir "${Purpose}_rsa"
+    $pub = "$key.pub"
+    $registered = Join-Path $Registry "$Name.$Purpose.pub"
+    $keygen = Join-Path (Join-Path (Join-Path (Join-Path $script:BootstrapProgramFiles 'Git') 'usr') 'bin') 'ssh-keygen.exe'
+    try {
+        $generated = $false
+        if (-not (Test-Path -LiteralPath $key)) {
+            if (Test-Path -LiteralPath $registered) { throw (Get-BootstrapSshRotationMessage -Purpose $Purpose -Name $Name) }
+            if (Test-Path -LiteralPath $pub) { throw "$pub exists without its private key; move it aside, then re-run" }
+            $comment = "bruce@$Name $Purpose $(Get-Date -Format 'yyyy-MM-dd')"
+            $made = & $script:BootstrapRunKeygen $keygen @('-q', '-t', 'rsa', '-b', '4096', '-N', '""', '-f', $key, '-C', $comment)
+            if ($made.ExitCode -ne 0) { throw "ssh-keygen could not generate ${key}: $($made.Output)" }
+            $generated = $true
+        }
+        $cipher = Get-BootstrapSshKeyCipher -Path $key
+        if ($cipher -ne 'none') {
+            throw "$key is encrypted (cipher $cipher); delete it and its .pub by hand, rotate keys/ssh/$Name.$Purpose.pub, then re-run"
+        }
+        $mismatch = "$pub is missing or does not match its private key; rewrite it with ssh-keygen -y -f $key, then re-run"
+        $derived = & $script:BootstrapRunKeygen $keygen @('-y', '-P', '""', '-f', $key)
+        if ($derived.ExitCode -ne 0) { throw $mismatch }
+        # ssh-keygen may print a warning on stderr before the key; take the first line that is a public key.
+        $keyLine = @(([string]$derived.Output -split "`n") | Where-Object { $_ -match '^(ssh-|ecdsa-|sk-)' })
+        $derivedId = $null
+        if ($keyLine.Count -gt 0) { $derivedId = Get-BootstrapSshPublicKeyIdentity -Text $keyLine[0] }
+        $pubLine = ''
+        if (Test-Path -LiteralPath $pub) { $pubLine = [string](@(Get-Content -LiteralPath $pub -TotalCount 1)[0]) }
+        if ($null -eq $derivedId -or $derivedId -ne (Get-BootstrapSshPublicKeyIdentity -Text $pubLine)) { throw $mismatch }
+        $registeredExists = Test-Path -LiteralPath $registered
+        if ($registeredExists) {
+            $registeredLine = [string](@(Get-Content -LiteralPath $registered -TotalCount 1)[0])
+            if ($derivedId -ne (Get-BootstrapSshPublicKeyIdentity -Text $registeredLine)) {
+                throw (Get-BootstrapSshRotationMessage -Purpose $Purpose -Name $Name)
+            }
+        }
+        $result.Generated = $generated
+        $result.PubLine = $pubLine.Trim()
+        $result.Ok = $true
+        if (-not $registeredExists) {
+            Write-BootstrapMessage $result.PubLine
+            Write-BootstrapMessage (Get-BootstrapSshInstallLine -Purpose $Purpose -Name $Name)
+        }
+    }
+    catch {
+        $result.Error = $_.Exception.Message
+    }
+    $result
+}
+
 function Invoke-Bootstrap {
     $ErrorActionPreference = 'Stop'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -357,6 +497,25 @@ function Invoke-Bootstrap {
         [IO.File]::AppendAllText($knownHosts, "`n" + $script:GitHubHostKeyLine + "`n", [Text.Encoding]::ASCII)
     }
 
+    # Per-machine keys for both purposes; a failed purpose does not stop the other, and any failure ends the run
+    # before the ls-remote check that would otherwise report a missing key as a GitHub refusal.
+    $keyName = Get-BootstrapSshKeyName
+    $registry = Join-Path (Join-Path (Split-Path -Path $script:BootstrapRoot -Parent) 'keys') 'ssh'
+    $keyFailures = @()
+    $githubGenerated = $false
+    foreach ($purpose in @('github', 'fleet')) {
+        $keyResult = Invoke-BootstrapSshKeyPurpose -Purpose $purpose -Name $keyName -SshDir $sshDir -Registry $registry
+        if ($keyResult.Error) { $keyFailures += $keyResult.Error }
+        elseif ($purpose -eq 'github' -and $keyResult.Generated) { $githubGenerated = $true }
+    }
+    if ($githubGenerated) {
+        Write-BootstrapMessage 'Register %USERPROFILE%\.ssh\github_rsa.pub at https://github.com/settings/ssh/new, then re-run bootstrap.ps1'
+    }
+    if ($keyFailures.Count -gt 0) {
+        foreach ($failure in $keyFailures) { Write-BootstrapMessage $failure }
+        return 1
+    }
+
     # Git's bundled ssh by absolute path: a bare `ssh` is a PATH search in an elevated session (CWE-426).
     # git runs GIT_SSH_COMMAND through its sh, hence forward slashes and double quotes.
     $sshExe = Join-Path (Join-Path (Join-Path (Join-Path $script:BootstrapProgramFiles 'Git') 'usr') 'bin') 'ssh.exe'
@@ -372,7 +531,7 @@ function Invoke-Bootstrap {
     }
     if ($result.ExitCode -ne 0) {
         if ($result.Stderr) { Write-BootstrapMessage $result.Stderr }
-        Write-BootstrapMessage 'GitHub SSH check failed: put the GitHub key, without a passphrase, at %USERPROFILE%\.ssh\github, then re-run'
+        Write-BootstrapMessage 'GitHub SSH check failed: register %USERPROFILE%\.ssh\github_rsa.pub at https://github.com/settings/ssh/new, then re-run'
         return 1
     }
 

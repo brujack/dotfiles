@@ -143,7 +143,7 @@ function Install-AiConfig {
   if (-Not (Test-Path -Path $aiConfigDir -PathType Container)) {
     Write-Output "Cloning ai-config..."
     git clone git@github.com:brujack/ai-config $aiConfigDir
-    if ($LASTEXITCODE -ne 0) { throw "git clone failed with exit code $LASTEXITCODE" }
+    if ($LASTEXITCODE -ne 0) { throw "git clone failed with exit code ${LASTEXITCODE}: register %USERPROFILE%\.ssh\github_rsa.pub on GitHub (see Initialize-SshUserKey), then re-run" }
   } else {
     Write-Output "Updating ai-config..."
     git -C $aiConfigDir pull --rebase --autostash
@@ -266,10 +266,10 @@ function Get-OpenSshInstallDir {
   if ($script:OpenSshInstallDirOverride) { $script:OpenSshInstallDirOverride } else { Join-Path $env:ProgramFiles 'OpenSSH' }
 }
 
-# Thin wrapper so Pester can mock the OpenSSH binaries (it cannot mock an Application).
-function Invoke-OpenSshTool {
+# Runs a native binary by absolute path and returns {Output, ExitCode}; shared by the OpenSSH and ssh-keygen wrappers.
+function Invoke-NativeTool {
   param(
-    [Parameter(Mandatory)][string]$Tool,
+    [Parameter(Mandatory)][string]$Path,
     [string[]]$ArgumentList = @()
   )
   # sshd -V prints its version on stderr and older builds exit non-zero doing so; neither may throw.
@@ -277,11 +277,18 @@ function Invoke-OpenSshTool {
   # `-N ''` must reach ssh-keygen as an empty argv entry; the Legacy mode a caller may have set drops it.
   $PSNativeCommandArgumentPassing = 'Standard'
   $global:LASTEXITCODE = 0
-  $output = & (Join-Path (Get-OpenSshInstallDir) $Tool) @ArgumentList 2>&1
+  $output = & $Path @ArgumentList 2>&1
   $code = $LASTEXITCODE
   [pscustomobject]@{ Output = (@($output | ForEach-Object { [string]$_ }) -join "`n"); ExitCode = $code }
 }
-
+# Thin wrapper so Pester can mock the OpenSSH binaries (it cannot mock an Application).
+function Invoke-OpenSshTool {
+  param(
+    [Parameter(Mandatory)][string]$Tool,
+    [string[]]$ArgumentList = @()
+  )
+  Invoke-NativeTool -Path (Join-Path (Get-OpenSshInstallDir) $Tool) -ArgumentList $ArgumentList
+}
 # major.minor of the installed Win32-OpenSSH sshd, or $null when it is absent or unreadable.
 function Get-OpenSshServerVersion {
   if (-Not (Test-Path -LiteralPath (Join-Path (Get-OpenSshInstallDir) 'sshd.exe'))) { return $null }
@@ -427,11 +434,274 @@ function New-OpenSshHostKey {
   $record
 }
 
+# The machine name used in key comments, gh titles and registry files: the computer name in lower
+# case plus -win, so cruncher's Windows side never collides with WSL's own `cruncher` registry
+# entries. Tests set $script:ComputerNameOverride (the seam Test-IsCruncher uses).
+function Get-SshUserKeyName {
+  $name = if ($script:ComputerNameOverride) { $script:ComputerNameOverride } else { $env:COMPUTERNAME }
+  "$($name.ToLowerInvariant())-win"
+}
+# The cipher name of an openssh-key-v1 private key file, read in PowerShell with no native call, so
+# an encrypted key (aes256-ctr) is caught independently of how an argument reached ssh-keygen.
+function Get-SshKeyFileCipher {
+  param([Parameter(Mandatory)][string]$Path)
+  $notOpenSsh = "$Path is not an openssh-key-v1 key"
+  $lines = @(Get-Content -LiteralPath $Path)
+  $begin = [array]::IndexOf($lines, ('-----BEGIN OPENSSH ' + 'PRIVATE KEY-----'))
+  $end = [array]::IndexOf($lines, ('-----END OPENSSH ' + 'PRIVATE KEY-----'))
+  if ($begin -lt 0 -or $end -le $begin) { throw $notOpenSsh }
+  try {
+    $bytes = [Convert]::FromBase64String((@($lines[($begin + 1)..($end - 1)]) -join '').Trim())
+  } catch [System.FormatException] {
+    throw $notOpenSsh
+  }
+  $magic = [Text.Encoding]::ASCII.GetBytes("openssh-key-v1`0")
+  for ($i = 0; $i -lt $magic.Length; $i++) {
+    if ($bytes[$i] -ne $magic[$i]) { throw $notOpenSsh }
+  }
+  # A body shorter than the length field reads missing bytes as $null (0), so the bounds check below refuses it.
+  $offset = $magic.Length
+  $length = ([int]$bytes[$offset] -shl 24) -bor ([int]$bytes[$offset + 1] -shl 16) -bor ([int]$bytes[$offset + 2] -shl 8) -bor [int]$bytes[$offset + 3]
+  if ($length -lt 0 -or $offset + 4 + $length -gt $bytes.Length) { throw $notOpenSsh }
+  [Text.Encoding]::ASCII.GetString($bytes, $offset + 4, $length)
+}
+# Git's bundled ssh-keygen, called by absolute path (Git is the one prerequisite on every Windows
+# box). Tests set $script:SshKeygenPathOverride so nothing reaches the real Program Files.
+function Get-SshKeygenPath {
+  if ($script:SshKeygenPathOverride) { $script:SshKeygenPathOverride } else { Join-Path $env:ProgramFiles 'Git\usr\bin\ssh-keygen.exe' }
+}
+# Thin wrapper so Pester can mock ssh-keygen (it cannot mock an Application).
+function Invoke-SshKeygen {
+  param([string[]]$ArgumentList = @())
+  Invoke-NativeTool -Path (Get-SshKeygenPath) -ArgumentList $ArgumentList
+}
+# Thin wrapper so Pester can mock the GitHub CLI; $null when gh does not resolve, so a caller can
+# tell "gh is not installed" from "gh failed".
+function Invoke-Gh {
+  param([string[]]$ArgumentList = @())
+  $gh = Get-Command gh -CommandType Application -ErrorAction SilentlyContinue
+  if (-Not $gh) { return $null }
+  Invoke-NativeTool -Path @($gh)[0].Source -ArgumentList $ArgumentList
+}
+# The command, run from the root of the WSL dotfiles checkout, that registers a purpose's public key.
+# WSL resolves the drive and any space in the profile name; install -m 644 because drvfs files read
+# as 0777 and cp would give git mode 100755 where every registry file is 100644.
+function Get-SshUserKeyInstallLine {
+  param(
+    [Parameter(Mandatory)][string]$Purpose,
+    [Parameter(Mandatory)][string]$Name
+  )
+  # Single quotes in the profile path are closed, escaped and reopened so the printed line stays one shell word.
+  $profilePath = (Get-DotfilesHome) -replace "'", "'\''"
+  "install -m 644 `"`$(wslpath -u '$profilePath')/.ssh/${Purpose}_rsa.pub`" keys/ssh/$Name.$Purpose.pub"
+}
+# R5's refusal, also the R22 text for a registry file that does not hold this key.
+function Get-SshUserKeyRotationMessage {
+  param(
+    [Parameter(Mandatory)][string]$Purpose,
+    [Parameter(Mandatory)][string]$Name
+  )
+  $registered = "keys/ssh/$Name.$Purpose.pub"
+  $githubStep = if ($Purpose -eq 'github') { ' delete the old key at https://github.com/settings/keys,' } else { '' }
+  "$registered already exists; not generating; to rotate: git rm and commit $registered from a Linux or WSL checkout, git pull this checkout,$githubStep then re-run"
+}
+# The first two fields (type and base64 body) of the first line of a .pub, comment ignored; $null when absent.
+function Get-SshPublicKeyIdentity {
+  param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+  $fields = @(($Text.Trim() -split '\s+') | Where-Object { $_ })
+  if ($fields.Count -lt 2) { return $null }
+  "$($fields[0]) $($fields[1])"
+}
+# Runs the per-purpose rules (spec "Per purpose") for one of github or fleet and never throws: the
+# result's Error carries the failure so the other purpose still runs. Never overwrites, rewrites or
+# deletes a key or .pub, and never writes under $Registry (R4, R7).
+function Invoke-SshUserKeyPurpose {
+  param(
+    [Parameter(Mandatory)][ValidateSet('github', 'fleet')][string]$Purpose,
+    [Parameter(Mandatory)][string]$Name,
+    [Parameter(Mandatory)][string]$SshDir,
+    [Parameter(Mandatory)][string]$Registry
+  )
+  $result = [pscustomobject]@{ Purpose = $Purpose; Ok = $false; Generated = $false; Error = $null; PubLine = $null }
+  $key = Join-Path $SshDir "${Purpose}_rsa"
+  $pub = "$key.pub"
+  $registered = Join-Path $Registry "$Name.$Purpose.pub"
+  try {
+    $generated = $false
+    if (-Not (Test-Path -LiteralPath $key)) {
+      if (Test-Path -LiteralPath $registered) { throw (Get-SshUserKeyRotationMessage -Purpose $Purpose -Name $Name) }
+      if (Test-Path -LiteralPath $pub) { throw "$pub exists without its private key; move it aside, then re-run" }
+      $comment = "bruce@$Name $Purpose $(Get-Date -Format 'yyyy-MM-dd')"
+      $made = Invoke-SshKeygen -ArgumentList @('-q', '-t', 'rsa', '-b', '4096', '-N', '', '-f', $key, '-C', $comment)
+      if ($made.ExitCode -ne 0) { throw "ssh-keygen could not generate ${key}: $($made.Output)" }
+      $generated = $true
+    }
+    $cipher = Get-SshKeyFileCipher -Path $key
+    if ($cipher -ne 'none') {
+      throw "$key is encrypted (cipher $cipher); delete it and its .pub by hand, rotate keys/ssh/$Name.$Purpose.pub, then re-run"
+    }
+    $mismatch = "$pub is missing or does not match its private key; rewrite it with ssh-keygen -y -f $key, then re-run"
+    $derived = Invoke-SshKeygen -ArgumentList @('-y', '-P', '', '-f', $key)
+    if ($derived.ExitCode -ne 0) { throw $mismatch }
+    # ssh-keygen may print a warning on stderr before the key; take the first line that is a public key.
+    $keyLine = @($derived.Output -split "`n" | Where-Object { $_ -match '^(ssh-|ecdsa-|sk-)' })
+    $derivedId = if ($keyLine.Count -gt 0) { Get-SshPublicKeyIdentity -Text $keyLine[0] } else { $null }
+    $pubLine = if (Test-Path -LiteralPath $pub) { [string](@(Get-Content -LiteralPath $pub -TotalCount 1)[0]) } else { '' }
+    if ($null -eq $derivedId -or $derivedId -ne (Get-SshPublicKeyIdentity -Text $pubLine)) { throw $mismatch }
+    $registeredExists = Test-Path -LiteralPath $registered
+    if ($registeredExists) {
+      $registeredLine = [string](@(Get-Content -LiteralPath $registered -TotalCount 1)[0])
+      if ($derivedId -ne (Get-SshPublicKeyIdentity -Text $registeredLine)) {
+        throw (Get-SshUserKeyRotationMessage -Purpose $Purpose -Name $Name)
+      }
+    }
+    $result.Generated = $generated
+    $result.PubLine = $pubLine.Trim()
+    $result.Ok = $true
+    if (-Not $registeredExists) {
+      Write-Information $result.PubLine -InformationAction Continue
+      Write-Information (Get-SshUserKeyInstallLine -Purpose $Purpose -Name $Name) -InformationAction Continue
+    }
+  } catch {
+    $result.Error = $_.Exception.Message
+  }
+  $result
+}
+# The tracked keys/ssh registry directory; tests set $script:SshKeysRegistryOverride.
+function Get-SshKeysRegistryPath {
+  if ($script:SshKeysRegistryOverride) { $script:SshKeysRegistryOverride } else { Join-DotfilesPath (Get-DotfilesRepoPath) 'keys', 'ssh' }
+}
+# The current user's SID; tests set $script:CurrentUserSidOverride (Linux pwsh has no WindowsIdentity).
+function Get-CurrentUserSid {
+  if ($script:CurrentUserSidOverride) { $script:CurrentUserSidOverride } else { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
+}
+# Copies a tracked .ssh file into the user's .ssh; -IfDifferent also replaces a destination whose bytes differ.
+function Copy-SshTrackedFile {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Operator-run provisioning step with no dry-run mode; writes only a missing or byte-different copy of a tracked file under the user .ssh')]
+  param(
+    [Parameter(Mandatory)][string]$Name,
+    [Parameter(Mandatory)][string]$SshDir,
+    [switch]$IfDifferent
+  )
+  $source = Join-DotfilesPath (Get-DotfilesRepoPath) '.ssh', $Name
+  $destination = Join-Path $SshDir $Name
+  if (-Not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "tracked .ssh/$Name not found at $source" }
+  $exists = Test-Path -LiteralPath $destination
+  if ($exists -and -Not $IfDifferent) { return }
+  # Base64 of the bytes compares them exactly (and tolerates an empty file, which Compare-Object rejects).
+  if ($exists -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($source)) -eq [Convert]::ToBase64String([IO.File]::ReadAllBytes($destination))) { return }
+  Copy-Item -LiteralPath $source -Destination $destination -Force
+}
+# Registers a public key on GitHub through gh unless an authentication key with the same base64 body is
+# already listed (R13); returns the failure text, or $null. A gh that is absent or cannot list is never a
+# failure: only the run that generated the key prints the hint (R14), so it does not repeat forever.
+function Register-GitHubSshKey {
+  param(
+    [Parameter(Mandatory)][string]$PubPath,
+    [Parameter(Mandatory)][string]$Name,
+    [switch]$Generated
+  )
+  # A gh that throws on list is treated like one that is absent or fails: the key is simply not registered here (R14).
+  try {
+    $listed = Invoke-Gh -ArgumentList @('ssh-key', 'list')
+  } catch {
+    $listed = $null
+  }
+  if ($null -eq $listed -or $listed.ExitCode -ne 0) {
+    if ($Generated) {
+      Write-Information 'gh auth login -s admin:public_key' -InformationAction Continue
+      Write-Information "then re-run, or add $PubPath at https://github.com/settings/ssh/new" -InformationAction Continue
+    }
+    return $null
+  }
+  $identity = Get-SshPublicKeyIdentity -Text ([string](@(Get-Content -LiteralPath $PubPath -TotalCount 1)[0]))
+  $body = if ($identity) { ($identity -split ' ')[1] } else { $null }
+  # Rows are tab-separated: title, key (type and body), added, id, type; only an authentication key counts.
+  $present = $false
+  foreach ($row in ($listed.Output -split "`n")) {
+    $fields = @($row.TrimEnd("`r") -split "`t")
+    if ($fields.Count -ge 5 -and $fields[4].Trim() -eq 'authentication' -and @($fields[1].Trim() -split '\s+')[1] -eq $body) { $present = $true }
+  }
+  if ($present) { return $null }
+  $added = Invoke-Gh -ArgumentList @('ssh-key', 'add', $PubPath, '--title', "$Name $(Get-Date -Format 'yyyy-MM-dd')")
+  if ($null -eq $added -or $added.ExitCode -ne 0) {
+    $detail = if ($null -eq $added) { 'gh is not available' } else { $added.Output }
+    return "gh ssh-key add $PubPath failed: $detail"
+  }
+  $null
+}
+# R12: the owner and every allow-rule SID of a key must be the current user, SYSTEM or Administrators,
+# or Windows' own ssh refuses it; deny rules are ignored. Returns the failure text, or $null. The repair
+# changes the ACL only, never the key (R4).
+function Test-SshUserKeyAcl {
+  param([Parameter(Mandatory)][string]$KeyPath)
+  try {
+    $summary = Get-OpenSshAclSummary -Path $KeyPath
+  } catch {
+    return "$KeyPath ACL could not be read: $($_.Exception.Message)"
+  }
+  $permitted = @((Get-CurrentUserSid), 'S-1-5-18', 'S-1-5-32-544')
+  $ownerOffends = $summary.Owner -and $summary.Owner -notin $permitted
+  $allowOffenders = @(@($summary.AllowSid) | Where-Object { $_ -and $_ -notin $permitted } | Select-Object -Unique)
+  if (-Not $ownerOffends -and $allowOffenders.Count -eq 0) { return $null }
+  $user = [Environment]::UserName
+  $offending = @(if ($ownerOffends) { $summary.Owner }) + $allowOffenders | Select-Object -Unique
+  $repairs = @(if ($ownerOffends) { "icacls $KeyPath /setowner `"$user`"" })
+  $repairs += "icacls $KeyPath /inheritance:r /grant:r `"${user}:F`""
+  foreach ($sid in $allowOffenders) { $repairs += "icacls $KeyPath /remove:g *$sid" }
+  "$KeyPath is accessible to SID $($offending -join ', '), so Windows ssh refuses it; repair with: $($repairs -join '; ')"
+}
+# The step that gives this machine its own github and fleet keys (spec "setup_windows.ps1 -setup"): copies
+# the tracked ssh config files, runs both purposes, registers github_rsa on GitHub, checks the key ACLs,
+# then throws once listing every failure so a failed purpose never hides the other.
+function Initialize-SshUserKey {
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Operator-run provisioning step with no dry-run mode')]
+  param()
+  $failures = [System.Collections.Generic.List[string]]::new()
+  $name = Get-SshUserKeyName
+  $sshDir = Join-Path (Get-DotfilesHome) '.ssh'
+  $null = New-Item -ItemType Directory -Path $sshDir -Force
+  foreach ($copy in @(@{ Name = 'config'; Different = $false }, @{ Name = 'known_hosts_fleet'; Different = $true })) {
+    try {
+      Copy-SshTrackedFile -Name $copy.Name -SshDir $sshDir -IfDifferent:$copy.Different
+    } catch {
+      $failures.Add($_.Exception.Message)
+    }
+  }
+  $registry = Get-SshKeysRegistryPath
+  $results = foreach ($purpose in @('github', 'fleet')) {
+    try {
+      Invoke-SshUserKeyPurpose -Purpose $purpose -Name $name -SshDir $sshDir -Registry $registry
+    } catch {
+      [pscustomobject]@{ Purpose = $purpose; Ok = $false; Generated = $false; Error = $_.Exception.Message; PubLine = $null }
+    }
+  }
+  foreach ($result in @($results)) {
+    if (-Not $result.Ok) { $failures.Add("$($result.Purpose): $($result.Error)") }
+  }
+  $github = @($results) | Where-Object { $_.Purpose -eq 'github' }
+  $githubPub = Join-Path $sshDir 'github_rsa.pub'
+  if ($github.Ok -and (Test-Path -LiteralPath $githubPub)) {
+    try {
+      $registered = Register-GitHubSshKey -PubPath $githubPub -Name $name -Generated:$github.Generated
+      if ($registered) { $failures.Add($registered) }
+    } catch {
+      $failures.Add("github registration: $($_.Exception.Message)")
+    }
+  }
+  foreach ($result in @($results | Where-Object { $_.Ok })) {
+    $keyPath = Join-Path $sshDir "$($result.Purpose)_rsa"
+    if (-Not (Test-Path -LiteralPath $keyPath)) { continue }
+    $aclFailure = Test-SshUserKeyAcl -KeyPath $keyPath
+    if ($aclFailure) { $failures.Add($aclFailure) }
+  }
+  if ($failures.Count -gt 0) { throw "Initialize-SshUserKey failed: $($failures -join '; ')" }
+}
 # The public keys allowed to log in as an administrator: every keys/ssh/*.fleet.pub plus the two
 # legacy shared keys when present, first line of each, ordinal file-name order, a repeated key
 # (type and base64, comment ignored) kept at its first file.
 function Get-OpenSshAdminKeyLine {
-  $dir = if ($script:SshKeysRegistryOverride) { $script:SshKeysRegistryOverride } else { Join-DotfilesPath (Get-DotfilesRepoPath) 'keys', 'ssh' }
+  $dir = Get-SshKeysRegistryPath
   $names = [System.Collections.Generic.List[string]]::new()
   if (Test-Path -LiteralPath $dir) {
     foreach ($file in Get-ChildItem -LiteralPath $dir -Filter '*.fleet.pub' -File) { $names.Add($file.Name) }
@@ -503,6 +773,7 @@ function Get-OpenSshAclSummary {
   [pscustomobject]@{
     Owner            = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
     Sid              = @($rules | ForEach-Object { $_.IdentityReference.Value })
+    AllowSid         = @($rules | Where-Object { $_.AccessControlType -eq 'Allow' } | ForEach-Object { $_.IdentityReference.Value })
     FullControlAllow = @($rules | Where-Object { $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band $full) -eq $full } | ForEach-Object { $_.IdentityReference.Value })
     Deny             = @($rules | Where-Object { $_.AccessControlType -eq 'Deny' } | ForEach-Object { $_.IdentityReference.Value })
     Protected        = $acl.AreAccessRulesProtected
@@ -1120,6 +1391,7 @@ function Invoke-DotfilesSetup {
   }
   Invoke-Step -Name 'New-DirectoryStructure' -Action { New-DirectoryStructure }
   Invoke-Step -Name 'Set-GitConfigLink' -Action { Set-GitConfigLink }
+  Invoke-Step -Name 'Initialize-SshUserKey' -Action { Initialize-SshUserKey }
   Invoke-Step -Name 'Install-AiConfig' -Action { Install-AiConfig }
   Invoke-Step -Name 'Set-ClaudeConfig' -Action { Set-ClaudeConfig }
   Invoke-Step -Name 'Set-CursorConfig' -Action { Set-CursorConfig }
