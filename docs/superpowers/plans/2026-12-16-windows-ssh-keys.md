@@ -2,6 +2,8 @@
 
 spec: docs/superpowers/specs/2026-12-16-windows-per-machine-ssh-keys-design.md
 
+> **Status: DONE** — merged as dotfiles#553 (272b0213), 2026-12-16.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** `setup_windows.ps1 -setup` and `bootstrap.ps1` create, verify and register cruncher-win's own `github_rsa` and `fleet_rsa`, so native Windows clones ai-config over SSH with a per-machine key.
