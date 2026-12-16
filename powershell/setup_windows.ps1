@@ -740,7 +740,20 @@ function Register-WslBootTask {
   $trigger = New-ScheduledTaskTrigger -AtStartup
   $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType S4U
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-  $null = Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force -ErrorAction Stop
+  $null = Invoke-RegisterScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings
+}
+
+# Thin wrapper so Pester can mock task registration: on Windows the real cmdlet converts -Action
+# and friends to CimInstance[], which rejects test doubles even under -RemoveParameterType.
+function Invoke-RegisterScheduledTask {
+  param(
+    [Parameter(Mandatory)][string]$TaskName,
+    $Action,
+    $Trigger,
+    $Principal,
+    $Settings
+  )
+  Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Force -ErrorAction Stop
 }
 
 function Get-ChocoPackageListPath {

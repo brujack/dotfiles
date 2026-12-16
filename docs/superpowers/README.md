@@ -542,6 +542,7 @@ None open.
 | `_harden_restore_dropin` has one caller, its own wrapper | In `lib/ssh_harden.sh`, `_harden_restore_or_warn` is the only caller of `_harden_restore_dropin`; fold the warning into the restore function and drop a layer. Found by dotfiles PR3 maintainability review lens (S2c). |
 | `lib/ssh_wsl.sh` repeats `_harden_stage_pin`'s write sequence | `run_wsl_sshd_dropin` repeats the save, write, chmod, `sshd -t`, restore and reload sequence of `_harden_stage_pin`; extract a shared `_harden_write_dropin` helper. |
 | V12 boot-task fallback if S4U cannot start WSL on cruncher | `Register-WslBootTask` uses an S4U principal, which is reported not to start Store WSL (microsoft/WSL#8835, #10732); if a reboot with nobody logged in leaves WSL sshd down, switch to a Password logon or a long-running action. |
+| `ssh_crypto_audit.bats` "runner HUP leaves no temp directory" races on macOS | Failed once on the macOS shard (dotfiles#551 CI, run 49675832016): `pkill -HUP -P "${pid}"` failed, likely because the audit had no live child at that instant (the wait loop checks only the mock argv file), so the test fails before checking the temp dir. Signal the runner's process group or tolerate pkill rc 1 after confirming the child is gone. |
 
 ### P3 — docs
 

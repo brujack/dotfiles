@@ -1525,12 +1525,13 @@ Describe "Register-WslBootTask" {
     Mock New-ScheduledTaskTrigger { [pscustomobject]@{ AtStartup = [bool]$AtStartup } }
     Mock New-ScheduledTaskPrincipal { [pscustomobject]@{ UserId = $UserId; LogonType = "$LogonType" } }
     Mock New-ScheduledTaskSettingsSet { [pscustomobject]@{ Battery = [bool]$AllowStartIfOnBatteries; NoStop = [bool]$DontStopIfGoingOnBatteries } }
-    # On Windows the real cmdlet types these as CimInstance; the pscustomobject doubles above need the types removed.
-    Mock Register-ScheduledTask { $script:registered.Add([pscustomobject]@{ TaskName = $TaskName; Action = $Action; Trigger = $Trigger; Principal = $Principal; Settings = $Settings; Force = [bool]$Force }) } -RemoveParameterType 'Action', 'Trigger', 'Principal', 'Settings'
+    # The doubles above are pscustomobjects, so the mock sits on the untyped wrapper, not on the
+    # real cmdlet (whose CimInstance[] conversion rejects them on Windows).
+    Mock Invoke-RegisterScheduledTask { $script:registered.Add([pscustomobject]@{ TaskName = $TaskName; Action = $Action; Trigger = $Trigger; Principal = $Principal; Settings = $Settings }) }
     Mock Write-Information { }
   }
 
-  It "registers dotfiles-wsl-boot with wsl.exe, an at-startup trigger, an S4U principal and battery-safe settings, forced" {
+  It "registers dotfiles-wsl-boot with wsl.exe, an at-startup trigger, an S4U principal and battery-safe settings" {
     Register-WslBootTask
     $script:registered.Count | Should -Be 1
     $t = $script:registered[0]
@@ -1542,12 +1543,27 @@ Describe "Register-WslBootTask" {
     $t.Principal.UserId | Should -Be "$($env:USERDOMAIN)\$($env:USERNAME)"
     $t.Settings.Battery | Should -BeTrue
     $t.Settings.NoStop | Should -BeTrue
-    $t.Force | Should -BeTrue
   }
   It "registers nothing and fails when the default distribution is unknown" {
     Mock Get-WslDefaultDistro { throw 'no default distribution' }
     { Register-WslBootTask } | Should -Throw '*no default distribution*'
-    Should -Invoke Register-ScheduledTask -Times 0 -Exactly
+    Should -Invoke Invoke-RegisterScheduledTask -Times 0 -Exactly
+  }
+}
+
+Describe "Invoke-RegisterScheduledTask" {
+  # Runs only where Register-ScheduledTask is this file's untyped stub: on Windows the real
+  # cmdlet's CimInstance[] conversion rejects any double, which is why the wrapper exists.
+  It "passes every part through and forces replacement of an earlier definition" -Skip:$IsWindows {
+    $script:taskCall = $null
+    Mock Register-ScheduledTask { $script:taskCall = [pscustomobject]@{ TaskName = $TaskName; Action = $Action; Trigger = $Trigger; Principal = $Principal; Settings = $Settings; Force = [bool]$Force } }
+    Invoke-RegisterScheduledTask -TaskName 't' -Action 'a' -Trigger 'tr' -Principal 'p' -Settings 's'
+    $script:taskCall.TaskName | Should -Be 't'
+    $script:taskCall.Action | Should -Be 'a'
+    $script:taskCall.Trigger | Should -Be 'tr'
+    $script:taskCall.Principal | Should -Be 'p'
+    $script:taskCall.Settings | Should -Be 's'
+    $script:taskCall.Force | Should -BeTrue
   }
 }
 
