@@ -6,6 +6,9 @@ setup() {
   _SYS_PATH="$(refusing_sudo_path /usr/bin:/bin)" || return 1
   load_mocks
   load_setup_env
+  # A full run_update must not reach the real gitleaks download; defined after
+  # load_setup_env, which would otherwise overwrite it with the real library.
+  install_gitleaks() { return 0; }
   TMPDIR_TEST="$(mktemp -d)"
   export HOME="${TMPDIR_TEST}"
   export MOCK_CALLS_FILE="${BATS_TEST_TMPDIR}/mock_calls"
