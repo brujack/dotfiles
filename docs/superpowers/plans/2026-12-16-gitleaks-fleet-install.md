@@ -203,6 +203,31 @@ depends_on: [4]
 
 **Interfaces:** Consumes `install_gitleaks` (rc 0/1/2) from Tasks 3-4.
 
+### Task 6: stub install_gitleaks in full-update tests (re-plan)
+
+```yaml-task
+id: 6
+description: Stub install_gitleaks in the four test files whose full run_update tests now reach the real installer and fail on the mocked empty download
+role: executor
+model: sonnet
+tdd: required
+requirements: [R12]
+acceptance:
+  - cmd: bats --jobs 8 tests/setup_env/unit.bats tests/setup_env/update_claude.bats tests/setup_env/update_noop_skip.bats tests/setup_env/update_plugin_node.bats < /dev/null
+    exit_code: 0
+  - cmd: make lint
+    exit_code: 0
+max_retries: 3
+files_touched: [tests/setup_env/unit.bats, tests/setup_env/update_claude.bats, tests/setup_env/update_noop_skip.bats, tests/setup_env/update_plugin_node.bats]
+depends_on: [5]
+```
+
+Added by re-plan after Task 5 (writing-plans self-review item 11: Task 5 changed what a full `run_update` does and did not own the tests that pin it). The full suite at `c1bc948f` failed 10 of 5293, all here: `unit.bats` "run_update with no flags calls brew and gem subsystems"; `update_claude.bats` "run_update pulls ai-config before reading claude plugin state"; `update_noop_skip.bats` 7 aws/rust cases; `update_plugin_node.bats` "plugin-node: a full update with no flags repairs a stale pin". Each fails with `[FAIL] gitleaks exit 1`.
+
+**Files:** in each file's `setup()`, after `load_setup_env`, define `install_gitleaks() { return 0; }` (a stub defined before `load_setup_env` is overwritten by the real library). RED evidence is the 10 current failures; GREEN is all four files passing. No production change.
+
+**Interfaces:** none.
+
 ---
 
 ## Orchestrator steps
