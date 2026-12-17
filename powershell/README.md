@@ -73,6 +73,8 @@ On a machine whose computer name is `cruncher` only, `setup_windows.ps1 -setup` 
 
 First trust (spec section 7): at the cruncher console run `ssh-keygen -lf C:\ProgramData\ssh\ssh_host_rsa_key.pub`, then from `claude` run `ssh-keyscan -t rsa -p 2222 cruncher | ssh-keygen -lf -` and compare the fingerprints before trusting it.
 
+From a fleet client, reach it as `ssh cruncher-win` or `ssh -p 2222 cruncher`. `.ssh/config` logs in as `bruja`, the Windows account; port 22 (WSL) stays `bruce`. `cruncher-win` sets the user itself, because Win32-OpenSSH cannot run the port `Match` (its `exec` goes through `cmd.exe`, which has no `test`).
+
 After the first run, check the ACL: `(Get-Acl C:\ProgramData\ssh\administrators_authorized_keys).Sddl` should hold only SYSTEM and Administrators.
 
 Boot caveat (V12): S4U tasks are reported not to start Store WSL (microsoft/WSL#8835, #10732). Reboot cruncher with nobody logged in and check that sshd on port 22 in WSL answers; if it does not, switch the task to a Password logon or a long-running action.
