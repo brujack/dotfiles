@@ -63,6 +63,10 @@ setup() {
   # bats sets BATS_TEST_TMPDIR but leaves TMPDIR at the system temp dir, so
   # without this every invocation leaks a real dotfiles-run.* dir there.
   export TMPDIR="${BATS_TEST_TMPDIR}"
+  # run_setup_user and run_update call install_gitleaks, which downloads a
+  # release binary; stub it at setup() scope so no test reaches the network.
+  # Tests that exercise the wiring redefine it per test.
+  install_gitleaks() { return 0; }
 }
 
 teardown() {
@@ -748,6 +752,45 @@ _cheat_su_curl() {
   run run_setup_user
   [ "$(sed -n '1p' "${_log}")" = "plugins" ]
   [ "$(sed -n '2p' "${_log}")" = "sweep" ]
+}
+
+# ── run_setup_user: install_gitleaks wiring ───────────────────────────────────
+
+@test "run_setup_user calls install_gitleaks before install_git_hooks_all_repos" {
+  export MACOS=1
+  unset LINUX UBUNTU
+  local _log="${BATS_TEST_TMPDIR}/order.log"
+  : > "${_log}"
+  install_gitleaks() { printf 'gitleaks\n' >> "${_log}"; return 0; }
+  install_git_hooks_all_repos() { printf 'sweep\n' >> "${_log}"; return 0; }
+  run run_setup_user
+  [ "$status" -eq 0 ]
+  [ "$(sed -n '1p' "${_log}")" = "gitleaks" ]
+  [ "$(sed -n '2p' "${_log}")" = "sweep" ]
+}
+
+@test "run_setup_user warns and still runs the sweep when install_gitleaks returns 1" {
+  export MACOS=1
+  unset LINUX UBUNTU
+  local _marker="${BATS_TEST_TMPDIR}/git_hooks_sweep.ran"
+  install_gitleaks() { return 1; }
+  install_git_hooks_all_repos() { touch "${_marker}"; return 0; }
+  run run_setup_user
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"gitleaks install failed — pushes in repos whose pre-push hook scans for secrets will block until it succeeds; re-run ./setup_env.sh -t setup_user or a full ./setup_env.sh -t update (not --brew-only or --claude-only)"* ]]
+  [ -f "${_marker}" ]
+}
+
+@test "run_setup_user logs no install-failed warning and still runs the sweep when install_gitleaks returns 2" {
+  export MACOS=1
+  unset LINUX UBUNTU
+  local _marker="${BATS_TEST_TMPDIR}/git_hooks_sweep.ran"
+  install_gitleaks() { return 2; }
+  install_git_hooks_all_repos() { touch "${_marker}"; return 0; }
+  run run_setup_user
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"gitleaks install failed"* ]]
+  [ -f "${_marker}" ]
 }
 
 # ── run_setup_user: install_pyenv_rehash_hook wiring ──────────────────────────
@@ -1922,7 +1965,7 @@ _stub_refresher_fail() {
     [[ "$output" == *"Updated ${_T}_VER → 9.10.0"* ]]
     if [[ "${_t}" == gitleaks ]]; then
       # Nothing outside CI installs gitleaks: the next step is the merge itself.
-      [[ "$output" == *"gitleaks: commit lib/constants.sh and merge the PR; CI's secret-scan job downloads and verifies 9.10.0, nothing installs it locally"* ]]
+      [[ "$output" == *"gitleaks: commit lib/constants.sh and merge the PR, re-pin _PG_GITLEAKS_VERSION in all nine hook stubs in the same rollout, then on each machine run git -C <dotfiles checkout> pull --ff-only followed by ./setup_env.sh -t setup_user (or a full ./setup_env.sh -t update); 9.10.0 installs beside the old version"* ]]
       [[ "$output" != *"setup_env.sh -t developer"* ]]
     else
       [[ "$output" == *"${_t}: commit lib/constants.sh and merge the PR, then run ./setup_env.sh -t developer on each Linux box to install 9.10.0"* ]]
@@ -2272,8 +2315,8 @@ _stub_refresher_fail() {
 # ── run_check_versions — tool inclusion ───────────────────────────────────────
 
 @test "run_check_versions checks gitleaks by its pin, not by an installed binary" {
-  # CI downloads and verifies GITLEAKS_VER and nothing installs gitleaks locally,
-  # so the check compares the pin to upstream, as for kind and yq.
+  # setup_user and update install GITLEAKS_VER and CI verifies it, so the
+  # check compares the pin to upstream, as for kind and yq.
   # The stubs write to fixed paths, not a test local: run_check_versions'
   # helpers declare their own locals (_pinned among them), and bash's dynamic
   # scoping would hand the stub theirs.

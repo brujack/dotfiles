@@ -1116,10 +1116,45 @@ _nv_reboot_count() {
   [[ "${_joined}" == *"git-repos legacy-rsync"* ]]
 }
 
-@test "_UPDATE_SECTION_ORDER includes git-hooks after legacy-rsync" {
+@test "_UPDATE_SECTION_ORDER places gitleaks between legacy-rsync and git-hooks" {
   local _joined
   _joined="${_UPDATE_SECTION_ORDER[*]}"
-  [[ "${_joined}" == *"git-repos legacy-rsync git-hooks"* ]]
+  [[ "${_joined}" == *"git-repos legacy-rsync gitleaks git-hooks"* ]]
+}
+
+# Full run_update (every UPDATE_* flag unset, so _run_all=1) with the neighbouring
+# sections stubbed; install_gitleaks is the only stub that varies. Each helper
+# records into MOCK_CALLS_FILE so the tests can prove git-hooks still ran.
+_stub_run_update_neighbours() {
+  setup_ai_config() { return 0; }
+  sync_git_repos() { return 0; }
+  sync_legacy_dirs() { return 0; }
+  install_git_hooks_all_repos() { printf 'HOOKS_SWEEP\n' >> "${MOCK_CALLS_FILE}"; return 0; }
+}
+
+@test "run_update: install_gitleaks rc 0 records an OK gitleaks row" {
+  _stub_run_update_neighbours
+  install_gitleaks() { return 0; }
+  run run_update
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -E '\[OK\][^a-z]*gitleaks'
+}
+
+@test "run_update: install_gitleaks rc 1 records a FAIL gitleaks row and git-hooks still runs" {
+  _stub_run_update_neighbours
+  install_gitleaks() { printf 'gitleaks: boom\n'; return 1; }
+  run run_update
+  printf '%s\n' "$output" | grep -E '\[FAIL\][^a-z]*gitleaks'
+  grep -q '^HOOKS_SWEEP$' "${MOCK_CALLS_FILE}"
+}
+
+@test "run_update: install_gitleaks rc 2 records a WARN gitleaks row and the run exits 0" {
+  _stub_run_update_neighbours
+  install_gitleaks() { printf 'gitleaks: constants newer\n'; return 2; }
+  run run_update
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -E '\[WARN\][^a-z]*gitleaks'
+  grep -q '^HOOKS_SWEEP$' "${MOCK_CALLS_FILE}"
 }
 
 @test "_UPDATE_SECTION_ORDER includes aws and rust after git-hooks" {
