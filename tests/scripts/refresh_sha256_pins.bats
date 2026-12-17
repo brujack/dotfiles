@@ -10,6 +10,8 @@ bats_require_minimum_version 1.5.0
 
 DA="1111111111111111111111111111111111111111111111111111111111111111"
 DB="2222222222222222222222222222222222222222222222222222222222222222"
+DC="4444444444444444444444444444444444444444444444444444444444444444"
+DD="5555555555555555555555555555555555555555555555555555555555555555"
 OLD="3333333333333333333333333333333333333333333333333333333333333333"
 
 setup() {
@@ -527,12 +529,15 @@ _shim_fail() {
 
 @test "gitleaks URLs and asset names are looked up" {
   sed -i.bak 's/^GITLEAKS_VER=.*/GITLEAKS_VER="1.2.3"/' "${C}"
-  _release_json gitleaks_1.2.3_linux_x64.tar.gz "sha256:${DA}" gitleaks_1.2.3_linux_arm64.tar.gz "sha256:${DB}"
+  _release_json gitleaks_1.2.3_linux_x64.tar.gz "sha256:${DA}" gitleaks_1.2.3_linux_arm64.tar.gz "sha256:${DB}" \
+    gitleaks_1.2.3_darwin_x64.tar.gz "sha256:${DC}" gitleaks_1.2.3_darwin_arm64.tar.gz "sha256:${DD}"
   _listen
   run "${SCRIPT}" --constants "${C}" gitleaks
   [ "$status" -eq 0 ]
   [ "$(_val GITLEAKS_SHA256_AMD64)" = "${DA}" ]
   [ "$(_val GITLEAKS_SHA256_ARM64)" = "${DB}" ]
+  [ "$(_val GITLEAKS_SHA256_DARWIN_AMD64)" = "${DC}" ]
+  [ "$(_val GITLEAKS_SHA256_DARWIN_ARM64)" = "${DD}" ]
   [ "$(_val GITLEAKS_SHA256_FOR_VER)" = "1.2.3" ]
   [ "$(<"${HTTP_LISTENER_PATHS}")" = "/repos/gitleaks/gitleaks/releases/tags/v1.2.3" ]
 }
@@ -541,7 +546,8 @@ _shim_fail() {
   sed -i.bak -E -e 's/^(KIND|YQ|SHELLCHECK)_SHA256_FOR_VER=.*/\1_SHA256_FOR_VER="1.2.3"/' \
     -e 's/^GITLEAKS_VER=.*/GITLEAKS_VER="1.2.3"/' "${C}"
   [ "$(grep -cE '^(KIND|YQ|SHELLCHECK)_SHA256_FOR_VER="1.2.3"$' "${C}")" -eq 3 ]
-  _release_json gitleaks_1.2.3_linux_x64.tar.gz "sha256:${DA}" gitleaks_1.2.3_linux_arm64.tar.gz "sha256:${DB}"
+  _release_json gitleaks_1.2.3_linux_x64.tar.gz "sha256:${DA}" gitleaks_1.2.3_linux_arm64.tar.gz "sha256:${DB}" \
+    gitleaks_1.2.3_darwin_x64.tar.gz "sha256:${DC}" gitleaks_1.2.3_darwin_arm64.tar.gz "sha256:${DD}"
   _listen
   run "${SCRIPT}" --constants "${C}"
   [ "$status" -eq 0 ]
