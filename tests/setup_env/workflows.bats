@@ -767,6 +767,7 @@ _cheat_su_curl() {
   [ "$status" -eq 0 ]
   [ "$(sed -n '1p' "${_log}")" = "gitleaks" ]
   [ "$(sed -n '2p' "${_log}")" = "sweep" ]
+  [[ "$output" != *"gitleaks install failed"* ]]
 }
 
 @test "run_setup_user warns and still runs the sweep when install_gitleaks returns 1" {

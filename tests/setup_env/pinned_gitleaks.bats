@@ -117,10 +117,13 @@ _assert_call() {
   local _out="${BATS_TEST_TMPDIR}/child.argv"
   run -0 env -u BATS_TEST_TMPDIR \
     _GITLEAKS_URL="https://example.invalid/x.tar.gz" _GITLEAKS_SHA256="deadbeef" \
-    _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 OUT="${_out}" HOME="${HOME}" \
+    OUT="${_out}" HOME="${HOME}" \
     bash -c '
       source "'"${REPO_ROOT}"'/tests/helpers/common.bash"
       load_setup_env
+      # Set after load_setup_env: constants.sh reassigns _UNAME_M from uname -m.
+      _OVERRIDE_PLATFORM=Linux
+      _UNAME_M=x86_64
       _install_pinned_release_binary() { printf "%s\n" "$@" > "${OUT}"; }
       install_gitleaks
     '
@@ -187,15 +190,36 @@ _assert_call() {
 @test "install_gitleaks: outside bats _GITLEAKS_CONSTANTS_FILE is ignored" {
   run -0 env -u BATS_TEST_TMPDIR \
     _GITLEAKS_CONSTANTS_FILE="${_CONSTS}" \
-    _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 HOME="${HOME}" \
+    HOME="${HOME}" \
     bash -c '
       source "'"${REPO_ROOT}"'/tests/helpers/common.bash"
       load_setup_env
+      # Set after load_setup_env: constants.sh reassigns _UNAME_M from uname -m.
+      _OVERRIDE_PLATFORM=Linux
+      _UNAME_M=x86_64
       printf "GITLEAKS_VER=\"9.9.9\"\n" > "'"${_CONSTS}"'"
       _install_pinned_release_binary() { return 0; }
       install_gitleaks
     '
   [[ "${output}" != *"now pins 9.9.9"* ]]
+}
+
+@test "install_gitleaks: outside bats the default constants file is the repo's lib/constants.sh" {
+  local _live
+  _live="$(sed -n 's/^GITLEAKS_VER="\([^"]*\)"$/\1/p' "${REPO_ROOT}/lib/constants.sh" | head -n 1)"
+  [[ -n "${_live}" ]]
+  run -2 env -u BATS_TEST_TMPDIR -u _GITLEAKS_CONSTANTS_FILE HOME="${HOME}" \
+    bash -c '
+      source "'"${REPO_ROOT}"'/tests/helpers/common.bash"
+      load_setup_env
+      GITLEAKS_VER=0.0.1
+      GITLEAKS_SHA256_FOR_VER=0.0.1
+      _OVERRIDE_PLATFORM=Linux
+      _UNAME_M=x86_64
+      _install_pinned_release_binary() { return 0; }
+      install_gitleaks
+    '
+  [[ "${output}" == *"now pins ${_live}"* ]]
 }
 
 # ── end to end with the real installer ───────────────────────────────────────
