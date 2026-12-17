@@ -15,7 +15,8 @@ setup() {
   : > "${_STUB_LOG}"
   # Independent of the live lib/constants.sh: a fixture holding the real pin line.
   _CONSTS="${BATS_TEST_TMPDIR}/constants.sh"
-  command grep '^GITLEAKS_VER=' "${REPO_ROOT}/lib/constants.sh" > "${_CONSTS}"
+  command grep -E '^GITLEAKS_VER="[^"]+"$' "${REPO_ROOT}/lib/constants.sh" > "${_CONSTS}"
+  [[ -s "${_CONSTS}" ]] || { printf 'live lib/constants.sh has no strict GITLEAKS_VER line\n' >&2; return 1; }
   export _GITLEAKS_CONSTANTS_FILE="${_CONSTS}"
 }
 
@@ -160,6 +161,7 @@ _assert_call() {
   _stub_installer 1
   printf 'GITLEAKS_VER="9.9.9"\n' > "${_CONSTS}"
   _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -1 install_gitleaks
+  [[ "${output}" == *"now pins 9.9.9, but this run loaded 8.30.1"* ]]
 }
 
 @test "install_gitleaks: matching constants give no warning and rc 0" {
