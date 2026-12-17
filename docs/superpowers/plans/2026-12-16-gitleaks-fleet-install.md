@@ -2,6 +2,8 @@
 
 spec: docs/superpowers/specs/2026-12-16-gitleaks-fleet-install-design.md
 
+> **Status: DONE** — merged as dotfiles#554 (79ad14e9), 2026-12-17.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Install pinned, sha256-verified gitleaks 8.30.1 per version under `~/.local/share/dotfiles/pinned/gitleaks-<VER>/` on every platform the hook sweep covers, before the sweep, with darwin pins and a four-slot pin refresh.
