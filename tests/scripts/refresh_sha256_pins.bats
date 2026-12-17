@@ -682,10 +682,15 @@ _shim_fail() {
 }
 
 # _slots <tool> -- _pin_slots output. The script is never sourced (it ends in
-# `main "$@"`), so drop that last line and load its functions in a child shell.
+# `main "$@"`), so drop exactly that line and load its functions in a child shell.
+# Fail loudly if the line is absent, so main can never run during the source.
 _slots() {
+  grep -qx 'main "\$@"' "${SCRIPT}" || {
+    printf 'no main "$@" line in %s\n' "${SCRIPT}" >&2
+    return 1
+  }
   bash -c '
-    source <(sed "\$d" "$1")
+    source <(sed '"'"'/^main "\$@"$/d'"'"' "$1")
     source "$2"
     source "$3/lib/helpers.sh"
     source "$3/lib/linux_ubuntu.sh"
@@ -715,9 +720,9 @@ _gitleaks_json() {
   [ "$(cut -d'|' -f1,2 <<<"${lines[3]}")" = "darwin-arm64|GITLEAKS_SHA256_DARWIN_ARM64" ]
 }
 
-@test "_pin_slots kind, uv and elan each print exactly two slots" {
+@test "_pin_slots kind, yq, shellcheck, uv and elan each print exactly two slots" {
   local _t
-  for _t in kind uv elan; do
+  for _t in kind yq shellcheck uv elan; do
     run _slots "${_t}"
     [ "$status" -eq 0 ]
     [ "${#lines[@]}" -eq 2 ]
@@ -749,7 +754,7 @@ _gitleaks_json() {
   _snapshot
   _listen
   run "${SCRIPT}" --constants "${C}" gitleaks
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"asset changed at unchanged version"* ]]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"gitleaks: darwin-arm64 asset changed at unchanged version"* ]]
   _unchanged
 }
