@@ -377,3 +377,32 @@ Report: [round1.md](2026-12-16-gitleaks-fleet-install-design.external-review/rou
 | F1.5 | Fixed | Residual added: darwin-amd64 unmeasured until an Intel or work Mac runs setup | unjudged | accepted as fixed (operator: "All Addressed", 2026-12-16) |
 
 Stopped: reviewer recommended stopping in round 1
+
+## Amendments
+
+- finding R17 (2026-12-17, reviewer both): DIFFERS — Edge only: for a present line GITLEAKS_VER="" the spec's on-disk version is the empty string, which differs from the loaded version and so must warn and return 2, but the code's `-n ${_disk}` guard treats it as absent and stays silent; every other case (first matching line via sed|head -n1, exact warning text, loaded version still installed, rc 2 on success, silent on match/missing file/missing line) matches.
+- R17 -> `install_gitleaks` takes the on-disk version as the text between the double quotes of the first line matching `^GITLEAKS_VER="[^"]*"$` in `${DOTFILES_REPO_ROOT}/lib/constants.sh`; when that text is non-empty and differs from the loaded `GITLEAKS_VER`, it prints the warning `gitleaks: lib/constants.sh now pins <disk>, but this run loaded <loaded>; re-run setup to install <disk>`, still installs the loaded version, and returns 2 if that install succeeds; when they match, the value is empty, or the file or line is absent, it prints no such warning. — an empty pin is not a version to install, so a warning naming "" would only mislead; both reviewers judged every other R17 behaviour met, and no real constants file carries an empty pin.
+
+## Spec alignment (2026-12-17)
+
+- spec: docs/superpowers/specs/2026-12-16-gitleaks-fleet-install-design.md
+- anchor: 6fe628764939f6ec7423f8dbacb8496d2d80b363
+- in scope: R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11, R12, R13, R14, R15, R16, R17
+- out of scope: none
+
+### Findings
+
+| ID | Reviewer | Verdict | Reason | Amendment |
+| --- | --- | --- | --- | --- |
+| R17 | both | DIFFERS | Edge only: for a present line GITLEAKS_VER="" the spec's on-disk version is the empty string, which differs from the loaded version and so must warn and return 2, but the code's `-n ${_disk}` guard treats it as absent and stays silent; every other case (first matching line via sed\|head -n1, exact warning text, loaded version still installed, rc 2 on success, silent on match/missing file/missing line) matches. | - R17 -> `install_gitleaks` takes the on-disk version as the text between the double quotes of the first line matching `^GITLEAKS_VER="[^"]*"$` in `${DOTFILES_REPO_ROOT}/lib/constants.sh`; when that text is non-empty and differs from the loaded `GITLEAKS_VER`, it prints the warning `gitleaks: lib/constants.sh now pins <disk>, but this run loaded <loaded>; re-run setup to install <disk>`, still installs the loaded version, and returns 2 if that install succeeds; when they match, the value is empty, or the file or line is absent, it prints no such warning. — an empty pin is not a version to install, so a warning naming "" would only mislead; both reviewers judged every other R17 behaviour met, and no real constants file carries an empty pin. |
+
+### Reviewed
+
+- none
+
+### Verifications
+
+- V1: no evidence recorded
+- V2: no evidence recorded
+- V3: no evidence recorded
+- V4: no evidence recorded
