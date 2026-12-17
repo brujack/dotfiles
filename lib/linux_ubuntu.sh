@@ -1805,7 +1805,8 @@ _install_apt_keyring() {
 # Print the GitHub release asset URL for a tool at its pinned *_VER.
 # Usage: _release_asset_url <kind|yq|shellcheck|gitleaks> <amd64|arm64|darwin-amd64|darwin-arm64>
 # The darwin tokens are accepted for gitleaks only.
-# Returns 2 for an unknown tool, 3 for an unknown arch; prints nothing on failure.
+# Returns 2 for an unknown tool, 3 for an unknown arch or a darwin token on any
+# other tool; prints nothing on failure.
 _release_asset_url() {
   local _tool="${1:-}" _arch="${2:-}" _sc_arch _gl_arch _gl_os="linux"
   case "${_tool}" in

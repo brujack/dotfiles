@@ -3,7 +3,8 @@
 # lib/constants.sh before anything runs it. CI's secret-scan job calls this on
 # the gitleaks tarball; any tool _release_asset_sha knows works.
 #
-# Usage: verify-release-asset.sh <tool> <amd64|arm64> <file>
+# Usage: verify-release-asset.sh <tool> <amd64|arm64|darwin-amd64|darwin-arm64> <file>
+# (the darwin tokens are accepted for gitleaks only, as _release_asset_sha decides)
 # Exit: 0 verified, 1 not verified (pins recorded for another version, digest
 # mismatch, unreadable file), 2 usage (wrong arguments, unknown tool or arch).
 #
@@ -17,7 +18,7 @@ readonly _REPO_ROOT
 
 main() {
   if [[ $# -ne 3 ]]; then
-    printf "usage: %s <tool> <amd64|arm64> <file>\n" "$(basename "$0")" >&2
+    printf "usage: %s <tool> <amd64|arm64|darwin-amd64|darwin-arm64> <file>\n" "$(basename "$0")" >&2
     return 2
   fi
   local _tool="$1" _arch="$2" _file="$3"
