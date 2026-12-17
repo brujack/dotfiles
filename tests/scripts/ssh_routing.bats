@@ -15,7 +15,9 @@ FLEET_KEYS="claude RSA SHA256:HyybzFqGxxpc6ULjhoY+0ngIV62S4eDVFNQUfuRfwz4
 workstation RSA SHA256:MEreHUxobkfX8sFBOI4M6PYQKIeiZN5xQkC54kEyZFY
 studio RSA SHA256:Gl18+CJvTvF0+cWwZwy7uHYyQff4pJZvaNnELveMoBQ
 laptop RSA SHA256:CsTEHnwcjn+xHj/iNbl/Ss2i5MeXjH7Xrzlslq0fxB0
-ratna RSA SHA256:+8yGFVrYr/47ypoL+B8YzHutzTw9MbhccGUQUfjkRps"
+ratna RSA SHA256:+8yGFVrYr/47ypoL+B8YzHutzTw9MbhccGUQUfjkRps
+cruncher RSA SHA256:uhc7WFXck++R357MUzGhEbRe8fLEVumnTf81K5pLVaY
+[cruncher]:2222 RSA SHA256:I7r8QCDZ38E4cFwI8LViTmDOzzG2JNDopUs0+tv0GZA"
 
 setup() {
   unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
@@ -238,12 +240,12 @@ fleet_ids() {
   local fleet="${REPO_ROOT}/.ssh/known_hosts_fleet" lit plat name pin=0 free=0
   local want=$'\nhostkeyalgorithms rsa-sha2-512,rsa-sha2-256\n'
   local full
-  for full in claude workstation studio studio-1 laptop laptop-1 ratna ratna-1; do
+  for full in claude workstation studio studio-1 laptop laptop-1 ratna ratna-1 cruncher; do
     full="${full}.home.conecrazy.ca"
     ssh-keygen -F "${full}" -f "${fleet}" > /dev/null || { printf 'not in known_hosts_fleet: %s\n' "${full}"; return 1; }
   done
   for lit in $(config_literals) github.com example.org 192.168.51.17 192.168.51.12 192.168.51.20 \
-    {claude,workstation,studio,studio-1,laptop,laptop-1,ratna,ratna-1}.home.conecrazy.ca; do
+    {claude,workstation,studio,studio-1,laptop,laptop-1,ratna,ratna-1,cruncher}.home.conecrazy.ca; do
     for plat in Darwin Linux; do
       resolve "${plat}" "${lit}"
       [ "${status}" -eq 0 ]
@@ -307,8 +309,8 @@ fleet_ids() {
   run ! command grep -q '^|' "${file}"
   run ssh-keygen -lf "${file}"
   [ "${status}" -eq 0 ]
-  [ "${#lines[@]}" -eq 5 ]
-  [ "$(printf '%s\n' "${output}" | awk '$4 == "(RSA)" && $1 == 4096' | wc -l)" -eq 5 ]
+  [ "${#lines[@]}" -eq 7 ]
+  [ "$(printf '%s\n' "${output}" | awk '$4 == "(RSA)" && $1 == 4096' | wc -l)" -eq 7 ]
   [ "$(printf '%s\n' "${output}" | awk '{ split($3, n, ","); gsub(/[()]/, "", $4); print n[1], $4, $2 }' | LC_ALL=C sort)" = "$(printf '%s\n' "${FLEET_KEYS}" | LC_ALL=C sort)" ]
 }
 
@@ -343,15 +345,22 @@ fleet_ids() {
 }
 
 @test "known_hosts_fleet: every short host name has its full name on the same line" {
-  local fleet="${REPO_ROOT}/.ssh/known_hosts_fleet" names short n=0
+  local fleet="${REPO_ROOT}/.ssh/known_hosts_fleet" names short full n=0
   while read -r names; do
     for short in $(printf '%s\n' "${names}" | tr ',' '\n' | command grep -vE '[.]|-home$'); do
-      [[ ",${names}," == *",${short}.home.conecrazy.ca,"* ]] || { printf 'no full name: %s\n' "${short}"; return 1; }
+      # A non-default port is written [name]:port; its full name keeps the port.
+      if [[ "${short}" =~ ^\[([^]]+)\]:([0-9]+)$ ]]; then
+        full="[${BASH_REMATCH[1]}.home.conecrazy.ca]:${BASH_REMATCH[2]}"
+      else
+        full="${short}.home.conecrazy.ca"
+      fi
+      [[ ",${names}," == *",${full},"* ]] || { printf 'no full name: %s\n' "${short}"; return 1; }
       n=$((n + 1))
     done
   done < <(awk '!/^#/ && NF { print $1 }' "${fleet}")
-  # claude, workstation, studio, studio-1, laptop, laptop-1, ratna, ratna-1
-  [ "${n}" -eq 8 ]
+  # claude, workstation, studio, studio-1, laptop, laptop-1, ratna, ratna-1, cruncher,
+  # [cruncher]:2222
+  [ "${n}" -eq 10 ]
 }
 
 # The fleet hostnames other than claude and workstation (which route through the
