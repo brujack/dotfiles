@@ -43,7 +43,8 @@ except Exception:
 }
 
 # _pin_slots <tool> -- print one "label|PIN_VARIABLE|asset-url" line per pin of <tool>.
-# kind, yq, shellcheck and gitleaks pin an amd64/arm64 pair and take both from the
+# kind, yq and shellcheck pin an amd64/arm64 pair; gitleaks adds darwin-amd64 and
+# darwin-arm64 (four slots). All take their URL and variable from the
 # lib/linux_ubuntu.sh helpers. uv and elan pin two release assets each (Linux x86_64, macOS arm64)
 # and have no such pair, so their mapping lives here, not in _release_asset_sha's arch table.
 _pin_slots() {
@@ -59,7 +60,9 @@ _pin_slots() {
     printf 'darwin-arm64|ELAN_SHA256_DARWIN_ARM64|https://github.com/leanprover/elan/releases/download/v%s/elan-aarch64-apple-darwin.tar.gz\n' "${ELAN_VER}"
     return 0
   fi
-  for _arch in amd64 arm64; do
+  local -a _slot_arches=(amd64 arm64)
+  [[ "${_tool}" == gitleaks ]] && _slot_arches+=(darwin-amd64 darwin-arm64)
+  for _arch in "${_slot_arches[@]}"; do
     _url="$(_release_asset_url "${_tool}" "${_arch}")" || {
       printf "%s: %s: no release asset URL\n" "${_tool}" "${_arch}" >&2
       return 1
@@ -146,7 +149,7 @@ _resolve_pins() {
   }
 
   local _i
-  for _i in 0 1; do
+  for _i in "${!_arches[@]}"; do
     _arch="${_arches[_i]}" _asset="${_assets[_i]}" _var="${_vars[_i]}"
     _raw="$(_digest_from_body "${_body}" "${_asset}")"
     _hex="${_raw#sha256:}"
@@ -166,7 +169,7 @@ _resolve_pins() {
   done
   rm -f "${_body}"
 
-  for _i in 0 1; do
+  for _i in "${!_arches[@]}"; do
     _var="${_vars[_i]}"
     [[ "${!_var}" == "${_news[_i]}" ]] || _UPDATES+=("${_tool}|${_arches[_i]}|${_var}|${_news[_i]}")
   done

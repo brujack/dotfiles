@@ -288,6 +288,10 @@ _elan_caller_env() {
 
 _elan_full_run() {
   _elan_caller_env
+  # Keep the real gitleaks download out of a full run: its FAIL would otherwise
+  # make run_update exit 1 by itself and mask whether elan's FAIL propagates.
+  # shellcheck disable=SC2329 # invoked by run_update's gitleaks section
+  install_gitleaks() { return 0; }
   unset UPDATE_BREW UPDATE_PIP UPDATE_GEMS UPDATE_MAS UPDATE_CLAUDE UPDATE_PKGS
   export UPDATE_LOG_PATH="${BATS_TEST_TMPDIR}/update.log"
 }

@@ -17,6 +17,9 @@ setup() {
   export MOCK_CALLS_FILE="${BATS_TEST_TMPDIR}/mock_calls"
   touch "${MOCK_CALLS_FILE}"
   load_setup_env
+  # A full run_update must not reach the real gitleaks download; defined after
+  # load_setup_env, which would otherwise overwrite it with the real library.
+  install_gitleaks() { return 0; }
   unset PYENV_ROOT
   export HOME="${BATS_TEST_TMPDIR}/home"
   mkdir -p "${HOME}"

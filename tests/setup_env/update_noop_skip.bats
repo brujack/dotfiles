@@ -10,6 +10,9 @@ setup() {
   export MOCK_CALLS_FILE="${BATS_TEST_TMPDIR}/mock_calls"
   touch "${MOCK_CALLS_FILE}"
   load_setup_env
+  # A full run_update must not reach the real gitleaks download; defined after
+  # load_setup_env, which would otherwise overwrite it with the real library.
+  install_gitleaks() { return 0; }
   # detect_env exports the real profile's HAS_* flags; each test sets its own.
   unset HAS_AWS HAS_RUST
   unset PYENV_ROOT
