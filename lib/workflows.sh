@@ -592,6 +592,15 @@ run_setup_user() {
   # triggers errexit regardless of the command's exit status, matching the
   # pre-existing `setup_ai_config || return 1` style used everywhere else
   # in this function.
+  # install_gitleaks runs first because the hooks it serves scan for secrets
+  # at push time; rc 1 is a failed install (warn), rc 2 means the checkout was
+  # ahead of the loaded constants, which install_gitleaks already warned about.
+  # The sweep runs in every case.
+  local _gitleaks_rc=0
+  install_gitleaks || _gitleaks_rc=$?
+  if [[ ${_gitleaks_rc} -eq 1 ]]; then
+    log_warn "gitleaks install failed — pushes in repos whose pre-push hook scans for secrets will block until it succeeds; re-run ./setup_env.sh -t setup_user or a full ./setup_env.sh -t update (not --brew-only or --claude-only)"
+  fi
   local _hooks_rc=0
   install_git_hooks_all_repos || _hooks_rc=$?
   if [[ ${_hooks_rc} -eq 1 ]]; then
@@ -1413,6 +1422,17 @@ run_update() {
       _update_write_detail_from_err "legacy-rsync" "warning output"
     fi
 
+    # Before git-hooks: the hooks it installs scan for secrets with this binary.
+    # rc 2 (checkout was ahead of the loaded constants) is a WARN, not a FAIL.
+    _update_record_start "gitleaks"
+    install_gitleaks 2>&1 | tee "${_DOTFILES_RUN_TMPDIR}/err_gitleaks"
+    local _gitleaks_rc="${PIPESTATUS[0]}"
+    _update_record_end "gitleaks" "$(( _gitleaks_rc == 2 ? 0 : _gitleaks_rc ))"
+    if [[ ${_gitleaks_rc} -eq 2 ]]; then
+      _update_warn "gitleaks" "dotfiles checkout was behind master; re-run update to install the newly pinned version"
+      _update_write_detail_from_err "gitleaks" "warning output"
+    fi
+
     # Must run after git-repos/legacy-rsync: sync_git_repos is what pulls
     # each repo's hook sources, so a sweep placed before it installs the
     # previous cycle's hooks and reports success.
@@ -2007,7 +2027,7 @@ _update_release_pin() {
   fi
   printf "  Updated %s → %s\n" "${_var}" "${_latest}"
   if [[ "${_tool}" == "gitleaks" ]]; then
-    printf "  %s: commit lib/constants.sh and merge the PR; CI's secret-scan job downloads and verifies %s, nothing installs it locally\n" \
+    printf "  %s: commit lib/constants.sh and merge the PR, re-pin _PG_GITLEAKS_VERSION in all nine hook stubs in the same rollout, then on each machine run git -C <dotfiles checkout> pull --ff-only followed by ./setup_env.sh -t setup_user (or a full ./setup_env.sh -t update); %s installs beside the old version\n" \
       "${_tool}" "${_latest}"
   else
     printf "  %s: commit lib/constants.sh and merge the PR, then run ./setup_env.sh -t developer on each Linux box to install %s\n" \
@@ -2316,8 +2336,8 @@ run_check_versions() {
   _run_cv_pinned_release "shellcheck" "${SHELLCHECK_VER}" "koalaman/shellcheck" "SHELLCHECK_VER"
   _run_cv_pinned_release "vagrant"    "${VAGRANT_VER}"    "hashicorp/vagrant"   "VAGRANT_VER"
   _run_cv_pinned_release "packer"     "${PACKER_VER}"     "hashicorp/packer"    "PACKER_VER"
-  # By the pin, not a local binary: CI downloads and verifies GITLEAKS_VER, and
-  # nothing installs gitleaks on a machine.
+  # By the pin: setup_user and update install GITLEAKS_VER per version under
+  # ~/.local/share/dotfiles/pinned, and CI downloads and verifies it.
   _run_cv_pinned_release "gitleaks"   "${GITLEAKS_VER}"   "gitleaks/gitleaks"   "GITLEAKS_VER"
   _run_cv_pinned_release "kind"       "${KIND_VER}"       "kubernetes-sigs/kind" "KIND_VER"
   _check_cv_homebrew_install

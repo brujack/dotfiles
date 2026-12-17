@@ -1125,7 +1125,10 @@ _nv_reboot_count() {
 # Full run_update (every UPDATE_* flag unset, so _run_all=1) with the neighbouring
 # sections stubbed; install_gitleaks is the only stub that varies. Each helper
 # records into MOCK_CALLS_FILE so the tests can prove git-hooks still ran.
+# HAS_AWS and HAS_RUST come from the host's real profile; left set, the aws
+# section's signature check fails here and turns the run's rc non-zero.
 _stub_run_update_neighbours() {
+  unset HAS_AWS HAS_RUST
   setup_ai_config() { return 0; }
   sync_git_repos() { return 0; }
   sync_legacy_dirs() { return 0; }
