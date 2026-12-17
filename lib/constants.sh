@@ -17,13 +17,19 @@ BATS_VER="1.14.0"
 # read by lib/workflows.sh:run_check_versions (_run_cv_pinned_release) and, with the three
 # pins below, by scripts/verify-release-asset.sh in CI's secret-scan job, which
 # refuses to run gitleaks unless GITLEAKS_SHA256_FOR_VER equals this value and
-# the download matches GITLEAKS_SHA256_AMD64. check-versions --update moves all
-# four together through scripts/refresh-sha256-pins.sh.
+# the download matches GITLEAKS_SHA256_AMD64 (CI uses the linux amd64 pin). The four
+# per-platform pins (linux and darwin, amd64 and arm64) cover every machine dotfiles
+# installs gitleaks on. check-versions --update moves all of them together through
+# scripts/refresh-sha256-pins.sh.
 GITLEAKS_VER="8.30.1"
 # read by lib/linux_ubuntu.sh:_release_asset_sha
 GITLEAKS_SHA256_AMD64="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
 # read by lib/linux_ubuntu.sh:_release_asset_sha
 GITLEAKS_SHA256_ARM64="e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"
+# read by lib/linux_ubuntu.sh:_release_asset_sha
+GITLEAKS_SHA256_DARWIN_AMD64="dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709"
+# read by lib/linux_ubuntu.sh:_release_asset_sha
+GITLEAKS_SHA256_DARWIN_ARM64="b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5"
 # read by scripts/refresh-sha256-pins.sh and scripts/verify-release-asset.sh
 GITLEAKS_SHA256_FOR_VER="8.30.1"
 # npm global packages — pinned by exact version at both lib/workflows.sh call sites.

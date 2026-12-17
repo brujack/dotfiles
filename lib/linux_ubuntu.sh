@@ -1803,10 +1803,11 @@ _install_apt_keyring() {
 }
 
 # Print the GitHub release asset URL for a tool at its pinned *_VER.
-# Usage: _release_asset_url <kind|yq|shellcheck|gitleaks> <amd64|arm64>
+# Usage: _release_asset_url <kind|yq|shellcheck|gitleaks> <amd64|arm64|darwin-amd64|darwin-arm64>
+# The darwin tokens are accepted for gitleaks only.
 # Returns 2 for an unknown tool, 3 for an unknown arch; prints nothing on failure.
 _release_asset_url() {
-  local _tool="${1:-}" _arch="${2:-}" _sc_arch _gl_arch
+  local _tool="${1:-}" _arch="${2:-}" _sc_arch _gl_arch _gl_os="linux"
   case "${_tool}" in
     kind | yq | shellcheck | gitleaks) ;;
     *) return 2 ;;
@@ -1814,6 +1815,14 @@ _release_asset_url() {
   case "${_arch}" in
     amd64) _sc_arch="x86_64" _gl_arch="x64" ;;
     arm64) _sc_arch="aarch64" _gl_arch="arm64" ;;
+    darwin-amd64)
+      [[ "${_tool}" == "gitleaks" ]] || return 3
+      _gl_os="darwin" _gl_arch="x64"
+      ;;
+    darwin-arm64)
+      [[ "${_tool}" == "gitleaks" ]] || return 3
+      _gl_os="darwin" _gl_arch="arm64"
+      ;;
     *) return 3 ;;
   esac
   case "${_tool}" in
@@ -1828,15 +1837,16 @@ _release_asset_url() {
         "${SHELLCHECK_VER}" "${SHELLCHECK_VER}" "${_sc_arch}"
       ;;
     gitleaks)
-      printf 'https://github.com/gitleaks/gitleaks/releases/download/v%s/gitleaks_%s_linux_%s.tar.gz\n' \
-        "${GITLEAKS_VER}" "${GITLEAKS_VER}" "${_gl_arch}"
+      printf 'https://github.com/gitleaks/gitleaks/releases/download/v%s/gitleaks_%s_%s_%s.tar.gz\n' \
+        "${GITLEAKS_VER}" "${GITLEAKS_VER}" "${_gl_os}" "${_gl_arch}"
       ;;
   esac
 }
 
 # Print "<VARIABLE> <value>" for a tool's sha256 pin. Explicit case so a grep
 # for a pin variable finds its reader.
-# Usage: _release_asset_sha <kind|yq|shellcheck|gitleaks> <amd64|arm64>
+# Usage: _release_asset_sha <kind|yq|shellcheck|gitleaks> <amd64|arm64|darwin-amd64|darwin-arm64>
+# The darwin tokens are accepted for gitleaks only.
 # Returns 2 for an unknown tool, 3 for an unknown arch.
 _release_asset_sha() {
   local _tool="${1:-}" _arch="${2:-}"
@@ -1846,6 +1856,7 @@ _release_asset_sha() {
   esac
   case "${_arch}" in
     amd64 | arm64) ;;
+    darwin-amd64 | darwin-arm64) [[ "${_tool}" == "gitleaks" ]] || return 3 ;;
     *) return 3 ;;
   esac
   case "${_tool}:${_arch}" in
@@ -1857,6 +1868,8 @@ _release_asset_sha() {
     shellcheck:arm64) printf '%s %s\n' SHELLCHECK_SHA256_ARM64 "${SHELLCHECK_SHA256_ARM64}" ;;
     gitleaks:amd64) printf '%s %s\n' GITLEAKS_SHA256_AMD64 "${GITLEAKS_SHA256_AMD64}" ;;
     gitleaks:arm64) printf '%s %s\n' GITLEAKS_SHA256_ARM64 "${GITLEAKS_SHA256_ARM64}" ;;
+    gitleaks:darwin-amd64) printf '%s %s\n' GITLEAKS_SHA256_DARWIN_AMD64 "${GITLEAKS_SHA256_DARWIN_AMD64}" ;;
+    gitleaks:darwin-arm64) printf '%s %s\n' GITLEAKS_SHA256_DARWIN_ARM64 "${GITLEAKS_SHA256_DARWIN_ARM64}" ;;
   esac
 }
 
