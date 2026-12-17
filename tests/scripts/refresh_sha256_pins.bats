@@ -674,3 +674,76 @@ _shim_fail() {
   [ "$status" -eq 2 ]
   [[ "$output" == *"kind|yq|shellcheck|gitleaks|uv|elan"* ]]
 }
+
+# _slots <tool> -- _pin_slots output. The script is never sourced (it ends in
+# `main "$@"`), so drop that last line and load its functions in a child shell.
+_slots() {
+  bash -c '
+    source <(sed "\$d" "$1")
+    source "$2"
+    source "$3/lib/helpers.sh"
+    source "$3/lib/linux_ubuntu.sh"
+    _pin_slots "$4"
+  ' _ "${SCRIPT}" "${C}" "${REPO_ROOT}" "$1"
+}
+
+# _gitleaks_json <darwin-x64 digest> <darwin-arm64 digest> -- release JSON whose
+# linux digests equal the committed pins, so only the darwin slots can differ.
+_gitleaks_json() {
+  local _v
+  _v="$(_val GITLEAKS_VER)"
+  _release_json \
+    "gitleaks_${_v}_linux_x64.tar.gz" "sha256:$(_val GITLEAKS_SHA256_AMD64)" \
+    "gitleaks_${_v}_linux_arm64.tar.gz" "sha256:$(_val GITLEAKS_SHA256_ARM64)" \
+    "gitleaks_${_v}_darwin_x64.tar.gz" "sha256:$1" \
+    "gitleaks_${_v}_darwin_arm64.tar.gz" "sha256:$2"
+}
+
+@test "_pin_slots gitleaks prints four slots in R5 order" {
+  run _slots gitleaks
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 4 ]
+  [ "$(cut -d'|' -f1,2 <<<"${lines[0]}")" = "amd64|GITLEAKS_SHA256_AMD64" ]
+  [ "$(cut -d'|' -f1,2 <<<"${lines[1]}")" = "arm64|GITLEAKS_SHA256_ARM64" ]
+  [ "$(cut -d'|' -f1,2 <<<"${lines[2]}")" = "darwin-amd64|GITLEAKS_SHA256_DARWIN_AMD64" ]
+  [ "$(cut -d'|' -f1,2 <<<"${lines[3]}")" = "darwin-arm64|GITLEAKS_SHA256_DARWIN_ARM64" ]
+}
+
+@test "_pin_slots kind, uv and elan each print exactly two slots" {
+  local _t
+  for _t in kind uv elan; do
+    run _slots "${_t}"
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" -eq 2 ]
+  done
+}
+
+@test "gitleaks: only the darwin arm64 digest differs, --accept-changed rewrites only that pin" {
+  _gitleaks_json "$(_val GITLEAKS_SHA256_DARWIN_AMD64)" "${DA}"
+  _snapshot
+  _listen
+  run "${SCRIPT}" --constants "${C}" --accept-changed gitleaks
+  [ "$status" -eq 0 ]
+  [ "$(_val GITLEAKS_SHA256_DARWIN_ARM64)" = "${DA}" ]
+  [ "$(diff "${BATS_TEST_TMPDIR}/before" "${C}" | grep -c '^>')" -eq 1 ]
+}
+
+@test "gitleaks: only the darwin x64 digest differs, --accept-changed rewrites only that pin" {
+  _gitleaks_json "${DB}" "$(_val GITLEAKS_SHA256_DARWIN_ARM64)"
+  _snapshot
+  _listen
+  run "${SCRIPT}" --constants "${C}" --accept-changed gitleaks
+  [ "$status" -eq 0 ]
+  [ "$(_val GITLEAKS_SHA256_DARWIN_AMD64)" = "${DB}" ]
+  [ "$(diff "${BATS_TEST_TMPDIR}/before" "${C}" | grep -c '^>')" -eq 1 ]
+}
+
+@test "gitleaks: a darwin-only change at an unchanged version is refused without --accept-changed" {
+  _gitleaks_json "$(_val GITLEAKS_SHA256_DARWIN_AMD64)" "${DA}"
+  _snapshot
+  _listen
+  run "${SCRIPT}" --constants "${C}" gitleaks
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"asset changed at unchanged version"* ]]
+  _unchanged
+}
