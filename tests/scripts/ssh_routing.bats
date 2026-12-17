@@ -390,3 +390,58 @@ other_fleet_names() {
   [ -n "${listed}" ]
   [ "${listed}" = "$(other_fleet_names)" ]
 }
+
+# cruncher answers on 22 (WSL, account bruce) and 2222 (Windows OpenSSH, account
+# bruja). Host blocks cannot match a port, so the 2222 user comes from a Match on
+# the target port; cruncher-win names that endpoint (spec section 7).
+resolve_port() {
+  FAKE_UNAME="$1" run ssh -G -F "${CONFIG}" -p "$2" "$3"
+  output="${output:+$'\n'${output}$'\n'}"
+}
+
+@test "cruncher on port 2222 logs in as bruja on both platforms" {
+  local plat host
+  for plat in Darwin Linux; do
+    for host in cruncher cruncher.home.conecrazy.ca; do
+      resolve_port "${plat}" 2222 "${host}"
+      [ "${status}" -eq 0 ]
+      [[ "${output}" == *$'\nuser bruja\n'* ]] || { printf 'not bruja: %s (%s)\n' "${host}" "${plat}"; return 1; }
+    done
+  done
+}
+
+@test "cruncher on port 22 keeps the WSL account, not bruja" {
+  local plat
+  for plat in Darwin Linux; do
+    resolve_port "${plat}" 22 cruncher
+    [ "${status}" -eq 0 ]
+    [[ "${output}" != *$'\nuser bruja\n'* ]]
+    resolve "${plat}" cruncher
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *$'\nport 22\n'* ]]
+    [[ "${output}" != *$'\nuser bruja\n'* ]]
+  done
+}
+
+@test "cruncher-win is cruncher's Windows sshd: port 2222, bruja, RSA only, fleet_rsa first" {
+  local plat
+  for plat in Darwin Linux; do
+    resolve "${plat}" cruncher-win
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *$'\nhostname cruncher\n'* ]]
+    [[ "${output}" == *$'\nport 2222\n'* ]]
+    [[ "${output}" == *$'\nuser bruja\n'* ]]
+    [[ "${output}" == *$'\nhostkeyalgorithms rsa-sha2-512,rsa-sha2-256\n'* ]]
+    [[ "${output}" == *$'\nidentitiesonly yes\n'* ]]
+    [[ "$(printf '%s\n' "${output}" | awk '$1 == "identityfile" { print $2; exit }')" == *"/.ssh/fleet_rsa" ]]
+  done
+  ssh-keygen -F '[cruncher]:2222' -f "${REPO_ROOT}/.ssh/known_hosts_fleet" | command grep -q 'ssh-rsa'
+}
+
+@test "cruncher-win sets User bruja in its own block, not only through the Match exec" {
+  # Win32-OpenSSH runs Match exec through cmd.exe, where test is missing, so a
+  # Windows client gets bruja for the alias only from this literal line.
+  run awk '$1 == "Host" || $1 == "Match" { inblock = ($1 == "Host" && $2 == "cruncher-win") } inblock && $1 == "User" { print $2 }' "${CONFIG}"
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "bruja" ]
+}
