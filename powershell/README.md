@@ -43,14 +43,14 @@ Bootstrap refuses, prints why and exits 1 when:
 
 ## Re-runs
 
-Run `setup_windows.ps1` from an elevated pwsh 7 (Windows PowerShell 5.1 is refused with a pointer to `bootstrap.ps1`).
+Run `setup_windows.ps1` from an elevated pwsh 7 (Windows PowerShell 5.1 is refused with a pointer to `bootstrap.ps1`). Use the MSI pwsh at `$env:ProgramFiles\PowerShell\7\pwsh.exe`, which `bootstrap.ps1` installs. A Microsoft Store pwsh (its `$PSHOME` is under `WindowsApps`) is refused before any step: elevated, it still cannot write `HKLM` (`Requested registry access is not allowed`, measured on cruncher with pwsh 7.7.1).
 
-| Command | Effect |
-| --- | --- |
-| `-setup` | First run applies machine settings and writes the marker, the `SetupApplied` value under `HKLM:\SOFTWARE\dotfiles`. With the marker present it only reports drift. |
-| `-setup -Enforce` | Re-applies machine settings over the marker. |
-| `-update` | Updates packages, modules and Windows. |
-| `-update -Reboot` | As `-update`, and restarts right away when Windows Update needs it; any other pending restart (a Chocolatey 3010, a feature) is only reported. |
+| Command           | Effect                                                                                                                                                             |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `-setup`          | First run applies machine settings and writes the marker, the `SetupApplied` value under `HKLM:\SOFTWARE\dotfiles`. With the marker present it only reports drift. |
+| `-setup -Enforce` | Re-applies machine settings over the marker.                                                                                                                       |
+| `-update`         | Updates packages, modules and Windows.                                                                                                                             |
+| `-update -Reboot` | As `-update`, and restarts right away when Windows Update needs it; any other pending restart (a Chocolatey 3010, a feature) is only reported.                     |
 
 `-Enforce` needs `-setup`, `-Reboot` needs `-update`, and exactly one of `-setup` or `-update` is required; otherwise it prints `usage: setup_windows.ps1 -setup [-Enforce] | -update [-Reboot]` and exits 1.
 

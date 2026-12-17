@@ -1449,6 +1449,15 @@ function Test-IsElevated {
   ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+# A Microsoft Store (MSIX) pwsh runs from WindowsApps. Elevated, it still cannot write HKLM:
+# Write-SetupMarker failed "Requested registry access is not allowed" on cruncher (pwsh 7.7.1,
+# 2026-12-17) while a powershell.exe child wrote the same key. Its HKCU writes may also be
+# redirected into a private hive, so setup refuses the whole host rather than patching each write.
+function Test-PackagedPowerShell {
+  param([Parameter(Mandatory)][AllowEmptyString()][string]$Path)
+  $Path -match '(?i)\\WindowsApps\\'
+}
+
 # Returns the exit code; never calls exit (the guard line below does).
 function Invoke-Main {
   param(
@@ -1458,10 +1467,15 @@ function Invoke-Main {
     [switch]$Reboot,
     [string]$Edition = $PSVersionTable.PSEdition,
     [bool]$IsElevated = (Test-IsElevated),
-    [bool]$OnWindows = [bool]$IsWindows
+    [bool]$OnWindows = [bool]$IsWindows,
+    [string]$PSHomePath = $PSHOME
   )
   if ($Edition -eq 'Desktop') {
     Write-Information 'setup_windows.ps1 needs PowerShell 7; on a new machine run bootstrap.ps1' -InformationAction Continue
+    return 1
+  }
+  if ($OnWindows -and (Test-PackagedPowerShell -Path $PSHomePath)) {
+    Write-Information 'setup_windows.ps1 cannot run under the Microsoft Store pwsh, which cannot write HKLM; run it with: & "$env:ProgramFiles\PowerShell\7\pwsh.exe" -File setup_windows.ps1 <switches> (bootstrap.ps1 installs that pwsh)' -InformationAction Continue
     return 1
   }
   if ($OnWindows -and -Not $IsElevated) {
