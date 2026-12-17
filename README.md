@@ -478,7 +478,7 @@ Dotfiles live at the repo root. `.claude/` and `.cursor/` live in the ai-config 
 2. Enable WSL2: `wsl --install` in an elevated PowerShell terminal
 3. Install Ubuntu from the Microsoft Store (or `wsl --install -d Ubuntu`)
 4. Clone this repo into WSL: `git clone git@github.com:<your-fork>/dotfiles.git ~/git-repos/personal/dotfiles`
-5. Run `powershell/setup_windows.ps1` in an elevated PowerShell terminal to set up native Windows tooling (Chocolatey, Claude Code, Cursor, symlinks into `~/.claude/` and `~/.cursor/`)
+5. Run `powershell/setup_windows.ps1` in an elevated PowerShell 7 terminal, using the MSI pwsh at `$env:ProgramFiles\PowerShell\7\pwsh.exe` (a Microsoft Store pwsh is refused: it cannot write HKLM), to set up native Windows tooling (Chocolatey, Claude Code, Cursor, symlinks into `~/.claude/` and `~/.cursor/`)
 6. Inside WSL, run `./setup_env.sh -t setup`
 
 ## Claude Code Integration
