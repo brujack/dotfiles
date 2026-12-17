@@ -13,6 +13,10 @@ setup() {
   export HOME="${BATS_TEST_TMPDIR}"
   _STUB_LOG="${BATS_TEST_TMPDIR}/installer.argv"
   : > "${_STUB_LOG}"
+  # Independent of the live lib/constants.sh: a fixture holding the real pin line.
+  _CONSTS="${BATS_TEST_TMPDIR}/constants.sh"
+  command grep '^GITLEAKS_VER=' "${REPO_ROOT}/lib/constants.sh" > "${_CONSTS}"
+  export _GITLEAKS_CONSTANTS_FILE="${_CONSTS}"
 }
 
 # _stub_installer <rc>: replaces _install_pinned_release_binary with a recorder
@@ -142,6 +146,56 @@ _assert_call() {
   [[ "${output}" == "0" ]]
 }
 
+# ── stale-checkout check (R16, R17) ─────────────────────────────────────────
+
+@test "install_gitleaks: stale constants warn, return 2 and install the loaded version" {
+  _stub_installer 0
+  printf 'GITLEAKS_VER="9.9.9"\n' > "${_CONSTS}"
+  _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -2 install_gitleaks
+  [[ "${output}" == *"gitleaks: lib/constants.sh now pins 9.9.9, but this run loaded 8.30.1; re-run setup to install 9.9.9"* ]]
+  _assert_call linux_x64 GITLEAKS_SHA256_AMD64
+}
+
+@test "install_gitleaks: stale constants with an installer failure return 1" {
+  _stub_installer 1
+  printf 'GITLEAKS_VER="9.9.9"\n' > "${_CONSTS}"
+  _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -1 install_gitleaks
+}
+
+@test "install_gitleaks: matching constants give no warning and rc 0" {
+  _stub_installer 0
+  _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_gitleaks
+  [[ "${output}" != *"now pins"* ]]
+}
+
+@test "install_gitleaks: constants without the pin line give no warning and rc 0" {
+  _stub_installer 0
+  printf 'OTHER_VER="1.0.0"\n' > "${_CONSTS}"
+  _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_gitleaks
+  [[ "${output}" != *"now pins"* ]]
+}
+
+@test "install_gitleaks: a missing constants file gives no warning and rc 0" {
+  _stub_installer 0
+  _GITLEAKS_CONSTANTS_FILE="${BATS_TEST_TMPDIR}/absent.sh"
+  _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_gitleaks
+  [[ "${output}" != *"now pins"* ]]
+}
+
+@test "install_gitleaks: outside bats _GITLEAKS_CONSTANTS_FILE is ignored" {
+  run -0 env -u BATS_TEST_TMPDIR \
+    _GITLEAKS_CONSTANTS_FILE="${_CONSTS}" \
+    _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 HOME="${HOME}" \
+    bash -c '
+      source "'"${REPO_ROOT}"'/tests/helpers/common.bash"
+      load_setup_env
+      printf "GITLEAKS_VER=\"9.9.9\"\n" > "'"${_CONSTS}"'"
+      _install_pinned_release_binary() { return 0; }
+      install_gitleaks
+    '
+  [[ "${output}" != *"now pins 9.9.9"* ]]
+}
+
 # ── end to end with the real installer ───────────────────────────────────────
 #
 # curl is a test-local shim that logs its argv and copies a real gitleaks-shaped
@@ -150,7 +204,15 @@ _assert_call() {
 _e2e_setup() {
   local _payload="${BATS_TEST_TMPDIR}/payload" _tar="${BATS_TEST_TMPDIR}/gitleaks-fixture.tar.gz"
   mkdir -p "${_payload}"
-  printf '#!/usr/bin/env bash\nprintf "gitleaks version 8.30.1\\n"\n' > "${_payload}/gitleaks"
+  cat > "${_payload}/gitleaks" << 'FIXTURE'
+#!/usr/bin/env bash
+# Mirrors the real binary: --version prints "gitleaks version X", version prints bare X.
+case "$1" in
+  --version) printf 'gitleaks version 8.30.1\n' ;;
+  version) printf '8.30.1\n' ;;
+  *) exit 1 ;;
+esac
+FIXTURE
   chmod +x "${_payload}/gitleaks"
   (cd "${_payload}" && tar -czf "${_tar}" gitleaks)
   export _GITLEAKS_SHA256
@@ -184,8 +246,10 @@ SHIM
   _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_gitleaks
   [[ -x "${_PINNED_DIR}/gitleaks" ]]
   [[ "$(stat -c '%a' "${_PINNED_DIR}/gitleaks" 2> /dev/null || stat -f '%Lp' "${_PINNED_DIR}/gitleaks")" == "755" ]]
-  run -0 "${_PINNED_DIR}/gitleaks" version
+  run -0 "${_PINNED_DIR}/gitleaks" --version
   [[ "${output}" == "gitleaks version 8.30.1" ]]
+  run -0 "${_PINNED_DIR}/gitleaks" version
+  [[ "${output}" == "8.30.1" ]]
   [[ "$(wc -l < "${_CURL_LOG}")" -eq 1 ]]
 
   _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_gitleaks
