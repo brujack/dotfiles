@@ -2379,6 +2379,7 @@ Describe "Invoke-Main" {
     Mock Invoke-DotfilesSetup  { $script:calls += 'setup' }
     Mock Invoke-DotfilesUpdate { $script:calls += 'update' }
     Mock Write-Information { $script:out.Add("$MessageData") }
+    $script:PackagedPwshMessage = 'setup_windows.ps1 cannot run under the Microsoft Store pwsh, which cannot write HKLM; run it with: & "$env:ProgramFiles\PowerShell\7\pwsh.exe" -File setup_windows.ps1 <switches> (bootstrap.ps1 installs that pwsh)'
   }
 
   Context "checks" {
@@ -2403,6 +2404,47 @@ Describe "Invoke-Main" {
     It "checks elevation before the switches" {
       Invoke-Main -Edition 'Core' -IsElevated $false -OnWindows $true | Should -Be 1
       $script:out | Should -Be @('setup_windows.ps1 must run as Administrator')
+    }
+    It "refuses <name> with the packaged-pwsh message" -ForEach @(
+      @{ name = '-Setup';  a = @{ Setup = $true } }
+      @{ name = '-Update'; a = @{ Update = $true } }
+    ) {
+      $args2 = $a
+      Invoke-Main @args2 -Edition 'Core' -IsElevated $true -OnWindows $true `
+        -PSHomePath 'C:\Program Files\WindowsApps\Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe' | Should -Be 1
+      $script:out | Should -Be @($script:PackagedPwshMessage)
+      $script:calls | Should -BeNullOrEmpty
+    }
+    It "matches the WindowsApps directory case-insensitively" {
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true `
+        -PSHomePath 'C:\PROGRAM FILES\windowsapps\Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe' | Should -Be 1
+      $script:calls | Should -BeNullOrEmpty
+    }
+    It "accepts the MSI pwsh under Program Files\PowerShell\7" {
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true -PSHomePath 'C:\Program Files\PowerShell\7' | Should -Be 0
+      $script:calls | Should -Be @('setup')
+      $script:out | Should -BeNullOrEmpty
+    }
+    It "does not refuse a path that only contains WindowsApps in a longer name" {
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true -PSHomePath 'C:\Tools\MyWindowsAppsKit\pwsh' | Should -Be 0
+      $script:calls | Should -Be @('setup')
+    }
+    It "checks the edition before the packaged host" {
+      Invoke-Main -Setup -Edition 'Desktop' -IsElevated $true -OnWindows $true -PSHomePath 'C:\Program Files\WindowsApps\x' | Should -Be 1
+      $script:out | Should -Be @('setup_windows.ps1 needs PowerShell 7; on a new machine run bootstrap.ps1')
+    }
+    It "checks the packaged host before elevation" {
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $false -OnWindows $true -PSHomePath 'C:\Program Files\WindowsApps\x' | Should -Be 1
+      $script:out | Should -Be @($script:PackagedPwshMessage)
+    }
+    It "does not check the packaged host off Windows" {
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $false -PSHomePath 'C:\Program Files\WindowsApps\x' | Should -Be 0
+      $script:out | Should -BeNullOrEmpty
+    }
+    It "defaults -PSHomePath to `$PSHOME" {
+      Mock Test-PackagedPowerShell { $true } -ParameterFilter { $Path -eq $PSHOME }
+      Invoke-Main -Setup -Edition 'Core' -IsElevated $true -OnWindows $true | Should -Be 1
+      $script:out | Should -Be @($script:PackagedPwshMessage)
     }
   }
 
