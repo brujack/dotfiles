@@ -1,5 +1,7 @@
 # Install pinned gitleaks 8.30.1 on every machine the hook sweep covers
 
+- **Approved:** 2026-12-16
+
 ## Problem
 
 ai-config's spec `docs/superpowers/specs/2026-12-16-gitleaks-pre-push-scan-design.md`
@@ -299,16 +301,14 @@ pin pattern was unacknowledged; V3 and V4 could not fail on a bad darwin pin; th
 laptop were unmeasured for a brew gitleaks.
 Assumption: `/usr/local/bin` exists and is on the pushing actor's `PATH` on every Mac. Studio
 measured: it exists, root-owned, and `launchctl getenv PATH` is empty.
-Disposition:
-
+Disposition: Addressed — the spec was revised in response (operator: "All Addressed", 2026-12-16)
 ### Ergonomics
 
 Finding: A single overwritten copy at `/usr/local/bin` blocks pushes fleet-wide on every bump,
 because ai-config's nine stubs hardcode the version and re-pin separately; the old R14 message told
 the operator to trigger it. Fix: per-version install, as uv does, with ai-config's lookup amended.
 Assumption: the binary and the nine hook pins can move together with no setup run in between.
-Disposition:
-
+Disposition: Addressed — the spec was revised in response (operator: "All Addressed", 2026-12-16)
 ### Risk
 
 Finding: `_resolve_pins` loops `for _i in 0 1`, so the darwin slots would never be checked or
@@ -316,8 +316,7 @@ written while `_FOR_VER` moves; the next bump would fail the sha256 check on eve
 `_TFLINT_URL` precedent is not bats-only (read unconditionally at `lib/macos.sh:325`).
 Assumption: Mac pushes resolve `gitleaks` from a `PATH` containing `/usr/local/bin`; GUI and
 launchd clients do not.
-Disposition:
-
+Disposition: Addressed — the spec was revised in response (operator: "All Addressed", 2026-12-16)
 ### Round 2 (reviewed at `b58e04d9`)
 
 #### Goal-Fit
@@ -328,15 +327,13 @@ during a re-pin window gets only the new version and repos still on the old pin 
 pass through the `PATH` fallback. Revised: Decision 6 (bounded rollout, operator), V4 now checks
 `command -v gitleaks` is empty and the pinned path exists.
 Assumption: no pushing machine is first set up between a bump and the last of the nine re-pins.
-Disposition:
-
+Disposition: Addressed — the spec was revised in response (operator: "All Addressed", 2026-12-16)
 #### Ergonomics
 
 Finding: same first-setup gap as Goal-Fit. Secondary: the failure remedy named no update mode
 (`--brew-only` silently skips the section). Revised: Decision 6; R11's warning names the modes.
 Assumption: every pushing machine already holds the old version when a new one ships.
-Disposition:
-
+Disposition: Addressed — the spec was revised in response (operator: "All Addressed", 2026-12-16)
 #### Risk
 
 Finding: V3 and the R6 test could not pass: `_resolve_pins` refuses a changed digest at an
@@ -345,8 +342,7 @@ unchanged version without `--accept-changed` (`scripts/refresh-sha256-pins.sh:15
 runs and the first reports OK. Revised: `--accept-changed` in R6, V3 and Design 7, with a refusal
 case; R15 says to pull first; Decision 7 and R17 add a stale-checkout warning.
 Assumption: the dotfiles checkout is at the bumped master before setup or update runs.
-Disposition:
-
+Disposition: Addressed — the spec was revised in response (operator: "All Addressed", 2026-12-16)
 ### Round 3, scoped Risk (reviewed at `b4045567`)
 
 Finding: The stale-checkout test could not reach its mismatch branch: `DOTFILES_REPO_ROOT` is
@@ -356,8 +352,7 @@ quotes of `GITLEAKS_VER="8.30.1"` would warn on every run. Revised: bats-only
 no-warning fixture copies the real line verbatim. Not raised: a run from a checkout other than
 `${PERSONAL_GITREPOS}/dotfiles` never warns (a false negative, not a false warning).
 Assumption: every pushing machine runs `setup_env.sh` from `${PERSONAL_GITREPOS}/dotfiles`.
-Disposition:
-
+Disposition: Addressed — the spec was revised in response (operator: "All Addressed", 2026-12-16)
 Stopping Step 8 here: round 3's findings sit in the test apparatus, and the design shrank from
 round 2 to round 3 (one seam added, no mechanism).
 
@@ -375,10 +370,10 @@ Report: [round1.md](2026-12-16-gitleaks-fleet-install-design.external-review/rou
 
 | finding | disposition | evidence | reviewer verdict | operator (Step 9) |
 | ------- | ----------- | -------- | ---------------- | ----------------- |
-| F1.1 | Fixed | Design 7 end-to-end case uses a test-local curl shim copying the fixture tarball, as `release_binary.bats` does | unjudged | |
-| F1.2 | Fixed | Operator chose the WARN row (2026-12-16): R7 and R17 return 2 when the stale check fired and the install succeeded; R12 maps it to WARN; R11 warns on rc 1 only; two tests added | unjudged | |
-| F1.3 | Fixed | Design 4 step 3 and R7 take the second field of `_release_asset_sha` | unjudged | |
-| F1.4 | Fixed | Design 7 lists `release_asset_pins.bats` counts and the `refresh_sha256_pins.bats` gitleaks fixtures as changing in the same PR | unjudged | |
-| F1.5 | Fixed | Residual added: darwin-amd64 unmeasured until an Intel or work Mac runs setup | unjudged | |
+| F1.1 | Fixed | Design 7 end-to-end case uses a test-local curl shim copying the fixture tarball, as `release_binary.bats` does | unjudged | accepted as fixed (operator: "All Addressed", 2026-12-16) |
+| F1.2 | Fixed | Operator chose the WARN row (2026-12-16): R7 and R17 return 2 when the stale check fired and the install succeeded; R12 maps it to WARN; R11 warns on rc 1 only; two tests added | unjudged | accepted as fixed (operator: "All Addressed", 2026-12-16) |
+| F1.3 | Fixed | Design 4 step 3 and R7 take the second field of `_release_asset_sha` | unjudged | accepted as fixed (operator: "All Addressed", 2026-12-16) |
+| F1.4 | Fixed | Design 7 lists `release_asset_pins.bats` counts and the `refresh_sha256_pins.bats` gitleaks fixtures as changing in the same PR | unjudged | accepted as fixed (operator: "All Addressed", 2026-12-16) |
+| F1.5 | Fixed | Residual added: darwin-amd64 unmeasured until an Intel or work Mac runs setup | unjudged | accepted as fixed (operator: "All Addressed", 2026-12-16) |
 
 Stopped: reviewer recommended stopping in round 1
