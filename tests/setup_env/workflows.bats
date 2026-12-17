@@ -781,6 +781,18 @@ _cheat_su_curl() {
   [ -f "${_marker}" ]
 }
 
+@test "run_setup_user warns and still runs the sweep when install_gitleaks returns an unknown rc (127)" {
+  export MACOS=1
+  unset LINUX UBUNTU
+  local _marker="${BATS_TEST_TMPDIR}/git_hooks_sweep.ran"
+  install_gitleaks() { return 127; }
+  install_git_hooks_all_repos() { touch "${_marker}"; return 0; }
+  run run_setup_user
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"gitleaks install failed"* ]]
+  [ -f "${_marker}" ]
+}
+
 @test "run_setup_user logs no install-failed warning and still runs the sweep when install_gitleaks returns 2" {
   export MACOS=1
   unset LINUX UBUNTU
@@ -1964,7 +1976,8 @@ _stub_refresher_fail() {
     [ "$(grep -E "^${_T}_(VER|SHA256_AMD64|SHA256_ARM64|SHA256_FOR_VER)=" "${_TEST_CONSTANTS_PATH}")" != "${_before}" ]
     [[ "$output" == *"Updated ${_T}_VER → 9.10.0"* ]]
     if [[ "${_t}" == gitleaks ]]; then
-      # Nothing outside CI installs gitleaks: the next step is the merge itself.
+      # gitleaks installs per version, so the message is a rollout order (merge,
+      # re-pin the hook stubs, pull and re-run setup), not a -t developer step.
       [[ "$output" == *"gitleaks: commit lib/constants.sh and merge the PR, re-pin _PG_GITLEAKS_VERSION in all nine hook stubs in the same rollout, then on each machine run git -C <dotfiles checkout> pull --ff-only followed by ./setup_env.sh -t setup_user (or a full ./setup_env.sh -t update); 9.10.0 installs beside the old version"* ]]
       [[ "$output" != *"setup_env.sh -t developer"* ]]
     else

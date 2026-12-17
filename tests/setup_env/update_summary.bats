@@ -1143,10 +1143,24 @@ _stub_run_update_neighbours() {
   printf '%s\n' "$output" | grep -E '\[OK\][^a-z]*gitleaks'
 }
 
+@test "run_update: install_gitleaks executes before the git-hooks sweep" {
+  _stub_run_update_neighbours
+  install_gitleaks() { printf 'GITLEAKS\n' >> "${MOCK_CALLS_FILE}"; return 0; }
+  run run_update
+  [ "$status" -eq 0 ]
+  local _g _h
+  _g="$(grep -n '^GITLEAKS$' "${MOCK_CALLS_FILE}" | head -1 | cut -d: -f1)"
+  _h="$(grep -n '^HOOKS_SWEEP$' "${MOCK_CALLS_FILE}" | head -1 | cut -d: -f1)"
+  [ -n "${_g}" ]
+  [ -n "${_h}" ]
+  [ "${_g}" -lt "${_h}" ]
+}
+
 @test "run_update: install_gitleaks rc 1 records a FAIL gitleaks row and git-hooks still runs" {
   _stub_run_update_neighbours
-  install_gitleaks() { printf 'gitleaks: boom\n'; return 1; }
+  install_gitleaks() { printf 'GITLEAKS\n' >> "${MOCK_CALLS_FILE}"; printf 'gitleaks: boom\n'; return 1; }
   run run_update
+  [ "$status" -eq 1 ]
   printf '%s\n' "$output" | grep -E '\[FAIL\][^a-z]*gitleaks'
   grep -q '^HOOKS_SWEEP$' "${MOCK_CALLS_FILE}"
 }
@@ -1157,6 +1171,10 @@ _stub_run_update_neighbours() {
   run run_update
   [ "$status" -eq 0 ]
   printf '%s\n' "$output" | grep -E '\[WARN\][^a-z]*gitleaks'
+  # run_update makes its own run tmpdir, so the detail file is read back through
+  # the summary's detail block, which prints detail_<section> verbatim.
+  [[ "$output" == *"[gitleaks warning output]"* ]]
+  [[ "$output" == *"gitleaks: constants newer"* ]]
   grep -q '^HOOKS_SWEEP$' "${MOCK_CALLS_FILE}"
 }
 

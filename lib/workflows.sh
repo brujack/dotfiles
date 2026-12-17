@@ -570,6 +570,17 @@ run_setup_user() {
   elif [[ ${_plugins_rc} -ne 0 ]]; then
     log_warn "Claude plugin provisioning was partial — see the warnings above"
   fi
+  # install_gitleaks runs before the hook sweep because the hooks it serves
+  # scan for secrets at push time. rc 0 is installed and rc 2 is installed but
+  # the run loaded constants older than the checkout it then pulled (dotfiles
+  # was behind master when the run started), which install_gitleaks already
+  # warned about; any other rc (1, or an unknown such as 127) is a failed
+  # install, so it fails closed with a warning. The sweep runs in every case.
+  local _gitleaks_rc=0
+  install_gitleaks || _gitleaks_rc=$?
+  if [[ ${_gitleaks_rc} -ne 0 && ${_gitleaks_rc} -ne 2 ]]; then
+    log_warn "gitleaks install failed — pushes in repos whose pre-push hook scans for secrets will block until it succeeds; re-run ./setup_env.sh -t setup_user or a full ./setup_env.sh -t update (not --brew-only or --claude-only)"
+  fi
   # Not `|| return 1`: _run_or_exit (above) would abort the entire script
   # (run_setup_or_developer, run_developer_or_ansible never run) on a single
   # broken repo's Makefile, recording the whole run as failed.
@@ -592,15 +603,6 @@ run_setup_user() {
   # triggers errexit regardless of the command's exit status, matching the
   # pre-existing `setup_ai_config || return 1` style used everywhere else
   # in this function.
-  # install_gitleaks runs first because the hooks it serves scan for secrets
-  # at push time; rc 1 is a failed install (warn), rc 2 means the checkout was
-  # ahead of the loaded constants, which install_gitleaks already warned about.
-  # The sweep runs in every case.
-  local _gitleaks_rc=0
-  install_gitleaks || _gitleaks_rc=$?
-  if [[ ${_gitleaks_rc} -eq 1 ]]; then
-    log_warn "gitleaks install failed — pushes in repos whose pre-push hook scans for secrets will block until it succeeds; re-run ./setup_env.sh -t setup_user or a full ./setup_env.sh -t update (not --brew-only or --claude-only)"
-  fi
   local _hooks_rc=0
   install_git_hooks_all_repos || _hooks_rc=$?
   if [[ ${_hooks_rc} -eq 1 ]]; then
@@ -1423,7 +1425,8 @@ run_update() {
     fi
 
     # Before git-hooks: the hooks it installs scan for secrets with this binary.
-    # rc 2 (checkout was ahead of the loaded constants) is a WARN, not a FAIL.
+    # rc 2 (this run loaded constants older than the checkout it then pulled)
+    # is a WARN, not a FAIL.
     _update_record_start "gitleaks"
     install_gitleaks 2>&1 | tee "${_DOTFILES_RUN_TMPDIR}/err_gitleaks"
     local _gitleaks_rc="${PIPESTATUS[0]}"
