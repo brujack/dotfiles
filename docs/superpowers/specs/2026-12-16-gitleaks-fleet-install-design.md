@@ -4,7 +4,7 @@
 
 ai-config's spec `docs/superpowers/specs/2026-12-16-gitleaks-pre-push-scan-design.md`
 (operator-approved, Design section 7) adds a local gitleaks scan to the pre-push hook. That hook
-blocks any push carrying commits unless `gitleaks version` reads `8.30.1`:
+blocks any push carrying commits unless the gitleaks it finds reads `8.30.1`:
 
 ```
 pre-push: secret scan: gitleaks 8.30.1 required (found: <version or none>); install it via dotfiles setup_env.sh; push blocked
@@ -26,6 +26,25 @@ Machines that push commits and therefore need the binary (operator, 2026-12-16):
 7950X, the Mac Studio, the reception work Mac and the home laptop. ai-config needs it on `claude`,
 the 7950X and the Studio before its template PR's `make install-hooks` step.
 
+## Path contract with ai-config
+
+dotfiles installs gitleaks at `${HOME}/.local/share/dotfiles/pinned/gitleaks-<GITLEAKS_VER>/gitleaks`,
+mode 0755, and never removes an installed version. ai-config's hook (its amended R4, agreed with
+the ai-config session 2026-12-16) uses
+`${HOME}/.local/share/dotfiles/pinned/gitleaks-${_PG_GITLEAKS_VERSION}/gitleaks` when it is
+executable, else `command -v gitleaks`, applies its exact-version check to whichever it found, and
+uses that path for every gitleaks call. The PATH fallback serves CI (`/usr/local/bin`) and test
+fakes.
+
+Why per version and not one copy on `PATH` (operator, 2026-12-16): each ai-config hook stub
+hardcodes `_PG_GITLEAKS_VERSION`, and nine repos re-pin it separately. One overwritten copy would
+make every bump block pushes in every repo whose stub still names the old version, including the
+pushes of the re-pin PRs; re-pinning hooks first blocks the same way until the binary moves. With
+versions side by side, a bump installs the new version beside the old one and each repo re-pins
+when ready. The path also needs no sudo, and it does not depend on `PATH`: on the Mac Studio
+`launchctl getenv PATH` prints nothing, so a push started from a GUI or launchd client sees only
+launchd's default `PATH`, which lacks `/usr/local/bin` (measured 2026-12-16).
+
 ## Measurements (2026-12-16)
 
 - GitHub's release digests for v8.30.1 (`gh api repos/gitleaks/gitleaks/releases/tags/v8.30.1`):
@@ -46,26 +65,38 @@ the 7950X and the Studio before its template PR's `make install-hooks` step.
 - `_install_pinned_release_binary` (`lib/linux_ubuntu.sh`) already runs on macOS:
   `setup_env.sh` sources `lib/linux_ubuntu.sh` on every platform, and `_install_macos_tflint`
   uses it. It skips when `<dir>/<name> --version` matches the given regex, verifies the sha256
-  before extraction, finds the named file at any depth for `targz`, and stages then renames into
-  `/usr/local/bin` (sudo only when the directory is not writable).
+  before extraction, finds the named file at any depth for `targz`, runs `mkdir -p <dir>` as the
+  user, and stages then renames into `<dir>` (sudo only when `<dir>` is not writable, which a
+  directory under `${HOME}` always is).
+- Precedent: `_install_uv_pinned_for` (`lib/helpers.sh`) installs uv into
+  `${HOME}/.local/share/dotfiles/pinned/uv-${UV_VER}` through the same function's 7th argument,
+  and applies its URL and sha256 overrides (`_UV_PINNED_URL`, `_UV_PINNED_SHA256`) only when
+  `BATS_TEST_TMPDIR` is set. uv and elan pin their darwin assets through hand-written
+  `_pin_slots` lines in `scripts/refresh-sha256-pins.sh`; gitleaks goes through
+  `_release_asset_url`/`_release_asset_sha` instead, because ai-config's section 7 names those
+  helpers and CI's `verify-release-asset.sh` already reads gitleaks through them.
+- `scripts/refresh-sha256-pins.sh` `_resolve_pins` collects one slot per `_pin_slots` line but
+  digest-checks and records updates only for indexes 0 and 1 (`for _i in 0 1` at both loops),
+  while still moving `<TOOL>_SHA256_FOR_VER`. Four gitleaks slots would leave the darwin pins
+  stale on a bump (step 8 round 1, Risk lens).
 - The hook sweep `install_git_hooks_all_repos` runs at two call sites: `run_setup_user`, and
   `run_update`'s `git-hooks` section, which runs only on full runs (`_run_all`) right after the
   `git-repos` and `legacy-rsync` sections.
+- `_OVERRIDE_PLATFORM` already replaces `uname -s` in `lib/helpers.sh` installers.
 
 ## Decisions
 
 1. **Sweep anyway on a failed install** (operator, 2026-12-16). A failed gitleaks install is
    reported (WARN in setup_user, FAIL in the update summary) and the hook sweep still runs. A repo
    whose new hook needs gitleaks then blocks pushes loudly, with a remedy, until setup is re-run.
-   Skipping the sweep would also hold back unrelated hook fixes.
 2. **check-versions scope: the pin refresh only** (ai-config session, 2026-12-16).
    `check-versions --update` refreshes the version and all four sha256 pins together. No
    per-machine "installed binary is 8.30.1" check: the ai-config hook already blocks on a missing
    or wrong binary and names the remedy.
-3. **No Homebrew-shadow warning.** On Apple Silicon `/opt/homebrew/bin` precedes `/usr/local/bin`,
-   so a brew gitleaks would shadow the pin. No machine has one (measured above), and the hook's
-   version check fails closed if one appears. Recorded as a residual.
+3. **Per-version install path** (operator, 2026-12-16), as in the path contract above.
 4. **No `HAS_*` gate.** Every profile's setup runs the hook sweep, so every profile gets gitleaks.
+5. **Old versions stay.** A bump leaves the previous version's directory in place, because a repo
+   whose hook still pins it needs it. Each is about 20 MB; pruning is not in scope.
 
 ## Design
 
@@ -98,35 +129,35 @@ behaviour does not change.
 
 ### 3. Pin refresh
 
-`scripts/refresh-sha256-pins.sh`'s `_pin_slots gitleaks` emits four lines, one per arch token
-`amd64`, `arm64`, `darwin-amd64`, `darwin-arm64`, each taken from the two helpers. kind, yq and
-shellcheck keep their two. `_resolve_pins` already reads one release JSON per tool and updates
-every slot plus `_FOR_VER`, so `check-versions --update` moves all four gitleaks pins with
-`GITLEAKS_VER`.
+- `_pin_slots gitleaks` emits four lines, one per arch token `amd64`, `arm64`, `darwin-amd64`,
+  `darwin-arm64`, each taken from the two helpers. kind, yq and shellcheck keep their two.
+- `_resolve_pins`'s two `for _i in 0 1` loops iterate every collected slot
+  (`for _i in "${!_arches[@]}"`), so each slot's asset digest is compared and each changed pin is
+  recorded. uv and elan keep their two slots and behave as today.
 
 `_update_release_pin`'s gitleaks message becomes:
 
 ```
-  gitleaks: commit lib/constants.sh and merge the PR, then run ./setup_env.sh -t update (or -t setup_user) on every machine that pushes commits to install <latest>
+  gitleaks: commit lib/constants.sh and merge the PR, then run ./setup_env.sh -t update (or -t setup_user) on each machine; <latest> installs beside the old version, so re-pin each repo's pre-push hook when ready
 ```
 
 ### 4. Installer
 
 A new function `install_gitleaks` in `lib/helpers.sh`, shared by macOS and Linux:
 
-1. Platform token from `uname -s` (read through `_UNAME_S_BIN`, default `uname`, a seam) and
-   `_UNAME_M`: `Linux` with `x86_64` gives `amd64`, `Linux` with `aarch64` or `arm64` gives
-   `arm64`, `Darwin` with `x86_64` gives `darwin-amd64`, `Darwin` with `arm64` gives
-   `darwin-arm64`. Anything else: `log_warn "gitleaks: no pinned release for <os>/<machine>; not installed"`, return 1.
+1. Platform token from `${_OVERRIDE_PLATFORM:-$(uname -s)}` and `_UNAME_M`: `Linux` with
+   `x86_64` gives `amd64`, `Linux` with `aarch64` or `arm64` gives `arm64`, `Darwin` with `x86_64`
+   gives `darwin-amd64`, `Darwin` with `arm64` gives `darwin-arm64`. Anything else:
+   `log_warn "gitleaks: no pinned release for <os>/<machine>; not installed"`, return 1.
 2. If `GITLEAKS_SHA256_FOR_VER` is not equal to `GITLEAKS_VER`:
    `log_warn "gitleaks: sha256 pins are for <FOR_VER>, not GITLEAKS_VER <VER>; run scripts/refresh-sha256-pins.sh gitleaks"`, return 1, before any download.
 3. URL and pin from `_release_asset_url gitleaks <token>` and `_release_asset_sha gitleaks <token>`.
-4. `_install_pinned_release_binary gitleaks "${GITLEAKS_VER}" <url> <sha> targz "^gitleaks version ${GITLEAKS_VER//./\\.}$"`,
-   with the default directory (`/usr/local/bin`, `_RELEASE_BIN_DIR` under bats). Its rc is
-   returned: 0 installed or already at the pin, 1 on any failure (it logs which).
+   When `BATS_TEST_TMPDIR` is set, `_GITLEAKS_URL` and `_GITLEAKS_SHA256` replace them if set,
+   exactly as `_UV_PINNED_URL`/`_UV_PINNED_SHA256` do; outside bats both are ignored.
+4. `_install_pinned_release_binary gitleaks "${GITLEAKS_VER}" <url> <sha> targz "^gitleaks version ${GITLEAKS_VER//./\\.}$" "${HOME}/.local/share/dotfiles/pinned/gitleaks-${GITLEAKS_VER}"`.
+   Its rc is returned: 0 installed or already at the pin, 1 on any failure (it logs which).
 
-The function has no `HAS_*` gate. Under bats only, `_GITLEAKS_URL` and `_GITLEAKS_SHA256` replace
-the URL and pin, as `_TFLINT_URL` and `_TFLINT_SHA256` do for tflint.
+The function has no `HAS_*` gate and never deletes any `gitleaks-*` directory.
 
 ### 5. Wiring
 
@@ -143,7 +174,8 @@ the URL and pin, as `_TFLINT_URL` and `_TFLINT_SHA256` do for tflint.
 ### 6. Comment
 
 The `run_check_versions` comment above the gitleaks line becomes: "By the pin: setup_user and
-update install GITLEAKS_VER on every machine, and CI downloads and verifies it."
+update install GITLEAKS_VER per version under ~/.local/share/dotfiles/pinned, and CI downloads and
+verifies it."
 
 ### 7. Tests
 
@@ -153,16 +185,22 @@ Bats, in the files that already test each unit:
   shellcheck with `darwin-arm64` return 3 with empty output.
 - `_pin_slots gitleaks` prints exactly four lines, labels `amd64`, `arm64`, `darwin-amd64`,
   `darwin-arm64`, with the matching variable names.
-- `install_gitleaks`: each of the four platforms passes the right URL, pin and version regex to a
-  stubbed `_install_pinned_release_binary` (recorded arguments); an unknown OS and an unknown
-  machine each return 1 with the warning and no installer call; a `_FOR_VER` mismatch returns 1
-  with the warning and no installer call; the installer's rc 1 is returned.
+- `_resolve_pins` against a fixture release JSON in which only the `darwin_arm64` asset's digest
+  differs from the constants: the refresh writes the new `GITLEAKS_SHA256_DARWIN_ARM64` and leaves
+  the other three pins unchanged. A second case where only `darwin_x64` differs writes
+  `GITLEAKS_SHA256_DARWIN_AMD64`. The plan uses the script's existing release-JSON seam.
+- `install_gitleaks`: each of the four platforms passes the right URL, pin, version regex and
+  directory to a stubbed `_install_pinned_release_binary` (recorded arguments); an unknown OS and
+  an unknown machine each return 1 with the warning and no installer call; a `_FOR_VER` mismatch
+  returns 1 with the warning and no installer call; the installer's rc 1 is returned; with
+  `BATS_TEST_TMPDIR` unset, `_GITLEAKS_URL` and `_GITLEAKS_SHA256` are ignored.
 - One end-to-end case through the real `_install_pinned_release_binary`: a fixture tarball
   holding a stub `gitleaks` that prints `gitleaks version <GITLEAKS_VER>`, served by the
   `tests/mocks/curl` mock (the installer's real curl passes `--proto '=https'`, so a `file://`
   URL is refused), with `_GITLEAKS_SHA256` set to the fixture's real digest (`sha256sum` is never
-  mocked), installing into `_RELEASE_BIN_DIR`; a second run prints `gitleaks <VER> already
-installed` and makes no curl call.
+  mocked). It installs `${HOME}/.local/share/dotfiles/pinned/gitleaks-<VER>/gitleaks` mode 0755
+  under the suite's fixture `HOME`; a second run prints `gitleaks <VER> already installed` and
+  makes no curl call; a pre-existing `gitleaks-0.0.1/gitleaks` is still present afterwards.
 - Wiring: `run_setup_user` calls `install_gitleaks` before `install_git_hooks_all_repos` (recorded
   call order), and with `install_gitleaks` stubbed to return 1 the warning prints and the sweep
   still runs. `run_update` on a full run records the `gitleaks` section before `git-hooks`, and a
@@ -170,12 +208,13 @@ installed` and makes no curl call.
 
 ### Residuals
 
-- A brew or other gitleaks earlier on `PATH` shadows `/usr/local/bin/gitleaks` (Decision 3). The
-  hook's version check fails closed.
 - The darwin and arm64 binaries' `--version` output is unmeasured until V2. If it differs, the
   installer reinstalls on every run (the skip regex never matches) but the binary is still correct.
+- A gitleaks earlier on `PATH` no longer matters to the hook when the pinned path exists; it is
+  used only when the pinned path is absent, and the hook's version check still applies.
 - Symlinked hooks (dotfiles, etch-config, math) update on `git pull` without setup; the ai-config
   spec handles that ordering (its V7).
+- Old version directories accumulate, one per bump (Decision 5).
 
 ## Requirements
 
@@ -184,22 +223,58 @@ installed` and makes no curl call.
 - **R3.** `_release_asset_sha gitleaks darwin-amd64` prints `GITLEAKS_SHA256_DARWIN_AMD64 <value>` and `_release_asset_sha gitleaks darwin-arm64` prints `GITLEAKS_SHA256_DARWIN_ARM64 <value>`; both return 0.
 - **R4.** `_release_asset_url` and `_release_asset_sha` called with `kind`, `yq` or `shellcheck` and `darwin-amd64` or `darwin-arm64` return 3 and print nothing.
 - **R5.** `_pin_slots gitleaks` in `scripts/refresh-sha256-pins.sh` prints exactly four lines, with labels `amd64`, `arm64`, `darwin-amd64`, `darwin-arm64` and variables `GITLEAKS_SHA256_AMD64`, `GITLEAKS_SHA256_ARM64`, `GITLEAKS_SHA256_DARWIN_AMD64`, `GITLEAKS_SHA256_DARWIN_ARM64`; `_pin_slots` for `kind`, `yq` and `shellcheck` still prints two lines.
-- **R6.** `install_gitleaks` (in `lib/helpers.sh`) maps `Linux`/`x86_64` to `amd64`, `Linux`/`aarch64` and `Linux`/`arm64` to `arm64`, `Darwin`/`x86_64` to `darwin-amd64` and `Darwin`/`arm64` to `darwin-arm64`, and calls `_install_pinned_release_binary gitleaks "${GITLEAKS_VER}" <url> <sha> targz "^gitleaks version ${GITLEAKS_VER//./\\.}$"` with the URL and pin from `_release_asset_url` and `_release_asset_sha` for that token, returning its rc.
-- **R7.** For any other OS/machine pair, `install_gitleaks` prints `gitleaks: no pinned release for <os>/<machine>; not installed` as a warning, returns 1 and makes no download.
-- **R8.** When `GITLEAKS_SHA256_FOR_VER` differs from `GITLEAKS_VER`, `install_gitleaks` prints `gitleaks: sha256 pins are for <FOR_VER>, not GITLEAKS_VER <VER>; run scripts/refresh-sha256-pins.sh gitleaks` as a warning, returns 1 and makes no download.
-- **R9.** `install_gitleaks` checks no `HAS_*` variable.
-- **R10.** `run_setup_user` calls `install_gitleaks` before `install_git_hooks_all_repos`; when it returns non-zero, `run_setup_user` prints the warning `gitleaks install failed — pushes in repos whose pre-push hook scans for secrets will block until it succeeds; re-run ./setup_env.sh -t setup_user` and still calls `install_git_hooks_all_repos`.
-- **R11.** `run_update`, on a full run, runs a section named `gitleaks` (recorded with `_update_record_start`/`_update_record_end`, output in `err_gitleaks`) after `legacy-rsync` and before `git-hooks`; a non-zero `install_gitleaks` rc is recorded as that section's rc, and `git-hooks` still runs.
-- **R12.** `_UPDATE_SECTION_ORDER` lists `gitleaks` immediately after `legacy-rsync` and immediately before `git-hooks`.
-- **R13.** No line in `lib/workflows.sh` says nothing installs gitleaks; the comment above the `run_check_versions` gitleaks line reads `By the pin: setup_user and update install GITLEAKS_VER on every machine, and CI downloads and verifies it.`
-- **R14.** `_update_release_pin` for gitleaks prints `  gitleaks: commit lib/constants.sh and merge the PR, then run ./setup_env.sh -t update (or -t setup_user) on every machine that pushes commits to install <latest>`.
-- **R15.** Under bats only, `_GITLEAKS_URL` and `_GITLEAKS_SHA256` replace the URL and pin `install_gitleaks` passes; outside bats they are ignored.
-- **V1.** After merge, `./setup_env.sh -t setup_user` (or `-t update`) on `claude`, the 7950X and the Mac Studio, then `gitleaks version` prints `8.30.1` and `command -v gitleaks` prints `/usr/local/bin/gitleaks` on each.
-- **V2.** On the Mac Studio (darwin-arm64), `/usr/local/bin/gitleaks --version` prints `gitleaks version 8.30.1`, so the installer's skip regex matches; a second `-t setup_user` run prints `gitleaks 8.30.1 already installed`.
-- **V3.** `bash scripts/refresh-sha256-pins.sh gitleaks` against the live release leaves `lib/constants.sh` unchanged (all four pins already current).
-- **V4.** CI's `secret-scan` job passes on the PR, using the unchanged linux amd64 pin.
+- **R6.** `_resolve_pins` compares and, when it differs, records an update for every slot `_pin_slots` prints, not only the first two; refreshing gitleaks against a release whose only changed digest is `gitleaks_<VER>_darwin_arm64.tar.gz` rewrites `GITLEAKS_SHA256_DARWIN_ARM64` and no other pin.
+- **R7.** `install_gitleaks` (in `lib/helpers.sh`) maps `${_OVERRIDE_PLATFORM:-$(uname -s)}`/`_UNAME_M` of `Linux`/`x86_64` to `amd64`, `Linux`/`aarch64` and `Linux`/`arm64` to `arm64`, `Darwin`/`x86_64` to `darwin-amd64` and `Darwin`/`arm64` to `darwin-arm64`, and calls `_install_pinned_release_binary gitleaks "${GITLEAKS_VER}" <url> <sha> targz "^gitleaks version ${GITLEAKS_VER//./\\.}$" "${HOME}/.local/share/dotfiles/pinned/gitleaks-${GITLEAKS_VER}"` with the URL and pin from `_release_asset_url` and `_release_asset_sha` for that token, returning its rc.
+- **R8.** For any other OS/machine pair, `install_gitleaks` prints `gitleaks: no pinned release for <os>/<machine>; not installed` as a warning, returns 1 and makes no download.
+- **R9.** When `GITLEAKS_SHA256_FOR_VER` differs from `GITLEAKS_VER`, `install_gitleaks` prints `gitleaks: sha256 pins are for <FOR_VER>, not GITLEAKS_VER <VER>; run scripts/refresh-sha256-pins.sh gitleaks` as a warning, returns 1 and makes no download.
+- **R10.** `install_gitleaks` checks no `HAS_*` variable and removes no `gitleaks-*` directory under `${HOME}/.local/share/dotfiles/pinned`.
+- **R11.** `run_setup_user` calls `install_gitleaks` before `install_git_hooks_all_repos`; when it returns non-zero, `run_setup_user` prints the warning `gitleaks install failed — pushes in repos whose pre-push hook scans for secrets will block until it succeeds; re-run ./setup_env.sh -t setup_user` and still calls `install_git_hooks_all_repos`.
+- **R12.** `run_update`, on a full run, runs a section named `gitleaks` (recorded with `_update_record_start`/`_update_record_end`, output in `err_gitleaks`) after `legacy-rsync` and before `git-hooks`; a non-zero `install_gitleaks` rc is recorded as that section's rc, and `git-hooks` still runs.
+- **R13.** `_UPDATE_SECTION_ORDER` lists `gitleaks` immediately after `legacy-rsync` and immediately before `git-hooks`.
+- **R14.** No line in `lib/workflows.sh` says nothing installs gitleaks; the comment above the `run_check_versions` gitleaks line reads `By the pin: setup_user and update install GITLEAKS_VER per version under ~/.local/share/dotfiles/pinned, and CI downloads and verifies it.`
+- **R15.** `_update_release_pin` for gitleaks prints `  gitleaks: commit lib/constants.sh and merge the PR, then run ./setup_env.sh -t update (or -t setup_user) on each machine; <latest> installs beside the old version, so re-pin each repo's pre-push hook when ready`.
+- **R16.** `install_gitleaks` honours `_GITLEAKS_URL` and `_GITLEAKS_SHA256` only when `BATS_TEST_TMPDIR` is non-empty; otherwise the URL and pin always come from `_release_asset_url` and `_release_asset_sha`.
+- **V1.** After merge, `./setup_env.sh -t setup_user` (or `-t update`) on `claude`, the 7950X and the Mac Studio, then `~/.local/share/dotfiles/pinned/gitleaks-8.30.1/gitleaks version` prints `8.30.1` on each.
+- **V2.** On the Mac Studio (darwin-arm64), `~/.local/share/dotfiles/pinned/gitleaks-8.30.1/gitleaks --version` prints `gitleaks version 8.30.1`, and a second `-t setup_user` run prints `gitleaks 8.30.1 already installed`.
+- **V3.** In a scratch copy of `lib/constants.sh` with `GITLEAKS_SHA256_DARWIN_ARM64` set to 64 zeros, `bash scripts/refresh-sha256-pins.sh --constants <copy> gitleaks` against the live v8.30.1 release restores `b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5` and changes no other line.
+- **V4.** After ai-config's hook change merges and `make install-hooks` runs on `claude`, an ai-config push prints the scan's clean line, using the pinned path.
 - **N1.** No change to `.github/workflows/ci.yml`'s `secret-scan` job.
-- **N2.** No Homebrew formula or cask for gitleaks in any Brewfile, and no `brew install gitleaks`.
+- **N2.** No Homebrew formula or cask for gitleaks in any Brewfile, no `brew install gitleaks`, and no gitleaks written to `/usr/local/bin` or any other directory on the default `PATH` by setup.
 - **N3.** No per-machine installed-version check in `check-versions` or `doctor`.
 - **N4.** No change to `install_git_hooks_all_repos` or to any repo's hooks.
-- **N5.** No change to the kind, yq or shellcheck pins or their install paths.
+- **N5.** No change to the kind, yq or shellcheck pins or their install paths, nor to uv's or elan's pin slots.
+
+## Multi-Lens Review
+
+Reviewed at commit: `87bae8a2` (Step 7 self-review commit, before Step 8 dispatch)
+
+### Goal-Fit
+
+Finding: No goal-fit blocker; every mechanism has a consumer (hook lookup, update summary, pin
+refresh). Secondary: a new `_UNAME_S_BIN` seam duplicated `_OVERRIDE_PLATFORM`; the uv/elan darwin
+pin pattern was unacknowledged; V3 and V4 could not fail on a bad darwin pin; the reception Mac and
+laptop were unmeasured for a brew gitleaks.
+Assumption: `/usr/local/bin` exists and is on the pushing actor's `PATH` on every Mac. Studio
+measured: it exists, root-owned, and `launchctl getenv PATH` is empty.
+Disposition:
+
+### Ergonomics
+
+Finding: A single overwritten copy at `/usr/local/bin` blocks pushes fleet-wide on every bump,
+because ai-config's nine stubs hardcode the version and re-pin separately; the old R14 message told
+the operator to trigger it. Fix: per-version install, as uv does, with ai-config's lookup amended.
+Assumption: the binary and the nine hook pins can move together with no setup run in between.
+Disposition:
+
+### Risk
+
+Finding: `_resolve_pins` loops `for _i in 0 1`, so the darwin slots would never be checked or
+written while `_FOR_VER` moves; the next bump would fail the sha256 check on every Mac. The cited
+`_TFLINT_URL` precedent is not bats-only (read unconditionally at `lib/macos.sh:325`).
+Assumption: Mac pushes resolve `gitleaks` from a `PATH` containing `/usr/local/bin`; GUI and
+launchd clients do not.
+Disposition:
+
+### Adversarial Spec Review (comparison/judge designs only)
+
+N/A — spec has no comparison/evaluator/ambiguous-criteria trigger.
