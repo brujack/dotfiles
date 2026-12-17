@@ -677,9 +677,11 @@ install_elan_pinned() {
 # are honoured only under bats (the _UV_PINNED_URL precedent): an ambient export
 # must never replace the in-repo digest on a real download.
 # rc 0 installed or already current; 1 no pin for this platform, pins stale
-# against GITLEAKS_VER, or the installer failed.
+# against GITLEAKS_VER, or the installer failed; 2 installed, but lib/constants.sh
+# on disk now pins a different version than this run loaded (warned).
+# _GITLEAKS_CONSTANTS_FILE replaces that path, honoured only under bats.
 install_gitleaks() {
-  local _os="${_OVERRIDE_PLATFORM:-$(uname -s)}" _token _sha_line _sha _url
+  local _os="${_OVERRIDE_PLATFORM:-$(uname -s)}" _token _sha_line _sha _url _consts _disk _stale=0
   case "${_os}/${_UNAME_M}" in
     Linux/x86_64) _token="amd64" ;;
     Linux/aarch64 | Linux/arm64) _token="arm64" ;;
@@ -705,9 +707,21 @@ install_gitleaks() {
     _sha="${_GITLEAKS_SHA256:-${_sha}}"
   fi
 
+  # Constants are sourced before setup/update pulls dotfiles, so this run can
+  # hold an older GITLEAKS_VER than the checkout now on disk.
+  _consts="${DOTFILES_REPO_ROOT}/lib/constants.sh"
+  [[ -n ${BATS_TEST_TMPDIR:-} ]] && _consts="${_GITLEAKS_CONSTANTS_FILE:-${_consts}}"
+  _disk="$(sed -n 's/^GITLEAKS_VER="\([^"]*\)"$/\1/p' "${_consts}" 2> /dev/null | head -n 1)"
+  if [[ -n ${_disk} && ${_disk} != "${GITLEAKS_VER}" ]]; then
+    log_warn "gitleaks: lib/constants.sh now pins ${_disk}, but this run loaded ${GITLEAKS_VER}; re-run setup to install ${_disk}"
+    _stale=1
+  fi
+
   _install_pinned_release_binary gitleaks "${GITLEAKS_VER}" "${_url}" "${_sha}" targz \
     "^gitleaks version ${GITLEAKS_VER//./\\.}\$" \
     "${HOME}/.local/share/dotfiles/pinned/gitleaks-${GITLEAKS_VER}" || return 1
+  [[ ${_stale} -eq 1 ]] && return 2
+  return 0
 }
 
 # Which shell the ACCOUNT is set to, not which shell is currently running.
