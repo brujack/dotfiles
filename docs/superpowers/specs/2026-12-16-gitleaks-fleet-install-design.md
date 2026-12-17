@@ -165,8 +165,10 @@ A new function `install_gitleaks` in `lib/helpers.sh`, shared by macOS and Linux
 3. URL and pin from `_release_asset_url gitleaks <token>` and `_release_asset_sha gitleaks <token>`.
    When `BATS_TEST_TMPDIR` is set, `_GITLEAKS_URL` and `_GITLEAKS_SHA256` replace them if set,
    exactly as `_UV_PINNED_URL`/`_UV_PINNED_SHA256` do; outside bats both are ignored.
-4. Stale checkout: when `${DOTFILES_REPO_ROOT}/lib/constants.sh` on disk sets a `GITLEAKS_VER`
-   different from the loaded one, `log_warn "gitleaks: lib/constants.sh now pins <disk>, but this run loaded <loaded>; re-run setup to install <disk>"`
+4. Stale checkout: the on-disk value is the text between the double quotes of the first line
+   matching `^GITLEAKS_VER="[^"]*"$` in `${DOTFILES_REPO_ROOT}/lib/constants.sh` (when
+   `BATS_TEST_TMPDIR` is set, `_GITLEAKS_CONSTANTS_FILE` replaces that path, because
+   `DOTFILES_REPO_ROOT` is readonly). When it differs from the loaded `GITLEAKS_VER`, `log_warn "gitleaks: lib/constants.sh now pins <disk>, but this run loaded <loaded>; re-run setup to install <disk>"`
    and continue with the loaded version. An unreadable file or no such line gives no warning.
 5. `_install_pinned_release_binary gitleaks "${GITLEAKS_VER}" <url> <sha> targz "^gitleaks version ${GITLEAKS_VER//./\\.}$" "${HOME}/.local/share/dotfiles/pinned/gitleaks-${GITLEAKS_VER}"`.
    Its rc is returned: 0 installed or already at the pin, 1 on any failure (it logs which).
@@ -211,10 +213,11 @@ Bats, in the files that already test each unit:
   directory to a stubbed `_install_pinned_release_binary` (recorded arguments); an unknown OS and
   an unknown machine each return 1 with the warning and no installer call; a `_FOR_VER` mismatch
   returns 1 with the warning and no installer call; the installer's rc 1 is returned; with
-  `BATS_TEST_TMPDIR` unset, `_GITLEAKS_URL` and `_GITLEAKS_SHA256` are ignored; a fixture
-  `lib/constants.sh` (through `DOTFILES_REPO_ROOT`) pinning another `GITLEAKS_VER` gives the
-  stale-checkout warning and the installer still receives the loaded version; a matching one gives
-  no warning.
+  `BATS_TEST_TMPDIR` unset, `_GITLEAKS_URL`, `_GITLEAKS_SHA256` and `_GITLEAKS_CONSTANTS_FILE`
+  are ignored; a fixture constants file (through `_GITLEAKS_CONSTANTS_FILE`) pinning another
+  `GITLEAKS_VER` gives the stale-checkout warning and the installer still receives the loaded
+  version; a fixture holding the real file's `GITLEAKS_VER=` line copied verbatim (quotes
+  included) gives no warning; a fixture with no such line gives no warning.
 - One end-to-end case through the real `_install_pinned_release_binary`: a fixture tarball
   holding a stub `gitleaks` that prints `gitleaks version <GITLEAKS_VER>`, served by the
   `tests/mocks/curl` mock (the installer's real curl passes `--proto '=https'`, so a `file://`
@@ -254,8 +257,8 @@ Bats, in the files that already test each unit:
 - **R13.** `_UPDATE_SECTION_ORDER` lists `gitleaks` immediately after `legacy-rsync` and immediately before `git-hooks`.
 - **R14.** No line in `lib/workflows.sh` says nothing installs gitleaks; the comment above the `run_check_versions` gitleaks line reads `By the pin: setup_user and update install GITLEAKS_VER per version under ~/.local/share/dotfiles/pinned, and CI downloads and verifies it.`
 - **R15.** `_update_release_pin` for gitleaks prints `  gitleaks: commit lib/constants.sh and merge the PR, re-pin _PG_GITLEAKS_VERSION in all nine hook stubs in the same rollout, then on each machine run git -C <dotfiles checkout> pull --ff-only followed by ./setup_env.sh -t setup_user (or a full ./setup_env.sh -t update); <latest> installs beside the old version`.
-- **R16.** `install_gitleaks` honours `_GITLEAKS_URL` and `_GITLEAKS_SHA256` only when `BATS_TEST_TMPDIR` is non-empty; otherwise the URL and pin always come from `_release_asset_url` and `_release_asset_sha`.
-- **R17.** When `${DOTFILES_REPO_ROOT}/lib/constants.sh` sets a `GITLEAKS_VER=` value different from the loaded `GITLEAKS_VER`, `install_gitleaks` prints the warning `gitleaks: lib/constants.sh now pins <disk>, but this run loaded <loaded>; re-run setup to install <disk>` and still installs the loaded version; when they match, or the file or line is absent, it prints no such warning.
+- **R16.** `install_gitleaks` honours `_GITLEAKS_URL`, `_GITLEAKS_SHA256` and `_GITLEAKS_CONSTANTS_FILE` only when `BATS_TEST_TMPDIR` is non-empty; otherwise the URL and pin always come from `_release_asset_url` and `_release_asset_sha`, and the stale-checkout comparison reads `${DOTFILES_REPO_ROOT}/lib/constants.sh`.
+- **R17.** `install_gitleaks` takes the on-disk version as the text between the double quotes of the first line matching `^GITLEAKS_VER="[^"]*"$` in `${DOTFILES_REPO_ROOT}/lib/constants.sh`; when it differs from the loaded `GITLEAKS_VER`, it prints the warning `gitleaks: lib/constants.sh now pins <disk>, but this run loaded <loaded>; re-run setup to install <disk>` and still installs the loaded version; when they match, or the file or line is absent, it prints no such warning.
 - **V1.** After merge, `./setup_env.sh -t setup_user` (or `-t update`) on `claude`, the 7950X and the Mac Studio, then `~/.local/share/dotfiles/pinned/gitleaks-8.30.1/gitleaks version` prints `8.30.1` on each.
 - **V2.** On the Mac Studio (darwin-arm64), `~/.local/share/dotfiles/pinned/gitleaks-8.30.1/gitleaks --version` prints `gitleaks version 8.30.1`, and a second `-t setup_user` run prints `gitleaks 8.30.1 already installed`.
 - **V3.** In a scratch copy of `lib/constants.sh` with `GITLEAKS_SHA256_DARWIN_ARM64` set to 64 zeros, `bash scripts/refresh-sha256-pins.sh --constants <copy> --accept-changed gitleaks` against the live v8.30.1 release restores `b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5` and changes no other line; the same command without `--accept-changed` exits non-zero and changes nothing.
@@ -325,6 +328,20 @@ runs and the first reports OK. Revised: `--accept-changed` in R6, V3 and Design 
 case; R15 says to pull first; Decision 7 and R17 add a stale-checkout warning.
 Assumption: the dotfiles checkout is at the bumped master before setup or update runs.
 Disposition:
+
+### Round 3, scoped Risk (reviewed at `b4045567`)
+
+Finding: The stale-checkout test could not reach its mismatch branch: `DOTFILES_REPO_ROOT` is
+readonly (`lib/constants.sh:311-313`) and tests source the real file. A comparison that kept the
+quotes of `GITLEAKS_VER="8.30.1"` would warn on every run. Revised: bats-only
+`_GITLEAKS_CONSTANTS_FILE` seam (R16), the value is the text between the quotes (R17), and the
+no-warning fixture copies the real line verbatim. Not raised: a run from a checkout other than
+`${PERSONAL_GITREPOS}/dotfiles` never warns (a false negative, not a false warning).
+Assumption: every pushing machine runs `setup_env.sh` from `${PERSONAL_GITREPOS}/dotfiles`.
+Disposition:
+
+Stopping Step 8 here: round 3's findings sit in the test apparatus, and the design shrank from
+round 2 to round 3 (one seam added, no mechanism).
 
 ### Adversarial Spec Review (comparison/judge designs only)
 
