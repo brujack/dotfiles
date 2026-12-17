@@ -437,3 +437,11 @@ resolve_port() {
   done
   ssh-keygen -F '[cruncher]:2222' -f "${REPO_ROOT}/.ssh/known_hosts_fleet" | command grep -q 'ssh-rsa'
 }
+
+@test "cruncher-win sets User bruja in its own block, not only through the Match exec" {
+  # Win32-OpenSSH runs Match exec through cmd.exe, where test is missing, so a
+  # Windows client gets bruja for the alias only from this literal line.
+  run awk '$1 == "Host" || $1 == "Match" { inblock = ($1 == "Host" && $2 == "cruncher-win") } inblock && $1 == "User" { print $2 }' "${CONFIG}"
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "bruja" ]
+}
