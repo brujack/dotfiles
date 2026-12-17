@@ -667,6 +667,49 @@ install_elan_pinned() {
   printf 'elan %s installed\n' "${ELAN_VER}"
 }
 
+# install_gitleaks
+# Installs the pinned gitleaks GITLEAKS_VER under
+# ~/.local/share/dotfiles/pinned/gitleaks-<GITLEAKS_VER>/ via
+# _install_pinned_release_binary, so each version has its own directory and no
+# other gitleaks-* directory is ever removed. Does not gate on any HAS_*
+# capability: callers decide. The destination is the seventh argument because
+# _RELEASE_BIN_DIR is honoured only under bats. _GITLEAKS_URL/_GITLEAKS_SHA256
+# are honoured only under bats (the _UV_PINNED_URL precedent): an ambient export
+# must never replace the in-repo digest on a real download.
+# rc 0 installed or already current; 1 no pin for this platform, pins stale
+# against GITLEAKS_VER, or the installer failed.
+install_gitleaks() {
+  local _os="${_OVERRIDE_PLATFORM:-$(uname -s)}" _token _sha_line _sha _url
+  case "${_os}/${_UNAME_M}" in
+    Linux/x86_64) _token="amd64" ;;
+    Linux/aarch64 | Linux/arm64) _token="arm64" ;;
+    Darwin/x86_64) _token="darwin-amd64" ;;
+    Darwin/arm64) _token="darwin-arm64" ;;
+    *)
+      log_warn "gitleaks: no pinned release for ${_os}/${_UNAME_M}; not installed"
+      return 1
+      ;;
+  esac
+
+  if [[ "${GITLEAKS_SHA256_FOR_VER}" != "${GITLEAKS_VER}" ]]; then
+    log_warn "gitleaks: sha256 pins are for ${GITLEAKS_SHA256_FOR_VER}, not GITLEAKS_VER ${GITLEAKS_VER}; run scripts/refresh-sha256-pins.sh gitleaks"
+    return 1
+  fi
+
+  _url="$(_release_asset_url gitleaks "${_token}")" || return 1
+  _sha_line="$(_release_asset_sha gitleaks "${_token}")" || return 1
+  # _release_asset_sha prints "<VARIABLE> <value>"; the pin is the second field.
+  _sha="${_sha_line#* }"
+  if [[ -n ${BATS_TEST_TMPDIR:-} ]]; then
+    _url="${_GITLEAKS_URL:-${_url}}"
+    _sha="${_GITLEAKS_SHA256:-${_sha}}"
+  fi
+
+  _install_pinned_release_binary gitleaks "${GITLEAKS_VER}" "${_url}" "${_sha}" targz \
+    "^gitleaks version ${GITLEAKS_VER//./\\.}\$" \
+    "${HOME}/.local/share/dotfiles/pinned/gitleaks-${GITLEAKS_VER}" || return 1
+}
+
 # Which shell the ACCOUNT is set to, not which shell is currently running.
 # `${SHELL}` is the invoking shell's environment variable, so a provision run
 # started from zsh reads "already zsh" while the passwd entry still says
