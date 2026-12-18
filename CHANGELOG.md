@@ -3,98 +3,106 @@
 
 ## Bug Fixes
 
-- drop oh-my-zsh git plugin in agent shells (#513)
+- keep UpdateHostKeys off, per the fleet spec (#541)
 
-- make the ansible venv pyenv's global version (#519)
+- one registry host name for ssh-keys and the audit (#543)
 
-- hold vulnerability PRs out of automerge (#530)
+- give every fleet host name its full name (#548)
+
+- read sshd -T keywords case-insensitively in ssh-harden (#549)
+
+- load DISM via Windows PowerShell, install mongodb-shell (#552)
+
+- refuse setup under Microsoft Store pwsh (#555)
+
+- log in to cruncher's Windows sshd as bruja (#558)
 
 
 
 ## Documentation
 
-- PowerShell world-class pass PR 1 plan
+- mark PQ ssh PR3 plan done
 
-- PowerShell world-class PR 1 done (dotfiles#510)
+- PQ ssh PR5a plan and R22/R26 amendments
 
-- PowerShell layout after world-class PR 1
+- mark PQ ssh PR5a plan done
 
-- PR 2 carry-overs from dotfiles#510
+- PQ ssh PR5b plan (RSA host-key pin)
 
-- PowerShell world-class pass PR 2 plan
+- mark PQ ssh PR5b plan done
 
-- move R29 and R30 amendments under Amendments
+- amend PQ ssh R20/R21 for cruncher's measured state
 
-- PowerShell world-class PR 2 done (dotfiles#514)
+- PQ ssh PR4 cruncher split-port sshd plan
 
-- requirements_ci.bats swap control depends on one marker's text
+- mark PQ ssh PR4 cruncher plan done
 
-- pinned elan install on the development machines
+- add the DONE banner to the PQ ssh PR4 plan
 
-- elan round-1 lens revisions and review record
+- native-Windows per-machine ssh keys (cruncher-win)
 
-- 2026-12-03-elan-pinned-install-design external review round 1
+- revise Windows ssh keys after Step 8 round 1
 
-- approve elan pinned install; record Studio measurement
+- revise Windows ssh keys after Step 8 round 2
 
-- pinned elan install plan; amend V4
+- name the round-2 revision commit
 
-- pinned elan install done (dotfiles#517)
+- revise Windows ssh keys after Step 8 round 3
 
-- record pwsh profile startup cost on cruncher
+- 2026-12-16-windows-per-machine-ssh-keys-design external review round 1
 
-- bootstrap.ps1 ignores a Store-installed pwsh
+- approve Windows per-machine ssh keys; amend world-class R10, R26, V4
 
-- PowerShell module updater never prunes; cruncher startup re-measured
+- native-Windows per-machine ssh keys plan
 
-- add Anthropic weekly features digest 2026-11-30 (#523)
+- four Windows ssh-keys review findings
 
-- add Claude Code weekly features digest 2026-11-30 (#526)
+- mark windows-ssh-keys done (dotfiles#553)
 
-- add Anthropic weekly features digest 2026-12-07 (#525)
+- native Windows per-machine ssh keys in README
 
-- add Claude Code weekly features digest 2026-12-07 (#524)
+- gitleaks 8.30.1 fleet install design
 
-- add P1 backlog row for post-quantum ssh and cloudflared
+- gitleaks install per version, refresh all slots
 
-- split ssh key rotation into a P2 backlog row
+- gitleaks bounded rollout, stale-checkout warning
 
-- record blast radius and staged rollout for the PQ ssh row
+- gitleaks stale-checkout seam and quote parsing
 
-- raise ssh key rotation to P1 after the classical ECC weakness
+- 2026-12-16-gitleaks-fleet-install-design external review round 1
 
-- correct the joint-statement date in the key rotation row
+- approve gitleaks fleet install, record dispositions
 
-- record the agreed order for the ssh crypto P1 rows
+- gitleaks fleet install plan
 
-- record the fleet OS inventory in the PQ ssh row
+- four gitleaks install review findings
 
-- record appliance ssh constraints in the PQ ssh row
+- mark gitleaks-fleet-install done (dotfiles#554)
 
-- record TrueNAS SCALE and clustered Proxmox 9 in the PQ ssh row
+- three cruncher ssh findings
 
-- record pfSense version in the PQ ssh row
+- setup_windows needs the MSI pwsh (dotfiles#555)
 
-- cite 5_general.zsh constructs by name, not line number
+- cruncher-win login; close its backlog row (dotfiles#558)
 
 
 
 ## Features
 
-- world-class pass PR 2: bootstrap, failure reporting, Chocolatey trust (#514)
+- fleet_rsa first for bare claude/workstation on Linux (#538)
 
-- add a math-proofs repo session on claude (#515)
+- fleet_rsa first for every bare fleet hostname (#539)
 
-- expect the git hook set in math-proofs (#516)
+- track fleet host keys in known_hosts_fleet (#540)
 
-- pinned, verified elan install on dev machines (#517)
+- pin RSA host keys for the fleet hosts (#547)
 
-- export MATH_PROOFS_WORKER_URL for the workstation Lean worker (#531)
+- cruncher split-port sshd for the PQ rollout (#551)
 
+- per-machine ssh keys on native Windows (#553)
 
+- install pinned gitleaks per version before the hook sweep (#554)
 
-## Refactoring
-
-- world-class pass PR 1, lint and restructure with no behaviour change (#510)
+- pin cruncher's RSA-4096 host keys (#556)
 
 
