@@ -130,7 +130,7 @@ BeforeAll {
     param()
     Reset-TestHome
     $ai = Join-Segment (Get-DotfilesHome) 'git-repos/personal/ai-config'
-    foreach ($d in @('.claude/skills', '.claude/commands', '.claude/standards', '.cursor/plugins', '.cursor/rules',
+    foreach ($d in @('.claude/skills', '.claude/commands', '.claude/standards', '.cursor/rules',
         '.cursor/skills-cursor', '.cursor/User/snippets', '../dotfiles')) {
       $null = New-Item -ItemType Directory -Path (Join-Path $ai $d) -Force
     }
@@ -2164,7 +2164,7 @@ Describe "Set-CursorConfig" {
   It "links the directories as junctions" -Skip:(-not $IsWindows) {
     Set-CursorConfig | Out-Null
     $ai = Join-Segment (Get-DotfilesHome) 'git-repos/personal/ai-config/.cursor'
-    foreach ($d in @('plugins', 'rules', 'skills-cursor')) {
+    foreach ($d in @('rules', 'skills-cursor')) {
       $item = Get-Item -LiteralPath (Join-Segment (Get-DotfilesHome) ".cursor/$d") -Force
       $item.LinkType | Should -Be 'Junction'
       @($item.Target)[0] | Should -Be (Join-Path $ai $d)
@@ -2181,7 +2181,6 @@ Describe "Set-CursorConfig" {
     $cursor = Join-Path (Get-DotfilesHome) '.cursor'
     $user = Join-Segment $env:APPDATA 'Cursor/User'
     $pairs = @(
-      @((Join-Path $ai 'plugins'), (Join-Path $cursor 'plugins')),
       @((Join-Path $ai 'rules'), (Join-Path $cursor 'rules')),
       @((Join-Path $ai 'skills-cursor'), (Join-Path $cursor 'skills-cursor')),
       @((Join-Segment $ai 'User/snippets'), (Join-Segment $user 'snippets')))
@@ -2189,14 +2188,14 @@ Describe "Set-CursorConfig" {
       $want = $pair[0]; $at = $pair[1]
       Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'Junction' -and $Target -eq $want -and $Path -eq $at } -Times 1 -Exactly
     }
-    Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'Junction' } -Times 4 -Exactly
+    Should -Invoke New-Item -ParameterFilter { $ItemType -eq 'Junction' } -Times 3 -Exactly
   }
 
   It "is idempotent: a second run creates no link and every link still resolves" {
     Set-CursorConfig | Out-Null
     $links = @(Get-RealLink -Path (Join-Path (Get-DotfilesHome) '.cursor')) + @(Get-RealLink -Path (Join-Path $env:APPDATA 'Cursor'))
     $links.Count | Should -BeGreaterThan 0
-    $links.Count | Should -Be $(if ($IsWindows) { 6 } else { 2 })
+    $links.Count | Should -Be $(if ($IsWindows) { 5 } else { 2 })
     $targets = @{}
     foreach ($l in $links) { $targets[$l.FullName] = @($l.Target)[0] }
 
@@ -2216,6 +2215,15 @@ Describe "Set-CursorConfig" {
       @($now.Target)[0] | Should -Be $targets[$path]
       Test-Path -LiteralPath $path | Should -BeTrue
     }
+  }
+
+  # ai-config tracks no .cursor/plugins: Cursor creates it as its own plugin cache, so a fresh
+  # clone has none and a link to it failed with "Could not find item" (cruncher, 2026-12-19).
+  It "succeeds on a fresh ai-config clone that has no .cursor/plugins and leaves ~/.cursor/plugins alone" {
+    $ai = Join-Segment (Get-DotfilesHome) 'git-repos/personal/ai-config/.cursor'
+    Test-Path -LiteralPath (Join-Path $ai 'plugins') | Should -BeFalse
+    { Set-CursorConfig } | Should -Not -Throw
+    Test-Path -LiteralPath (Join-Segment (Get-DotfilesHome) '.cursor/plugins') | Should -BeFalse
   }
 }
 
@@ -2264,7 +2272,6 @@ Describe "link paths passed to New-SafeLink" {
     $cursor = Join-Path (Get-DotfilesHome) '.cursor'
     $user = Join-Segment $env:APPDATA 'Cursor/User'
     $pairs = @(
-      @((Join-Path $ai 'plugins'), (Join-Path $cursor 'plugins')),
       @((Join-Path $ai 'rules'), (Join-Path $cursor 'rules')),
       @((Join-Path $ai 'skills-cursor'), (Join-Path $cursor 'skills-cursor')),
       @((Join-Segment $ai 'User/settings.json'), (Join-Path $user 'settings.json')),
@@ -2274,7 +2281,7 @@ Describe "link paths passed to New-SafeLink" {
       $want = $pair[0]; $at = $pair[1]
       Should -Invoke New-SafeLink -ParameterFilter { $Target -ceq $want -and $Link -ceq $at } -Times 1 -Exactly
     }
-    Should -Invoke New-SafeLink -Times 6 -Exactly
+    Should -Invoke New-SafeLink -Times 5 -Exactly
   }
 }
 

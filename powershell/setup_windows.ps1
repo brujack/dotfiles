@@ -193,7 +193,8 @@ function Set-CursorConfig {
     $null = New-Item -ItemType Directory -Path $cursorUserDir -Force
   }
 
-  foreach ($dir in @("plugins", "rules", "skills-cursor")) {
+  # Not plugins: ai-config tracks none, and Cursor creates ~/.cursor/plugins as its own cache.
+  foreach ($dir in @("rules", "skills-cursor")) {
     New-SafeLink -Target (Join-Path $aiCursor $dir) -Link (Join-Path $cursorDir $dir) -Junction
   }
 
