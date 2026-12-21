@@ -209,3 +209,52 @@ _zsh() {
   [ "$status" -eq 0 ]
   [ "$output" = "mark=1" ]
 }
+
+# Soft nofile: systemd's DefaultLimitNOFILESoft leaves 1024 under a much higher hard
+# limit, and a running tmux server passes that 1024 to every new pane. _zsh_low starts
+# zsh from a shell whose soft limit is lowered to 256, the inherited-pane case.
+_zsh_low() {
+  bash -c 'ulimit -Sn 256 || exit 99; exec "$@"' _ env -u CLAUDE_CODE_PLUGIN_DIRS \
+    HOME="${FX_HOME}" ZDOTDIR="${FX_ZDOT}" PATH="${_SYS_PATH}" zsh "$@"
+}
+
+@test "soft nofile is raised to a numeric hard limit" {
+  hard="$(ulimit -Hn)"
+  [[ "${hard}" =~ ^[0-9]+$ ]] || skip "hard nofile is ${hard}; see the unlimited-hard test below"
+  (( hard > 256 )) || skip "hard nofile ${hard} is not above the lowered soft limit"
+  run _zsh_low -c 'ulimit -Sn'
+  [ "$status" -eq 0 ]
+  [ "$output" = "${hard}" ]
+}
+
+@test "interactive zsh also gets the raised soft nofile" {
+  hard="$(ulimit -Hn)"
+  [[ "${hard}" =~ ^[0-9]+$ ]] && (( hard > 256 )) || skip "hard nofile is ${hard}"
+  run _zsh_low +Z -i -c 'ulimit -Sn'
+  [ "$status" -eq 0 ]
+  [ "${lines[-1]}" = "${hard}" ]
+}
+
+@test "soft nofile already at the hard limit is left alone and nothing is printed" {
+  hard="$(ulimit -Hn)"
+  [[ "${hard}" =~ ^[0-9]+$ ]] || skip "hard nofile is ${hard}"
+  run bash -c 'ulimit -Sn "$1" || exit 99; shift; exec "$@" 2>&1' _ "${hard}" env -u CLAUDE_CODE_PLUGIN_DIRS \
+    HOME="${FX_HOME}" ZDOTDIR="${FX_ZDOT}" PATH="${_SYS_PATH}" zsh -c 'ulimit -Sn'
+  [ "$status" -eq 0 ]
+  [ "$output" = "${hard}" ]
+}
+
+@test "an unlimited hard nofile leaves the soft limit unchanged and prints nothing" {
+  hard="$(ulimit -Hn)"
+  [ "${hard}" = "unlimited" ] || skip "hard nofile is numeric (${hard}); this branch runs on macOS"
+  run bash -c 'ulimit -Sn 256 || exit 99; exec "$@" 2>&1' _ env -u CLAUDE_CODE_PLUGIN_DIRS \
+    HOME="${FX_HOME}" ZDOTDIR="${FX_ZDOT}" PATH="${_SYS_PATH}" zsh -c 'ulimit -Sn'
+  [ "$status" -eq 0 ]
+  [ "$output" = "256" ]
+}
+
+@test "the nofile block survives a nounset zsh" {
+  run _zsh_low -u -c 'print ok'
+  [ "$status" -eq 0 ]
+  [ "$output" = "ok" ]
+}
