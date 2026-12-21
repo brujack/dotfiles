@@ -32,6 +32,18 @@ if [[ -d "${_progress_mod}" ]] && (( ! ${_plugin_dirs[(Ie)${_progress_mod}]} ));
 fi
 unset _progress_mod _plugin_dirs
 
+# systemd's DefaultLimitNOFILESoft leaves the soft open-file limit at 1024 under a hard
+# limit of 524288 (workstation, claude), and a running tmux server hands that 1024 to
+# every new pane; a pam_limits drop-in reaches only new logins. Raise soft to hard here,
+# in every zsh. macOS can report either limit as `unlimited`, which `ulimit -Sn` rejects,
+# so only numeric limits are compared and applied.
+_nofile_hard="$(ulimit -Hn 2>/dev/null)"
+_nofile_soft="$(ulimit -Sn 2>/dev/null)"
+if [[ ${_nofile_hard} == <-> && ${_nofile_soft} == <-> ]] && (( _nofile_hard > _nofile_soft )); then
+  ulimit -Sn "${_nofile_hard}" 2>/dev/null
+fi
+unset _nofile_hard _nofile_soft
+
 # Machine-local additions (installer-written lines such as rustup's) live here, never in
 # this tracked file.
 [[ -r "${HOME}/.zshenv.local" ]] && source "${HOME}/.zshenv.local"
