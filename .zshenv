@@ -35,9 +35,9 @@ unset _progress_mod _plugin_dirs
 # systemd's DefaultLimitNOFILESoft leaves the soft open-file limit at 1024 under a hard
 # limit of 524288 (workstation, claude), and a running tmux server hands that 1024 to
 # every new pane; a pam_limits drop-in reaches only new logins. Raise soft to hard here,
-# in every zsh. macOS can report either limit as `unlimited`, which `ulimit -Sn` rejects
-# and which zsh arithmetic reads as an unset name (aborting a nounset shell), so only
-# numeric limits are compared and applied.
+# in every zsh. macOS reports the hard limit as `unlimited` (the real cap is
+# kern.maxfilesperproc), and zsh arithmetic reads `unlimited` as an unset name, which
+# aborts a nounset shell; so only numeric limits are compared, and macOS is left alone.
 _nofile_hard="$(ulimit -Hn 2>/dev/null)"
 _nofile_soft="$(ulimit -Sn 2>/dev/null)"
 if [[ ${_nofile_hard} == <-> && ${_nofile_soft} == <-> ]] && (( _nofile_hard > _nofile_soft )); then

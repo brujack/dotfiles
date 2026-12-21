@@ -220,7 +220,7 @@ _zsh_low() {
 
 @test "soft nofile is raised to a numeric hard limit" {
   hard="$(ulimit -Hn)"
-  [[ "${hard}" =~ ^[0-9]+$ ]] || skip "hard nofile is ${hard}; the unlimited case is the next test"
+  [[ "${hard}" =~ ^[0-9]+$ ]] || skip "hard nofile is ${hard}; see the unlimited-hard test below"
   (( hard > 256 )) || skip "hard nofile ${hard} is not above the lowered soft limit"
   run _zsh_low -c 'ulimit -Sn'
   [ "$status" -eq 0 ]
