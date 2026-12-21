@@ -11,6 +11,7 @@ dnsutils
 flex
 fonts-powerline
 gcc
+gdb
 git
 glances
 gnupg

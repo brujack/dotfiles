@@ -296,6 +296,28 @@ EOF
   [ "$(grep -c '^xargs ' "${MOCK_CALLS_FILE}")" -eq 1 ]
 }
 
+# math-proofs needs gdb on every Linux host to backtrace native crashes
+# (a lean4lean segfault on claude, 2026-12-21), so it rides the common list
+# that every Ubuntu release installs, not a release or workstation list.
+@test "_install_ubuntu_base_packages: gdb reaches the install on 24.04 and 26.04" {
+  unset HAS_SNAP
+  cd "${REPO_ROOT}"
+  local _rel
+  for _rel in NOBLE RESOLUTE; do
+    unset NOBLE RESOLUTE
+    export "${_rel}=1"
+    : > "${MOCK_CALLS_FILE}"
+    run _install_ubuntu_base_packages
+    [ "$status" -eq 0 ]
+    # Positive control: the list really fed the mock, so a missing gdb is a real absence.
+    grep -qx 'xargs-stdin build-essential' "${MOCK_CALLS_FILE}"
+    grep -qx 'xargs-stdin gdb' "${MOCK_CALLS_FILE}" || {
+      printf 'gdb not installed under %s\n' "${_rel}" >&2
+      return 1
+    }
+  done
+}
+
 @test "_install_ubuntu_base_packages: failed hwe kernel install returns 2" {
   export NOBLE=1
   unset RESOLUTE HAS_SNAP
