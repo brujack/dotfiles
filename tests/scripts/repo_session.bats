@@ -555,6 +555,7 @@ NEW_ARGV_TAIL='-c PERSONAL/dotfiles --json -- zsh -ic claude --name "$(basename 
   make_live_template dotfiles 4242
   run "${SCRIPT}" --detached dotfiles < /dev/null
   [ "${status}" -eq 0 ]
+  [ "${output}" = "repo-session: waiting for dotfiles to start" ]
   [ "$(sed -n 1p "${MOCK_REX_LOG}")" = "--autostart=false ls --json" ]
   [ "$(sed -n 2p "${MOCK_REX_LOG}")" = "--autostart=false new dotfiles ${NEW_ARGV_TAIL//PERSONAL/${PERSONAL}}" ]
   [ "$(tmux_calls)" -eq 0 ]
@@ -602,7 +603,7 @@ NEW_ARGV_TAIL='-c PERSONAL/dotfiles --json -- zsh -ic claude --name "$(basename 
 
 @test "rex: ls output that is not an object with sessions array or null exits 6" {
   local bad
-  for bad in '[]' '{"sessions":"x"}' '{"sessions": {}}' 'not json' ''; do
+  for bad in '[]' '{}' '{"other": 1}' '{"sessions":"x"}' '{"sessions": {}}' '{"sessions":["dotfiles"]}' '{"sessions":[1]}' 'not json' ''; do
     rex_host "${bad}"
     : > "${MOCK_REX_LOG}"
     run "${SCRIPT}" --detached dotfiles < /dev/null
@@ -734,4 +735,52 @@ STUB
   [ "${status}" -eq 0 ]
   [ "$(rex_calls)" -eq 2 ]
   [ ! -s "${BATS_TEST_TMPDIR}/fd9.log" ]
+}
+
+@test "rex: a label that only contains or starts with the repo name does not block creation" {
+  rex_host '{"sessions":[{"label":"dotfiles-wt"},{"label":"xdotfiles"}]}'
+  make_live_template dotfiles 4242
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  [ "$(grep -c -- ' new dotfiles ' "${MOCK_REX_LOG}")" -eq 1 ]
+}
+
+@test "rex: polling sees a repo that becomes live after new returns" {
+  rex_host
+  make_live_template dotfiles 4242
+  export MOCK_REX_NEW_LIVE_DELAY=0.5
+  REPO_SESSION_LIVE_WAIT=2 run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+}
+
+@test "rex: the wait bound is REPO_SESSION_LIVE_WAIT seconds" {
+  rex_host
+  make_live_template dotfiles 4242
+  export MOCK_REX_NEW_LIVE_DELAY=0.5
+  REPO_SESSION_LIVE_WAIT=0 run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"repo-session: dotfiles did not start a Claude within 0s"* ]]
+  # Let the mock's detached child finish before teardown removes the fixture.
+  sleep 1
+}
+
+@test "rex: the lock is still held while waiting for the new session" {
+  rex_host
+  make_live_template dotfiles 4242
+  export MOCK_REX_NEW_LIVE_DELAY=0.5 MOCK_REX_FD9_LOG="${BATS_TEST_TMPDIR}/rex-fd9.log"
+  REPO_SESSION_LIVE_WAIT=2 run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  [ "$(cat "${MOCK_REX_FD9_LOG}")" = "held" ]
+}
+
+@test "rex: a non-numeric REPO_SESSION_LIVE_WAIT exits 2 before the lock and rex" {
+  rex_host
+  local bad
+  for bad in abc 1.5 -1 ""; do
+    REPO_SESSION_LIVE_WAIT="${bad}" run "${SCRIPT}" --detached dotfiles < /dev/null
+    [ "${status}" -eq 2 ]
+    [ "${output}" = "repo-session: REPO_SESSION_LIVE_WAIT must be a whole number of seconds" ]
+  done
+  [ "$(rex_calls)" -eq 0 ]
+  [ ! -s "${FLOCK_LOG}" ]
 }
