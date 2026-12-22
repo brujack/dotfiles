@@ -431,6 +431,17 @@ Finding: the first attempt, started with an absolute `claude` path from a non-in
 
 V8: PASS.
 
+### V7 (2026-12-22, studio Rex.app to claude, rex 1.1.0~alpha.3642 on claude)
+
+A throwaway `v7_probe` action was appended to the studio's `~/.config/rex/init.lua` and run from Rex.app's command palette by the operator. It called `rex.server(<label>).call("session.create", ...)` with label `v7-probe`, one window `v7`, and a `com.superlogical.terminal.shell` block with `command = { "sh", "-c", 'exec "${HOME}/.local/bin/repo-session" --help' }` (no `cwd`) and `exit = { on_completion = false }`. claude's journal logged `session created ... label=v7-probe` and `netapi_method=session.create rpc_status=200` at 11:45:01 over the ssh socket; claude listed `v7-probe` with window `v7` open after the program exited (`last_exit` code 2: today's tmux `repo-session` reads `--help` as a directory). The probe session was closed and `init.lua` restored (sha1 equal to the backup).
+
+Findings:
+
+- `rex.server(label)` resolves only servers the request lists, and only a request from Rex.app lists them: the same action run through `rex do` on the studio failed with `rex.server: no server named "claude": the request being handled did not list one`, and so did a first app run that named `claude`. Declaring `rex.host{ label = "claude", ... }` in `init.lua` did not change that. The action must take its server label from `rex.servers()` (the probe picked the entry containing `claude`), not hard-code `claude`, and `rex do` cannot run it.
+- `exit.on_completion = false` keeps the window after the command exits, as R9's `repo-sessions-run` window needs.
+
+V7: PASS.
+
 ## Amendments
 
 - R12 -> `rex-session-start.sh` forwards to `rex __internal session-start` on stdin only the `session_id` field of the SessionStart payload, runs `rex` with no `timeout` or other process between the wrapper and `rex` (the hook entry's own `timeout` bounds it), and still prints only its fixed note or caveat into the session context. — V1 measured: `session_id` alone yields a trusted record, and any `timeout` wrapper, `--foreground` included, yields none.
