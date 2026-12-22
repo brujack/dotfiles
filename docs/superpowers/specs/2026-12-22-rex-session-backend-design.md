@@ -397,3 +397,27 @@ Report: [round3.md](2026-12-22-rex-session-backend-design.external-review/round3
 | F3.8 | Fixed | Noted: tmux starts the pane's `zsh` before `new-session -d` returns, `claude` later; no requirement reuses the claim, and tmux's unique name with `has-session` stops the duplicate. | unjudged | Accepted — operator 2026-12-22: "Yes to all" |
 
 Stopped: reviewer recommended stopping in round 3
+
+## Gate results
+
+### V1 (2026-12-22, claude, rex 1.1.0~alpha.3642, Claude Code with `--remote-control`)
+
+Each probe ran `rex --autostart=false new v1-resume-probe<n> -c ~/git-repos/personal/dotfiles -- claude --settings <scratch settings> --name rex-resume-probe --remote-control`, waited 25 s, read `rex block call -b <pane> program_resume_records`, then killed the probe session. Only the pre-existing `humming-isle` session remained afterwards.
+
+| Probe | SessionStart hook | Result |
+| --- | --- | --- |
+| 3 | Rex's own line: `/bin/sh -c 'rex __internal session-start --agent claude --feature-session-naming=false 2>/dev/null \|\| true'` | record, `"trusted": true`, `rule` `claude` |
+| 4 | bash wrapper piping stdin straight to `rex __internal session-start` | record, `"trusted": true` |
+| 7 | bash wrapper piping `jq -c '{session_id}'` to rex | record, `"trusted": true`, `command` `claude --resume 00b89839-… --settings … --name rex-resume-probe --remote-control` |
+| 8 | as 7 with `{session_id,cwd,transcript_path}` | record |
+| 1 | bash wrapper piping the payload through `timeout -k 1 5 rex …` | `{"records":[]}` |
+| 5 | probe 4 plus `timeout -k 1 5` | `{"records":[]}` |
+| 6 | probe 4 plus `timeout --foreground -k 1 5` | `{"records":[]}` |
+
+Findings: Rex needs only `session_id` from the payload (the payload carries `cwd`, `hook_event_name`, `model`, `scratchpad_dir`, `session_id`, `session_title`, `source`, `transcript_path`). The `UserPromptSubmit` hook (`rex __internal prompt-submit`) that `rex skill setup` also installs is not needed for the record (probe 3 had none). Any `timeout` between the wrapper and `rex`, `--foreground` included, leaves no record, so the wrapper cannot bound `rex` with `timeout`; Claude's own hook `timeout` field bounds it instead. The record keeps every flag Claude was started with, including `--settings`.
+
+V1: PASS.
+
+## Amendments
+
+- R12 -> `rex-session-start.sh` forwards to `rex __internal session-start` on stdin only the `session_id` field of the SessionStart payload, runs `rex` with no `timeout` or other process between the wrapper and `rex` (the hook entry's own `timeout` bounds it), and still prints only its fixed note or caveat into the session context. — V1 measured: `session_id` alone yields a trusted record, and any `timeout` wrapper, `--foreground` included, yields none.
