@@ -32,10 +32,12 @@ setup() {
   cat > "${_REX_BIN}" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${REX_CALLS}"
+[[ ${MOCK_REX_CHECK_EXIT:-0} -eq 0 ]] || printf 'e1\ne2\ne3\ne4\n' >&2
 exit "${MOCK_REX_CHECK_EXIT:-0}"
 STUB
   chmod +x "${_REX_BIN}"
   unset MOCK_REX_CHECK_EXIT
+  export _REX_APP_CLI="${BATS_TEST_TMPDIR}/absent-app-cli"
 }
 
 teardown() {
@@ -54,6 +56,7 @@ teardown() {
   run install_rex_config
   [ "$status" -eq 0 ]
   [[ ! -e "${HOME}/.config/rex/init.lua" && ! -L "${HOME}/.config/rex/init.lua" ]]
+  [ ! -s "${REX_CALLS}" ]
 }
 
 @test "clients.lua is linked on studio" {
@@ -138,36 +141,112 @@ teardown() {
   [[ "${output}" == *'install_rex_config || log_warn "rex config not installed — see above"'* ]]
 }
 
-@test "init.lua holds the three rex.set lines and the guarded clients require" {
-  local _f="${REPO_ROOT}/config/rex/init.lua"
-  command grep -qF 'rex.set("resume.trust.claude.dir", "~/git-repos/personal")' "${_f}"
-  command grep -qF 'rex.set("resume.trust.claude.flags.--remote-control", "keep")' "${_f}"
-  command grep -qF 'rex.set("resume.trust.claude.flags.--name", { "keep", values = 1 })' "${_f}"
-  command grep -qF 'pcall(require, "clients")' "${_f}"
+@test "install_rex_config: studio-10 and reception-2 are not client hosts" {
+  local _h
+  for _h in studio-10 reception-2 xstudio; do
+    _REX_CONFIG_HOST="${_h}" run install_rex_config
+    [ "$status" -eq 0 ]
+    [[ ! -e "${HOME}/.config/rex/clients.lua" && ! -L "${HOME}/.config/rex/clients.lua" ]]
+  done
+}
+
+@test "install_rex_config returns 1 when a link cannot be made" {
+  MOCK_LN_EXIT=1 run install_rex_config
+  [ "$status" -eq 1 ]
+}
+
+@test "a failing config check WARN carries the last three stderr lines" {
+  MOCK_REX_CHECK_EXIT=1 run install_rex_config
+  [[ "${output}" == *"e2 e3 e4"* ]]
+  [[ "${output}" != *"e1 "* ]]
+}
+
+@test "rex missing from PATH on macOS falls back to the Rex.app CLI, path with spaces" {
+  local _app="${BATS_TEST_TMPDIR}/Rex Server.rex/MacOS/rex"
+  mkdir -p "$(dirname "${_app}")"
+  cp "${_REX_BIN}" "${_app}"
+  export _REX_BIN="${BATS_TEST_TMPDIR}/absent-rex" _REX_APP_CLI="${_app}" MACOS=1
+  run install_rex_config
+  [ "$status" -eq 0 ]
+  [ "$(cat "${REX_CALLS}")" = "--autostart=false config check" ]
+}
+
+@test "the Rex.app CLI is not used off macOS" {
+  local _app="${BATS_TEST_TMPDIR}/rexapp"
+  cp "${_REX_BIN}" "${_app}"
+  export _REX_BIN="${BATS_TEST_TMPDIR}/absent-rex" _REX_APP_CLI="${_app}"
+  run install_rex_config
+  [ ! -s "${REX_CALLS}" ]
+  [[ "${output}" == *"rex: CLI not found; config not checked"* ]]
+}
+
+@test "PATH rex wins over the Rex.app CLI" {
+  local _app="${BATS_TEST_TMPDIR}/rexapp"
+  printf '#!/usr/bin/env bash\nprintf app >> "%s/app-called"\n' "${BATS_TEST_TMPDIR}" > "${_app}"
+  chmod +x "${_app}"
+  export _REX_APP_CLI="${_app}" MACOS=1
+  run install_rex_config
+  [ ! -e "${BATS_TEST_TMPDIR}/app-called" ]
+  [ -s "${REX_CALLS}" ]
+}
+
+@test "neither CLI found: info line, no WARN, links still made" {
+  export _REX_BIN="${BATS_TEST_TMPDIR}/absent-rex"
+  MACOS=1 run install_rex_config
+  [ "$status" -eq 0 ]
+  [[ "${output}" == *"rex: CLI not found; config not checked"* ]]
+  [[ "${output}" != *"config check failed"* ]]
+}
+
+# Line-anchored Lua checks: a comment must not be able to satisfy them.
+_lua_has_line() { command grep -qxE -e "$2" "${REPO_ROOT}/config/rex/$1"; }
+
+@test "init.lua holds the three rex.set lines" {
+  _lua_has_line init.lua 'rex\.set\("resume\.trust\.claude\.dir", "~/git-repos/personal"\)'
+  _lua_has_line init.lua 'rex\.set\("resume\.trust\.claude\.flags\.--remote-control", "keep"\)'
+  _lua_has_line init.lua 'rex\.set\("resume\.trust\.claude\.flags\.--name", \{ "keep", values = 1 \}\)'
+}
+
+@test "init.lua requires clients.lua under pcall and re-raises other errors" {
+  _lua_has_line init.lua 'local ok, err = pcall\(require, "clients"\)'
+  _lua_has_line init.lua 'if not ok and .*error\(err, 0\) end'
+  _lua_has_line init.lua 'if not ok and not \(tostring\(err\):find\("clients", 1, true\) and tostring\(err\):find\("not found", 1, true\)\) then error\(err, 0\) end'
+}
+
+@test "init.lua loads clients.lua after the key bindings" {
+  local _b _c
+  _b="$(command grep -n '^rex\.bind(' "${REPO_ROOT}/config/rex/init.lua" | tail -n 1 | cut -d: -f1)"
+  _c="$(command grep -n '^local ok, err = pcall(require, "clients")$' "${REPO_ROOT}/config/rex/init.lua" | cut -d: -f1)"
+  [ -n "${_b}" ] && [ -n "${_c}" ]
+  [ "${_c}" -gt "${_b}" ]
 }
 
 @test "init.lua keeps studio's ctrl+a prefix bindings" {
-  local _f="${REPO_ROOT}/config/rex/init.lua"
-  command grep -qF 'rex.bind("ctrl+a>ctrl+a", "pane.send_key"' "${_f}"
-  command grep -qF 'rex.bind("alt+left", "pane.focus"' "${_f}"
-  command grep -qF 'rex.bind("shift+right", "client.tab.next")' "${_f}"
-  command grep -qF 'rex.bind("ctrl+a>r", "client.config.reload")' "${_f}"
+  _lua_has_line init.lua 'rex\.bind\("ctrl\+a>ctrl\+a", "pane\.send_key", \{ key = "ctrl\+a" \}\)'
+  _lua_has_line init.lua 'rex\.bind\("alt\+left", "pane\.focus", \{ direction = "left" \}\)'
+  _lua_has_line init.lua 'rex\.bind\("shift\+right", "client\.tab\.next"\)'
+  _lua_has_line init.lua 'rex\.bind\("ctrl\+a>r", "client\.config\.reload"\)'
 }
 
-@test "clients.lua declares both hosts and the repo-sessions action contract" {
-  local _f="${REPO_ROOT}/config/rex/clients.lua"
-  command grep -qF 'endpoint = "ssh://claude"' "${_f}"
-  command grep -qF 'endpoint = "ssh://workstation"' "${_f}"
-  command grep -qF 'repo-sessions-run' "${_f}"
-  command grep -qF -e '--detached --all' "${_f}"
-  command grep -qF 'on_completion = false' "${_f}"
-  command grep -qF 'rex.servers()' "${_f}"
-  command grep -qF 'rex.server(label).call("session.create"' "${_f}"
+@test "clients.lua declares both hosts and the action contract" {
+  _lua_has_line clients.lua '[[:space:]]*rex\.host\{ label = "claude", endpoint = "ssh://claude" \}'
+  _lua_has_line clients.lua '[[:space:]]*rex\.host\{ label = "workstation", endpoint = "ssh://workstation" \}'
+  _lua_has_line clients.lua '[[:space:]]*label = "repo-sessions-run",'
+  _lua_has_line clients.lua "[[:space:]]*command = \\{ \"sh\", \"-c\", 'exec \"\\\$\\{HOME\\}/\\.local/bin/repo-session\" --detached --all' \\},"
+  _lua_has_line clients.lua '[[:space:]]*exit = \{ on_completion = false \},'
+  command grep -qF 'rex.servers()' "${REPO_ROOT}/config/rex/clients.lua"
+  command grep -qF 'rex.server(label).call("session.create"' "${REPO_ROOT}/config/rex/clients.lua"
 }
 
-@test "clients.lua runs no ssh outside endpoint lines" {
-  # Lines naming ssh, minus the two endpoint declarations: none may remain.
+@test "clients.lua never names ssh outside the two endpoint lines" {
   local _hits
-  _hits="$(command grep 'ssh ' "${REPO_ROOT}/config/rex/clients.lua" | command grep -v 'endpoint =' || true)"
+  # Strip -- comments, then drop the endpoint declarations: nothing may mention ssh.
+  _hits="$(sed 's/--.*$//' "${REPO_ROOT}/config/rex/clients.lua" | command grep -v 'endpoint = "ssh://' | command grep -E "ssh|\"ssh\"|'ssh'" || true)"
   [ -z "${_hits}" ]
+}
+
+@test "install_rex_config returns 1 when only the theme link fails" {
+  unset HAS_DEVTOOLS
+  MOCK_LN_EXIT=1 run install_rex_config
+  [ "$status" -eq 1 ]
 }

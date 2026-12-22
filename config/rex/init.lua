@@ -1,9 +1,6 @@
 rex.set("resume.trust.claude.dir", "~/git-repos/personal")
 rex.set("resume.trust.claude.flags.--remote-control", "keep")
 rex.set("resume.trust.claude.flags.--name", { "keep", values = 1 })
--- clients.lua is linked only on REX_CLIENT_HOSTS; an error inside it still fails the config.
-local ok, err = pcall(require, "clients")
-if not ok and not tostring(err):find("module clients not found", 1, true) then error(err, 0) end
 
 -- Rex config migrated from ~/.tmux.conf (prefix ctrl+a).
 -- iTerm2 had no key bindings to migrate.
@@ -27,3 +24,8 @@ rex.bind("ctrl+a>h", "pane.split", { direction = "down" })
 
 -- ~/.tmux.conf:25 reload config
 rex.bind("ctrl+a>r", "client.config.reload")
+
+-- clients.lua is linked only on REX_CLIENT_HOSTS; an error inside it still fails the config.
+-- Loaded last so a broken clients.lua cannot drop the bindings above.
+local ok, err = pcall(require, "clients")
+if not ok and not (tostring(err):find("clients", 1, true) and tostring(err):find("not found", 1, true)) then error(err, 0) end
