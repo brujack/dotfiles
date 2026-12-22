@@ -53,21 +53,22 @@ Seven independent defects, bundled because each is small and none depends on ano
 
 All on the real hosts named, over `ssh`.
 
-| Measurement                                                                                           | ratna (13.7.8)                                                | studio (27.2.1)                    | laptop-1 (27.3) |
-| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------- | --------------- |
-| `diskutil image attach -readOnly -nobrowse -mountPoint <existing dir> <dmg>`                          | rc 0, mounted, read-only, empty stderr                        | same                               | same            |
-| same, mountpoint directory absent                                                                     | rc 64, `Mount point ... doesn't exist`                        | rc 0 (creates it)                  | —               |
-| `--readOnly --nobrowse --mountPoint` (double dash)                                                    | rc 64                                                         | rc 0                               | —               |
-| `diskutil info <plain, unmounted dir>`                                                                | rc 1                                                          | rc 1                               | —               |
-| `diskutil info -plist <mnt>` after attach → `ParentWholeDisk`                                         | `disk3`                                                       | `disk4`                            | —               |
-| `diskutil info -plist /dev/<that disk>` → `BusProtocol`                                               | `Disk Image`                                                  | `Disk Image`                       | —               |
-| `plutil -extract <key> raw -`                                                                         | works                                                         | works                              | —               |
-| `diskutil eject /dev/<disk>` (idle), then `diskutil info <mnt>`                                       | rc 0, then rc 1                                               | rc 0, then rc 1                    | —               |
-| `diskutil eject /dev/<disk>` with a process cwd inside the volume                                     | rc 1                                                          | rc 1                               | —               |
-| then `diskutil unmountDisk force <dev>`, `diskutil eject <dev>`, `diskutil info <dev>`                | rc 0, rc 0, rc 1                                              | rc 0, rc 0, rc 1                   | —               |
-| `diskutil unmount force <mnt>` alone                                                                  | `/dev/disk3` stays attached                                   | `/dev/disk4` stays attached        | —               |
-| `diskutil info` on a subdirectory of a mounted image, on the temp root, on `$HOME`, on a missing path | rc 1, rc 1, rc 1, rc 1 (only the exact mountpoint gives rc 0) | same                               | —               |
-| `/Applications/Rex.app` present                                                                       | no                                                            | yes, `LSMinimumSystemVersion` 15.0 | yes             |
+| Measurement                                                                                                                                                                          | ratna (13.7.8)                                                | studio (27.2.1)                    | laptop-1 (27.3) |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- | ---------------------------------- | --------------- |
+| `diskutil image attach -readOnly -nobrowse -mountPoint <existing dir> <dmg>`                                                                                                         | rc 0, mounted, read-only, empty stderr                        | same                               | same            |
+| same, mountpoint directory absent                                                                                                                                                    | rc 64, `Mount point ... doesn't exist`                        | rc 0 (creates it)                  | —               |
+| `--readOnly --nobrowse --mountPoint` (double dash)                                                                                                                                   | rc 64                                                         | rc 0                               | —               |
+| `diskutil info <plain, unmounted dir>`                                                                                                                                               | rc 1                                                          | rc 1                               | —               |
+| `diskutil info -plist <mnt>` after attach → `ParentWholeDisk`                                                                                                                        | `disk3`                                                       | `disk4`                            | —               |
+| `diskutil info -plist /dev/<that disk>` → `BusProtocol`                                                                                                                              | `Disk Image`                                                  | `Disk Image`                       | —               |
+| `plutil -extract <key> raw -`                                                                                                                                                        | works                                                         | works                              | —               |
+| `diskutil eject /dev/<disk>` (idle), then `diskutil info <mnt>`                                                                                                                      | rc 0, then rc 1                                               | rc 0, then rc 1                    | —               |
+| `diskutil eject /dev/<disk>` with a process cwd inside the volume                                                                                                                    | rc 1                                                          | rc 1                               | —               |
+| then `diskutil unmountDisk force <dev>`, `diskutil eject <dev>`, `diskutil info <dev>`                                                                                               | rc 0, rc 0, rc 1                                              | rc 0, rc 0, rc 1                   | —               |
+| `diskutil unmount force <mnt>` alone                                                                                                                                                 | `/dev/disk3` stays attached                                   | `/dev/disk4` stays attached        | —               |
+| `diskutil info` on a subdirectory of a mounted image, on the temp root, on `$HOME`, on a missing path                                                                                | rc 1, rc 1, rc 1, rc 1 (only the exact mountpoint gives rc 0) | same                               | —               |
+| `mktemp -d "${TMPDIR}/rex-probe.XXXXXXXX"` (`TMPDIR` ends in `/`, `/var` → `/private/var`), attach at `<that>/mnt`, then `diskutil info <that>/mnt` with the un-normalised `//` path | rc 0; mount table shows `/private/var/.../T/rex-probe.*/mnt`  | same                               | —               |
+| `/Applications/Rex.app` present                                                                                                                                                      | no                                                            | yes, `LSMinimumSystemVersion` 15.0 | yes             |
 
 Population: one throwaway 2 MB HFS+ image per host (`hdiutil create`) for every `diskutil` row
 above. macOS 14, 15 and 26 were not measured; the single-dash form and the plist keys are
@@ -161,6 +162,13 @@ Add `"~/.ssh/known_hosts_fleet  ${HOME}/.ssh/known_hosts_fleet"` to `_checks` in
 
 ## Testing
 
+The existing Rex harness (`tests/setup_env/macos.bats`, around lines 528-532) stubs `codesign` to
+accept only the app requirement and `spctl` to accept only `-a -t exec`, so every existing Rex test
+goes red at the new dmg check: the harness is rewritten first, before the per-behaviour tests. The
+`diskutil info -plist` stub echoes the path it was given into its output and the `plutil` stub
+answers per path read from stdin, so reading `BusProtocol` from the `<mnt>` plist instead of the
+`/dev/<disk>` plist fails a test.
+
 Bats, red first, one behaviour per test. Rex tests run through the `_REX_*` seams with
 argv-recording stubs in `tests/stubs/` (one shared calls log, one line per call, the stub name
 then its arguments), never a real `diskutil`, `plutil`, `codesign`, `spctl` or `sw_vers`.
@@ -184,6 +192,7 @@ then its arguments), never a real `diskutil`, `plutil`, `codesign`, `spctl` or `
 - Not a disk image (`BusProtocol` `PCI-Express`), `ParentWholeDisk` empty, or `ParentWholeDisk`
   `disk9s1` (fails `^disk[0-9]+$`): no `eject` or
   `unmountDisk` call, the R4 not-identifiable warning, temp dir kept.
+- `mkdir <mnt>` fails: the R2 mount-point warning, no `image attach` call, rc 1.
 - Nothing mounted (`info <mnt>` rc 1, e.g. attach failed): the log holds `diskutil info <mnt>`,
   no `eject` call, temp dir removed.
 - doctor: stale Rex server output contains `rex: the running` and not `rex: rex:`.
@@ -196,7 +205,7 @@ then its arguments), never a real `diskutil`, `plutil`, `codesign`, `spctl` or `
 ## Requirements
 
 - **R1.** `[rex]` `_rex_macos_stage` runs `codesign --verify --strict '-R=anchor apple generic and certificate leaf[subject.OU] = "AG92C3PT77"' <dir>/Rex.dmg` and then `spctl -a -t open --context context:primary-signature <dir>/Rex.dmg` before any attach; either failing returns 1 with no attach call, warning `rex: code signature check failed for the disk image; nothing installed` or `rex: notarization check (spctl) failed for the disk image; nothing installed` respectively.
-- **R2.** `[rex]` The image is mounted with `diskutil image attach -readOnly -nobrowse -mountPoint <mnt> <dir>/Rex.dmg` after `mkdir <mnt>`; attach's stdout is not parsed; no `hdiutil` call remains in `lib/macos.sh`; the seam `_REX_HDIUTIL_BIN` is replaced by `_REX_DISKUTIL_BIN` (default `/usr/sbin/diskutil`) and `_REX_PLUTIL_BIN` (default `/usr/bin/plutil`) is added.
+- **R2.** `[rex]` The image is mounted with `diskutil image attach -readOnly -nobrowse -mountPoint <mnt> <dir>/Rex.dmg` after `mkdir <mnt>` (a failed `mkdir` warns `rex: could not create the mount point <mnt>; nothing installed`, returns 1, and runs no attach); attach's stdout is not parsed; no `hdiutil` call remains in `lib/macos.sh`; the seam `_REX_HDIUTIL_BIN` is replaced by `_REX_DISKUTIL_BIN` (default `/usr/sbin/diskutil`) and `_REX_PLUTIL_BIN` (default `/usr/bin/plutil`) is added.
 - **R3.** `[rex]` Cleanup removes the temp dir without any eject when `diskutil info <mnt>` exits non-zero; otherwise it takes the disk from `ParentWholeDisk` of `diskutil info -plist <mnt>` and runs `diskutil eject /dev/<disk>`, and on failure `diskutil unmountDisk force /dev/<disk>` then `diskutil eject /dev/<disk>`, only when that disk matches `^disk[0-9]+$` and its `diskutil info -plist` `BusProtocol` is exactly `Disk Image`.
 - **R4.** `[rex]` A mounted `<mnt>` whose disk fails the R3 identity check gets no eject and warns `rex: <mnt> is still mounted and is not a disk image this run can identify; left it and <dir> in place`; a `<mnt>` still mounted after the R3 ejects warns `rex: could not detach the disk image /dev/<disk>; left it and <dir> in place (run: diskutil unmountDisk force /dev/<disk> && diskutil eject /dev/<disk>)`; in both cases the temp dir is kept.
 - **R5.** `[rex]` With no `Rex.app` present, a macOS major below 15 (from `sw_vers -productVersion`, seam `_REX_SW_VERS_BIN`) logs at info level `rex: Rex needs macOS 15.0 or later and this Mac runs <version>; not installed` and returns 0 without downloading; a non-numeric major warns `rex: could not read the macOS version ('<raw>'); nothing installed` and returns 1 without downloading; a present `Rex.app` returns 0 before the version is read.
@@ -212,6 +221,7 @@ then its arguments), never a real `diskutil`, `plutil`, `codesign`, `spctl` or `
 - **N2.** No sudo anywhere in the Rex install path.
 - **N3.** No macOS-version branching for the mount: one `diskutil image attach` form for every version at or above 15.
 - **N4.** No eject, unmount or force against a disk not bound to this run's mountpoint and reported as `Disk Image`.
+- **N5.** The macOS floor stays a hard-coded 15, not read from the downloaded `Rex.app`'s `LSMinimumSystemVersion`; re-check it when Rex raises its minimum.
 
 ## Multi-Lens Review
 
@@ -283,3 +293,21 @@ path all rc 1; `disk9s1` case added.
 ### Adversarial Spec Review (comparison/judge designs only)
 
 N/A — spec has no comparison/evaluator/ambiguous-criteria trigger.
+
+## External Review
+
+### Round 1 (reviewed at `fa0ca84d4f85c5a14f3696241717a81c3f082a06`)
+
+Report: [round1.md](2026-12-21-rex-dmg-and-backlog-fixes-design.external-review/round1.md)
+
+#### Author response
+
+| finding | disposition | evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | reviewer verdict | operator (Step 9) |
+| ------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | ----------------- |
+| F1.1    | Measured    | studio (macOS 27.2.1) and ratna (13.7.8), 2026-12-21: `d=$(mktemp -d "${TMPDIR}/rex-probe.XXXXXXXX")` printed `/var/folders/.../T//rex-probe.H0RYM4ie` (studio) and `.../T//rex-probe.SxQei7en` (ratna); after `diskutil image attach -readOnly -nobrowse -mountPoint "$d/mnt"` on a 2 MB HFS+ image, `diskutil info "$d/mnt"` → rc 0 on both while `mount` listed `/private/var/folders/.../rex-probe.*/mnt`; `ParentWholeDisk` `disk4`/`disk3`, eject rc 0, then `diskutil info "$d/mnt"` rc 1. `diskutil` normalises `//` and the `/var` symlink, so no canonicalisation is added. Row added to the Measurements table. | unjudged         |                   |
+| F1.2    | Fixed       | R2 now states the `mkdir` failure warning, rc 1 and no attach; a test for it is added to Testing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | unjudged         |                   |
+| F1.3    | Fixed       | N5 added: the floor stays a hard-coded 15, re-checked when Rex raises its minimum.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | unjudged         |                   |
+| F1.4    | Fixed       | Testing: the `diskutil info -plist` stub echoes its path and the `plutil` stub answers per path read from stdin.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | unjudged         |                   |
+| F1.5    | Fixed       | Testing: the existing Rex harness (`codesign`/`spctl` stubs) is rewritten first, before the per-behaviour tests.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | unjudged         |                   |
+
+Stopped: reviewer recommended stopping in round 1
