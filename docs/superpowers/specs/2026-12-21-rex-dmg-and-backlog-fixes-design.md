@@ -16,13 +16,19 @@ Seven independent defects, bundled because each is small and none depends on ano
    before any signature check. Only the `Rex.app` inside the mounted image is verified, so a
    tampered image reaches the disk-image parser unverified.
 2. The same function and the cleanup in `_install_macos_rex` use `hdiutil attach`/`detach`, which
-   macOS 27 deprecates; every run prints
+   macOS 27 deprecates; a run that installs Rex prints
    `hdiutil: WARNING: 'hdiutil attach -readonly -nobrowse -mountpoint ...' is deprecated.` and the
-   matching `detach` warning on stderr.
+   matching `detach` warning on stderr. That is at most once per Mac: `_install_macos_rex` returns
+   0 before any `hdiutil` call when `Rex.app` exists (`lib/macos.sh:270-272`), and Sparkle owns
+   updates. Today the path is reached only by reception (macOS version unmeasured) and by a
+   rebuilt Mac; the switch is made now so the first such run does not depend on a deprecated
+   tool.
 3. `_install_macos_rex` runs on every `HAS_DEVTOOLS` Mac, including ratna (macOS 13.7.8), while
    Rex.app declares `LSMinimumSystemVersion` 15.0.
-4. `resolve_uv` (`lib/helpers.sh:268`) tells the operator to run `setup_env.sh -t brew_install`;
-   `-t` accepts no such type. `make install-pinned-uv` is not a usable remedy either: it installs
+4. `resolve_uv` (`lib/helpers.sh:268`) tells the operator to run `setup_env.sh -t brew_install`,
+   and `-t update`'s pip section repeats it in its skip line (`lib/workflows.sh:1268`,
+   `uv not installed — run 'setup_env.sh -t brew_install'`); `git grep -n "brew_install'"` outside
+   `docs/` finds exactly these two. `-t` accepts no such type. `make install-pinned-uv` is not a usable remedy either: it installs
    to `~/.local/share/dotfiles/pinned/uv-<ver>/` (`lib/helpers.sh:612`), which is neither on
    `PATH` nor in `UV_FALLBACK_PATHS` (`/opt/homebrew/bin/uv /home/linuxbrew/.linuxbrew/bin/uv
 /usr/local/bin/uv`).
@@ -47,20 +53,21 @@ Seven independent defects, bundled because each is small and none depends on ano
 
 All on the real hosts named, over `ssh`.
 
-| Measurement                                                                            | ratna (13.7.8)                         | studio (27.2.1)                    | laptop-1 (27.3) |
-| -------------------------------------------------------------------------------------- | -------------------------------------- | ---------------------------------- | --------------- |
-| `diskutil image attach -readOnly -nobrowse -mountPoint <existing dir> <dmg>`           | rc 0, mounted, read-only, empty stderr | same                               | same            |
-| same, mountpoint directory absent                                                      | rc 64, `Mount point ... doesn't exist` | rc 0 (creates it)                  | —               |
-| `--readOnly --nobrowse --mountPoint` (double dash)                                     | rc 64                                  | rc 0                               | —               |
-| `diskutil info <plain, unmounted dir>`                                                 | rc 1                                   | rc 1                               | —               |
-| `diskutil info -plist <mnt>` after attach → `ParentWholeDisk`                          | `disk3`                                | `disk4`                            | —               |
-| `diskutil info -plist /dev/<that disk>` → `BusProtocol`                                | `Disk Image`                           | `Disk Image`                       | —               |
-| `plutil -extract <key> raw -`                                                          | works                                  | works                              | —               |
-| `diskutil eject /dev/<disk>` (idle), then `diskutil info <mnt>`                        | rc 0, then rc 1                        | rc 0, then rc 1                    | —               |
-| `diskutil eject /dev/<disk>` with a process cwd inside the volume                      | rc 1                                   | rc 1                               | —               |
-| then `diskutil unmountDisk force <dev>`, `diskutil eject <dev>`, `diskutil info <dev>` | rc 0, rc 0, rc 1                       | rc 0, rc 0, rc 1                   | —               |
-| `diskutil unmount force <mnt>` alone                                                   | `/dev/disk3` stays attached            | `/dev/disk4` stays attached        | —               |
-| `/Applications/Rex.app` present                                                        | no                                     | yes, `LSMinimumSystemVersion` 15.0 | yes             |
+| Measurement                                                                                           | ratna (13.7.8)                                                | studio (27.2.1)                    | laptop-1 (27.3) |
+| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------- | --------------- |
+| `diskutil image attach -readOnly -nobrowse -mountPoint <existing dir> <dmg>`                          | rc 0, mounted, read-only, empty stderr                        | same                               | same            |
+| same, mountpoint directory absent                                                                     | rc 64, `Mount point ... doesn't exist`                        | rc 0 (creates it)                  | —               |
+| `--readOnly --nobrowse --mountPoint` (double dash)                                                    | rc 64                                                         | rc 0                               | —               |
+| `diskutil info <plain, unmounted dir>`                                                                | rc 1                                                          | rc 1                               | —               |
+| `diskutil info -plist <mnt>` after attach → `ParentWholeDisk`                                         | `disk3`                                                       | `disk4`                            | —               |
+| `diskutil info -plist /dev/<that disk>` → `BusProtocol`                                               | `Disk Image`                                                  | `Disk Image`                       | —               |
+| `plutil -extract <key> raw -`                                                                         | works                                                         | works                              | —               |
+| `diskutil eject /dev/<disk>` (idle), then `diskutil info <mnt>`                                       | rc 0, then rc 1                                               | rc 0, then rc 1                    | —               |
+| `diskutil eject /dev/<disk>` with a process cwd inside the volume                                     | rc 1                                                          | rc 1                               | —               |
+| then `diskutil unmountDisk force <dev>`, `diskutil eject <dev>`, `diskutil info <dev>`                | rc 0, rc 0, rc 1                                              | rc 0, rc 0, rc 1                   | —               |
+| `diskutil unmount force <mnt>` alone                                                                  | `/dev/disk3` stays attached                                   | `/dev/disk4` stays attached        | —               |
+| `diskutil info` on a subdirectory of a mounted image, on the temp root, on `$HOME`, on a missing path | rc 1, rc 1, rc 1, rc 1 (only the exact mountpoint gives rc 0) | same                               | —               |
+| `/Applications/Rex.app` present                                                                       | no                                                            | yes, `LSMinimumSystemVersion` 15.0 | yes             |
 
 Population: one throwaway 2 MB HFS+ image per host (`hdiutil create`) for every `diskutil` row
 above. macOS 14, 15 and 26 were not measured; the single-dash form and the plist keys are
@@ -78,7 +85,10 @@ Real `latest.dmg` from `https://blob.superlogical.com/download/rex-app/preview/l
   `identifier`); `spctl -a -t open --context context:primary-signature -vv Rex.dmg` →
   `accepted`, `source=Notarized Developer ID`, rc 0; one byte appended → codesign rc 1
   `code object is not signed at all`; four bytes overwritten at offset 100000 → codesign rc 1
-  `invalid signature (code or signature have been modified)`.
+  `invalid signature (code or signature have been modified)`; `xcrun stapler validate Rex.dmg`
+  → `The validate action worked!` (ticket stapled, so the spctl check does not need the network).
+- laptop-1: `spctl --status` `assessments enabled`; the same `spctl` call → `accepted`,
+  `Notarized Developer ID`, rc 0; the same `codesign` call → rc 0.
 
 ## Design
 
@@ -128,9 +138,10 @@ to this run's mountpoint, never read from text:
 All `diskutil` and `plutil` output in cleanup goes to `/dev/null` except the two plist reads.
 The staging-copy removal, the two `Rex.app` verifications, `ditto`, and the rename are unchanged.
 
-### 2. `resolve_uv` message (`lib/helpers.sh`)
+### 2. uv remedy text (`lib/helpers.sh`, `lib/workflows.sh`)
 
-`log_error "uv not found — run 'brew install uv' (Homebrew or linuxbrew), or set UV_BIN"`.
+`resolve_uv`: `log_error "uv not found — run 'brew install uv' (Homebrew or linuxbrew), or set UV_BIN"`.
+`-t update` pip skip (`lib/workflows.sh:1268`): `_update_skip "pip" "uv not installed — run 'brew install uv'"`.
 `brew install uv` lands in `/opt/homebrew/bin/uv` or `/home/linuxbrew/.linuxbrew/bin/uv`, both in
 `UV_FALLBACK_PATHS`.
 
@@ -164,16 +175,20 @@ then its arguments), never a real `diskutil`, `plutil`, `codesign`, `spctl` or `
 - dmg spctl fails: exact R1 spctl warning, the log holds the dmg codesign and spctl calls and no
   `image attach`, rc 1.
 - `sw_vers` `13.7.8`: the R5 info line, rc 0, no curl call. `garbage`: the R5 warning, rc 1, no
-  curl call. `Rex.app` present on `13.7.8`: rc 0, no `sw_vers` call.
+  curl call. Regression guard (passes on master too, so outside R10's red-first count):
+  `Rex.app` present on `13.7.8`: rc 0, no `sw_vers` call.
 - Cleanup, mounted image: `info <mnt>` rc 0 then 1, `ParentWholeDisk` `disk9`, `BusProtocol`
   `Disk Image`: log holds `eject /dev/disk9`, temp dir removed.
 - Busy: first eject fails: log holds `unmountDisk force /dev/disk9` then `eject /dev/disk9`.
 - Still mounted after eject: the R4 detach warning naming `/dev/disk9`, temp dir kept.
-- Not a disk image (`BusProtocol` `PCI-Express`) or `ParentWholeDisk` empty: no `eject` or
+- Not a disk image (`BusProtocol` `PCI-Express`), `ParentWholeDisk` empty, or `ParentWholeDisk`
+  `disk9s1` (fails `^disk[0-9]+$`): no `eject` or
   `unmountDisk` call, the R4 not-identifiable warning, temp dir kept.
-- Nothing mounted (`info <mnt>` rc 1, e.g. attach failed): no `eject` call, temp dir removed.
+- Nothing mounted (`info <mnt>` rc 1, e.g. attach failed): the log holds `diskutil info <mnt>`,
+  no `eject` call, temp dir removed.
 - doctor: stale Rex server output contains `rex: the running` and not `rex: rex:`.
-- `resolve_uv` not-found message is exactly the R6 string.
+- `resolve_uv` not-found message is exactly the R6 string; the `-t update` pip skip line with no
+  uv contains `brew install uv` and not `brew_install`.
 - doctor symlinks: `~/.ssh/known_hosts_fleet` PASS when linked, FAIL `symlink missing` when absent.
 - No `alias.com` in any of the five files (`git config --file <f> --get alias.com` exits 1 for
   each, and each file still parses).
@@ -185,11 +200,11 @@ then its arguments), never a real `diskutil`, `plutil`, `codesign`, `spctl` or `
 - **R3.** `[rex]` Cleanup removes the temp dir without any eject when `diskutil info <mnt>` exits non-zero; otherwise it takes the disk from `ParentWholeDisk` of `diskutil info -plist <mnt>` and runs `diskutil eject /dev/<disk>`, and on failure `diskutil unmountDisk force /dev/<disk>` then `diskutil eject /dev/<disk>`, only when that disk matches `^disk[0-9]+$` and its `diskutil info -plist` `BusProtocol` is exactly `Disk Image`.
 - **R4.** `[rex]` A mounted `<mnt>` whose disk fails the R3 identity check gets no eject and warns `rex: <mnt> is still mounted and is not a disk image this run can identify; left it and <dir> in place`; a `<mnt>` still mounted after the R3 ejects warns `rex: could not detach the disk image /dev/<disk>; left it and <dir> in place (run: diskutil unmountDisk force /dev/<disk> && diskutil eject /dev/<disk>)`; in both cases the temp dir is kept.
 - **R5.** `[rex]` With no `Rex.app` present, a macOS major below 15 (from `sw_vers -productVersion`, seam `_REX_SW_VERS_BIN`) logs at info level `rex: Rex needs macOS 15.0 or later and this Mac runs <version>; not installed` and returns 0 without downloading; a non-numeric major warns `rex: could not read the macOS version ('<raw>'); nothing installed` and returns 1 without downloading; a present `Rex.app` returns 0 before the version is read.
-- **R6.** `[uv]` `resolve_uv`'s not-found error is `uv not found — run 'brew install uv' (Homebrew or linuxbrew), or set UV_BIN`.
+- **R6.** `[uv]` `resolve_uv`'s not-found error is `uv not found — run 'brew install uv' (Homebrew or linuxbrew), or set UV_BIN`, and the `-t update` pip skip line (`lib/workflows.sh`) is `uv not installed — run 'brew install uv'`; no `brew_install'` remains outside `docs/`.
 - **R7.** `[doctor]` `_doctor_check_rex_server` passes the stale warning to `doctor_warn "rex"` with its leading `rex: ` removed, so doctor prints `rex: ` once.
 - **R8.** `[doctor]` `_doctor_check_symlinks` checks `~/.ssh/known_hosts_fleet` the same way it checks `~/.ssh/config`.
 - **R9.** `[git]` `.gitconfig_linux`, `.gitconfig_linux_gitlab`, `.gitconfig_mac`, `.gitconfig_mac_gitlab` and `.gitconfig_windows` define no `alias.com`.
-- **R10.** `[tests]` Each of R1-R9 has a bats test that fails against master's code; the Rex success-path test asserts the argv and order of the dmg `codesign`, `spctl` and `image attach` calls.
+- **R10.** `[tests]` Each of R1-R9 has a bats test that fails against master's code (regression guards that pass on master are extra and named as such); the Rex success-path test asserts the argv and order of the dmg `codesign`, `spctl` and `image attach` calls, and the nothing-mounted cleanup test asserts the `diskutil info <mnt>` call.
 - **V1.** On the studio, with operator consent: move `/Applications/Rex.app` aside, run `_install_macos_rex` for real, confirm rc 0, a `Rex.app` passing `codesign --verify --deep --strict` and `spctl -a -t exec`, no `hdiutil` deprecation line on stderr, no device left from the image (`hdiutil info` lists none) and no `rex-app.*` temp dir; then restore the original if the operator prefers it.
 - **V2.** On ratna: run `_install_macos_rex` for real; confirm the below-15 info line, rc 0, and nothing written under `/Applications` or the temp root.
 - **V3.** On `claude`, `brew install uv` would land at a path in `UV_FALLBACK_PATHS` (`brew --prefix` is `/home/linuxbrew/.linuxbrew`); on the studio, `/opt/homebrew`.
@@ -240,6 +255,30 @@ Disposition: Addressed (operator, 2026-12-21) — device bound to the mountpoint
 measured on 13.7.8 and 27.2.1; the real Rex dmg is HFS on GUID with line 1 equal to
 `ParentWholeDisk` on studio and laptop-1; below-15 is `log_info` (R5); failure tests assert exact
 text and the preceding call.
+
+### Round 2
+
+Reviewed at commit: `83bf5aba`
+
+**Goal-Fit.** Finding: Problem 2's "every run prints" was false; the hdiutil path runs at most
+once per Mac (`lib/macos.sh:270-272`), reached today only by reception and rebuilds, so the
+diskutil cleanup and its seams buy one absent stderr line; keep `hdiutil` with stderr silenced
+instead. The present-Rex.app test passes on master (breaks R10); the nothing-mounted test passes
+on an empty log. Assumption: reception runs 15+ with no `Rex.app`; settled by checking
+reception's `sw_vers -productVersion` and `/Applications/Rex.app` (reception did not resolve
+from `claude` on 2026-12-21). Disposition: Accepted, reason: operator kept the diskutil switch
+(2026-12-21) after being shown the once-per-Mac reach. Problem 2 reworded; tests addressed.
+
+**Ergonomics.** Finding: `lib/workflows.sh:1268` prints the same `-t brew_install` remedy on
+`-t update`. Present-Rex.app test passes on master. Assumption: dmg `spctl` passes beyond the
+studio. Disposition: Addressed — skip line added to Design 2 and R6; test relabelled as a guard;
+laptop-1 measured `accepted`, `Notarized Developer ID`, rc 0, and the dmg carries a stapled ticket.
+
+**Risk.** Finding: no load-bearing issue. Minor: rule 1 treats any `diskutil info` failure as
+not mounted (same exposure as master's detach-rc check, bounded by `-readOnly`); no test feeds
+`disk9s1`. Assumption: `diskutil info` matches exact mountpoints only. Disposition: Addressed —
+measured on 13.7.8 and 27.2.1: subdirectory of a mounted image, temp root, `$HOME` and a missing
+path all rc 1; `disk9s1` case added.
 
 ### Adversarial Spec Review (comparison/judge designs only)
 
