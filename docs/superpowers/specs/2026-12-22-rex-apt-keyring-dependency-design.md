@@ -207,3 +207,8 @@ Stopped: reviewer recommended stopping in round 1
 
 - V1: no evidence recorded
 - V2: no evidence recorded
+
+## Post-merge verification (2026-12-22)
+
+- V1: `PATH="/home/linuxbrew/.linuxbrew/bin:${PATH}" ./setup_env.sh -t developer` exited 0 on claude and on workstation (dotfiles b6e96a1b). Both report `apt-cache policy rex` `Installed: 1.1.0~alpha.3642`, `rex-archive-keyring` `Installed: 2026.09.18` (`dpkg -s`: `install ok installed`), and the four-stanza `/etc/apt/preferences.d/rex`. The keyring package's postinst linked `/etc/apt/keyrings/rex-archive-keyring.gpg` to `/usr/share/keyrings/rex-archive-keyring.gpg`, as §2 expects. `rex.service` was not restarted; dotfiles printed its stale-server WARN on both hosts.
+- V2: `sudo apt-get update --error-on=any` exited 0 on both hosts with no `W:` or `E:` line. `rex.sources` (`pkgs.superlogical.com`) redirects to `dl.superlogical.com`.
