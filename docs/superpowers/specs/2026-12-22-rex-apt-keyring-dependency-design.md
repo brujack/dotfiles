@@ -1,7 +1,8 @@
 # Rex apt keyring dependency: allow it through the pin
 
-- **Status:** Draft (revised after Step 8 round 2)
+- **Status:** Approved
 - **Date:** 2026-12-22
+- **Approved:** 2026-12-22
 
 ## Problem
 
