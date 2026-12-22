@@ -312,3 +312,29 @@ Report: [round1.md](2026-12-21-rex-dmg-and-backlog-fixes-design.external-review/
 | F1.5    | Fixed       | Testing: the existing Rex harness (`codesign`/`spctl` stubs) is rewritten first, before the per-behaviour tests.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | unjudged         | "Yes" (2026-12-21) |
 
 Stopped: reviewer recommended stopping in round 1
+
+## Amendments
+
+- R3 -> Cleanup takes the disk from `ParentWholeDisk` of `diskutil info -plist <mnt>` and runs `diskutil eject /dev/<disk>`, and on failure `diskutil unmountDisk force /dev/<disk>` then `diskutil eject /dev/<disk>`, only when `diskutil info <mnt>` exits 0 and that disk matches `^disk[0-9]+$` and its `diskutil info -plist` `BusProtocol` is exactly `Disk Image`; when `diskutil info <mnt>` exits non-zero (initially or after the ejects) no eject runs and cleanup removes only what the run created, never with `rm -rf`: `rm -f <dir>/Rex.dmg`, then `rmdir <mnt>` if it exists, then `rmdir <dir>`, and if that last `rmdir` fails it warns `rex: could not remove <dir>; left it in place` and keeps the temp dir. — Task 2 code review: a `diskutil info` failure while the image is still mounted would let `rm -rf` walk into it; `rmdir` makes the filesystem refuse a live or non-empty mountpoint.
+
+## Spec alignment (2026-12-22)
+
+- spec: docs/superpowers/specs/2026-12-21-rex-dmg-and-backlog-fixes-design.md
+- anchor: 21eb11e6546aed7d6bac2fba95b249657df165f7
+- in scope: R1, R2, R3, R4, R5, R6, R7, R8, R9, R10
+- out of scope: none
+
+### Findings
+
+| ID | Reviewer | Verdict | Reason | Amendment |
+| --- | --- | --- | --- | --- |
+
+### Reviewed
+
+- none
+
+### Verifications
+
+- V1: Measured 2026-12-22 on the studio (macOS 27.2.1) at 92b193bc, operator consent given: original moved to /Applications/Rex.app.pre-v1, real _install_macos_rex rc=0 with empty stdout and stderr (0 hdiutil deprecation lines); new Rex.app 1.0.2 passes codesign --verify --deep --strict with the full designated requirement and spctl -a -t exec (accepted, Notarized Developer ID, AG92C3PT77); hdiutil info image count 0 before and after; 0 rex-app.* temp dirs before and after; no staging copy left.
+- V2: Measured 2026-12-22 on ratna (macOS 13.7.8, bash 5.3.15) at 38fd9264: real _install_macos_rex printed [INFO] rex: Rex needs macOS 15.0 or later and this Mac runs 13.7.8; not installed, rc=0; /Applications/Rex.app absent before and after; 0 rex-app.* temp dirs before and after.
+- V3: Measured 2026-12-21: brew --prefix is /home/linuxbrew/.linuxbrew on claude (uv at /home/linuxbrew/.linuxbrew/bin/uv) and /opt/homebrew on the studio (/opt/homebrew/bin/uv); both are in UV_FALLBACK_PATHS.
