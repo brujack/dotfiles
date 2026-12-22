@@ -73,6 +73,21 @@ lock_release() {
   LOCK_HELD=0
 }
 
+# in_rex_service: true when this process runs under rex.service's cgroup. A tmux server
+# started there is killed by the next rex.service restart (KillMode=mixed). Unreadable: false.
+in_rex_service() {
+  local line
+  while IFS= read -r line; do
+    [[ "${line}" == 0::* && "${line}" == */rex.service/* ]] && return 0
+  done < "${_PROC_ROOT:-/proc}/self/cgroup" 2> /dev/null
+  return 1
+}
+
+# refuse_tmux_in_rex_service: print the refusal; callers return 1 after it.
+refuse_tmux_in_rex_service() {
+  printf 'repo-session: %s uses the tmux backend; not starting tmux inside rex.service, where the next rex.service restart would end it; run repo-session from an ssh shell\n' "${HOST}" >&2
+}
+
 # run_tmux_detached <name> <dir> <tmux_bin> <pane_cmd>: live check, then create unless a session exists.
 # The caller holds the lock.
 run_tmux_detached() {
@@ -81,6 +96,10 @@ run_tmux_detached() {
     return 0
   fi
   "${tmux_bin}" has-session -t "=${name}" 2> /dev/null 9>&- && return 0
+  if in_rex_service; then
+    refuse_tmux_in_rex_service
+    return 1
+  fi
   # -A kept: R1 is this same command plus -d, and the check above makes attach a race only.
   "${tmux_bin}" new-session -d -A -s "${name}" -c "${PERSONAL_ROOT}/${dir}" "${pane_cmd}" 9>&- || return 1
 }
@@ -147,6 +166,11 @@ run_tmux_interactive() {
       printf 'repo-session: %s already has a running Claude (pid %s, cgroup %s); not starting a second one\n' \
         "${name}" "${pid}" "${cgroup}" >&2
       return 8
+    fi
+    if in_rex_service; then
+      lock_release
+      refuse_tmux_in_rex_service
+      return 1
     fi
     "${tmux_bin}" new-session -d -A -s "${name}" -c "${PERSONAL_ROOT}/${dir}" "${pane_cmd}" 9>&-
     rc=$?

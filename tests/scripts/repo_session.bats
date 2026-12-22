@@ -797,3 +797,67 @@ STUB
   [ "$(rex_calls)" -eq 0 ]
   [ ! -s "${FLOCK_LOG}" ]
 }
+
+# in_rex_cgroup <path>: make this process look like it runs under <path> (R: no tmux server in rex.service).
+in_rex_cgroup() {
+  mkdir -p "${_PROC_ROOT}/self"
+  printf '0::%s\n' "$1" > "${_PROC_ROOT}/self/cgroup"
+}
+
+RexSvc_MSG="repo-session: testhost uses the tmux backend; not starting tmux inside rex.service, where the next rex.service restart would end it; run repo-session from an ssh shell"
+
+@test "tmux host inside rex.service: detached create is refused with exit 1" {
+  in_rex_cgroup /user.slice/user-1000.slice/user@1000.service/app.slice/rex.service/s1
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 1 ]
+  [ "${output}" = "${RexSvc_MSG}" ]
+  [ "$(grep -c -- '^new-session' "${TMUX_LOG}")" -eq 0 ]
+}
+
+@test "tmux host inside rex.service: --all creates nothing and fails every non-live repo" {
+  in_rex_cgroup /user.slice/app.slice/rex.service/s1
+  live_claude etch-cli 4242
+  run "${SCRIPT}" --detached --all < /dev/null
+  [ "${status}" -eq 1 ]
+  [ "$(grep -c -- '^new-session' "${TMUX_LOG}")" -eq 0 ]
+  [ "$(grep -c -- 'uses the tmux backend' <<< "${output}")" -eq 2 ]
+  [[ "${output}" == *"failed: dotfiles"* ]]
+  [[ "${output}" != *"failed: etch-cli"* ]]
+}
+
+@test "tmux host inside rex.service: a live repo is still a success" {
+  in_rex_cgroup /user.slice/app.slice/rex.service/s1
+  live_claude dotfiles 4242
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+}
+
+@test "tmux host inside rex.service: interactive attach to an existing session still works" {
+  in_rex_cgroup /user.slice/app.slice/rex.service/s1
+  printf '0\n' > "${HAS_SESSION_RC_FILE}"
+  run "${SCRIPT}" dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  grep -q -- "^new-session -A -s dotfiles " "${TMUX_LOG}"
+}
+
+@test "tmux host inside rex.service: interactive create is refused with exit 1" {
+  in_rex_cgroup /user.slice/app.slice/rex.service/s1
+  run "${SCRIPT}" dotfiles < /dev/null
+  [ "${status}" -eq 1 ]
+  [ "${output}" = "${RexSvc_MSG}" ]
+  [ "$(grep -c -- '^new-session' "${TMUX_LOG}")" -eq 0 ]
+}
+
+@test "a cgroup that merely ends in rex.service is not rex.service" {
+  in_rex_cgroup /user.slice/foo-rex.service/s1
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  grep -q -- '^new-session -d -A -s dotfiles ' "${TMUX_LOG}"
+}
+
+@test "a missing self/cgroup does not block tmux creation" {
+  [ ! -e "${_PROC_ROOT}/self/cgroup" ]
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  grep -q -- '^new-session -d -A -s dotfiles ' "${TMUX_LOG}"
+}
