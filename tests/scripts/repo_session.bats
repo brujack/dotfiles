@@ -418,6 +418,19 @@ tmux_calls() { wc -l < "${TMUX_LOG}" | tr -d ' '; }
   ! grep -q -- '^new-session' "${TMUX_LOG}"
 }
 
+@test "flock failing with a non-7 exit exits 7 naming the flock exit and creates nothing" {
+  MOCK_FLOCK_EXIT=1 run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 7 ]
+  [ "${output}" = "repo-session: cannot take the lock (flock exit 1)" ]
+  [ "$(tmux_calls)" -eq 0 ]
+  rex_host
+  MOCK_FLOCK_EXIT=1 run "${SCRIPT}" --detached --all < /dev/null
+  [ "${status}" -eq 7 ]
+  [ "${output}" = "repo-session: cannot take the lock (flock exit 1)" ]
+  [ "$(rex_calls)" -eq 0 ]
+  [ "$(tmux_calls)" -eq 0 ]
+}
+
 @test "an unopenable lock path exits 7 naming the file" {
   export _REPO_SESSION_LOCK="${BATS_TEST_TMPDIR}/no/such/dir/repo-session.lock"
   run "${SCRIPT}" --detached dotfiles < /dev/null

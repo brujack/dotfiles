@@ -167,6 +167,21 @@ class RexAppSettingsTest(unittest.TestCase):
         merged = json.loads(bytes.fromhex(self.plan_records()[0][2]))
         self.assertEqual(merged, [OTHER, THEME])
 
+    def test_identical_duplicate_entries_are_a_diff(self):
+        self.write_plist(**{"Workspace.customThemes": blob([THEME, THEME])})
+        self.assertEqual(self.run_cli("diff").stdout.splitlines(), ["Workspace.customThemes"])
+        merged = json.loads(bytes.fromhex(self.plan_records()[0][2]))
+        self.assertEqual(merged, [THEME])
+
+    def test_plist_top_level_not_dict_exits_2(self):
+        with open(self.plist, "wb") as fh:
+            plistlib.dump(["Onboarding.firstRun"], fh)
+        for verb in ("diff", "plan"):
+            r = self.run_cli(verb)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertEqual(r.stdout, "")
+            self.assertIn("not a dictionary", r.stderr)
+
     def test_plan_blob_is_byte_identical_to_rex_encoding(self):
         arr = [OTHER, {"zeta": 1, "id": "custom-X", "alpha": [1, 2]}]
         self.write_plist(**{"Workspace.customThemes": blob(arr)})
