@@ -1,7 +1,7 @@
 # Rex as the Claude Code session backend, replacing tmux
 
 - **Date:** 2026-12-22
-- **Status:** Draft (revised after external review round 2)
+- **Status:** Draft (revised after external review round 3)
 - **Supersedes (on PR2):** the tmux half of ADR-0059. Its LAN routing decision stays.
 
 ## Problem
@@ -47,7 +47,7 @@ measured; reception reaches `claude` only through the Cloudflare route, which Re
 Round 1 of review (below) changed four things: a repo is identified by a running Claude process,
 not a session label (labels are not unique: two `rex new probe-dup-7f3` calls on claude made two
 sessions with one label, 2026-12-22); the boot unit creates nothing on a Rex host; the client
-action reuses Rex.app's own authenticated connection instead of a second ssh; and gates (V1, V2, V7) must
+action reuses Rex.app's own authenticated connection instead of a second ssh; and gates (V1, V2, V7, V8) must
 pass before PR1 is planned.
 
 ### 0. Gates before PR1 is planned
@@ -62,6 +62,12 @@ pass before PR1 is planned.
   password in Rex.app's prompt if one appears, and that it lists the host's sessions.
   `REPO_SESSION_BACKEND` is keyed by the server host, so a failure blocks flipping `claude` (and
   `workstation`) for every Mac until the route works: no client keeps tmux on a `rex` host.
+- **Restore probe (V8).** On workstation (no Rex sessions today), create one Rex session running
+  `claude --name restore-probe` in a scratch directory, then restart `rex.service` with no Rex.app
+  client connected. Poll `rex --autostart=false ls --json` from the moment the socket accepts and
+  record whether the first answer already lists the session, and whether the resumed `claude`
+  appears in `/proc` with no client attached. An incomplete first listing or a Claude that starts
+  only when a client wakes its terminal stops the design before PR1 is planned.
 - **Remote action probe (V7).** A throwaway Lua action in Rex.app on the studio creates a session
   on claude through `rex.server("claude").call("session.create", ...)` with a shell block running a
   command. Failure means the `repo-sessions` action is redesigned before PR1 is planned.
@@ -73,7 +79,9 @@ both hosts on `tmux`. The operator flips one host per commit; that same commit r
 Claude tabs (`ssh -t <host> .local/bin/repo-session ...`) from the three Warp launch configs
 (operator, 2026-12-22). A bats test fails when a Warp launch config still attaches to a host whose
 backend is `rex`. Rollback is the same commit reverted, preceded by a reverse cutover: when the host's Claudes
-are idle, `rex --autostart=false kill` each repo's session on that host, so the tmux path finds no
+are idle, `rex --autostart=false kill <session_id>` each repo's session on that host (by the
+`session_id` from `ls --json`, since labels are not unique) and close any `repo-sessions-run`
+session in the same step, so the tmux path finds no
 live Claude and creates one (external review F2.1).
 
 **Cutover, per host, after the flip commit is pulled on that host** (round 2: without it the tmux
@@ -115,6 +123,11 @@ its Claude process's directory; context-mode children run as `node`.
 ### 3. `bin/repo-session` Rex backend
 
 - Every `rex` call passes `--autostart=false`, so `repo-session` never starts an unmanaged server.
+- One lock covers the whole run (every repo of `--all`), so a run with several slow creates can
+  hold it longer than another caller's wait and that caller exits 7; this is intended. The lock fd
+  is opened only for the locked section and closed before any `tmux` or `rex` call, so no long-lived
+  child inherits it; a lock file that cannot be opened (for example an unset `XDG_RUNTIME_DIR`)
+  prints `repo-session: cannot open the lock file <path>` and exits 7 too.
 - The live check, the create and branch 3's post-create wait run under
   `flock -w ${REPO_SESSION_LOCK_WAIT:-120} -E 7` on `${XDG_RUNTIME_DIR}/repo-session.lock` (seams
   `_REPO_SESSION_LOCK`, `_FLOCK_BIN`; macOS ships no `flock(1)`, measured on the studio, so macOS CI
@@ -135,12 +148,14 @@ its Claude process's directory; context-mode children run as `node`.
      then poll the live check every 0.2 s for up to `REPO_SESSION_LIVE_WAIT` seconds (default 30),
      printing `repo-session: waiting for <name> to start`; still not live → this repo fails
      (exit 1) and the new session is left for the operator to inspect.
-  4. `rex ls` fails or prints something that is not a JSON object with a `sessions` array → create
-     nothing, print `repo-session: cannot list Rex sessions on <host>; created nothing`, exit 6.
+  4. `rex ls` fails or prints something that is not a JSON object whose `sessions` is an array or
+     null (the schema allows null; an empty server printed `{"sessions": []}`, measured on
+     workstation, rex 1.0.2-snapshot.3117) → create nothing, print `repo-session: cannot list Rex sessions on <host>; created nothing`, exit 6.
   `<abs dir>` is `${HOME}/git-repos/personal/<dir>`, as the tmux path passes today. The claude
-  command is today's: `claude --name "$(basename "$PWD")" --remote-control; exec zsh`. Branch 3's
-  post-create wait is what lets a second caller, taking the lock next, see the first caller's
-  Claude.
+  command is today's: `claude --name "$(basename "$PWD")" --remote-control; exec zsh`. A
+  just-created session is already listed, so branch 2 is what stops a second caller creating a
+  duplicate; branch 3's post-create wait keeps that second caller from a false branch-2 failure and
+  gives the first caller an honest exit status.
 - **`--detached --all --boot`** (the unit's command): on a `rex` host, create nothing, print
   `repo-session: <host> runs Rex; Rex restores sessions, run the repo-sessions action to recreate`,
   exit 0 (operator, 2026-12-22). On a `tmux` host `--boot` changes nothing.
@@ -204,24 +219,24 @@ fixed note or caveat into the session context. The ai-config owning session is m
 Remove the tmux backend, `REPO_SESSION_BACKEND`, `--boot`'s tmux arm, `tests/mocks/tmux` and the
 tmux tests; mark ADR-0059's session half superseded by a new ADR. Whether `.tmux.conf` and the
 tmux package stay is decided then. Fallback until then, and accepted (operator, 2026-12-22): a host
-Rex.app cannot reach is flipped back to `tmux`; Rex has no `attach` and the Macs have no Rex CLI.
+Rex.app cannot reach is flipped back to `tmux` after the reverse cutover in Design 1; Rex has no `attach` and the Macs have no Rex CLI.
 
 ## Requirements
 
 - **R1.** `[PR1]` `config/repo-sessions.sh` defines `REPO_SESSION_BACKEND` keyed by `hostname -s`, values `tmux` or `rex`, shipping `[claude]=tmux [workstation]=tmux`; a host with no entry uses `tmux`; any other value makes `repo-session` exit 5 with `repo-session: unknown backend '<value>' for <host>`.
 - **R2.** `[PR1]` A repo `<dir>` (name `<name>` = its last path component, `<abs dir>` = `${HOME}/git-repos/personal/<dir>`) is live when a process with `argv[0]` basename `claude` has `--name` and `<name>` as two adjacent elements of `/proc/<pid>/cmdline`, or a `/proc/<pid>/cwd` equal to `<abs dir>` or starting with `<abs dir>/`, read under the seam `_PROC_ROOT`; on either backend, `repo-session --detached <dir>` and `--detached --all` create nothing for a live repo and count it as success; interactive `repo-session <dir>` on a `tmux` host attaches when tmux session `=<name>` exists, and otherwise, for a live repo, creates nothing, prints `repo-session: <name> already has a running Claude (pid <pid>, cgroup <cgroup>); not starting a second one` and exits 8; whichever backend started the process.
 - **R3.** `[PR1]` On a `rex` host, for a repo that is not live: when `rex --autostart=false ls --json` lists a session labelled `<name>`, `repo-session --detached <dir>` creates nothing, prints `repo-session: <name>: Rex session exists without a running Claude; start claude in it or close it, then rerun`, and fails that repo with exit 1; otherwise it runs `rex --autostart=false new <name> -c ${HOME}/git-repos/personal/<dir> --json -- zsh -ic 'claude --name "$(basename "$PWD")" --remote-control; exec zsh'`. No path adds a tab to an existing session.
-- **R4.** `[PR1]` On a `rex` host, when `rex ls` exits non-zero or its output is not a JSON object with a `sessions` array, `repo-session --detached` creates nothing, prints `repo-session: cannot list Rex sessions on <host>; created nothing`, and exits 6; `--detached --all` keeps the existing exit 3 and R1's exit 5 before any repo runs, and exit 7 when the lock cannot be taken, then exits 6 when any repo hit this, else 1 when any repo failed otherwise, else 0.
+- **R4.** `[PR1]` On a `rex` host, when `rex ls` exits non-zero or its output is not a JSON object whose `sessions` is an array or null (null meaning no sessions), `repo-session --detached` creates nothing, prints `repo-session: cannot list Rex sessions on <host>; created nothing`, and exits 6; `--detached --all` keeps the existing exit 3 and R1's exit 5 before any repo runs, and exit 7 when the lock cannot be taken or its file cannot be opened, then exits 6 when any repo hit this, else 1 when any repo failed otherwise, else 0.
 - **R5.** `[PR1]` Every `rex` invocation in `repo-session` and doctor passes `--autostart=false`; the live check, the create and the post-create wait run under `flock -w ${REPO_SESSION_LOCK_WAIT:-120} -E 7` on `${XDG_RUNTIME_DIR}/repo-session.lock` (seams `_REPO_SESSION_LOCK`, `_FLOCK_BIN`), and a caller that cannot take it prints `repo-session: another repo-session run holds the lock on <host>; rerun shortly` and exits 7; after a `rex new` it prints `repo-session: waiting for <name> to start` and polls the live check every 0.2 s for up to `REPO_SESSION_LIVE_WAIT` seconds (default 30), failing that repo with exit 1 if it never becomes live; the interactive tmux path releases the lock before attaching.
 - **R6.** `[PR1]` `repo-session --detached --all --boot` on a `rex` host creates nothing, prints `repo-session: <host> runs Rex; Rex restores sessions, run the repo-sessions action to recreate`, and exits 0; on a `tmux` host it behaves as `--detached --all`; `repo-sessions.service`'s `ExecStart` is `repo-session --detached --all --boot`.
-- **R7.** `[PR1]` On a `rex` host, `repo-session <dir>` without `--detached` exits 4, creates nothing, and prints `repo-session: <host> runs Claude sessions in Rex; open Rex.app (host <host>) instead of attaching here`; on a `tmux` host `repo-session` behaves as on master.
+- **R7.** `[PR1]` On a `rex` host, `repo-session <dir>` without `--detached` exits 4, creates nothing, and prints `repo-session: <host> runs Claude sessions in Rex; open Rex.app (host <host>) instead of attaching here`; on a `tmux` host interactive `repo-session <dir>` follows R2 and R5.
 - **R8.** `[PR1]` A bats test, run against a fixture backend map with a host set to `rex` (seam `REPO_SESSIONS_FILE`), fails when a `.warp/launch_configurations/*.yaml` contains `ssh -t <host> .local/bin/repo-session` for that host; the same check runs against the shipped `config/repo-sessions.sh`.
 - **R9.** `[PR1]` `config/rex/init.lua` sets `resume.trust.claude.dir` to `~/git-repos/personal`, keeps `--remote-control`, keeps `--name` with one value, and loads `clients.lua` only when it exists; `setup_user` links it to `~/.config/rex/init.lua` on every `HAS_DEVTOOLS` machine and WARNs when `rex config check` exits non-zero.
 - **R10.** `[PR1]` `config/rex/clients.lua` declares hosts `claude` (`ssh://claude`) and `workstation` (`ssh://workstation`) and an action `repo-sessions` that, for each host, calls `session.create` through `rex.server(<label>).call` to create a session labelled `repo-sessions-run` whose one window runs `${HOME}/.local/bin/repo-session --detached --all` and stays open after it exits; the action never runs its own `ssh`; `setup_user` links `clients.lua` only on `studio studio-1 laptop laptop-1 reception reception-1`.
 - **R11.** `[PR1]` Doctor on every host with a `REPO_SESSIONS` entry: WARN naming each repo with more than one live Claude. On a `rex` host: FAIL when both `rex.service` and `rex.socket` are inactive, when linger is off, or when `rex --autostart=false ls --json` fails; WARN naming each listed repo that is not live, each live Claude that is not in the `rex.service` user cgroup, and each open `repo-sessions-run` session. On a `REX_CLIENT_HOSTS` Mac: FAIL when `~/.config/rex/clients.lua` is not this repo's link.
 - **R12.** `[ai-config]` `rex-session-start.sh` forwards to `rex __internal session-start` on stdin only the SessionStart payload fields V1 shows Rex needs, and still prints only its fixed note or caveat into the session context.
 - **R13.** `[PR2]` The tmux backend, `REPO_SESSION_BACKEND`, `tests/mocks/tmux` and the tmux-path tests are removed, and a new ADR supersedes ADR-0059's session half.
-- **R14.** `[PR1]` Each PR1 R item has a bats test that fails against master, with `rex` reached only through `_REX_BIN` and `tests/mocks/rex`, `/proc` only through `_PROC_ROOT`, and a test where `rex ls` fails; every test that runs `bin/repo-session`, new or existing, sets `_PROC_ROOT` to a fixture in `setup()`, and `flock` is reached only through `_FLOCK_BIN`.
+- **R14.** `[PR1]` Each PR1 R item has a bats test that fails against master, with `rex` reached only through `_REX_BIN` and `tests/mocks/rex`, `/proc` only through `_PROC_ROOT`, and a test where `rex ls` fails; every test that runs `bin/repo-session`, new or existing, sets `_PROC_ROOT` to a fixture in `setup()`, and `flock` is reached only through `_FLOCK_BIN`; `tests/mocks/rex` has a fixture where `ls` prints `{"sessions": null}` and a test that the repo is then created.
 - **R15.** `[PR1]` `_rex_server_stale_warning`'s text says a restart keeps Rex's sessions and resumes Claude but loses in-flight work in each Claude, and still names `systemctl --user restart rex.service`.
 - **V1.** Before PR1 is planned: in a Rex pane on claude running `claude --name <dir> --remote-control` with the payload-forwarding wrapper, `program_resume_records` holds a record with `"trusted": true` and `command` `claude --resume <uuid> --name <dir> --remote-control`; the forwarded fields Rex needed are recorded.
 - **V2.** Before PR1 is planned: on reception, Rex.app connects to `ssh://claude` through cloudflared, the bastion and workstation, and lists claude's sessions; a failure blocks flipping `claude` and `workstation` for every Mac.
@@ -230,6 +245,7 @@ Rex.app cannot reach is flipped back to `tmux`; Rex has no `attach` and the Macs
 - **V5.** From reception, studio and laptop: after killing one repo's Rex session, the `repo-sessions` action brings that repo back to live under the Rex server, leaves the other 6 processes unchanged, and shows the bootstrap's output and exit status in its `repo-sessions-run` window.
 - **V6.** For a Rex.app connection to claude from a Mac, claude's `sshd` debug log for that connection records a hybrid post-quantum `kex: algorithm` (such as `mlkem768x25519-sha256`).
 - **V7.** Before PR1 is planned: a throwaway Lua action in Rex.app on the studio calls `session.create` through `rex.server("claude").call` with a `com.superlogical.terminal.shell` block running `${HOME}/.local/bin/repo-session --help` from an unspecified starting directory and `exit.on_completion` false, and claude then lists that session with its window open; the probe session is then closed.
+- **V8.** Before PR1 is planned: on workstation, a Rex session running `claude --name restore-probe` in a scratch directory survives `systemctl --user restart rex.service` with no Rex.app client connected; the first `rex --autostart=false ls --json` answer after the socket accepts lists it, and the resumed `claude` appears in `/proc` with no client attached; the probe session is then closed.
 - **N1.** No Rex network listener (Tailscale, tailnet, plain HTTP, VPN): ssh is the only transport.
 - **N2.** Never two live Claude processes for one repo directory.
 - **N3.** No change to non-Claude Warp tabs or to Warp itself.
@@ -354,10 +370,29 @@ Report: [round2.md](2026-12-22-rex-session-backend-design.external-review/round2
 
 | finding | disposition | evidence | reviewer verdict | operator (Step 9) |
 | ------- | ----------- | -------- | ---------------- | ----------------- |
-| F2.1 | Fixed | Interactive tmux now attaches to an existing tmux session, refuses with exit 8 when the repo already has a Claude elsewhere, and otherwise creates detached under the lock and attaches after releasing it (Design 3, R2, R5); Design 1 adds a reverse cutover (kill the Rex repo sessions when idle) before a flip back. | unjudged | |
-| F2.2 | Fixed | The "add a tab to an existing labelled session" branch is removed: a labelled session with no live Claude creates nothing and fails that repo with a message telling the operator to start Claude in it or close it (Design 3, R3), so no wait depends on restore time. The restart timing is added to V4 instead of being guessed. | unjudged | |
-| F2.3 | Fixed | The lock is `flock -w ${REPO_SESSION_LOCK_WAIT:-120} -E 7` with its own message and exit 7, placed in `--all`'s precedence (Design 3, R4, R5). | unjudged | |
-| F2.4 | Measured | studio (macOS 27.2.1), 2026-12-22: `command -v flock` printed nothing and `/opt/homebrew/bin/flock` does not exist. Spec changed: `flock` is reached only through a `_FLOCK_BIN` seam (Design 3, R5, R14). | unjudged | |
-| F2.5 | Fixed | R14: every test that runs `bin/repo-session`, new or existing, sets `_PROC_ROOT` to a fixture in `setup()`. | unjudged | |
-| F2.6 | Fixed | The post-create wait applies only to the Rex path; tmux starts the program before `new-session -d` returns (Design 3), and the boot unit creates nothing on a Rex host, so the unit's `TimeoutStartSec=180` is unaffected. | unjudged | |
-| F2.7 | Fixed | The intro names the three gates (V1, V2, V7); the idle-precondition paragraph now follows cutover step 3. | unjudged | |
+| F2.1 | Fixed | Interactive tmux now attaches to an existing tmux session, refuses with exit 8 when the repo already has a Claude elsewhere, and otherwise creates detached under the lock and attaches after releasing it (Design 3, R2, R5); Design 1 adds a reverse cutover (kill the Rex repo sessions when idle) before a flip back. | accepted (R3) | |
+| F2.2 | Fixed | The "add a tab to an existing labelled session" branch is removed: a labelled session with no live Claude creates nothing and fails that repo with a message telling the operator to start Claude in it or close it (Design 3, R3), so no wait depends on restore time. The restart timing is added to V4 instead of being guessed. | accepted (R3) | |
+| F2.3 | Fixed | The lock is `flock -w ${REPO_SESSION_LOCK_WAIT:-120} -E 7` with its own message and exit 7, placed in `--all`'s precedence (Design 3, R4, R5). | accepted (R3) | |
+| F2.4 | Measured | studio (macOS 27.2.1), 2026-12-22: `command -v flock` printed nothing and `/opt/homebrew/bin/flock` does not exist. Spec changed: `flock` is reached only through a `_FLOCK_BIN` seam (Design 3, R5, R14). | accepted (R3) | |
+| F2.5 | Fixed | R14: every test that runs `bin/repo-session`, new or existing, sets `_PROC_ROOT` to a fixture in `setup()`. | accepted (R3) | |
+| F2.6 | Fixed | The post-create wait applies only to the Rex path; tmux starts the program before `new-session -d` returns (Design 3), and the boot unit creates nothing on a Rex host, so the unit's `TimeoutStartSec=180` is unaffected. | accepted (R3) | |
+| F2.7 | Fixed | The intro names the three gates (V1, V2, V7); the idle-precondition paragraph now follows cutover step 3. | accepted (R3) | |
+
+### Round 3 (reviewed at `80ef74a1d272e3dc1ba23d7a7f666924d70fada5`)
+
+Report: [round3.md](2026-12-22-rex-session-backend-design.external-review/round3.md)
+
+#### Author response
+
+| finding | disposition | evidence | reviewer verdict | operator (Step 9) |
+| ------- | ----------- | -------- | ---------------- | ----------------- |
+| F3.1 | Measured | workstation (Ubuntu 26.04, rex 1.0.2-snapshot.3117), 2026-12-22, server with no sessions: `rex --autostart=false ls --json` printed `{"sessions": []}`, rc 0. Spec changed anyway, since the schema allows null: `sessions` null reads as no sessions (Design 3 branch 4, R4) with a mock fixture and test (R14). | unjudged | |
+| F3.2 | Declined to run | Restarting `rex.service` changes state and, with a real Claude, starts a session; it is added as gate V8 on workstation (no Rex sessions there today) before PR1 is planned, with no Rex.app client connected, recording the first listing and whether Claude resumes without a client (Design 0). | unjudged | |
+| F3.3 | Fixed | R7's tmux half now reads "on a `tmux` host interactive `repo-session <dir>` follows R2 and R5". | unjudged | |
+| F3.4 | Fixed | The post-create wait's rationale now says branch 2 stops the duplicate and the wait prevents a false branch-2 failure and gives an honest status (Design 3). | unjudged | |
+| F3.5 | Fixed | Design 3 states one lock for the whole run, and that a second caller exiting 7 behind several slow creates is intended. | unjudged | |
+| F3.6 | Fixed | The lock fd is opened only for the locked section and closed before any `tmux` or `rex` call; an unopenable lock file prints its own message and exits 7 (Design 3, R4). | unjudged | |
+| F3.7 | Fixed | The reverse cutover kills by `session_id` from `ls --json` and closes `repo-sessions-run` sessions in the same step; Design 8's fallback points to it. | unjudged | |
+| F3.8 | Fixed | Noted: tmux starts the pane's `zsh` before `new-session -d` returns, `claude` later; no requirement reuses the claim, and tmux's unique name with `has-session` stops the duplicate. | unjudged | |
+
+Stopped: reviewer recommended stopping in round 3
