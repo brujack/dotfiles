@@ -335,6 +335,6 @@ Stopped: reviewer recommended stopping in round 1
 
 ### Verifications
 
-- V1: Pending: needs operator consent to move /Applications/Rex.app aside on the studio; to run before merge.
+- V1: Measured 2026-12-22 on the studio (macOS 27.2.1) at 92b193bc, operator consent given: original moved to /Applications/Rex.app.pre-v1, real _install_macos_rex rc=0 with empty stdout and stderr (0 hdiutil deprecation lines); new Rex.app 1.0.2 passes codesign --verify --deep --strict with the full designated requirement and spctl -a -t exec (accepted, Notarized Developer ID, AG92C3PT77); hdiutil info image count 0 before and after; 0 rex-app.* temp dirs before and after; no staging copy left.
 - V2: Measured 2026-12-22 on ratna (macOS 13.7.8, bash 5.3.15) at 38fd9264: real _install_macos_rex printed [INFO] rex: Rex needs macOS 15.0 or later and this Mac runs 13.7.8; not installed, rc=0; /Applications/Rex.app absent before and after; 0 rex-app.* temp dirs before and after.
 - V3: Measured 2026-12-21: brew --prefix is /home/linuxbrew/.linuxbrew on claude (uv at /home/linuxbrew/.linuxbrew/bin/uv) and /opt/homebrew on the studio (/opt/homebrew/bin/uv); both are in UV_FALLBACK_PATHS.
