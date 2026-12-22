@@ -29,8 +29,8 @@ rex_hosts() {
     for host in "${!REPO_SESSION_BACKEND[@]}"; do
       [[ "${REPO_SESSION_BACKEND[${host}]}" == rex ]] && printf '%s\n' "${host}"
     done
+    exit 0
   )
-  return 0
 }
 
 # Print the host of every "ssh -t <host> .local/bin/repo-session" exec line in yaml $1.
@@ -301,6 +301,11 @@ PY
   printf '%s\n' '        exec: ssh -t claude .local/bin/repo-session dotfiles' > "${dir}/x.yaml"
   run check_no_rex_attach "${map}" "${dir}"
   [ "${status}" -eq 0 ]
+}
+
+@test "R8: an unreadable backend map fails the check rather than passing it" {
+  run check_no_rex_attach "${BATS_TEST_TMPDIR}/no-such-map.sh" "${WARP_DIR}"
+  [ "${status}" -ne 0 ]
 }
 
 @test "R8: the shipped map and the shipped launch configs pass the check" {
