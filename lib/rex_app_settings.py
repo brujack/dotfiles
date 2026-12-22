@@ -6,7 +6,9 @@ Usage: rex_app_settings.py {diff|plan} SETTINGS THEME PLIST
 SETTINGS is config/rex/app-settings: one `key<TAB>type<TAB>value` per line,
 type `string` or `float`. THEME is the JSON object stored in the
 `Workspace.customThemes` array under the same id. PLIST is the preferences
-plist; a missing file means every key is missing and no custom themes exist.
+plist, or `-` for a plist on stdin (`defaults export com.superlogical.rex -`).
+A plist without `Onboarding.firstRun` (or a missing file) means Rex.app has
+never finished its first launch: nothing is compared or planned, exit 3.
 
 diff prints one differing or missing key per line.
 plan prints one record per `defaults write`, as `key<TAB>type<TAB>value`
@@ -15,18 +17,30 @@ preferences already match. The shell side splits records with
 `IFS=$'\\t' read -r`, so no value may contain a tab or newline.
 
 Runs on Python 3.9 with the standard library only.
-Exit codes: 0 done, 2 unreadable or invalid input (message on stderr).
+Customthemes: every entry whose id equals the tracked theme's id is replaced by
+one copy of the tracked theme (at the first such position); other entries are
+kept untouched and in order, and the array is re-encoded exactly as Rex does
+(`json.dumps(array, separators=(",", ":"))`, key order preserved).
+
+Exit codes: 0 done, 2 unreadable or invalid input (message on stderr),
+3 first launch not finished (message on stderr).
 """
 import json
 import plistlib
 import sys
 
 THEMES_KEY = "Workspace.customThemes"
+FIRST_RUN_KEY = "Onboarding.firstRun"
+THEME_ID_KEY = "Workspace.darkThemeID"
 _TYPES = ("string", "float")
 
 
 class InputError(Exception):
     """Unreadable or invalid input."""
+
+
+class FirstLaunch(Exception):
+    """Rex.app has not finished its first launch (no Onboarding.firstRun)."""
 
 
 def _read_text(path):
@@ -67,14 +81,19 @@ def load_theme(path):
 
 def load_plist(path):
     try:
-        with open(path, "rb") as fh:
-            data = plistlib.load(fh)
+        if path == "-":
+            data = plistlib.loads(sys.stdin.buffer.read())
+        else:
+            with open(path, "rb") as fh:
+                data = plistlib.load(fh)
     except FileNotFoundError:
-        return {}
+        raise FirstLaunch("%s does not exist" % path)
     except (OSError, plistlib.InvalidFileException, ValueError) as exc:
         raise InputError("cannot read %s: %s" % (path, exc))
     if not isinstance(data, dict):
         raise InputError("%s: top level is not a dictionary" % path)
+    if FIRST_RUN_KEY not in data:
+        raise FirstLaunch("%s has no %s" % (path, FIRST_RUN_KEY))
     return data
 
 
@@ -102,7 +121,7 @@ def scalar_matches(kind, want, have):
 
 
 def merged_themes(themes, theme):
-    """Replace the same-id entry in place, or append; every other entry is kept."""
+    """Replace every same-id entry by one copy at the first position, or append."""
     out = []
     replaced = False
     for entry in themes:
@@ -118,7 +137,8 @@ def merged_themes(themes, theme):
 
 
 def theme_matches(themes, theme):
-    return any(isinstance(e, dict) and e.get("id") == theme["id"] and e == theme for e in themes)
+    same = [e for e in themes if isinstance(e, dict) and e.get("id") == theme["id"]]
+    return len(same) == 1 and same[0] == theme
 
 
 def diff(settings, theme, plist):
@@ -131,14 +151,23 @@ def diff(settings, theme, plist):
 def plan(settings, theme, plist):
     records = []
     wrong = set(diff(settings, theme, plist))
+    themes_pending = THEMES_KEY in wrong
     for k, t, v in settings:
+        if k == THEME_ID_KEY and themes_pending:
+            # The theme must exist before the preference that selects it.
+            records.append(_themes_record(plist, theme))
+            themes_pending = False
         if k in wrong:
             records.append((k, t, v))
-    if THEMES_KEY in wrong:
-        merged = merged_themes(current_themes(plist), theme)
-        blob = json.dumps(merged, separators=(",", ":")).encode("utf-8")
-        records.append((THEMES_KEY, "data", blob.hex()))
+    if themes_pending:
+        records.append(_themes_record(plist, theme))
     return records
+
+
+def _themes_record(plist, theme):
+    merged = merged_themes(current_themes(plist), theme)
+    blob = json.dumps(merged, separators=(",", ":")).encode("utf-8")
+    return (THEMES_KEY, "data", blob.hex())
 
 
 def main(argv):
@@ -153,6 +182,9 @@ def main(argv):
             lines = diff(settings, theme, plist)
         else:
             lines = ["\t".join(r) for r in plan(settings, theme, plist)]
+    except FirstLaunch as exc:
+        print("rex_app_settings: first launch not finished: %s" % exc, file=sys.stderr)
+        return 3
     except InputError as exc:
         print("rex_app_settings: %s" % exc, file=sys.stderr)
         return 2

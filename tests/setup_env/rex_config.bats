@@ -252,17 +252,28 @@ _lua_has_line() { command grep -qxE -e "$2" "${REPO_ROOT}/config/rex/$1"; }
 }
 
 # --- Rex.app preferences (R16, R17) -----------------------------------------
-# pgrep and defaults are stubs reached through _REX_APP_PGREP / _DEFAULTS_BIN; the
-# plist is a fixture reached through _REX_APP_PLIST. Nothing touches ~/Library.
+# pgrep and defaults are stubs reached through _REX_APP_PGREP / _DEFAULTS_BIN. The
+# defaults stub serves `export` from a fixture plist (absent file = the domain does
+# not exist) and records every other call. Nothing touches ~/Library.
 
 _rex_app_setup() {
   export MACOS=1
   export _REX_CONFIG_HOST=studio
   export DEFAULTS_CALLS="${BATS_TEST_TMPDIR}/defaults-calls"
+  export PGREP_CALLS="${BATS_TEST_TMPDIR}/pgrep-calls"
+  export REX_PLIST_XML="${BATS_TEST_TMPDIR}/rex-export.plist"
   : > "${DEFAULTS_CALLS}"
+  : > "${PGREP_CALLS}"
   export _DEFAULTS_BIN="${BATS_TEST_TMPDIR}/defaults-stub"
   cat > "${_DEFAULTS_BIN}" <<'STUB'
 #!/usr/bin/env bash
+if [[ $1 == export ]]; then
+  [[ $2 == com.superlogical.rex && $3 == - ]] || exit 64
+  [[ -z ${MOCK_DEFAULTS_EXPORT_EXIT:-} ]] || { echo "boom" >&2; exit "${MOCK_DEFAULTS_EXPORT_EXIT}"; }
+  [[ -f ${REX_PLIST_XML} ]] || { echo "Domain com.superlogical.rex does not exist" >&2; exit 1; }
+  cat "${REX_PLIST_XML}"
+  exit 0
+fi
 printf '%s\n' "$*" >> "${DEFAULTS_CALLS}"
 [[ -z ${MOCK_DEFAULTS_FAIL_KEY:-} || " $* " != *" ${MOCK_DEFAULTS_FAIL_KEY} "* ]]
 STUB
@@ -270,38 +281,67 @@ STUB
   export _REX_APP_PGREP="${BATS_TEST_TMPDIR}/pgrep-stub"
   cat > "${_REX_APP_PGREP}" <<'STUB'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >> "${PGREP_CALLS}"
 exit "${MOCK_PGREP_EXIT:-1}"
 STUB
   chmod +x "${_REX_APP_PGREP}"
-  export _REX_APP_PLIST="${BATS_TEST_TMPDIR}/rex.plist"
-  unset MOCK_DEFAULTS_FAIL_KEY MOCK_PGREP_EXIT
+  unset MOCK_DEFAULTS_FAIL_KEY MOCK_PGREP_EXIT MOCK_DEFAULTS_EXPORT_EXIT
 }
 
-# Writes the plist from the tracked files, so it matches config/rex exactly.
-_rex_app_matching_plist() {
-  python3 - "${REPO_ROOT}" "${_REX_APP_PLIST}" <<'PY'
+# _rex_app_plist [matching]: serves a launched-once preferences domain. With
+# `matching` every tracked key and the theme are present; without, only firstRun.
+_rex_app_plist() {
+  python3 - "${REPO_ROOT}" "${REX_PLIST_XML}" "${1:-}" <<'PY'
 import json, plistlib, sys
-root, out = sys.argv[1:3]
-d = {}
-for line in open(root + "/config/rex/app-settings"):
-    k, t, v = line.rstrip("\n").split("\t")
-    d[k] = float(v) if t == "float" else v
-theme = json.load(open(root + "/config/rex/green-on-black.theme.json"))
-d["Workspace.customThemes"] = json.dumps([theme], separators=(",", ":")).encode()
-plistlib.dump(d, open(out, "wb"))
+root, out, mode = sys.argv[1:4]
+d = {"Onboarding.firstRun": False}
+if mode == "matching":
+    for line in open(root + "/config/rex/app-settings"):
+        k, t, v = line.rstrip("\n").split("\t")
+        d[k] = float(v) if t == "float" else v
+    theme = json.load(open(root + "/config/rex/green-on-black.theme.json"))
+    d["Workspace.customThemes"] = json.dumps([theme], separators=(",", ":")).encode()
+plistlib.dump(d, open(out, "wb"), fmt=plistlib.FMT_XML)
 PY
 }
 
-@test "Rex.app running: WARN, no defaults call" {
+# _rex_app_plist_no_firstrun: a domain that exists but never finished first launch.
+_rex_app_plist_no_firstrun() {
+  python3 -c 'import plistlib,sys; plistlib.dump({"Workspace.tabStyle":"x"}, open(sys.argv[1],"wb"), fmt=plistlib.FMT_XML)' "${REX_PLIST_XML}"
+}
+
+@test "Rex.app running: WARN, no defaults call, pgrep called with exactly -x Rex" {
   _rex_app_setup
+  _rex_app_plist
   MOCK_PGREP_EXIT=0 run install_rex_app_settings
   [ "$status" -eq 0 ]
   [[ "${output}" == *"rex: quit Rex.app and re-run setup_user"* ]]
   [ ! -s "${DEFAULTS_CALLS}" ]
+  [ "$(cat "${PGREP_CALLS}")" = "-x Rex" ]
 }
 
-@test "Rex.app not running: defaults write is called per setting" {
+@test "pgrep exit 2: cannot tell, wrote nothing, returns 1" {
   _rex_app_setup
+  _rex_app_plist
+  MOCK_PGREP_EXIT=2 run install_rex_app_settings
+  [ "$status" -eq 1 ]
+  [[ "${output}" == *"rex: cannot tell whether Rex.app is running (pgrep exit 2); wrote nothing"* ]]
+  [ ! -s "${DEFAULTS_CALLS}" ]
+}
+
+@test "pgrep missing (127): cannot tell, wrote nothing, returns 1" {
+  _rex_app_setup
+  _rex_app_plist
+  export _REX_APP_PGREP="${BATS_TEST_TMPDIR}/no-such-pgrep"
+  run install_rex_app_settings
+  [ "$status" -eq 1 ]
+  [[ "${output}" == *"cannot tell whether Rex.app is running (pgrep exit 127); wrote nothing"* ]]
+  [ ! -s "${DEFAULTS_CALLS}" ]
+}
+
+@test "Rex.app not running: defaults write is called per setting, theme before darkThemeID" {
+  _rex_app_setup
+  _rex_app_plist
   run install_rex_app_settings
   [ "$status" -eq 0 ]
   command grep -qxF 'write com.superlogical.rex Workspace.sidebarPosition -string left' "${DEFAULTS_CALLS}"
@@ -309,11 +349,14 @@ PY
   command grep -qxF 'write com.superlogical.rex Workspace.terminalFontPointSize -float 14' "${DEFAULTS_CALLS}"
   command grep -q '^write com.superlogical.rex Workspace.customThemes -data [0-9a-f]\{64,\}$' "${DEFAULTS_CALLS}"
   [ "$(wc -l < "${DEFAULTS_CALLS}")" -eq 10 ]
+  [ "$(command grep -n 'customThemes' "${DEFAULTS_CALLS}" | cut -d: -f1)" -lt \
+    "$(command grep -n 'darkThemeID' "${DEFAULTS_CALLS}" | cut -d: -f1)" ]
 }
 
 @test "defaults receives the font name as a single argument" {
   _rex_app_setup
-  printf '#!/usr/bin/env bash\nprintf "<%%s>\\n" "$@" >> "${DEFAULTS_CALLS}"\n' > "${_DEFAULTS_BIN}"
+  _rex_app_plist
+  printf '#!/usr/bin/env bash\n[[ $1 == export ]] && exec cat "${REX_PLIST_XML}"\nprintf "<%%s>\\n" "$@" >> "${DEFAULTS_CALLS}"\n' > "${_DEFAULTS_BIN}"
   run install_rex_app_settings
   [ "$status" -eq 0 ]
   command grep -qxF '<MesloLGSDZ Nerd Font Mono>' "${DEFAULTS_CALLS}"
@@ -321,14 +364,41 @@ PY
 
 @test "matching preferences: nothing written (idempotent)" {
   _rex_app_setup
-  _rex_app_matching_plist
+  _rex_app_plist matching
   run install_rex_app_settings
   [ "$status" -eq 0 ]
   [ ! -s "${DEFAULTS_CALLS}" ]
 }
 
+@test "first launch, domain absent: WARN, write nothing, return 0" {
+  _rex_app_setup
+  run install_rex_app_settings
+  [ "$status" -eq 0 ]
+  [[ "${output}" == *"rex: launch Rex.app once, finish onboarding, quit, then re-run setup_user"* ]]
+  [ ! -s "${DEFAULTS_CALLS}" ]
+}
+
+@test "first launch, domain present without Onboarding.firstRun: WARN, write nothing, return 0" {
+  _rex_app_setup
+  _rex_app_plist_no_firstrun
+  run install_rex_app_settings
+  [ "$status" -eq 0 ]
+  [[ "${output}" == *"rex: launch Rex.app once, finish onboarding, quit, then re-run setup_user"* ]]
+  [ ! -s "${DEFAULTS_CALLS}" ]
+}
+
+@test "defaults export failing for another reason: WARN, write nothing, return 1" {
+  _rex_app_setup
+  _rex_app_plist
+  MOCK_DEFAULTS_EXPORT_EXIT=5 run install_rex_app_settings
+  [ "$status" -eq 1 ]
+  [[ "${output}" == *"cannot plan Rex.app preferences"* ]]
+  [ ! -s "${DEFAULTS_CALLS}" ]
+}
+
 @test "non-client macOS host: nothing written" {
   _rex_app_setup
+  _rex_app_plist
   _REX_CONFIG_HOST=claude run install_rex_app_settings
   [ "$status" -eq 0 ]
   [ ! -s "${DEFAULTS_CALLS}" ]
@@ -336,6 +406,7 @@ PY
 
 @test "client host that is not macOS: nothing written" {
   _rex_app_setup
+  _rex_app_plist
   unset MACOS
   run install_rex_app_settings
   [ "$status" -eq 0 ]
@@ -344,12 +415,14 @@ PY
 
 @test "host match is exact: a name that merely contains a client name is not a client" {
   _rex_app_setup
+  _rex_app_plist
   _REX_CONFIG_HOST=studio-2 run install_rex_app_settings
   [ ! -s "${DEFAULTS_CALLS}" ]
 }
 
 @test "a failing defaults write WARNs and install_rex_app_settings returns 1" {
   _rex_app_setup
+  _rex_app_plist
   MOCK_DEFAULTS_FAIL_KEY=Workspace.tabStyle run install_rex_app_settings
   [ "$status" -eq 1 ]
   [[ "${output}" == *"rex: defaults write failed for Workspace.tabStyle"* ]]
@@ -358,49 +431,79 @@ PY
 
 @test "install_rex_config applies the preferences and returns 1 when defaults fails" {
   _rex_app_setup
+  _rex_app_plist
   MOCK_DEFAULTS_FAIL_KEY=Workspace.tabStyle run install_rex_config
+  [ "$status" -eq 1 ]
+  command grep -q 'Workspace.sidebarPosition -string left' "${DEFAULTS_CALLS}"
+}
+
+@test "install_rex_config: a failed config-dir mkdir returns 1 and still applies the preferences" {
+  _rex_app_setup
+  _rex_app_plist
+  run_cmd() { return 1; }
+  run install_rex_config
   [ "$status" -eq 1 ]
   command grep -q 'Workspace.sidebarPosition -string left' "${DEFAULTS_CALLS}"
 }
 
 @test "an unreadable plist makes install WARN and write nothing" {
   _rex_app_setup
-  printf 'not a plist' > "${_REX_APP_PLIST}"
+  printf 'not a plist' > "${REX_PLIST_XML}"
   run install_rex_app_settings
   [ "$status" -eq 1 ]
   [[ "${output}" == *"cannot plan Rex.app preferences"* ]]
   [ ! -s "${DEFAULTS_CALLS}" ]
 }
 
-@test "doctor: one WARN per differing key with the exact text" {
+@test "doctor: one WARN per differing key with the exact text, and no PASS line" {
   _rex_app_setup
-  _rex_app_matching_plist
-  python3 - "${_REX_APP_PLIST}" <<'PY'
+  _rex_app_plist matching
+  python3 - "${REX_PLIST_XML}" <<'PY'
 import plistlib, sys
 p = sys.argv[1]
 d = plistlib.load(open(p, "rb"))
 d["Workspace.tabStyle"] = "horizontal"
 del d["Workspace.appearance"]
-plistlib.dump(d, open(p, "wb"))
+plistlib.dump(d, open(p, "wb"), fmt=plistlib.FMT_XML)
 PY
   run _doctor_check_rex_config
   [ "$status" -eq 0 ]
   [[ "${output}" == *"rex-app: Workspace.tabStyle differs from config/rex/app-settings — run: quit Rex.app; ./setup_env.sh -t setup_user"* ]]
   [[ "${output}" == *"rex-app: Workspace.appearance differs from config/rex/app-settings — run: quit Rex.app; ./setup_env.sh -t setup_user"* ]]
   [ "$(printf '%s\n' "${output}" | command grep -c 'WARN')" -eq 2 ]
+  [[ "${output}" != *"preferences match"* ]]
+  [[ "${output}" != *"PASS"* ]]
 }
 
 @test "doctor: PASS when preferences match" {
   _rex_app_setup
-  _rex_app_matching_plist
+  _rex_app_plist matching
   run _doctor_check_rex_config
   [ "$status" -eq 0 ]
   [[ "${output}" == *"rex-app: preferences match config/rex/app-settings"* ]]
 }
 
+@test "doctor: first launch gives one WARN, not per-key WARNs" {
+  _rex_app_setup
+  run _doctor_check_rex_config
+  [ "$status" -eq 0 ]
+  [[ "${output}" == *"rex-app: launch Rex.app once, finish onboarding, quit, then re-run setup_user"* ]]
+  [ "$(printf '%s\n' "${output}" | command grep -c 'WARN')" -eq 1 ]
+  [[ "${output}" != *"differs from"* ]]
+}
+
+@test "doctor: first launch WARN also when the domain lacks Onboarding.firstRun" {
+  _rex_app_setup
+  _rex_app_plist_no_firstrun
+  run _doctor_check_rex_config
+  [ "$status" -eq 0 ]
+  [[ "${output}" == *"launch Rex.app once, finish onboarding, quit, then re-run setup_user"* ]]
+  [[ "${output}" != *"differs from"* ]]
+}
+
 @test "doctor: an unreadable plist is a WARN naming the problem" {
   _rex_app_setup
-  printf 'not a plist' > "${_REX_APP_PLIST}"
+  printf 'not a plist' > "${REX_PLIST_XML}"
   run _doctor_check_rex_config
   [ "$status" -eq 0 ]
   [[ "${output}" == *"rex-app: cannot compare preferences with config/rex/app-settings"* ]]

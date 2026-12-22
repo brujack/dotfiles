@@ -21,6 +21,7 @@ THEME = {"id": THEME_ID, "name": "green-on-black", "colors": {"fg": "#00ff00"}}
 OTHER = {"id": "custom-OTHER", "name": "mine"}
 SETTINGS = (
     "Workspace.tabStyle\tstring\tvertical\n"
+    "Workspace.darkThemeID\tstring\t" + THEME_ID + "\n"
     "Workspace.terminalFontName\tstring\tMesloLGSDZ Nerd Font Mono\n"
     "Workspace.terminalFontPointSize\tfloat\t14\n"
 )
@@ -43,9 +44,11 @@ class RexAppSettingsTest(unittest.TestCase):
 
     def write_plist(self, **overrides):
         data = {
+            "Onboarding.firstRun": False,
             "Workspace.tabStyle": "vertical",
             "Workspace.terminalFontName": "MesloLGSDZ Nerd Font Mono",
             "Workspace.terminalFontPointSize": 14.0,
+            "Workspace.darkThemeID": THEME_ID,
             "Workspace.customThemes": blob([THEME]),
         }
         data.update(overrides)
@@ -115,17 +118,69 @@ class RexAppSettingsTest(unittest.TestCase):
         self.write_plist(**{"Workspace.customThemes": blob([dict(THEME, colors={"fg": "#fff"})])})
         self.assertEqual(self.run_cli("diff").stdout.splitlines(), ["Workspace.customThemes"])
 
-    def test_missing_plist_means_all_missing(self):
-        r = self.run_cli("diff", plist=self.dir / "absent.plist")
-        self.assertEqual(r.returncode, 0)
-        self.assertEqual(len(r.stdout.splitlines()), 4)
-        recs = self.plan_records_for(self.dir / "absent.plist")
-        self.assertEqual(json.loads(bytes.fromhex(recs[-1][2])), [THEME])
+    def test_missing_plist_is_first_launch(self):
+        for verb in ("diff", "plan"):
+            r = self.run_cli(verb, plist=self.dir / "absent.plist")
+            self.assertEqual(r.returncode, 3, r.stderr)
+            self.assertEqual(r.stdout, "")
+            self.assertIn("first launch", r.stderr)
 
-    def plan_records_for(self, plist):
-        r = self.run_cli("plan", plist=plist)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        return [line.split("\t") for line in r.stdout.splitlines()]
+    def test_plist_without_firstrun_is_first_launch(self):
+        with open(self.plist, "wb") as fh:
+            plistlib.dump({"Workspace.tabStyle": "x"}, fh)
+        for verb in ("diff", "plan"):
+            r = self.run_cli(verb)
+            self.assertEqual(r.returncode, 3)
+            self.assertEqual(r.stdout, "")
+
+    def test_plist_from_stdin(self):
+        self.write_plist(**{"Workspace.tabStyle": "x"})
+        with open(self.plist, "rb") as fh:
+            r = subprocess.run(
+                [sys.executable, "-I", str(_MODULE), "diff", str(self.settings), str(self.theme), "-"],
+                capture_output=True, stdin=fh,
+            )
+        self.assertEqual(r.stdout.decode().splitlines(), ["Workspace.tabStyle"])
+
+    def test_empty_stdin_exits_2(self):
+        r = subprocess.run(
+            [sys.executable, "-I", str(_MODULE), "diff", str(self.settings), str(self.theme), "-"],
+            capture_output=True, stdin=subprocess.DEVNULL,
+        )
+        self.assertEqual(r.returncode, 2)
+
+    def test_theme_record_precedes_darkthemeid(self):
+        self.write_plist(**{"Workspace.customThemes": blob([OTHER]),
+                            "Workspace.darkThemeID": "custom-OTHER"})
+        self.assertEqual([r[0] for r in self.plan_records()],
+                         ["Workspace.customThemes", "Workspace.darkThemeID"])
+
+    def test_theme_record_without_darkthemeid_diff_comes_last(self):
+        self.write_plist(**{"Workspace.customThemes": blob([OTHER]), "Workspace.tabStyle": "x"})
+        self.assertEqual([r[0] for r in self.plan_records()],
+                         ["Workspace.tabStyle", "Workspace.customThemes"])
+
+    def test_duplicate_same_id_entries_collapse_to_one(self):
+        dup = dict(THEME, name="stale")
+        self.write_plist(**{"Workspace.customThemes": blob([OTHER, dup, THEME, dup])})
+        self.assertEqual(self.run_cli("diff").stdout.splitlines(), ["Workspace.customThemes"])
+        merged = json.loads(bytes.fromhex(self.plan_records()[0][2]))
+        self.assertEqual(merged, [OTHER, THEME])
+
+    def test_plan_blob_is_byte_identical_to_rex_encoding(self):
+        arr = [OTHER, {"zeta": 1, "id": "custom-X", "alpha": [1, 2]}]
+        self.write_plist(**{"Workspace.customThemes": blob(arr)})
+        want = json.dumps(arr + [json.loads(self.theme.read_text())], separators=(",", ":")).encode()
+        self.assertEqual(bytes.fromhex(self.plan_records()[0][2]), want)
+
+    def test_matching_plist_encoded_by_rex_plans_nothing(self):
+        self.write_plist(**{"Workspace.customThemes": blob([OTHER, THEME])})
+        self.assertEqual(self.plan_records(), [])
+
+    def test_bool_where_float_expected_is_a_diff(self):
+        self.settings.write_text("Workspace.terminalFontPointSize\tfloat\t1\n")
+        self.write_plist(**{"Workspace.terminalFontPointSize": True})
+        self.assertEqual(self.run_cli("diff").stdout.splitlines(), ["Workspace.terminalFontPointSize"])
 
     def test_invalid_theme_json_exits_2(self):
         self.theme.write_text("{not json")
@@ -150,7 +205,7 @@ class RexAppSettingsTest(unittest.TestCase):
         self.assertEqual(self.run_cli("diff").returncode, 2)
 
     def test_bad_settings_line_exits_2(self):
-        for body in ("a\tbool\tx\n", "onlykey\n", "k\tfloat\tabc\n"):
+        for body in ("a\tbool\tx\n", "onlykey\n", "k\tfloat\tabc\n", "k\tstring\ta\tb\n"):
             self.settings.write_text(body)
             self.assertEqual(self.run_cli("diff").returncode, 2, body)
 
@@ -166,6 +221,8 @@ class RexAppSettingsTest(unittest.TestCase):
     def test_tracked_settings_parse(self):
         rows = R.load_settings(str(_REPO / "config/rex/app-settings"))
         self.assertEqual(len(rows), 9)
+        for line in (_REPO / "config/rex/app-settings").read_text().splitlines():
+            self.assertEqual(line.count("\t"), 2, line)
         theme = R.load_theme(str(_REPO / "config/rex/green-on-black.theme.json"))
         self.assertEqual(theme["id"], THEME_ID)
         self.assertEqual(theme["name"], "green-on-black")

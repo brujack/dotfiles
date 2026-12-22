@@ -5,8 +5,9 @@
 #
 # Seams: _REX_CONFIG_HOST (host name, default `hostname -s`) and _REX_BIN (via
 # _bats_seam: honoured only under bats). On a REX_CLIENT_HOSTS Mac it also applies the
-# tracked Rex.app preferences (config/rex/app-settings); seams _REX_APP_PGREP,
-# _DEFAULTS_BIN and _REX_APP_PLIST name binaries/paths and are honoured only under bats.
+# tracked Rex.app preferences (config/rex/app-settings), which returns 1 on a failed
+# `defaults write` or when it cannot tell whether Rex.app runs; seams _REX_APP_PGREP
+# and _DEFAULTS_BIN name binaries and are honoured only under bats.
 
 # Prints the rex CLI to run: `rex` on PATH, else the CLI bundled in Rex.app on macOS
 # (the path contains spaces, so callers quote it). Prints nothing when neither exists.
@@ -29,7 +30,8 @@ _rex_config_cli() {
   return 0
 }
 
-# install_rex_config: returns 1 when a link cannot be made, 0 otherwise. A failing
+# install_rex_config: returns 1 when a link or the config directory cannot be made or
+# the Rex.app preference step fails (defaults write failed, pgrep unusable), else 0. A failing
 # config check only WARNs: the files are already linked and the operator needs the
 # remedy line, not a failed setup_user.
 install_rex_config() {
@@ -38,18 +40,22 @@ install_rex_config() {
   local _host="${_REX_CONFIG_HOST:-$(hostname -s)}"
   local _rex _err _h _client=0 _rc=0
 
-  # Theme: every host, as it was when setup_dotfile_symlinks owned the link.
-  run_cmd mkdir -p "${_dir}/themes" || return 1
-  safe_link "${_root}/.config/rex/themes/green-on-black" "${_dir}/themes/green-on-black" || _rc=1
+  # Theme: every host, as it was when setup_dotfile_symlinks owned the link. A
+  # failed mkdir skips the links but not the preference step below.
+  if run_cmd mkdir -p "${_dir}/themes"; then
+    safe_link "${_root}/.config/rex/themes/green-on-black" "${_dir}/themes/green-on-black" || _rc=1
 
-  if [[ -n ${HAS_DEVTOOLS:-} ]]; then
-    safe_link "${_root}/config/rex/init.lua" "${_dir}/init.lua" || _rc=1
-    for _h in ${REX_CLIENT_HOSTS}; do
-      [[ ${_h} == "${_host}" ]] && _client=1
-    done
-    if [[ ${_client} -eq 1 ]]; then
-      safe_link "${_root}/config/rex/clients.lua" "${_dir}/clients.lua" || _rc=1
+    if [[ -n ${HAS_DEVTOOLS:-} ]]; then
+      safe_link "${_root}/config/rex/init.lua" "${_dir}/init.lua" || _rc=1
+      for _h in ${REX_CLIENT_HOSTS}; do
+        [[ ${_h} == "${_host}" ]] && _client=1
+      done
+      if [[ ${_client} -eq 1 ]]; then
+        safe_link "${_root}/config/rex/clients.lua" "${_dir}/clients.lua" || _rc=1
+      fi
     fi
+  else
+    _rc=1
   fi
 
   if [[ -n ${HAS_DEVTOOLS:-} ]]; then
@@ -74,33 +80,59 @@ _rex_app_client_host() {
   return 1
 }
 
-# Prints the preferences plist path. Seam: _REX_APP_PLIST (honoured only under bats).
-_rex_app_plist() {
-  _bats_seam "${_REX_APP_PLIST:-}" "${HOME}/Library/Preferences/com.superlogical.rex.plist"
-}
+readonly _REX_FIRST_LAUNCH_MSG="launch Rex.app once, finish onboarding, quit, then re-run setup_user"
 
-# Runs lib/rex_app_settings.py <verb> against the tracked settings and theme.
-# Prints its stdout; returns its exit status (2 = unreadable input).
+# Runs lib/rex_app_settings.py <verb> on the live preferences (cfprefsd's view,
+# via `defaults export`, not the on-disk file). Prints the program's stdout.
+# Returns 0 done, 3 first launch not finished (domain absent or no
+# Onboarding.firstRun), 2 anything unreadable (message on stderr).
 _rex_app_settings_py() {
   local _root="${PERSONAL_GITREPOS}/${DOTFILES}"
-  python3 -I "${_root}/lib/rex_app_settings.py" "$1" "${_root}/config/rex/app-settings" \
-    "${_root}/config/rex/green-on-black.theme.json" "$(_rex_app_plist)" < /dev/null
+  local _defaults _xml _rc=0
+  _defaults="$(_bats_seam "${_DEFAULTS_BIN:-}" defaults)"
+  _xml="$("${_defaults}" export com.superlogical.rex - 2>&1 < /dev/null)" || _rc=$?
+  if [[ ${_rc} -ne 0 ]]; then
+    if [[ ${_xml} == *"does not exist"* ]]; then
+      printf 'domain com.superlogical.rex does not exist\n' >&2
+      return 3
+    fi
+    printf 'defaults export failed (exit %d): %s\n' "${_rc}" "${_xml}" >&2
+    return 2
+  fi
+  printf '%s\n' "${_xml}" | python3 -I "${_root}/lib/rex_app_settings.py" "$1" \
+    "${_root}/config/rex/app-settings" "${_root}/config/rex/green-on-black.theme.json" -
 }
 
 # install_rex_app_settings: makes Rex.app's preferences match config/rex/app-settings
-# on a client Mac. Writes nothing while Rex.app runs (it would overwrite the plist
-# on quit). Records from `plan` are key<TAB>type<TAB>value, split without eval.
-# Seams (via _bats_seam): _REX_APP_PGREP, _DEFAULTS_BIN, _REX_APP_PLIST.
+# on a client Mac. Fails closed: writes nothing while Rex.app runs (it would
+# overwrite the plist on quit), when it cannot tell whether it runs, or before its
+# first launch finished (Onboarding.firstRun absent; never written here). Returns 0
+# when it wrote or deliberately waited, 1 when it could not decide or a defaults
+# write failed. Records from `plan` are key<TAB>type<TAB>value, split without eval.
+# Seams (via _bats_seam): _REX_APP_PGREP, _DEFAULTS_BIN.
 install_rex_app_settings() {
-  local _pgrep _defaults _plan _key _type _value _rc=0
+  local _pgrep _defaults _plan _key _type _value _rc=0 _prc=0
   _rex_app_client_host || return 0
   _pgrep="$(_bats_seam "${_REX_APP_PGREP:-}" pgrep)"
   _defaults="$(_bats_seam "${_DEFAULTS_BIN:-}" defaults)"
-  if "${_pgrep}" -x Rex > /dev/null 2>&1; then
-    log_warn "rex: quit Rex.app and re-run setup_user"
-    return 0
-  fi
+  "${_pgrep}" -x Rex > /dev/null 2>&1 || _prc=$?
+  case "${_prc}" in
+    0)
+      log_warn "rex: quit Rex.app and re-run setup_user"
+      return 0
+      ;;
+    1) ;;
+    *)
+      log_warn "rex: cannot tell whether Rex.app is running (pgrep exit ${_prc}); wrote nothing"
+      return 1
+      ;;
+  esac
   _plan="$(_rex_app_settings_py plan)" || {
+    _prc=$?
+    if [[ ${_prc} -eq 3 ]]; then
+      log_warn "rex: ${_REX_FIRST_LAUNCH_MSG}"
+      return 0
+    fi
     log_warn "rex: cannot plan Rex.app preferences (rex_app_settings.py failed)"
     return 1
   }
@@ -114,11 +146,16 @@ install_rex_app_settings() {
   return "${_rc}"
 }
 
-# Doctor: WARN once per config/rex/app-settings key that differs in Rex.app's preferences.
+# Doctor: WARN once per config/rex/app-settings key that differs in Rex.app's
+# preferences, or once in total before Rex.app's first launch finished.
 _doctor_check_rex_app_settings() {
-  local _diff _key _n=0
+  local _diff _key _n=0 _rc=0
   _rex_app_client_host || return 0
-  if ! _diff="$(_rex_app_settings_py diff 2>&1)"; then
+  _diff="$(_rex_app_settings_py diff 2>&1)" || _rc=$?
+  if [[ ${_rc} -eq 3 ]]; then
+    doctor_warn "rex-app" "${_REX_FIRST_LAUNCH_MSG}"
+    return 0
+  elif [[ ${_rc} -ne 0 ]]; then
     doctor_warn "rex-app" "cannot compare preferences with config/rex/app-settings: ${_diff}"
     return 0
   fi
