@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# repo-session [--detached] <dir> | repo-session --detached --all
+# repo-session [--detached] <dir> | repo-session --detached --all [--boot]
 # Attach to (or create) the tmux session for a repo directory under
-# ${HOME}/git-repos/personal, running claude in it with Remote Control.
+# ${HOME}/git-repos/personal, running claude in it with Remote Control. On a host whose
+# backend is "rex" the session is a Rex session, created detached only.
 # Linux-only: needs /proc and flock.
 
 readonly PERSONAL_ROOT="${HOME}/git-repos/personal"
@@ -21,7 +22,7 @@ ENTRY=""
 LOCK_HELD=0
 
 usage() {
-  printf 'usage: repo-session [--detached] <dir> | repo-session --detached --all\n' >&2
+  printf 'usage: repo-session [--detached] <dir> | repo-session --detached --all [--boot]\n' >&2
 }
 
 # Return 1 on a bad <dir> (run_one maps it to exit 2); ssh passes the argument from
@@ -84,6 +85,39 @@ run_tmux_detached() {
   "${tmux_bin}" new-session -d -A -s "${name}" -c "${PERSONAL_ROOT}/${dir}" "${pane_cmd}" 9>&- || return 1
 }
 
+# run_rex_detached <name> <dir>: live check, then list, then create and wait.
+# The caller holds the lock. Returns 6 when rex cannot list sessions, 1 on any other failure.
+run_rex_detached() {
+  local name="$1" dir="$2"
+  local rex_bin="${_REX_BIN:-rex}" listing deadline claude_cmd
+  if [[ -n "$(claude_live_pids "${name}" "${PERSONAL_ROOT}/${dir}")" ]]; then
+    return 0
+  fi
+  if ! listing="$("${rex_bin}" --autostart=false ls --json 9>&-)" ||
+    ! jq -e '(type=="object") and ((.sessions|type)=="array" or .sessions==null)' <<< "${listing}" > /dev/null 2>&1; then
+    printf 'repo-session: cannot list Rex sessions on %s; created nothing\n' "${HOST}" >&2
+    return 6
+  fi
+  if jq -e --arg n "${name}" '(.sessions // []) | any(.label == $n)' <<< "${listing}" > /dev/null 2>&1; then
+    printf 'repo-session: %s: Rex session exists without a running Claude; start claude in it or close it, then rerun\n' "${name}" >&2
+    return 1
+  fi
+  # shellcheck disable=SC2016 # the inner zsh, not this shell, expands $(basename "$PWD")
+  claude_cmd='claude --name "$(basename "$PWD")" --remote-control; exec zsh'
+  "${rex_bin}" --autostart=false new "${name}" -c "${PERSONAL_ROOT}/${dir}" --json -- zsh -ic "${claude_cmd}" 9>&- > /dev/null || return 1
+  printf 'repo-session: waiting for %s to start\n' "${name}"
+  deadline=$((SECONDS + ${REPO_SESSION_LIVE_WAIT:-30}))
+  while :; do
+    if [[ -n "$(claude_live_pids "${name}" "${PERSONAL_ROOT}/${dir}")" ]]; then
+      return 0
+    fi
+    [[ "${SECONDS}" -lt "${deadline}" ]] || break
+    sleep 0.2
+  done
+  printf 'repo-session: %s did not start a Claude within %ss\n' "${name}" "${REPO_SESSION_LIVE_WAIT:-30}" >&2
+  return 1
+}
+
 # run_tmux_interactive <name> <dir> <tmux_bin> <pane_cmd>: attach to an existing session
 # without the live check; otherwise refuse when a Claude runs outside tmux, else create
 # detached under the lock, release it, then attach.
@@ -123,18 +157,17 @@ run_one() {
     return 2
   fi
   name="${dir##*/}"
-  if [[ "${BACKEND}" == rex ]]; then
-    # Stub: Task 3 replaces this with the rex create path.
-    printf 'repo-session: rex backend not implemented yet for %s\n' "${name}" >&2
-    return 1
-  fi
   pane_cmd="zsh -ic 'claude --name \"\$(basename \"\$PWD\")\" --remote-control; exec zsh'"
   if [[ "${detached}" -eq 1 ]]; then
     if [[ "${LOCK_HELD}" -eq 0 ]]; then
       lock_take || return $?
       took=1
     fi
-    run_tmux_detached "${name}" "${dir}" "${tmux_bin}" "${pane_cmd}"
+    if [[ "${BACKEND}" == rex ]]; then
+      run_rex_detached "${name}" "${dir}"
+    else
+      run_tmux_detached "${name}" "${dir}" "${tmux_bin}" "${pane_cmd}"
+    fi
     rc=$?
     [[ "${took}" -eq 0 ]] || lock_release
     return "${rc}"
@@ -181,11 +214,16 @@ load_host_config() {
   esac
 }
 
+# run_all <boot 0|1>: exit 6 if any repo could not list Rex sessions, else 1 if any failed.
 run_all() {
-  local dir failed=0 dirs rc
+  local boot="$1" dir failed=0 listfail=0 dirs rc
   load_host_config
   rc=$?
   [[ "${rc}" -eq 0 ]] || return "${rc}"
+  if [[ "${boot}" -eq 1 && "${BACKEND}" == rex ]]; then
+    printf 'repo-session: %s runs Rex; Rex restores sessions, run the repo-sessions action to recreate\n' "${HOST}"
+    return 0
+  fi
   if [[ -z "${ENTRY}" ]]; then
     printf 'repo-session: no sessions listed for %s\n' "${HOST}"
     return 0
@@ -193,21 +231,25 @@ run_all() {
   read -ra dirs <<< "${ENTRY}"
   lock_take || return $?
   for dir in "${dirs[@]}"; do
-    run_one 1 "${dir}" || {
+    run_one 1 "${dir}"
+    rc=$?
+    if [[ "${rc}" -ne 0 ]]; then
       printf 'repo-session: failed: %s\n' "${dir}" >&2
-      failed=1
-    }
+      if [[ "${rc}" -eq 6 ]]; then listfail=1; else failed=1; fi
+    fi
   done
   lock_release
+  [[ "${listfail}" -eq 0 ]] || return 6
   return "${failed}"
 }
 
 main() {
-  local detached=0 all=0 dir="" have_dir=0
+  local detached=0 all=0 boot=0 dir="" have_dir=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --detached) detached=1 ;;
       --all) all=1 ;;
+      --boot) boot=1 ;;
       *)
         if [[ "${have_dir}" -eq 1 ]]; then
           usage
@@ -219,12 +261,16 @@ main() {
     esac
     shift
   done
+  if [[ "${boot}" -eq 1 && "${all}" -ne 1 ]]; then
+    usage
+    return 2
+  fi
   if [[ "${all}" -eq 1 ]]; then
     if [[ "${detached}" -ne 1 || "${have_dir}" -eq 1 ]]; then
       usage
       return 2
     fi
-    run_all
+    run_all "${boot}"
     return $?
   fi
   if [[ "${have_dir}" -ne 1 ]]; then
@@ -232,6 +278,10 @@ main() {
     return 2
   fi
   load_host_config || return $?
+  if [[ "${BACKEND}" == rex && "${detached}" -ne 1 ]]; then
+    printf 'repo-session: %s runs Claude sessions in Rex; open Rex.app (host %s) instead of attaching here\n' "${HOST}" "${HOST}" >&2
+    return 4
+  fi
   run_one "${detached}" "${dir}"
 }
 

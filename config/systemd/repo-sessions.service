@@ -7,7 +7,7 @@ RemainAfterExit=yes
 KillMode=process
 TimeoutStartSec=180
 ExecStartPre=-/usr/bin/timeout 60 /bin/sh -c 'until nc -z -w 1 api.anthropic.com 443; do sleep 1; done'
-ExecStart=%h/.local/bin/repo-session --detached --all
+ExecStart=%h/.local/bin/repo-session --detached --all --boot
 
 [Install]
 WantedBy=default.target

@@ -114,7 +114,7 @@ _set_sessions() { printf '%s\n' "$@" > "${STUB_DIR}/sessions"; }
 @test "unit: carries KillMode=process, TimeoutStartSec=180 and an ExecStart with no dash prefix" {
   grep -qx 'KillMode=process' "${UNIT_SRC}"
   grep -qx 'TimeoutStartSec=180' "${UNIT_SRC}"
-  grep -qx 'ExecStart=%h/.local/bin/repo-session --detached --all' "${UNIT_SRC}"
+  grep -qx 'ExecStart=%h/.local/bin/repo-session --detached --all --boot' "${UNIT_SRC}"
   run ! grep -q '^ExecStart=-' "${UNIT_SRC}"
 }
 

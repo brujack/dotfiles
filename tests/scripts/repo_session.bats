@@ -74,6 +74,27 @@ live_claude() {
   printf '0::/user.slice/rex-%s.scope\n' "$2" > "${_PROC_ROOT}/$2/cgroup"
 }
 
+# rex_host [ls-json]: make testhost a rex host; the mock's ls prints the given JSON
+# (default: no sessions).
+rex_host() {
+  printf 'declare -A REPO_SESSION_BACKEND=( [testhost]=rex )\n' >> "${REPO_SESSIONS_FILE}"
+  export MOCK_REX_LS_FILE="${BATS_TEST_TMPDIR}/rex-ls.json"
+  local json='{"sessions": []}'
+  [[ $# -eq 0 ]] || json="$1"
+  printf '%s\n' "${json}" > "${MOCK_REX_LS_FILE}"
+}
+
+rex_calls() { wc -l < "${MOCK_REX_LOG}" | tr -d ' '; }
+
+# A proc-root template that becomes live for <name> when the mock's `rex new` copies it in.
+make_live_template() {
+  local t="${BATS_TEST_TMPDIR}/live-template/$2"
+  mkdir -p "${t}"
+  printf 'claude\0--name\0%s\0--remote-control\0' "$1" > "${t}/cmdline"
+  printf '0::/user.slice/rex-%s.scope\n' "$2" > "${t}/cgroup"
+  export MOCK_REX_NEW_MAKES_LIVE="${BATS_TEST_TMPDIR}/live-template"
+}
+
 tmux_calls() { wc -l < "${TMUX_LOG}" | tr -d ' '; }
 
 @test "attach mode: new-session -A with name and path from dir" {
@@ -316,9 +337,9 @@ tmux_calls() { wc -l < "${TMUX_LOG}" | tr -d ' '; }
 }
 
 @test "a rex host never falls through to tmux" {
-  printf 'declare -A REPO_SESSION_BACKEND=( [testhost]=rex )\n' >> "${REPO_SESSIONS_FILE}"
-  run "${SCRIPT}" --detached dotfiles < /dev/null
-  [ "${status}" -eq 1 ]
+  rex_host
+  MOCK_REX_LS_EXIT=1 run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 6 ]
   [ "$(tmux_calls)" -eq 0 ]
 }
 
@@ -525,4 +546,192 @@ STUB
   resolved="$(cd "${BATS_TEST_TMPDIR}/iso/bin" && pwd -P)"
   [[ "${output}" == *"repo-session: cannot load lib/claude_live.sh (${resolved}/../lib/claude_live.sh)"* ]]
   [ "$(tmux_calls)" -eq 0 ]
+}
+
+NEW_ARGV_TAIL='-c PERSONAL/dotfiles --json -- zsh -ic claude --name "$(basename "$PWD")" --remote-control; exec zsh'
+
+@test "rex: creates a session with the exact new argv when rex lists none (sessions null)" {
+  rex_host '{"sessions": null}'
+  make_live_template dotfiles 4242
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  [ "$(sed -n 1p "${MOCK_REX_LOG}")" = "--autostart=false ls --json" ]
+  [ "$(sed -n 2p "${MOCK_REX_LOG}")" = "--autostart=false new dotfiles ${NEW_ARGV_TAIL//PERSONAL/${PERSONAL}}" ]
+  [ "$(tmux_calls)" -eq 0 ]
+}
+
+@test "rex: creates a session when sessions is an empty array" {
+  rex_host '{"sessions": []}'
+  make_live_template dotfiles 4242
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  [ "$(grep -c -- '^--autostart=false new dotfiles ' "${MOCK_REX_LOG}")" -eq 1 ]
+}
+
+@test "rex: a session already labelled with the repo name is refused, nothing created" {
+  rex_host '{"sessions": [{"label": "etch-cli"}, {"label": "dotfiles"}]}'
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 1 ]
+  [ "${output}" = "repo-session: dotfiles: Rex session exists without a running Claude; start claude in it or close it, then rerun" ]
+  [ "$(grep -c -- ' new ' "${MOCK_REX_LOG}")" -eq 0 ]
+}
+
+@test "rex: a session labelled for another repo does not block creation" {
+  rex_host '{"sessions": [{"label": "etch-cli"}]}'
+  make_live_template dotfiles 4242
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  [ "$(grep -c -- ' new dotfiles ' "${MOCK_REX_LOG}")" -eq 1 ]
+}
+
+@test "rex: a live repo is a success with no rex call" {
+  rex_host
+  live_claude dotfiles 4242
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  [ "$(rex_calls)" -eq 0 ]
+}
+
+@test "rex: ls exiting non-zero exits 6 with the spec message and creates nothing" {
+  rex_host
+  MOCK_REX_LS_EXIT=1 run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 6 ]
+  [ "${output}" = "repo-session: cannot list Rex sessions on testhost; created nothing" ]
+  [ "$(grep -c -- ' new ' "${MOCK_REX_LOG}")" -eq 0 ]
+}
+
+@test "rex: ls output that is not an object with sessions array or null exits 6" {
+  local bad
+  for bad in '[]' '{"sessions":"x"}' '{"sessions": {}}' 'not json' ''; do
+    rex_host "${bad}"
+    : > "${MOCK_REX_LOG}"
+    run "${SCRIPT}" --detached dotfiles < /dev/null
+    [ "${status}" -eq 6 ]
+    [ "${output}" = "repo-session: cannot list Rex sessions on testhost; created nothing" ]
+    [ "$(grep -c -- ' new ' "${MOCK_REX_LOG}")" -eq 0 ]
+    sed -i.bak '/BACKEND/d' "${REPO_SESSIONS_FILE}"
+  done
+}
+
+@test "rex: --all exits 6 when one repo hit an ls failure and another failed otherwise" {
+  printf 'declare -A REPO_SESSIONS=( [testhost]="nosuchdir dotfiles" )\n' > "${REPO_SESSIONS_FILE}"
+  rex_host
+  MOCK_REX_LS_EXIT=1 run "${SCRIPT}" --detached --all < /dev/null
+  [ "${status}" -eq 6 ]
+  [[ "${output}" == *"cannot list Rex sessions on testhost; created nothing"* ]]
+}
+
+@test "rex: --all exits 1 when a repo fails for a reason other than ls" {
+  rex_host
+  MOCK_REX_NEW_EXIT=1 run "${SCRIPT}" --detached --all < /dev/null
+  [ "${status}" -eq 1 ]
+}
+
+@test "rex: --all creates every repo and takes the lock once" {
+  rex_host
+  make_live_template dotfiles 4242
+  REPO_SESSION_LIVE_WAIT=1 run "${SCRIPT}" --detached --all < /dev/null
+  # etch-cli and ansible never become live in the fixture, so only dotfiles can succeed.
+  [ "${status}" -eq 1 ]
+  [ "$(grep -c -- ' new ' "${MOCK_REX_LOG}")" -eq 3 ]
+  [ "$(wc -l < "${FLOCK_LOG}" | tr -d ' ')" -eq 1 ]
+}
+
+@test "rex: a failing new fails the repo with exit 1 and does not wait" {
+  rex_host
+  MOCK_REX_NEW_EXIT=1 REPO_SESSION_LIVE_WAIT=5 run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 1 ]
+  [[ "${output}" != *"waiting for"* ]]
+}
+
+@test "rex: waits for the new session to become live and prints the waiting line" {
+  rex_host
+  make_live_template dotfiles 4242
+  REPO_SESSION_LIVE_WAIT=2 run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"repo-session: waiting for dotfiles to start"* ]]
+}
+
+@test "rex: a session that never becomes live fails the repo after the wait" {
+  rex_host
+  REPO_SESSION_LIVE_WAIT=1 run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"repo-session: waiting for dotfiles to start"* ]]
+  [ "$(grep -c -- ' new dotfiles ' "${MOCK_REX_LOG}")" -eq 1 ]
+}
+
+@test "rex: every rex call carries --autostart=false" {
+  rex_host
+  make_live_template dotfiles 4242
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  [ "$(rex_calls)" -eq 2 ]
+  [ "$(grep -c -v -- '^--autostart=false ' "${MOCK_REX_LOG}")" -eq 0 ]
+}
+
+@test "rex: lock contention exits 7 and calls no rex" {
+  rex_host
+  MOCK_FLOCK_EXIT=7 run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 7 ]
+  [ "$(rex_calls)" -eq 0 ]
+}
+
+@test "rex: --boot exits 0 with the spec message, no lock, no rex, no tmux" {
+  rex_host
+  run "${SCRIPT}" --detached --all --boot < /dev/null
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "repo-session: testhost runs Rex; Rex restores sessions, run the repo-sessions action to recreate" ]
+  [ "$(rex_calls)" -eq 0 ]
+  [ ! -s "${FLOCK_LOG}" ]
+  [ "$(tmux_calls)" -eq 0 ]
+}
+
+@test "tmux: --boot behaves as --detached --all" {
+  run "${SCRIPT}" --detached --all --boot < /dev/null
+  [ "${status}" -eq 0 ]
+  grep -q -- ' -s dotfiles ' "${TMUX_LOG}"
+  grep -q -- ' -s ansible ' "${TMUX_LOG}"
+  [ "$(wc -l < "${FLOCK_LOG}" | tr -d ' ')" -eq 1 ]
+}
+
+@test "--boot without --detached --all exits 2" {
+  run "${SCRIPT}" --boot dotfiles < /dev/null
+  [ "${status}" -eq 2 ]
+  run "${SCRIPT}" --detached --boot dotfiles < /dev/null
+  [ "${status}" -eq 2 ]
+  run "${SCRIPT}" --all --boot < /dev/null
+  [ "${status}" -eq 2 ]
+  [ "$(tmux_calls)" -eq 0 ]
+}
+
+@test "rex: interactive repo-session exits 4 with the spec message and creates nothing" {
+  rex_host
+  run "${SCRIPT}" dotfiles < /dev/null
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "repo-session: testhost runs Claude sessions in Rex; open Rex.app (host testhost) instead of attaching here" ]
+  [ "$(rex_calls)" -eq 0 ]
+  [ "$(tmux_calls)" -eq 0 ]
+  [ ! -s "${FLOCK_LOG}" ]
+}
+
+# A rex stub that records whether each call inherited fd 9, then behaves like the mock.
+make_rex_fd_stub() {
+  cat > "${BATS_TEST_TMPDIR}/rex-fd-stub" <<STUB
+#!/usr/bin/env bash
+if [[ -e /dev/fd/9 ]]; then printf 'child-fd9 %s\n' "\$2" >> "${BATS_TEST_TMPDIR}/fd9.log"; fi
+exec "${REPO_ROOT}/tests/mocks/rex" "\$@"
+STUB
+  chmod +x "${BATS_TEST_TMPDIR}/rex-fd-stub"
+  : > "${BATS_TEST_TMPDIR}/fd9.log"
+  export _REX_BIN="${BATS_TEST_TMPDIR}/rex-fd-stub"
+}
+
+@test "rex: ls and new children do not inherit fd 9" {
+  make_rex_fd_stub
+  rex_host
+  make_live_template dotfiles 4242
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  [ "$(rex_calls)" -eq 2 ]
+  [ ! -s "${BATS_TEST_TMPDIR}/fd9.log" ]
 }
