@@ -215,6 +215,16 @@ _rex_macos_stage() {
     log_warn "rex: download failed (${_url}); nothing installed"
     return 1
   fi
+  # The image itself must be Superlogical-signed and notarized before anything mounts it.
+  local _dmg_req='anchor apple generic and certificate leaf[subject.OU] = "AG92C3PT77"'
+  if ! "${_codesign}" --verify --strict "-R=${_dmg_req}" "${_dir}/Rex.dmg" > /dev/null; then
+    log_warn "rex: code signature check failed for the disk image; nothing installed"
+    return 1
+  fi
+  if ! "${_spctl}" -a -t open --context context:primary-signature "${_dir}/Rex.dmg" > /dev/null; then
+    log_warn "rex: notarization check (spctl) failed for the disk image; nothing installed"
+    return 1
+  fi
   if ! "${_hdiutil}" attach -readonly -nobrowse -noautoopen -mountpoint "${_mnt}" "${_dir}/Rex.dmg" < /dev/null > /dev/null; then
     log_warn "rex: could not mount the disk image; nothing installed"
     return 1
@@ -249,12 +259,13 @@ _rex_macos_stage() {
 # and spctl's notarization assessment both pass, on the mounted image and again on the
 # staged copy; the copy is staged beside the final path (same filesystem) and renamed in.
 # Seams (honoured only under bats): _REX_APPS_DIR, _REX_DMG_URL, _REX_TMP_ROOT,
-# _REX_CURL_BIN, _REX_HDIUTIL_BIN, _REX_CODESIGN_BIN, _REX_SPCTL_BIN, _REX_DITTO_BIN.
+# _REX_CURL_BIN, _REX_HDIUTIL_BIN, _REX_CODESIGN_BIN, _REX_SPCTL_BIN, _REX_DITTO_BIN,
+# _REX_SW_VERS_BIN.
 # Returns 0 installed or present, 1 otherwise, every failure named and leaving no
 # Rex.app and no staging copy. No EXIT/RETURN trap (check-lib-exit-traps.sh): every
 # path after the mktemp reaches the one cleanup below.
 _install_macos_rex() {
-  local _apps _tmp _url _curl _hdiutil _codesign _spctl _ditto
+  local _apps _tmp _url _curl _hdiutil _codesign _spctl _ditto _sw_vers
   _apps="$(_bats_seam "${_REX_APPS_DIR:-}" /Applications)"
   _tmp="$(_bats_seam "${_REX_TMP_ROOT:-}" "${TMPDIR:-/tmp}")"
   _url="$(_bats_seam "${_REX_DMG_URL:-}" https://blob.superlogical.com/download/rex-app/preview/latest.dmg)"
@@ -263,11 +274,23 @@ _install_macos_rex() {
   _codesign="$(_bats_seam "${_REX_CODESIGN_BIN:-}" /usr/bin/codesign)"
   _spctl="$(_bats_seam "${_REX_SPCTL_BIN:-}" /usr/sbin/spctl)"
   _ditto="$(_bats_seam "${_REX_DITTO_BIN:-}" /usr/bin/ditto)"
+  _sw_vers="$(_bats_seam "${_REX_SW_VERS_BIN:-}" /usr/bin/sw_vers)"
   local _app="${_apps}/Rex.app" _stage="${_apps}/.Rex.app.dotfiles-staging"
   local _req='anchor apple generic and certificate leaf[subject.OU] = "AG92C3PT77" and identifier "com.superlogical.rex"'
   local _dir _mnt _rc
 
   if [[ -e ${_app} || -L ${_app} ]]; then
+    return 0
+  fi
+  local _osver _osmajor
+  _osver="$("${_sw_vers}" -productVersion 2> /dev/null)"
+  _osmajor="${_osver%%.*}"
+  if [[ ! ${_osmajor} =~ ^[0-9]+$ ]]; then
+    log_warn "rex: could not read the macOS version ('${_osver}'); nothing installed"
+    return 1
+  fi
+  if (( 10#${_osmajor} < 15 )); then
+    log_info "rex: Rex needs macOS 15.0 or later and this Mac runs ${_osver}; not installed"
     return 0
   fi
   if [[ ! -d ${_apps} || ! -w ${_apps} ]]; then

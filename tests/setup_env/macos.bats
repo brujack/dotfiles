@@ -673,13 +673,14 @@ _assert_rex_failed_clean() {
   [[ "$output" == *"could not move the staged copy"* ]]
 }
 
-@test "_install_macos_rex: a temp dir failure returns 1, names it and calls nothing" {
+@test "_install_macos_rex: a temp dir failure returns 1, names it and calls nothing but sw_vers" {
   _rex_mac_env
   export _REX_TMP_ROOT="${BATS_TEST_TMPDIR}/no-such-rex-tmp"
   run _install_macos_rex
   [ "$status" -eq 1 ]
   [[ "$output" == *"rex: could not create a temp dir under ${_REX_TMP_ROOT}"* ]]
-  [ ! -s "${REX_CALLS}" ]
+  # the macOS version read precedes these checks; nothing else may be called
+  run ! grep -qv '^sw_vers ' "${REX_CALLS}"
 }
 
 @test "_install_macos_rex: a dangling Rex.app symlink counts as present - rc 0, nothing called" {
@@ -822,7 +823,7 @@ _assert_rex_failed_clean() {
   [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
 }
 
-@test "_install_macos_rex: non-writable Applications dir - warns with the reason, rc 1, no sudo, nothing called" {
+@test "_install_macos_rex: non-writable Applications dir - warns with the reason, rc 1, no sudo, nothing called but sw_vers" {
   _rex_mac_env
   chmod 555 "${_REX_APPS_DIR}"
   run _install_macos_rex
@@ -830,16 +831,18 @@ _assert_rex_failed_clean() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"[WARN]"*"not writable"* ]]
   run ! grep -q '^sudo' "${MOCK_CALLS_FILE}"
-  [ ! -s "${REX_CALLS}" ]
+  # the macOS version read precedes these checks; nothing else may be called
+  run ! grep -qv '^sw_vers ' "${REX_CALLS}"
 }
 
-@test "_install_macos_rex: missing Applications dir - warns, rc 1, nothing called" {
+@test "_install_macos_rex: missing Applications dir - warns, rc 1, nothing called but sw_vers" {
   _rex_mac_env
   rmdir "${_REX_APPS_DIR}"
   run _install_macos_rex
   [ "$status" -eq 1 ]
   [[ "$output" == *"[WARN]"*"not writable"* ]]
-  [ ! -s "${REX_CALLS}" ]
+  # the macOS version read precedes these checks; nothing else may be called
+  run ! grep -qv '^sw_vers ' "${REX_CALLS}"
 }
 
 _rex_casks_fixture() {
