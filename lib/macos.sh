@@ -206,10 +206,10 @@ _rex_macos_verify() {
 }
 
 # _rex_macos_stage
-# Download, mount, verify, stage-copy, re-verify and rename Rex.app. Reads _apps, _app,
-# _stage, _dir, _mnt, _url, _curl, _hdiutil and _ditto from _install_macos_rex's locals
-# and never cleans up: the caller's single cleanup does. Returns 0 installed or already
-# installed by a concurrent run, 1 on any failure (each named).
+# Download, verify the dmg, mount, verify, stage-copy, re-verify and rename Rex.app. Reads
+# _apps, _app, _stage, _dir, _mnt, _url, _curl, _hdiutil, _ditto, _codesign and _spctl
+# from _install_macos_rex's locals and never cleans up: the caller's single cleanup does.
+# Returns 0 installed or already installed by a concurrent run, 1 on any failure (each named).
 _rex_macos_stage() {
   if ! "${_curl}" --proto '=https' --proto-redir '=https' --connect-timeout 30 --max-time 900 -fsSL -o "${_dir}/Rex.dmg" "${_url}"; then
     log_warn "rex: download failed (${_url}); nothing installed"
@@ -258,6 +258,8 @@ _rex_macos_stage() {
 # nothing is called. The image is accepted only when codesign's designated requirement
 # and spctl's notarization assessment both pass, on the mounted image and again on the
 # staged copy; the copy is staged beside the final path (same filesystem) and renamed in.
+# The downloaded dmg itself is codesign- and spctl-checked before it is mounted. With no
+# Rex.app present, a macOS below 15 is skipped (info, rc 0); an unreadable version fails.
 # Seams (honoured only under bats): _REX_APPS_DIR, _REX_DMG_URL, _REX_TMP_ROOT,
 # _REX_CURL_BIN, _REX_HDIUTIL_BIN, _REX_CODESIGN_BIN, _REX_SPCTL_BIN, _REX_DITTO_BIN,
 # _REX_SW_VERS_BIN.

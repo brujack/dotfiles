@@ -550,7 +550,7 @@ c="${REX_CALLS}.spctl"; n=$(( $(cat "$c" 2>/dev/null || echo 0) + 1 )); echo "$n
 [ "$1 $2 $3" = "-a -t exec" ] || exit 1
 [ "${REX_STUB_SPCTL_REJECT_CALL:-0}" = "$n" ] && exit 1
 exit 0'
-  _rex_stub sw_vers 'printf "%s\n" "${REX_STUB_OS:-27.2.1}"'
+  _rex_stub sw_vers 'printf "%s\n" "${REX_STUB_OS-27.2.1}"'
   _rex_stub ditto 'src="$1"; dst="$2"
 [ -e "$dst/stale" ] && echo STALE_PRESENT >> "${REX_CALLS}"
 mkdir -p "$dst"; cp -R "$src/." "$dst/"
@@ -621,6 +621,7 @@ _assert_rex_failed_clean() {
   run _install_macos_rex
   [ "$status" -eq 1 ]
   [[ "$output" == *"rex: code signature check failed for the disk image; nothing installed"* ]]
+  grep -q '^codesign --verify --strict -R=anchor apple generic and certificate leaf\[subject.OU\] = "AG92C3PT77" .*/Rex.dmg$' "${REX_CALLS}"
   run ! grep -q '^spctl ' "${REX_CALLS}"
   run ! grep -q '^hdiutil attach ' "${REX_CALLS}"
   [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
@@ -645,6 +646,39 @@ _assert_rex_failed_clean() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"[INFO]"*"rex: Rex needs macOS 15.0 or later and this Mac runs 13.7.8; not installed"* ]]
   run ! grep -q '^curl ' "${REX_CALLS}"
+  run ! grep -qv '^sw_vers ' "${REX_CALLS}"
+  [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
+}
+
+@test "_install_macos_rex: macOS 14.7.1 - info line, rc 0, no download" {
+  _rex_mac_env
+  export REX_STUB_OS=14.7.1
+  run _install_macos_rex
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[INFO]"*"rex: Rex needs macOS 15.0 or later and this Mac runs 14.7.1; not installed"* ]]
+  run ! grep -q '^curl ' "${REX_CALLS}"
+}
+
+@test "_install_macos_rex: macOS 15.0, 15 and 015.1 meet the floor - rc 0, downloads" {
+  local _v
+  for _v in 15.0 15 015.1; do
+    _rex_mac_env
+    : > "${REX_CALLS}"
+    rm -rf "${_REX_APPS_DIR}/Rex.app"
+    export REX_STUB_OS="${_v}"
+    run _install_macos_rex
+    [ "$status" -eq 0 ] || { echo "version ${_v}: rc ${status}"; return 1; }
+    grep -q '^curl ' "${REX_CALLS}" || { echo "version ${_v}: no download"; return 1; }
+  done
+}
+
+@test "_install_macos_rex: empty macOS version - unreadable warning with empty quotes, rc 1, no download" {
+  _rex_mac_env
+  export REX_STUB_OS=
+  run _install_macos_rex
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"[WARN]"*"rex: could not read the macOS version (''); nothing installed"* ]]
+  run ! grep -q '^curl ' "${REX_CALLS}"
 }
 
 @test "_install_macos_rex: unreadable macOS version - warning, rc 1, no download" {
@@ -656,7 +690,7 @@ _assert_rex_failed_clean() {
   run ! grep -q '^curl ' "${REX_CALLS}"
 }
 
-@test "_install_macos_rex: guard (passes on master too) - Rex.app present on macOS 13.7.8, rc 0, sw_vers never read" {
+@test "_install_macos_rex: guard - Rex.app present on macOS 13.7.8, rc 0, sw_vers never read" {
   _rex_mac_env
   export REX_STUB_OS=13.7.8
   mkdir -p "${_REX_APPS_DIR}/Rex.app"
