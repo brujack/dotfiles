@@ -7513,11 +7513,11 @@ _rex_seed_existing() {
   [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
 }
 
-@test "rex: the pin file holds the priority stanza, the release block and the origin-wide -1 stanza in order, byte for byte" {
+@test "rex: the pin file holds the priority stanza, the release block, the rex-archive-keyring stanza and the origin-wide -1 stanza in order, byte for byte" {
   _rex_env
   run _install_ubuntu_rex
   [ "$status" -eq 0 ]
-  printf 'Package: rex\nPin: origin pkgs.superlogical.com\nPin-Priority: 1001\n\nPackage: rex\nPin: release *\nPin-Priority: -1\n\nPackage: *\nPin: origin pkgs.superlogical.com\nPin-Priority: -1\n' > "${BATS_TEST_TMPDIR}/pin.expect"
+  printf 'Package: rex\nPin: origin pkgs.superlogical.com\nPin-Priority: 1001\n\nPackage: rex\nPin: release *\nPin-Priority: -1\n\nPackage: rex-archive-keyring\nPin: origin pkgs.superlogical.com\nPin-Priority: 500\n\nPackage: *\nPin: origin pkgs.superlogical.com\nPin-Priority: -1\n' > "${BATS_TEST_TMPDIR}/pin.expect"
   cmp "${BATS_TEST_TMPDIR}/pin.expect" "${_APT_PREFERENCES_DIR}/rex"
 }
 
