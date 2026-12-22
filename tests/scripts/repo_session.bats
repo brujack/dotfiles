@@ -422,8 +422,11 @@ if [[ -e /dev/fd/9 ]]; then printf 'child-fd9 %s\n' "\$1" >> "${BATS_TEST_TMPDIR
 if [[ "\$1" == new-session && " \$* " != *" -d "* ]]; then
   if [[ -d /proc/\$PPID/fd ]]; then
     [[ -e /proc/\$PPID/fd/9 ]] && printf 'parent-fd9 attach\n' >> "${BATS_TEST_TMPDIR}/fd9.log"
-  elif lsof -a -p "\$PPID" -d 9 > /dev/null 2>&1; then
-    printf 'parent-fd9 attach\n' >> "${BATS_TEST_TMPDIR}/fd9.log"
+  elif command -v lsof > /dev/null 2>&1; then
+    # macOS lsof exits 0 with no output for a closed fd, so probe by output.
+    [[ -n "\$(lsof -a -p "\$PPID" -d 9 2> /dev/null)" ]] && printf 'parent-fd9 attach\n' >> "${BATS_TEST_TMPDIR}/fd9.log"
+  else
+    printf 'parent-fd9 no-probe\n' >> "${BATS_TEST_TMPDIR}/fd9.log"
   fi
 fi
 printf '%s\n' "\$*" >> "${TMUX_LOG}"
@@ -510,4 +513,16 @@ STUB
   run "${REPO_ROOT}/tests/mocks/rex" whatever --autostart=false
   [ "${status}" -eq 0 ]
   [ "$(cat "${MOCK_REX_LOG}")" = "whatever --autostart=false" ]
+}
+
+@test "a missing lib/claude_live.sh exits 1 naming the resolved path" {
+  mkdir -p "${BATS_TEST_TMPDIR}/iso/bin"
+  cp "${SCRIPT}" "${BATS_TEST_TMPDIR}/iso/bin/repo-session"
+  run "${BATS_TEST_TMPDIR}/iso/bin/repo-session" --detached dotfiles < /dev/null
+  [ "${status}" -eq 1 ]
+  # The script reports the symlink-resolved path (macOS temp dirs sit under /private).
+  local resolved
+  resolved="$(cd "${BATS_TEST_TMPDIR}/iso/bin" && pwd -P)"
+  [[ "${output}" == *"repo-session: cannot load lib/claude_live.sh (${resolved}/../lib/claude_live.sh)"* ]]
+  [ "$(tmux_calls)" -eq 0 ]
 }
