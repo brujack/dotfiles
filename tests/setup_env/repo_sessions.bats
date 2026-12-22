@@ -799,8 +799,9 @@ EOF
 @test "doctor rex: a rex ls that hangs fails after the probe timeout" {
   _rex_healthy
   export _REX_BIN="${BATS_TEST_TMPDIR}/rex-sleeper"
-  # A busy loop, not sleep: load_mocks puts a sleep mock first on PATH.
-  printf '#!/usr/bin/env bash\nwhile :; do :; done\n' > "${_REX_BIN}"
+  # A busy loop, not sleep: load_mocks puts a sleep mock first on PATH. It is
+  # bounded at 15 s so a host with no timeout binary fails this test, not hangs.
+  printf '#!/usr/bin/env bash\nwhile (( SECONDS < 15 )); do :; done\n' > "${_REX_BIN}"
   chmod +x "${_REX_BIN}"
   export _DOCTOR_PROBE_TIMEOUT=1
   run _doctor_check_repo_sessions
