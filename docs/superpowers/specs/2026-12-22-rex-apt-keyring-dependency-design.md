@@ -123,3 +123,29 @@ restarts it.
 - **N1.** No apt source, written or rewritten by dotfiles, names `/usr/share/keyrings/rex-archive-keyring.gpg`.
 - **N2.** No Superlogical package other than `rex` and `rex-archive-keyring` becomes installable.
 - **N3.** dotfiles never restarts `rex.service`.
+
+## Multi-Lens Review
+
+Reviewed at commit: `67d12abeed730662c39c9d46f481c76ac8c27252` (Step 7 self-review commit, before Step 8 dispatch)
+
+### Goal-Fit
+
+Finding: Premise verified (`apt-cache policy`, `apt-cache show rex=1.1.0~alpha.3579`, both .debs read with `dpkg-deb`). Only R1 is needed. The keyring package comes from the same repo, signed by the same pinned key, as `rex`, whose 1.1.0 maintainer scripts already run as root (`repair_apt_pin` rewrites the pin, PAM policies are relinked, `systemctl try-restart`). Whoever can ship a malicious keyring package signed by that key can already ship root code in `rex`, so keeping apt off the vendor keyring (R2) blocks nothing new. The postinst/`_build_pinned_keyring` "rewrite each other's file" is churn, not a trust hand-over: postinst runs only on a keyring install or upgrade. With R1 alone a rotation still fails closed: the next `-t developer` fetches the new key, `_build_pinned_keyring` returns rc 1, and the existing branch removes keyring and source with its "edit REX_GPG_FPR" message. Reads-it test: R1 keep; R2 near zero; R4's leave-alone branch is decoration; R5 is borderline (stdout only, duplicates the `apt-get update` failure). R6's "each failing against master" is impossible for the two "absent" cases.
+Assumption: the vendor ships a rotated key as a new `rex-archive-keyring` before it re-signs the repo (the R5 early-signal ordering); settled by asking Superlogical or by watching for a second keyring version while the InRelease signer is still `E28636AC…307A7`.
+Disposition:
+
+### Ergonomics
+
+Finding: Premise verified; rex 1.1.0's `repair_apt_pin` rewrites the pin only when it is exactly the old three-line text, and its `try-restart` targets the inactive system units, not the user `rex.service`. (1) The failure class stays silent: `-t update` exits 0 while `rex` is held back, and the next new vendor dependency freezes it again; a doctor WARN when `rex`'s installed version is not its candidate would make it self-reporting. (2) R5's rc 1 WARN cannot be cleared by its own remedy if the vendor ships old and new keys together (`_keyring_has_pinned_fpr` returns 1 for two primaries). (3) R6 vs the absent cases, as above. (4) Later upgrades arrive through `nala full-upgrade`, which prints no stale-server warning; only doctor does.
+Assumption: a rotated `rex-archive-keyring` holds exactly one primary key and ships before the repo switches signers; settled by asking Superlogical or by counting `pub:` lines in the next keyring version.
+Disposition:
+
+### Risk
+
+Finding: Premise verified, including a simulated four-stanza pin (`apt-cache policy` and `apt-get -s full-upgrade` with a scratch `PreferencesParts`: keyring candidate 2026.09.18 at 500, rex 1.1.0, Ubuntu's rex at -1) and workstation's matching state. (1) R5 watches a file apt does not trust, while the file apt does trust (`rex.sources`' `Signed-By:`) is unwatched; the keyring postinst's comments treat `rex.sources` as the vendor's migration target, so a future keyring version could repoint it, unattended through `nala full-upgrade`, breaking N1 silently. (2) Ordering: the pin is written before the source, so a run that fails between them makes the keyring installable while the old `rex.sources` still names the regular file; R4 is silent on a failed `rm`. R5's "absent" case is vacuous against R6. R5 is the excess; the migration is about the right size.
+Assumption: future `rex-archive-keyring` and `rex` maintainer scripts keep their current scope and never edit `rex.sources`; settled per release by diffing `postinst`, or by asking Superlogical.
+Disposition:
+
+### Adversarial Spec Review (comparison/judge designs only)
+
+N/A — spec has no comparison/evaluator/ambiguous-criteria trigger.
