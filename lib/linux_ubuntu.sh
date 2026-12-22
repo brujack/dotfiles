@@ -2184,7 +2184,7 @@ _rex_server_stale() {
 
 # The warning text for a stale Rex server, shared by the install step and -t doctor.
 _rex_server_stale_warning() {
-  printf '%s\n' "rex: the running Rex server is an old build (dpkg replaced its binary and a user service keeps running the old one until restarted); run: systemctl --user restart rex.service. That restart ends open Rex sessions, so dotfiles never does it for you"
+  printf '%s\n' "rex: the running Rex server is an old build (dpkg replaced its binary and a user service keeps running the old one until restarted); run: systemctl --user restart rex.service when every Claude is idle. The restart keeps Rex's sessions and resumes Claude, but in-flight work in each Claude is lost, so dotfiles never does it for you"
 }
 
 # Superlogical's Rex server from its apt repo. Ubuntu's universe `rex` is an unrelated
