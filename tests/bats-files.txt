@@ -24,6 +24,7 @@ tests/scripts/ci_test_macos_log.bats
 tests/scripts/ci_test_macos_shard.bats
 tests/scripts/ci_test_shard.bats
 tests/scripts/ci_uv_pin.bats
+tests/scripts/claude_live.bats
 tests/scripts/commit_msg.bats
 tests/scripts/digest_pr.bats
 tests/scripts/digest_pr_workflow.bats
