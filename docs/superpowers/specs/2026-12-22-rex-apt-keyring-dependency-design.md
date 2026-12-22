@@ -73,7 +73,8 @@ Pin-Priority: -1
 that one package; every other package Superlogical's repo offers stays at -1. Simulated with a
 scratch `PreferencesParts` (Risk lens, claude): keyring candidate `2026.09.18` at 500, `rex`
 `1.1.0~alpha.3579`, Ubuntu's `rex` at -1. rex 1.1.0's `repair_apt_pin` rewrites the pin only
-when it is exactly the old three-line text, so it leaves this file alone.
+when it is exactly the one-record text `Package: rex` / `Pin: origin pkgs.superlogical.com` /
+`Pin-Priority: 1001`, so it leaves both today's pin and this one alone.
 
 ### 2. Keyring, unchanged
 
@@ -82,7 +83,11 @@ dotfiles keeps building its fingerprint-pinned keyring at
 keyring package is installed or upgraded, its `postinst` turns that regular file into a link to
 `/usr/share/keyrings/rex-archive-keyring.gpg`; the next `-t developer` renames a fresh regular
 file over the link (`sudo mv -f`, which replaces the link, not its target). Both hold the same
-key, so nothing about what apt trusts changes. A vendor rotation still fails closed: the next
+key today (identical sha256 for 2026.09.18), so this change alters nothing apt trusts now.
+Between `-t developer` runs, though, a later keyring package upgraded by `nala full-upgrade`
+replaces the key apt uses for `rex.sources`, unchecked: `REX_GPG_FPR` becomes a check made at
+each `-t developer` run, not a continuous restriction. That is accepted: the repo key already
+authorizes root code in rex's maintainer scripts (round 1 Goal-Fit). A vendor rotation still fails closed: the next
 `-t developer` fetches the new key, `_build_pinned_keyring` returns rc 1, and the existing
 branch removes keyring and source with its "edit REX_GPG_FPR" message.
 
@@ -97,8 +102,9 @@ operator restarts the user `rex.service`; dotfiles never restarts it, and rex's 
 
 - **R1.** `_install_ubuntu_rex` writes `${_prefs}/rex` with exactly four stanzas in this order: `Package: rex` / `Pin: origin pkgs.superlogical.com` / `Pin-Priority: 1001`; `Package: rex` / `Pin: release *` / `Pin-Priority: -1`; `Package: rex-archive-keyring` / `Pin: origin pkgs.superlogical.com` / `Pin-Priority: 500`; `Package: *` / `Pin: origin pkgs.superlogical.com` / `Pin-Priority: -1`.
 - **R2.** A bats test asserts the exact four-stanza pin file R1 describes and fails against master.
+- **R3.** The comments that describe the pin or the key path match the new behaviour: the `_install_ubuntu_rex` header comment and the inline comment above the pin `printf` in `lib/linux_ubuntu.sh` describe four stanzas including `rex-archive-keyring` at 500; the bats test title for the pin file names the keyring stanza; the `REX_GPG_FPR` comment in `lib/constants.sh` says the `rex-archive-keyring` package may replace the key between `-t developer` runs and the fingerprint is checked at each run.
 - **V1.** After merge, `./setup_env.sh -t developer` on claude and on workstation ends with `apt-cache policy rex` showing `Installed: 1.1.0~alpha.3579` (or later), and `dpkg -s rex-archive-keyring` reports it installed.
-- **V2.** `apt-get update` on both hosts after V1 exits 0 with no Superlogical warning.
+- **V2.** `sudo apt-get update --error-on=any` on both hosts after V1 exits 0.
 - **N1.** No Superlogical package other than `rex` and `rex-archive-keyring` becomes installable.
 - **N2.** dotfiles never restarts `rex.service`.
 - **N3.** The keyring path, `rex.sources` and `_build_pinned_keyring`'s behaviour are unchanged.
@@ -156,3 +162,21 @@ Disposition: Addressed — operator 2026-12-22 "Yes" to cutting the spec to the 
 N/A — spec has no comparison/evaluator/ambiguous-criteria trigger.
 
 Round 2's revision only removes text (§3, the old R2 and its tests); the old R3 is now R2; §1, §2 and R1 were clean in both rounds. No round 3 runs; the external review is the re-review.
+
+## External Review
+
+### Round 1 (reviewed at `964af31264289ce9733c9c24f315ecabf9d1f232`)
+
+Report: [round1.md](2026-12-22-rex-apt-keyring-dependency-design.external-review/round1.md)
+
+#### Author response
+
+| finding | disposition | evidence | reviewer verdict | operator (Step 9) |
+| ------- | ----------- | -------- | ---------------- | ----------------- |
+| F1.1 | Fixed | §2 now says the key match is exact for 2026.09.18 only and that `REX_GPG_FPR` is checked at each `-t developer` run, not continuously; new R3 requires the `lib/constants.sh` `REX_GPG_FPR` comment to say so | unjudged | |
+| F1.2 | Fixed | new R3 requires the `_install_ubuntu_rex` header and inline pin comments and the bats pin test title to describe the four-stanza pin | unjudged | |
+| F1.3 | Fixed | V2 now runs `sudo apt-get update --error-on=any` and requires exit 0 | unjudged | |
+
+Also corrected from the report's measurements: §1 now states `repair_apt_pin`'s exact one-record match text in place of "the old three-line text".
+
+Stopped: reviewer recommended stopping in round 1
