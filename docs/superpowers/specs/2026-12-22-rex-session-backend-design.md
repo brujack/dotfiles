@@ -1,7 +1,7 @@
 # Rex as the Claude Code session backend, replacing tmux
 
 - **Date:** 2026-12-22
-- **Status:** Draft
+- **Status:** Draft (revised after Step 8 round 1)
 - **Supersedes (on PR2):** the tmux half of ADR-0059. Its LAN routing decision stays.
 
 ## Problem
@@ -43,89 +43,171 @@ measured; reception reaches `claude` only through the Cloudflare route, which Re
 
 ## Design
 
+
+Round 1 of review (below) changed four things: a repo is identified by a running Claude process,
+not a session label (labels are not unique: two `rex new probe-dup-7f3` calls on claude made two
+sessions with one label, 2026-12-22); the boot unit creates nothing on a Rex host; the client
+action reuses Rex.app's own authenticated connection instead of a second ssh; and two probes must
+pass before PR1 is planned.
+
+### 0. Gates before PR1 is planned
+
+- **Resume probe (V0a).** In a Rex pane on claude running a real `claude --name <dir> --remote-control`,
+  with the ai-config wrapper changed to forward Claude's SessionStart payload, read
+  `rex block call -b <pane> program_resume_records`. A record with `"trusted": true` and
+  `command` `claude --resume <uuid> --name <dir> --remote-control` proves the hook path. The
+  probe also records which payload fields Rex needs. An empty list stops the design at Design 5.
+- **Reception route probe (V0b).** On reception, add host `ssh://claude` in Rex.app and confirm
+  it connects through cloudflared → bastion → workstation → claude, answering the workstation
+  password in Rex.app's prompt if one appears, and that it lists the host's sessions. Failure means
+  reception keeps tmux (its host stays `tmux`) until the route works.
+
 ### 1. Per-host backend switch (`config/repo-sessions.sh`)
 
-Add `REPO_SESSION_BACKEND`, keyed by `hostname -s` like `REPO_SESSIONS`, values `tmux` or `rex`,
-default `tmux` for a host with no entry. PR1 ships `[claude]=tmux [workstation]=tmux`; the
-operator flips a host to `rex` in a later one-line commit. Both backends never run for the same
-host, because two Claude Code sessions in one checkout would race on its index.
+`REPO_SESSION_BACKEND`, keyed by `hostname -s`, values `tmux` or `rex`, default `tmux`. PR1 ships
+both hosts on `tmux`. The operator flips one host per commit; that same commit removes that host's
+Claude tabs (`ssh -t <host> .local/bin/repo-session ...`) from the three Warp launch configs
+(operator, 2026-12-22). A bats test fails when a Warp launch config still attaches to a host whose
+backend is `rex`. Rollback is the same commit reverted.
 
-### 2. `bin/repo-session` Rex backend
+### 2. Identity: a running Claude process, not a label
 
-- `repo-session --detached <dir>` and `--detached --all` read the host's backend.
-- **rex, detached:** if `rex ls --json` lists a session whose `label` equals the session name
-  (the last path component, as today), do nothing. Otherwise
-  `rex new <name> -c <dir> --json -- zsh -ic 'claude --name "$(basename "$PWD")" --remote-control; exec zsh'`.
-  The `zsh -ic` wrapper is a shell, which Rex accepts as a parent for resume.
-- **rex, interactive** (`repo-session <dir>` without `--detached`, as the Warp tabs call it):
-  refuse with exit 4 and
+A repo `<dir>` is **live** when a process whose `argv[0]` basename is `claude` runs with working
+directory `${HOME}/git-repos/personal/<dir>` (read from `/proc/<pid>/cwd` and
+`/proc/<pid>/cmdline`, seam `_PROC_ROOT`). This holds whichever backend started it, so it is
+also what stops a second Claude in one checkout (N2): tmux leftovers after a flip, a renamed Rex
+session, or a doubled bootstrap all count as live.
+
+### 3. `bin/repo-session` Rex backend
+
+- Every `rex` call passes `--autostart=false`, so `repo-session` never starts an unmanaged server.
+- The check and the create run under `flock` on `${XDG_RUNTIME_DIR}/repo-session.lock` (seam
+  `_REPO_SESSION_LOCK`), so concurrent runs (several Macs' actions, the unit, a hand run) cannot
+  both create.
+- **detached, one `<dir>`:**
+  1. Live → do nothing, exit 0.
+  2. Not live, and `rex ls --json` succeeds and lists a session labelled `<name>` → open a new tab in
+     it: `rex run -s <session_id> -c <dir> --json -- zsh -ic '<claude command>'`.
+  3. Not live, no such session → `rex new <name> -c <dir> --json -- zsh -ic '<claude command>'`.
+  4. `rex ls` fails or prints something that is not a JSON object with a `sessions` array → create
+     nothing, print `repo-session: cannot list Rex sessions on <host>; created nothing`, exit 6.
+  The claude command is today's: `claude --name "$(basename "$PWD")" --remote-control; exec zsh`.
+- **`--detached --all --boot`** (the unit's command): on a `rex` host, create nothing, print
+  `repo-session: <host> runs Rex; Rex restores sessions, run the repo-sessions action to recreate`,
+  exit 0 (operator, 2026-12-22). On a `tmux` host `--boot` changes nothing.
+- **interactive** (`repo-session <dir>`) on a `rex` host: exit 4, create nothing, print
   `repo-session: <host> runs Claude sessions in Rex; open Rex.app (host <host>) instead of attaching here`.
 - **tmux:** unchanged.
-- Seam `_REX_BIN` (default `rex`), mirroring `_TMUX_BIN`; `tests/mocks/rex` records calls and
-  answers `ls --json` from a fixture.
+- Seams: `_REX_BIN` (default `rex`), `tests/mocks/rex` recording calls and answering `ls` from a
+  fixture or failing on request.
 
-### 3. `repo-sessions.service`
+### 4. `repo-sessions.service`
 
-Unchanged command (`repo-session --detached --all`); the backend switch is read inside. Add
-`After=rex.service rex.socket` so the Rex server is up when the bootstrap runs on a rex host.
-
-### 4. Rex config managed by dotfiles
-
-- `config/rex/init.lua`, symlinked to `~/.config/rex/init.lua` by `setup_user` on every
-  `HAS_DEVTOOLS` host and Mac. It holds the Claude resume rule, pinned explicitly so resume does
-  not depend on the built-in flag list:
-  - `rex.set("resume.trust.claude.dir", "~/git-repos/personal")`
-  - `rex.set("resume.trust.claude.flags.--remote-control", "keep")`
-  - `rex.set("resume.trust.claude.flags.--name", { "keep", values = 1 })`
-  - and `require("clients")` guarded so a missing `clients.lua` is not an error.
-- `config/rex/clients.lua`, linked to `~/.config/rex/clients.lua` only on the hostnames in a new
-  `REX_CLIENT_HOSTS` list (`studio studio-1 laptop laptop-1 reception reception-1`). It declares
-  `rex.host{ label = "claude", endpoints = { "ssh://claude" } }` and the same for
-  `workstation`, and the action `repo-sessions`: for each declared host it runs
-  `rex.exec{ "ssh", host, ".local/bin/repo-session", "--detached", "--all" }` and reports per host
-  whether it succeeded. The ssh alias carries the route (direct on the home LAN, Cloudflare via
-  the bastion and workstation otherwise), exactly as the Warp tabs do today.
-- After linking, `setup_user` runs `rex config check` and WARNs on a non-zero exit; it never runs
-  `rex config reload` remotely (Rex refuses that).
+`ExecStart` becomes `repo-session --detached --all --boot`; `After=rex.service rex.socket` is not
+added, because the unit creates nothing on a Rex host.
 
 ### 5. Claude resume hook (ai-config)
 
-`~/.claude/hooks/rex-session-start.sh` (ai-config) forwards Claude's SessionStart payload on stdin
-to `rex __internal session-start` so Rex receives the session id, while still printing only its own
-fixed note into the session context. That repo's owning session is notified before the change.
+`rex-session-start.sh` forwards to `rex __internal session-start` only the payload fields V0a
+shows Rex needs (a subset of `session_id`, `cwd`, `transcript_path`), and still prints only its own
+fixed note or caveat into the session context. The ai-config owning session is messaged first.
 
-### 6. Doctor
+### 6. Rex config managed by dotfiles
 
-On a host whose backend is `rex`: FAIL when `rex.service` and `rex.socket` are both inactive or
-linger is off; WARN per listed repo with no Rex session labelled for it. On a `REX_CLIENT_HOSTS`
-Mac: FAIL when `~/.config/rex/clients.lua` is not this repo's link.
+- `config/rex/init.lua` → `~/.config/rex/init.lua` on every `HAS_DEVTOOLS` machine:
+  `resume.trust.claude.dir` = `~/git-repos/personal`, `--remote-control` kept, `--name` kept with one
+  value, and `clients.lua` loaded only when it exists. `setup_user` WARNs when `rex config check`
+  exits non-zero.
+- `config/rex/clients.lua` → `~/.config/rex/clients.lua` only on `REX_CLIENT_HOSTS`
+  (`studio studio-1 laptop laptop-1 reception reception-1`). It declares hosts `claude`
+  (`ssh://claude`) and `workstation` (`ssh://workstation`), and the action `repo-sessions`, which
+  for each declared host runs `.local/bin/repo-session --detached --all` **on the host** through
+  `rex.server(<label>)`, the connection Rex.app has already authenticated, and reports each host's
+  exit status. It never starts its own `ssh`.
+- A host the operator added in Rex.app by hand with the same target (the studio has
+  `ssh://bruce@claude`) is removed once, by hand, when `clients.lua` first lands; doctor names it.
 
-### 7. Retirement (PR2, after the soak)
+### 7. Doctor
 
-Remove the tmux backend from `bin/repo-session`, `REPO_SESSION_BACKEND`, `tests/mocks/tmux` and the
-tmux tests, and the Claude tabs from the three Warp launch configs; mark ADR-0059's tmux half
-superseded. Whether `.tmux.conf` and the tmux package stay is decided then.
+- **Rex host:** FAIL when both `rex.service` and `rex.socket` are inactive, or linger is off; FAIL
+  when `rex --autostart=false ls --json` fails; WARN naming each listed repo that is not live
+  (Design 2); WARN naming each repo with more than one live Claude process.
+- **`REX_CLIENT_HOSTS` Mac:** FAIL when `~/.config/rex/clients.lua` is not this repo's link.
+
+### 8. Retirement (PR2, after the soak)
+
+Remove the tmux backend, `REPO_SESSION_BACKEND`, `--boot`'s tmux arm, `tests/mocks/tmux` and the
+tmux tests; mark ADR-0059's session half superseded by a new ADR. Whether `.tmux.conf` and the
+tmux package stay is decided then. Fallback until then, and accepted (operator, 2026-12-22): a host
+Rex.app cannot reach is flipped back to `tmux`; Rex has no `attach` and the Macs have no Rex CLI.
 
 ## Requirements
 
-- **R1.** `[PR1]` `config/repo-sessions.sh` defines `REPO_SESSION_BACKEND` keyed by `hostname -s` with values `tmux` or `rex`, shipping `[claude]=tmux [workstation]=tmux`; a host with no entry uses `tmux`, and any other value makes `repo-session` exit 5 with `repo-session: unknown backend '<value>' for <host>`.
-- **R2.** `[PR1]` On a `rex` host, `repo-session --detached <dir>` runs nothing but `rex ls --json` when a session labelled `<name>` exists, and otherwise runs `rex new <name> -c <dir> --json -- zsh -ic 'claude --name "$(basename "$PWD")" --remote-control; exec zsh'`; `--detached --all` does this for every listed directory.
-- **R3.** `[PR1]` On a `rex` host, `repo-session <dir>` without `--detached` exits 4, creates nothing, and prints `repo-session: <host> runs Claude sessions in Rex; open Rex.app (host <host>) instead of attaching here`.
-- **R4.** `[PR1]` On a `tmux` host, `repo-session` behaves exactly as on master.
-- **R5.** `[PR1]` `repo-sessions.service` gains `After=rex.service rex.socket`; its `ExecStart` is unchanged.
-- **R6.** `[PR1]` `config/rex/init.lua` sets `resume.trust.claude.dir` to `~/git-repos/personal`, keeps `--remote-control`, keeps `--name` with one value, and loads `clients.lua` only when it exists; `setup_user` links it to `~/.config/rex/init.lua` on every `HAS_DEVTOOLS` machine and WARNs when `rex config check` exits non-zero.
-- **R7.** `[PR1]` `config/rex/clients.lua` declares hosts `claude` (`ssh://claude`) and `workstation` (`ssh://workstation`) and an action `repo-sessions` that runs `ssh <host> .local/bin/repo-session --detached --all` for each through `rex.exec` and reports each host's result; `setup_user` links it only on the hostnames in `REX_CLIENT_HOSTS` (`studio studio-1 laptop laptop-1 reception reception-1`).
-- **R8.** `[PR1]` Doctor, on a `rex` host: FAIL when both `rex.service` and `rex.socket` are inactive or linger is off; WARN naming each listed repo with no Rex session of that label. On a `REX_CLIENT_HOSTS` Mac: FAIL when `~/.config/rex/clients.lua` is not this repo's link.
-- **R9.** `[ai-config]` `rex-session-start.sh` passes Claude's SessionStart payload to `rex __internal session-start` on stdin and still prints only its fixed note or caveat into the session context.
-- **R10.** `[PR2]` The tmux backend, `REPO_SESSION_BACKEND`, `tests/mocks/tmux`, the tmux-path tests and the Claude tabs of the three Warp launch configs are removed, and ADR-0059 is marked superseded for its session half.
-- **R11.** `[PR1]` Each R item above in PR1 has a bats test that fails against master, with `rex` reached only through the `_REX_BIN` seam and `tests/mocks/rex`.
-- **V1.** On claude after flipping it to `rex`: a fresh `repo-session --detached --all` creates 7 sessions labelled by repo; a second run creates none.
-- **V2.** On claude: `rex block call -b <claude pane> program_resume_records` shows a trusted record for `claude --resume <uuid> --name <repo> --remote-control`; after `systemctl --user restart rex.service` the same conversation is back in each pane.
-- **V3.** From reception (work network): Rex.app connects to host `claude` through the Cloudflare route and lists the repo sessions; the `repo-sessions` action recreates a session killed beforehand.
-- **V4.** From the studio and laptop on the home LAN: same as V3, direct route.
-- **V5.** `ssh -v claude true 2>&1 | grep 'kex: algorithm'` on each client Mac reports `mlkem768x25519-sha256` (or another hybrid PQ method), since Rex's `ssh://` transport uses that same `ssh`.
+- **R1.** `[PR1]` `config/repo-sessions.sh` defines `REPO_SESSION_BACKEND` keyed by `hostname -s`, values `tmux` or `rex`, shipping `[claude]=tmux [workstation]=tmux`; a host with no entry uses `tmux`; any other value makes `repo-session` exit 5 with `repo-session: unknown backend '<value>' for <host>`.
+- **R2.** `[PR1]` A repo is live when a process with `argv[0]` basename `claude` has `/proc/<pid>/cwd` equal to `${HOME}/git-repos/personal/<dir>`, read under the seam `_PROC_ROOT`; on a `rex` host, `repo-session --detached <dir>` creates nothing and exits 0 when the repo is live, on either backend.
+- **R3.** `[PR1]` On a `rex` host, for a repo that is not live: when `rex --autostart=false ls --json` lists a session labelled `<name>`, `repo-session --detached <dir>` runs `rex --autostart=false run -s <session_id> -c <dir> --json -- zsh -ic 'claude --name "$(basename "$PWD")" --remote-control; exec zsh'`; otherwise it runs `rex --autostart=false new <name> -c <dir> --json -- zsh -ic 'claude --name "$(basename "$PWD")" --remote-control; exec zsh'`.
+- **R4.** `[PR1]` On a `rex` host, when `rex ls` exits non-zero or its output is not a JSON object with a `sessions` array, `repo-session --detached` creates nothing, prints `repo-session: cannot list Rex sessions on <host>; created nothing`, and exits 6.
+- **R5.** `[PR1]` Every `rex` invocation in `repo-session` and doctor passes `--autostart=false`, and `repo-session`'s live check and create run under `flock` on `${XDG_RUNTIME_DIR}/repo-session.lock` (seam `_REPO_SESSION_LOCK`).
+- **R6.** `[PR1]` `repo-session --detached --all --boot` on a `rex` host creates nothing, prints `repo-session: <host> runs Rex; Rex restores sessions, run the repo-sessions action to recreate`, and exits 0; on a `tmux` host it behaves as `--detached --all`; `repo-sessions.service`'s `ExecStart` is `repo-session --detached --all --boot`.
+- **R7.** `[PR1]` On a `rex` host, `repo-session <dir>` without `--detached` exits 4, creates nothing, and prints `repo-session: <host> runs Claude sessions in Rex; open Rex.app (host <host>) instead of attaching here`; on a `tmux` host `repo-session` behaves as on master.
+- **R8.** `[PR1]` A bats test fails when any `.warp/launch_configurations/*.yaml` contains `ssh -t <host> .local/bin/repo-session` for a host whose `REPO_SESSION_BACKEND` is `rex`.
+- **R9.** `[PR1]` `config/rex/init.lua` sets `resume.trust.claude.dir` to `~/git-repos/personal`, keeps `--remote-control`, keeps `--name` with one value, and loads `clients.lua` only when it exists; `setup_user` links it to `~/.config/rex/init.lua` on every `HAS_DEVTOOLS` machine and WARNs when `rex config check` exits non-zero.
+- **R10.** `[PR1]` `config/rex/clients.lua` declares hosts `claude` (`ssh://claude`) and `workstation` (`ssh://workstation`) and an action `repo-sessions` that runs `.local/bin/repo-session --detached --all` on each host through `rex.server(<label>)`, never through its own `ssh`, and reports each host's exit status; `setup_user` links it only on `studio studio-1 laptop laptop-1 reception reception-1`.
+- **R11.** `[PR1]` Doctor on a `rex` host: FAIL when both `rex.service` and `rex.socket` are inactive, when linger is off, or when `rex --autostart=false ls --json` fails; WARN naming each listed repo that is not live and each repo with more than one live Claude process. On a `REX_CLIENT_HOSTS` Mac: FAIL when `~/.config/rex/clients.lua` is not this repo's link.
+- **R12.** `[ai-config]` `rex-session-start.sh` forwards to `rex __internal session-start` on stdin only the SessionStart payload fields V0a shows Rex needs, and still prints only its fixed note or caveat into the session context.
+- **R13.** `[PR2]` The tmux backend, `REPO_SESSION_BACKEND`, `tests/mocks/tmux` and the tmux-path tests are removed, and a new ADR supersedes ADR-0059's session half.
+- **R14.** `[PR1]` Each PR1 R item has a bats test that fails against master, with `rex` reached only through `_REX_BIN` and `tests/mocks/rex`, `/proc` only through `_PROC_ROOT`, and a test where `rex ls` fails.
+- **V0a.** Before PR1 is planned: in a Rex pane on claude running `claude --name <dir> --remote-control` with the payload-forwarding wrapper, `program_resume_records` holds a record with `"trusted": true` and `command` `claude --resume <uuid> --name <dir> --remote-control`; the forwarded fields Rex needed are recorded.
+- **V0b.** Before PR1 is planned: on reception, Rex.app connects to `ssh://claude` through cloudflared, the bastion and workstation, and lists claude's sessions.
+- **V1.** After flipping claude to `rex`: `repo-session --detached --all` leaves exactly 7 live repos, one `claude` process each (process count, not session count); a second run leaves the same 7 processes and creates no session.
+- **V2.** After `systemctl --user restart rex.service` on claude: the same 7 conversations are back (same `--resume` uuids in `program_resume_records`), with no extra sessions.
+- **V3.** From reception, studio and laptop: after killing one repo's Rex session, the `repo-sessions` action brings that repo back to live and leaves the other 6 untouched.
+- **V4.** For a Rex.app connection to claude from a Mac, claude's `sshd` debug log for that connection records a hybrid post-quantum `kex: algorithm` (such as `mlkem768x25519-sha256`).
 - **N1.** No Rex network listener (Tailscale, tailnet, plain HTTP, VPN): ssh is the only transport.
-- **N2.** Never both backends on one host at once.
+- **N2.** Never two live Claude processes for one repo directory.
 - **N3.** No change to non-Claude Warp tabs or to Warp itself.
 - **N4.** `rex skill setup` is never run; ai-config's pinned rex skill stays.
 - **N5.** No change to ADR-0059's LAN routing (`.ssh/config` host-key pinning and the Cloudflare route).
+- **N6.** The client action never runs its own `ssh`.
+
+## Multi-Lens Review
+
+Reviewed at commit: `0819034d`
+
+### Goal-Fit
+
+Finding: worth building; the "alive" check asked whether a labelled session exists, not whether
+Claude runs, so a failed resume would leave labelled bare shells and nothing would report it; an
+erroring `rex ls` read as "no label" and created; `--autostart` defaults to true; V1 could pass on a
+failing `rex new`.
+Assumption: forwarding Claude's payload to `rex __internal session-start` is enough for Rex to record
+a trusted resume record; settle with a probe in a real Rex pane before PR1.
+Disposition: Addressed (operator, 2026-12-22) — identity is now a live `claude` process (Design 2,
+R2); `rex ls` failure creates nothing (R4); `--autostart=false` everywhere (R5); V1 counts
+processes; the probe is gate V0a.
+
+### Ergonomics
+
+Finding: the client action's second `ssh` runs with no TTY, so reception's workstation password
+hop and a cloudflared login fail; nothing enforced N2 at the flip; Warp tabs would print refusals
+through the soak; no terminal fallback; duplicate host entries on the studio; V5 measured the CLI
+`ssh`, not Rex's handshake.
+Assumption: Rex.app's own `ssh://claude` connection completes the off-LAN chain from reception.
+Disposition: Addressed (operator, 2026-12-22) — the action runs on the host through `rex.server`
+(R10, N6); the live check enforces N2 (R2); a host's Warp Claude tabs leave in its flip commit
+(R8); the tmux flip-back fallback is accepted; the app-added host is removed once; V4 reads sshd's
+log of the real connection; the reception route is gate V0b.
+
+### Risk
+
+Finding: label idempotency is check-then-act on a mutable, non-unique key (confirmed: duplicate
+labels allowed); boot restore may not finish before `rex ls` answers; N2 had no mechanism; the
+hook change forwards payload fields the current wrapper withholds on purpose.
+Assumption: Rex finishes Session Restore before it answers `rex ls`.
+Disposition: Addressed (operator, 2026-12-22) — `flock` plus the live-process check (R2, R5); the
+boot unit creates nothing on a Rex host, so restore timing no longer matters (R6); the hook forwards
+only the fields V0a proves necessary (R12).
+
+### Adversarial Spec Review (comparison/judge designs only)
+
+N/A — spec has no comparison/evaluator/ambiguous-criteria trigger.
