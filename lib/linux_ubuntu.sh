@@ -2189,6 +2189,7 @@ _rex_server_stale_warning() {
 
 # Superlogical's Rex server from its apt repo. Ubuntu's universe `rex` is an unrelated
 # Perl tool, so an apt pin (Superlogical's origin at 1001 for rex, every other `rex` at -1,
+# `rex-archive-keyring` from Superlogical's origin at 500 because rex 1.1.0 depends on it,
 # then every other package from Superlogical's origin at -1; first specific-form match wins, so the
 # order of the two `Package: rex` stanzas is load-bearing) keeps the right package selected. The key is
 # fetched live and accepted only when its primary fingerprint is REX_GPG_FPR; nothing
@@ -2251,12 +2252,15 @@ _install_ubuntu_rex() {
     log_warn "rex: cannot determine architecture; pin and source not written"
     return 1
   fi
-  # apt uses the first matching specific-form record (`Package: <name>`): only the two
-  # `Package: rex` stanzas are order-sensitive. `Package: *` is general-form, applied
-  # to packages no specific record matched, and keeps every other package Superlogical's
-  # repo offers from being installed. Each file is staged to .new and renamed, so a
-  # failed write never leaves an empty pin or source.
-  if ! { printf 'Package: rex\nPin: origin pkgs.superlogical.com\nPin-Priority: 1001\n\nPackage: rex\nPin: release *\nPin-Priority: -1\n\nPackage: *\nPin: origin pkgs.superlogical.com\nPin-Priority: -1\n' \
+  # Four stanzas: rex at 1001, every other rex at -1, rex-archive-keyring at 500, then
+  # everything else from Superlogical's origin at -1. apt uses the first matching
+  # specific-form record (`Package: <name>`): only the two `Package: rex` stanzas are
+  # order-sensitive. `Package: rex-archive-keyring` is specific-form too, so it beats the
+  # general `Package: *` for that one package only.
+  # `Package: *` is general-form, applied to packages no specific record matched, and
+  # keeps every other package Superlogical's repo offers from being installed. Each file
+  # is staged to .new and renamed, so a failed write never leaves an empty pin or source.
+  if ! { printf 'Package: rex\nPin: origin pkgs.superlogical.com\nPin-Priority: 1001\n\nPackage: rex\nPin: release *\nPin-Priority: -1\n\nPackage: rex-archive-keyring\nPin: origin pkgs.superlogical.com\nPin-Priority: 500\n\nPackage: *\nPin: origin pkgs.superlogical.com\nPin-Priority: -1\n' \
     | sudo tee "${_pin}.new" > /dev/null && sudo mv -f "${_pin}.new" "${_pin}"; }; then
     sudo rm -f "${_pin}.new"
     log_warn "rex: could not write ${_pin}"

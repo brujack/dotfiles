@@ -231,9 +231,10 @@ HASHICORP_GPG_FPR="D55C0D1AC78A8D8126CB631CFC9CA96ACA026560"
 
 # Superlogical Package Signing <hello@superlogical.com>, primary key (rsa4096, expires 2036-09-15).
 # The key is fetched from REX_KEY_URL at install time and accepted only when its primary
-# fingerprint is this one, so a re-signed or extended signing subkey is picked up by re-running
-# -t developer; no key file is committed. Ubuntu ships an unrelated `rex` (the Perl tool), so
-# the apt pin in _install_ubuntu_rex is what keeps this package selected.
+# fingerprint is this one; no key file is committed. The `rex-archive-keyring` package may
+# replace the key apt uses between `-t developer` runs, and the fingerprint is checked at each
+# `-t developer` run, when dotfiles rebuilds the keyring. Ubuntu ships an unrelated `rex`
+# (the Perl tool), so the apt pin in _install_ubuntu_rex is what keeps this package selected.
 # read by lib/linux_ubuntu.sh:_install_ubuntu_rex
 REX_GPG_FPR="E28636AC71905C6DDE40C1EDFAA6B80F641307A7"
 REX_KEY_URL="https://pkgs.superlogical.com/rex/keys/rex.asc"
