@@ -88,6 +88,17 @@ Alternatives rejected:
   documentation states a licence; installing it accepts Superlogical's beta terms, which the
   operator chose to do.
 
+## Amendment (2026-12-22)
+
+The pin is now four stanzas. rex 1.1.0 added `Depends: rex-archive-keyring (>= 2026.09.18)`,
+which the origin-wide `-1` stanza blocked, so `Package: rex-archive-keyring` at
+`Pin-Priority: 500` for origin `pkgs.superlogical.com` sits before `Package: *`. It is
+specific-form, so it admits that one package only; every other package from the repository stays
+at `-1`. The keyring package's `postinst` turns the dotfiles keyring at
+`/etc/apt/keyrings/rex-archive-keyring.gpg` into a link to the packaged key (the same key), so
+the `REX_GPG_FPR` check now runs at each `-t developer` run rather than holding continuously.
+See `docs/superpowers/specs/2026-12-22-rex-apt-keyring-dependency-design.md`.
+
 ## Related
 
 - Spec: `docs/superpowers/specs/2026-11-28-rex-install-design.md`
