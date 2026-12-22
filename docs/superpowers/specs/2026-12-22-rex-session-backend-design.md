@@ -52,12 +52,12 @@ pass before PR1 is planned.
 
 ### 0. Gates before PR1 is planned
 
-- **Resume probe (V0a).** In a Rex pane on claude running a real `claude --name <dir> --remote-control`,
+- **Resume probe (V1).** In a Rex pane on claude running a real `claude --name <dir> --remote-control`,
   with the ai-config wrapper changed to forward Claude's SessionStart payload, read
   `rex block call -b <pane> program_resume_records`. A record with `"trusted": true` and
   `command` `claude --resume <uuid> --name <dir> --remote-control` proves the hook path. The
   probe also records which payload fields Rex needs. An empty list stops the design at Design 5.
-- **Reception route probe (V0b).** On reception, add host `ssh://claude` in Rex.app and confirm
+- **Reception route probe (V2).** On reception, add host `ssh://claude` in Rex.app and confirm
   it connects through cloudflared → bastion → workstation → claude, answering the workstation
   password in Rex.app's prompt if one appears, and that it lists the host's sessions. Failure means
   reception keeps tmux (its host stays `tmux`) until the route works.
@@ -108,7 +108,7 @@ added, because the unit creates nothing on a Rex host.
 
 ### 5. Claude resume hook (ai-config)
 
-`rex-session-start.sh` forwards to `rex __internal session-start` only the payload fields V0a
+`rex-session-start.sh` forwards to `rex __internal session-start` only the payload fields V1
 shows Rex needs (a subset of `session_id`, `cwd`, `transcript_path`), and still prints only its own
 fixed note or caveat into the session context. The ai-config owning session is messaged first.
 
@@ -154,15 +154,15 @@ Rex.app cannot reach is flipped back to `tmux`; Rex has no `attach` and the Macs
 - **R9.** `[PR1]` `config/rex/init.lua` sets `resume.trust.claude.dir` to `~/git-repos/personal`, keeps `--remote-control`, keeps `--name` with one value, and loads `clients.lua` only when it exists; `setup_user` links it to `~/.config/rex/init.lua` on every `HAS_DEVTOOLS` machine and WARNs when `rex config check` exits non-zero.
 - **R10.** `[PR1]` `config/rex/clients.lua` declares hosts `claude` (`ssh://claude`) and `workstation` (`ssh://workstation`) and an action `repo-sessions` that runs `.local/bin/repo-session --detached --all` on each host through `rex.server(<label>)`, never through its own `ssh`, and reports each host's exit status; `setup_user` links it only on `studio studio-1 laptop laptop-1 reception reception-1`.
 - **R11.** `[PR1]` Doctor on a `rex` host: FAIL when both `rex.service` and `rex.socket` are inactive, when linger is off, or when `rex --autostart=false ls --json` fails; WARN naming each listed repo that is not live and each repo with more than one live Claude process. On a `REX_CLIENT_HOSTS` Mac: FAIL when `~/.config/rex/clients.lua` is not this repo's link.
-- **R12.** `[ai-config]` `rex-session-start.sh` forwards to `rex __internal session-start` on stdin only the SessionStart payload fields V0a shows Rex needs, and still prints only its fixed note or caveat into the session context.
+- **R12.** `[ai-config]` `rex-session-start.sh` forwards to `rex __internal session-start` on stdin only the SessionStart payload fields V1 shows Rex needs, and still prints only its fixed note or caveat into the session context.
 - **R13.** `[PR2]` The tmux backend, `REPO_SESSION_BACKEND`, `tests/mocks/tmux` and the tmux-path tests are removed, and a new ADR supersedes ADR-0059's session half.
 - **R14.** `[PR1]` Each PR1 R item has a bats test that fails against master, with `rex` reached only through `_REX_BIN` and `tests/mocks/rex`, `/proc` only through `_PROC_ROOT`, and a test where `rex ls` fails.
-- **V0a.** Before PR1 is planned: in a Rex pane on claude running `claude --name <dir> --remote-control` with the payload-forwarding wrapper, `program_resume_records` holds a record with `"trusted": true` and `command` `claude --resume <uuid> --name <dir> --remote-control`; the forwarded fields Rex needed are recorded.
-- **V0b.** Before PR1 is planned: on reception, Rex.app connects to `ssh://claude` through cloudflared, the bastion and workstation, and lists claude's sessions.
-- **V1.** After flipping claude to `rex`: `repo-session --detached --all` leaves exactly 7 live repos, one `claude` process each (process count, not session count); a second run leaves the same 7 processes and creates no session.
-- **V2.** After `systemctl --user restart rex.service` on claude: the same 7 conversations are back (same `--resume` uuids in `program_resume_records`), with no extra sessions.
-- **V3.** From reception, studio and laptop: after killing one repo's Rex session, the `repo-sessions` action brings that repo back to live and leaves the other 6 untouched.
-- **V4.** For a Rex.app connection to claude from a Mac, claude's `sshd` debug log for that connection records a hybrid post-quantum `kex: algorithm` (such as `mlkem768x25519-sha256`).
+- **V1.** Before PR1 is planned: in a Rex pane on claude running `claude --name <dir> --remote-control` with the payload-forwarding wrapper, `program_resume_records` holds a record with `"trusted": true` and `command` `claude --resume <uuid> --name <dir> --remote-control`; the forwarded fields Rex needed are recorded.
+- **V2.** Before PR1 is planned: on reception, Rex.app connects to `ssh://claude` through cloudflared, the bastion and workstation, and lists claude's sessions.
+- **V3.** After flipping claude to `rex`: `repo-session --detached --all` leaves exactly 7 live repos, one `claude` process each (process count, not session count); a second run leaves the same 7 processes and creates no session.
+- **V4.** After `systemctl --user restart rex.service` on claude: the same 7 conversations are back (same `--resume` uuids in `program_resume_records`), with no extra sessions.
+- **V5.** From reception, studio and laptop: after killing one repo's Rex session, the `repo-sessions` action brings that repo back to live and leaves the other 6 untouched.
+- **V6.** For a Rex.app connection to claude from a Mac, claude's `sshd` debug log for that connection records a hybrid post-quantum `kex: algorithm` (such as `mlkem768x25519-sha256`).
 - **N1.** No Rex network listener (Tailscale, tailnet, plain HTTP, VPN): ssh is the only transport.
 - **N2.** Never two live Claude processes for one repo directory.
 - **N3.** No change to non-Claude Warp tabs or to Warp itself.
@@ -178,13 +178,13 @@ Reviewed at commit: `0819034d`
 
 Finding: worth building; the "alive" check asked whether a labelled session exists, not whether
 Claude runs, so a failed resume would leave labelled bare shells and nothing would report it; an
-erroring `rex ls` read as "no label" and created; `--autostart` defaults to true; V1 could pass on a
+erroring `rex ls` read as "no label" and created; `--autostart` defaults to true; V3 could pass on a
 failing `rex new`.
 Assumption: forwarding Claude's payload to `rex __internal session-start` is enough for Rex to record
 a trusted resume record; settle with a probe in a real Rex pane before PR1.
 Disposition: Addressed (operator, 2026-12-22) — identity is now a live `claude` process (Design 2,
-R2); `rex ls` failure creates nothing (R4); `--autostart=false` everywhere (R5); V1 counts
-processes; the probe is gate V0a.
+R2); `rex ls` failure creates nothing (R4); `--autostart=false` everywhere (R5); V3 counts
+processes; the probe is gate V1.
 
 ### Ergonomics
 
@@ -195,8 +195,8 @@ through the soak; no terminal fallback; duplicate host entries on the studio; V5
 Assumption: Rex.app's own `ssh://claude` connection completes the off-LAN chain from reception.
 Disposition: Addressed (operator, 2026-12-22) — the action runs on the host through `rex.server`
 (R10, N6); the live check enforces N2 (R2); a host's Warp Claude tabs leave in its flip commit
-(R8); the tmux flip-back fallback is accepted; the app-added host is removed once; V4 reads sshd's
-log of the real connection; the reception route is gate V0b.
+(R8); the tmux flip-back fallback is accepted; the app-added host is removed once; V6 reads sshd's
+log of the real connection; the reception route is gate V2.
 
 ### Risk
 
@@ -206,7 +206,7 @@ hook change forwards payload fields the current wrapper withholds on purpose.
 Assumption: Rex finishes Session Restore before it answers `rex ls`.
 Disposition: Addressed (operator, 2026-12-22) — `flock` plus the live-process check (R2, R5); the
 boot unit creates nothing on a Rex host, so restore timing no longer matters (R6); the hook forwards
-only the fields V0a proves necessary (R12).
+only the fields V1 proves necessary (R12).
 
 ### Adversarial Spec Review (comparison/judge designs only)
 
