@@ -275,8 +275,9 @@ _rex_macos_remove_dir() {
 # Cleanup tail of _install_macos_rex: ejects the disk image mounted at _mnt (if any) and
 # removes _dir. The device comes only from ParentWholeDisk of _mnt, and is ejected only
 # when it is diskN and diskutil reports BusProtocol "Disk Image"; anything else is left
-# in place with a warning. rm -rf never runs while _mnt is mounted (it would walk into the
-# image). Reads _diskutil, _plutil, _mnt and _dir from _install_macos_rex's locals.
+# in place with a warning. _dir is removed only through _rex_macos_remove_dir (rmdir, never
+# rm -rf), so a mount left in place cannot be walked into. Reads _diskutil, _plutil, _mnt
+# and _dir from _install_macos_rex's locals.
 _rex_macos_unmount() {
   local _disk _bus
   if ! "${_diskutil}" info "${_mnt}" > /dev/null 2>&1; then
