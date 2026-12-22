@@ -130,20 +130,39 @@ _REPO_SESSIONS_REX_LS_SHAPE='type=="object" and has("sessions") and ((.sessions|
 # Not standalone: it reads and updates _systemctl, _notlive, _outside and _issues
 # of _doctor_check_repo_sessions through dynamic scope.
 _doctor_repo_sessions_rex_arm() {
-    local _rex _listing _runs _line _name _pid _ok=1
+    local _rex _jq _listing _runs _name _pid _ok=1 _rc=0 _timeout_bin _limit="${_DOCTOR_PROBE_TIMEOUT:-10}"
     _rex="$(_bats_seam "${_REX_BIN:-}" rex)"
+    _jq="$(_bats_seam "${_JQ_BIN:-}" jq)"
+    _timeout_bin="$(_doctor_resolve_timeout)"
     if [[ "$("${_systemctl}" --user is-active rex.service 2> /dev/null)" != "active" &&
         "$("${_systemctl}" --user is-active rex.socket 2> /dev/null)" != "active" ]]; then
         doctor_fail "repo-sessions" \
             "rex.service and rex.socket are both inactive — run: systemctl --user start rex.socket"
         _issues=$((_issues + 1))
     fi
-    if ! _listing="$("${_rex}" --autostart=false ls --json 2> /dev/null < /dev/null)" ||
-        ! jq -e "${_REPO_SESSIONS_REX_LS_SHAPE}" <<< "${_listing}" > /dev/null 2>&1; then
+    if ! command -v "${_jq}" > /dev/null 2>&1; then
         _ok=0
-        doctor_fail "repo-sessions" \
-            "cannot list Rex sessions — run: rex --autostart=false ls"
+        doctor_fail "repo-sessions" "jq not found — install jq"
         _issues=$((_issues + 1))
+    else
+        # A hung rex.service must not hang doctor: bound the listing like the other probes.
+        if [[ -n "${_timeout_bin}" ]]; then
+            _listing="$("${_timeout_bin}" "${_limit}" "${_rex}" --autostart=false ls --json 2> /dev/null < /dev/null)" || _rc=$?
+        else
+            _listing="$("${_rex}" --autostart=false ls --json 2> /dev/null < /dev/null)" || _rc=$?
+        fi
+        if [[ "${_rc}" -eq 124 ]]; then
+            _ok=0
+            doctor_fail "repo-sessions" \
+                "rex ls timed out after ${_limit}s — run: systemctl --user status rex.service"
+            _issues=$((_issues + 1))
+        elif [[ "${_rc}" -ne 0 ]] ||
+            ! "${_jq}" -e "${_REPO_SESSIONS_REX_LS_SHAPE}" <<< "${_listing}" > /dev/null 2>&1; then
+            _ok=0
+            doctor_fail "repo-sessions" \
+                "cannot list Rex sessions — run: rex --autostart=false ls"
+            _issues=$((_issues + 1))
+        fi
     fi
     if [[ -n "${_notlive}" ]]; then
         doctor_warn "repo-sessions" \
@@ -156,7 +175,7 @@ _doctor_repo_sessions_rex_arm() {
         _issues=$((_issues + 1))
     done <<< "${_outside}"
     if [[ "${_ok}" -eq 1 ]]; then
-        _runs="$(jq -r '[(.sessions // [])[] | select(.label == "repo-sessions-run") | .session_id] | join(" ")' <<< "${_listing}" 2> /dev/null)"
+        _runs="$("${_jq}" -r '[(.sessions // [])[] | select(.label == "repo-sessions-run") | .session_id] | join(" ")' <<< "${_listing}" 2> /dev/null)"
         if [[ -n "${_runs}" ]]; then
             doctor_warn "repo-sessions" \
                 "open repo-sessions-run session(s): ${_runs} — close them in Rex.app"
@@ -168,15 +187,19 @@ _doctor_repo_sessions_rex_arm() {
 
 _doctor_check_repo_sessions() {
     local _entry _dir _name _missing="" _issues=0 _backend _pids _n _pid _cg
-    local _notlive="" _dups="" _outside=""
+    local _notlive="" _dups="" _outside="" _seen=" " _dupnames=" " _host
     local _systemctl="${_SYSTEMCTL_BIN:-systemctl}" _loginctl="${_LOGINCTL_BIN:-loginctl}"
     local _tmux="${_TMUX_BIN:-tmux}"
     local -a _dirs
     # Hosts without an entry have no sessions by design: silent, not PASS.
     _entry="$(_repo_sessions_entry)"
     [[ -n "${_entry}" ]] || return 0
-    # shellcheck source=/dev/null # path is derived at runtime; sourcing twice only redefines functions
-    source "$(_repo_sessions_repo_root)/lib/claude_live.sh"
+    # setup_env.sh sources lib/claude_live.sh from the running tree; never load a second copy.
+    if ! declare -F claude_live_pids > /dev/null; then
+        printf '\nRepo sessions:\n'
+        doctor_fail "repo-sessions" "claude_live_pids is not loaded — reload lib/claude_live.sh via setup_env.sh"
+        return 0
+    fi
     _backend="$(_repo_sessions_backend)"
 
     printf '\nRepo sessions:\n'
@@ -199,15 +222,33 @@ _doctor_check_repo_sessions() {
     fi
 
     read -ra _dirs <<< "${_entry}"
+    _host="${_REPO_SESSION_HOST:-$(hostname -s)}"
+    # Two dirs with one basename share a session name; report it once and do not count
+    # their Claudes as duplicates of each other.
     for _dir in "${_dirs[@]}"; do
         _name="${_dir##*/}"
+        if [[ "${_seen}" == *" ${_name} "* ]]; then
+            if [[ "${_dupnames}" != *" ${_name} "* ]]; then
+                _dupnames="${_dupnames}${_name} "
+                doctor_warn "repo-sessions" "duplicate session name ${_name} in REPO_SESSIONS for ${_host}"
+                _issues=$((_issues + 1))
+            fi
+        else
+            _seen="${_seen}${_name} "
+        fi
+    done
+    _seen=" "
+    for _dir in "${_dirs[@]}"; do
+        _name="${_dir##*/}"
+        [[ "${_seen}" == *" ${_name} "* ]] && continue
+        _seen="${_seen}${_name} "
         _pids="$(claude_live_pids "${_name}" "${PERSONAL_GITREPOS}/${_dir}")"
         if [[ -z "${_pids}" ]]; then
             _notlive="${_notlive:+${_notlive}, }${_name}"
             continue
         fi
         _n="$(printf '%s\n' "${_pids}" | grep -c .)"
-        [[ "${_n}" -ge 2 ]] && _dups="${_dups:+${_dups}, }${_name}"
+        [[ "${_n}" -ge 2 && "${_dupnames}" != *" ${_name} "* ]] && _dups="${_dups:+${_dups}, }${_name}"
         while IFS=$'\t' read -r _pid _cg; do
             [[ "${_cg}" == */rex.service/* ]] \
                 || _outside="${_outside}${_name}"$'\t'"${_pid}"$'\n'

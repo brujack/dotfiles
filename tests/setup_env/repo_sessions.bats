@@ -451,6 +451,7 @@ _healthy() {
   [[ "${output}" == *"FAIL"* ]]
   [[ "${output}" == *'systemctl --user restart repo-sessions.service'* ]]
   [[ "${output}" != *"WARN"* ]]
+  [[ "${output}" != *"PASS"* ]]
 }
 
 @test "doctor: one missing session warns naming it with the repo-session remedy" {
@@ -463,6 +464,7 @@ _healthy() {
   [[ "${output}" == *'repo-session --detached --all'* ]]
   [[ "${output}" != *"FAIL"* ]]
   grep -qxF 'tmux has-session -t =dotfiles' "${MOCK_CALLS_FILE}"
+  [[ "${output}" != *"PASS"* ]]
 }
 
 @test "doctor: two missing sessions are each named in the WARN" {
@@ -631,6 +633,7 @@ _rex_healthy() {
   rm "${STUB_DIR}/active_rex.socket"
   run _doctor_check_repo_sessions
   [[ "${output}" == *"repo-sessions: rex.service and rex.socket are both inactive — run: systemctl --user start rex.socket"* ]]
+  [[ "${output}" != *"PASS"* ]]
 }
 
 @test "doctor rex: only rex.socket active is not a failure" {
@@ -696,6 +699,7 @@ _rex_healthy() {
   rm -r "${_PROC_ROOT}/102"
   run _doctor_check_repo_sessions
   [[ "${output}" == *"repo-sessions: no live Claude for: dotfiles — run the repo-sessions action"* ]]
+  [[ "${output}" != *"PASS"* ]]
 }
 
 @test "doctor rex: every repo without a live Claude is named in one WARN" {
@@ -703,6 +707,7 @@ _rex_healthy() {
   rm -r "${_PROC_ROOT}/101" "${_PROC_ROOT}/102"
   run _doctor_check_repo_sessions
   [[ "${output}" == *"repo-sessions: no live Claude for: etch-cli, dotfiles — run the repo-sessions action"* ]]
+  [[ "${output}" != *"PASS"* ]]
 }
 
 @test "doctor rex: a live Claude outside the rex.service cgroup is named with its pid" {
@@ -711,6 +716,7 @@ _rex_healthy() {
   run _doctor_check_repo_sessions
   [[ "${output}" == *"repo-sessions: Claude outside rex.service: etch-cli (pid 101)"* ]]
   [[ "${output}" != *"Claude outside rex.service: dotfiles"* ]]
+  [[ "${output}" != *"PASS"* ]]
 }
 
 @test "doctor rex: a cgroup that merely contains rex is still outside rex.service" {
@@ -718,6 +724,7 @@ _rex_healthy() {
   _live 102 dotfiles /user.slice/not-rex-at-all.service/s1
   run _doctor_check_repo_sessions
   [[ "${output}" == *"repo-sessions: Claude outside rex.service: dotfiles (pid 102)"* ]]
+  [[ "${output}" != *"PASS"* ]]
 }
 
 @test "doctor rex: open repo-sessions-run sessions are listed by session_id" {
@@ -725,6 +732,7 @@ _rex_healthy() {
   _rex_ls '{"sessions": [{"label": "repo-sessions-run", "session_id": "sess-a"}, {"label": "etch-cli", "session_id": "s1"}, {"label": "repo-sessions-run", "session_id": "sess-b"}]}'
   run _doctor_check_repo_sessions
   [[ "${output}" == *"repo-sessions: open repo-sessions-run session(s): sess-a sess-b — close them in Rex.app"* ]]
+  [[ "${output}" != *"PASS"* ]]
 }
 
 @test "doctor rex: no repo-sessions-run session means no such WARN" {
@@ -739,6 +747,7 @@ _rex_healthy() {
   run _doctor_check_repo_sessions
   [[ "${output}" == *"repo-sessions: more than one live Claude for: etch-cli"* ]]
   [[ "${output}" != *"live Claude for: etch-cli, dotfiles"* ]]
+  [[ "${output}" != *"PASS"* ]]
 }
 
 @test "doctor: exactly one live Claude per repo is not a duplicate" {
@@ -756,6 +765,7 @@ _rex_healthy() {
   [ ! -s "${MOCK_REX_LOG}" ]
   run command grep -c 'is-active' "${MOCK_CALLS_FILE}"
   [ "${output}" = "0" ]
+  [[ "${output}" != *"PASS"* ]]
 }
 
 @test "doctor tmux: a live Claude outside rex.service is not a WARN" {
@@ -775,6 +785,7 @@ EOF
   run _doctor_check_repo_sessions
   [[ "${output}" == *"repo-sessions: unknown backend 'zellij' — expected tmux or rex"* ]]
   [ ! -s "${MOCK_REX_LOG}" ]
+  [[ "${output}" != *"PASS"* ]]
 }
 
 @test "doctor: the rex ls shape check is the same expression as bin/repo-session's" {
@@ -783,5 +794,64 @@ EOF
   _lib="$(sed -n "s/^_REPO_SESSIONS_REX_LS_SHAPE='\(.*\)'\$/\1/p" "${REPO_ROOT}/lib/repo_sessions.sh")"
   [ -n "${_bin}" ]
   [ "${_bin}" = "${_lib}" ]
+}
+
+@test "doctor rex: a rex ls that hangs fails after the probe timeout" {
+  _rex_healthy
+  export _REX_BIN="${BATS_TEST_TMPDIR}/rex-sleeper"
+  # A busy loop, not sleep: load_mocks puts a sleep mock first on PATH.
+  printf '#!/usr/bin/env bash\nwhile :; do :; done\n' > "${_REX_BIN}"
+  chmod +x "${_REX_BIN}"
+  export _DOCTOR_PROBE_TIMEOUT=1
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: rex ls timed out after 1s — run: systemctl --user status rex.service"* ]]
+  [[ "${output}" != *"cannot list"* ]]
+  [[ "${output}" != *"PASS"* ]]
+}
+
+@test "doctor rex: without jq it fails before calling rex" {
+  _rex_healthy
+  export _JQ_BIN="${BATS_TEST_TMPDIR}/no-such-jq"
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: jq not found — install jq"* ]]
+  [[ "${output}" != *"PASS"* ]]
+  [ ! -s "${MOCK_REX_LOG}" ]
+}
+
+@test "doctor rex: rex ls reads stdin from /dev/null" {
+  _rex_healthy
+  export _REX_BIN="${BATS_TEST_TMPDIR}/rex-stdin"
+  cat > "${_REX_BIN}" <<'STUB'
+#!/usr/bin/env bash
+# /dev/null is a character device and not a terminal; a pipe or file is neither.
+if [[ -c /dev/stdin && ! -t 0 ]]; then printf 'chr\n' >> "${MOCK_REX_LOG}"; else printf 'other\n' >> "${MOCK_REX_LOG}"; fi
+cat "${MOCK_REX_LS_FILE}"
+STUB
+  chmod +x "${_REX_BIN}"
+  run _doctor_check_repo_sessions <<< "not for rex"
+  [ "$(cat "${MOCK_REX_LOG}")" = "chr" ]
+}
+
+@test "doctor: without claude_live_pids loaded it fails instead of loading another copy" {
+  _rex_healthy
+  unset -f claude_live_pids
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: claude_live_pids is not loaded — reload lib/claude_live.sh via setup_env.sh"* ]]
+  [ ! -s "${MOCK_REX_LOG}" ]
+}
+
+@test "doctor: two dirs with one basename warn once and are not counted as duplicate Claudes" {
+  _rex_healthy
+  cat > "${REPO_SESSIONS_FILE}" <<'EOF'
+declare -A REPO_SESSIONS=( [claude]="a/x b/x etch-cli" )
+declare -A REPO_SESSION_BACKEND=( [claude]=rex )
+EOF
+  _live 301 x
+  _live 302 x
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: duplicate session name x in REPO_SESSIONS for claude"* ]]
+  [ "$(printf '%s\n' "${output}" | command grep -c 'duplicate session name')" -eq 1 ]
+  [[ "${output}" != *"more than one live Claude"* ]]
+  [[ "${output}" != *"PASS"* ]]
 }
 

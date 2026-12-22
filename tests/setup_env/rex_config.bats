@@ -577,3 +577,12 @@ _client_src() { printf '%s' "${PERSONAL_GITREPOS}/${DOTFILES}/config/rex/clients
   [ -z "${output}" ]
 }
 
+@test "doctor: a Linux host named in REX_CLIENT_HOSTS that holds the link gets no stale WARN" {
+  _rex_app_setup
+  unset MACOS
+  mkdir -p "${HOME}/.config/rex"
+  ln -s "$(_client_src)" "${HOME}/.config/rex/clients.lua"
+  run _doctor_check_rex_config
+  [[ "${output}" != *"clients.lua"* ]]
+}
+
