@@ -1670,9 +1670,8 @@ EOF
   mkdir -p "${TMPDIR_TEST}/src_zshrc_d"
   ln -s "${TMPDIR_TEST}/src_zshrc_d" "${TMPDIR_TEST}/.config/.zshrc.d"
   run _doctor_check_symlinks
-  [[ "$output" == *"~/.ssh/known_hosts_fleet"* ]]
-  [[ "$output" == *"FAIL"* ]]
-  [[ "$output" != *"FAIL"*"~/.ssh/config"* ]]
+  [[ "$output" == *"[FAIL]"*"~/.ssh/known_hosts_fleet: symlink missing"* ]]
+  [[ "$output" != *"~/.ssh/config: "* ]]
 }
 
 @test "_doctor_check_symlinks fails when symlink is broken" {
