@@ -1,6 +1,6 @@
-# Rex apt keyring dependency: allow it, report a held-back rex
+# Rex apt keyring dependency: allow it through the pin
 
-- **Status:** Draft (revised after Step 8 round 1)
+- **Status:** Draft (revised after Step 8 round 2)
 - **Date:** 2026-12-22
 
 ## Problem
@@ -14,6 +14,9 @@ Superlogical's `rex` 1.1.0 (`1.1.0~alpha.3579`, channel `snapshot`) adds
   `rex : Depends: rex-archive-keyring (>= 2026.09.18) but it is not installable`; both stay on
   `1.0.2~alpha.3117`.
 - `-t update`'s `nala full-upgrade` keeps `rex` back for the same reason, indefinitely.
+  `-t update` already reports it: `_update_apt_kept_back_check` (`lib/workflows.sh:857`,
+  dotfiles#388) runs `apt-get -s full-upgrade` after nala and WARNs
+  `1 package(s) kept back: rex`; a WARN exits 0 by design. The gap is the pin, not detection.
 - `-t developer` on a host without Rex runs `apt install rex -y` against the same candidate,
   so it now installs nothing.
 
@@ -23,9 +26,7 @@ primary key is `E28636AC71905C6DDE40C1EDFAA6B80F641307A7` (equal to `REX_GPG_FPR
 source. Its `postinst` touches one path: when `/etc/apt/keyrings/rex-archive-keyring.gpg` is a
 regular file, it replaces it with a symlink to the packaged key. That path is the keyring
 dotfiles builds from the live key, pinned to `REX_GPG_FPR`, and names in `rex.sources`'
-`Signed-By:`. Allowing the package as things stand would hand apt's trust for the Rex source to
-the vendor package, and dotfiles' install step and the `postinst` would rewrite each other's
-file on every run.
+`Signed-By:`. Design §2 explains why that churn is harmless.
 
 ## Measurements
 
@@ -40,7 +41,8 @@ file on every run.
 ## Design
 
 Revised after Step 8 round 1: the separate keyring, its migration and the packaged-key doctor
-check are dropped (see Multi-Lens Review). Trust in the Rex repo key already means trusting
+check are dropped. Revised after round 2: the held-back doctor check is dropped too, because
+`-t update` already reports a kept-back `rex` (see Multi-Lens Review). Trust in the Rex repo key already means trusting
 root code from it: `rex`'s own 1.1.0 maintainer scripts run as root (`repair_apt_pin`, PAM
 policy links, `systemctl try-restart`), so keeping apt off the vendor keyring would block
 nothing a malicious signed package could not already do.
@@ -84,22 +86,7 @@ key, so nothing about what apt trusts changes. A vendor rotation still fails clo
 `-t developer` fetches the new key, `_build_pinned_keyring` returns rc 1, and the existing
 branch removes keyring and source with its "edit REX_GPG_FPR" message.
 
-### 3. Doctor: a held-back rex is reported
-
-The incident was silent: `-t update`'s `nala full-upgrade` kept `rex` back and exited 0. Any
-future vendor dependency the pin does not allow repeats it. `-t doctor` on Linux with
-`HAS_DEVTOOLS`, when `rex` is installed, reads `LC_ALL=C apt-cache policy rex` (seam
-`_REX_APT_CACHE_BIN`, honoured only under bats):
-
-- `Installed:` equals `Candidate:`: PASS `rex is at its apt candidate <version>`;
-- they differ: WARN `rex: installed <installed>, apt candidate <candidate>; apt is holding it back (a dependency the dotfiles pin does not allow?): run ./setup_env.sh -t developer, then check apt-get -s install rex`;
-- `Candidate: (none)`: WARN `rex: apt has no candidate for rex (the Superlogical source is missing or its key was refused): run ./setup_env.sh -t developer`;
-- `apt-cache` fails or prints no `Installed:` line: WARN `rex: cannot read apt-cache policy rex`.
-
-`Installed: (none)` prints nothing for this check. The check reads apt's cached lists, which
-`-t update` refreshes before it upgrades.
-
-### 4. Upgrade on claude and workstation
+### 3. Upgrade on claude and workstation
 
 After merge, `./setup_env.sh -t developer` on each host rewrites the pin and installs `rex`
 1.1.0 with `rex-archive-keyring`. The running personal server keeps the old build until the
@@ -109,9 +96,8 @@ operator restarts the user `rex.service`; dotfiles never restarts it, and rex's 
 ## Requirements
 
 - **R1.** `_install_ubuntu_rex` writes `${_prefs}/rex` with exactly four stanzas in this order: `Package: rex` / `Pin: origin pkgs.superlogical.com` / `Pin-Priority: 1001`; `Package: rex` / `Pin: release *` / `Pin-Priority: -1`; `Package: rex-archive-keyring` / `Pin: origin pkgs.superlogical.com` / `Pin-Priority: 500`; `Package: *` / `Pin: origin pkgs.superlogical.com` / `Pin-Priority: -1`.
-- **R2.** `-t doctor` on Linux with `HAS_DEVTOOLS`, when `rex` is installed, reads `LC_ALL=C apt-cache policy rex` (seam `_REX_APT_CACHE_BIN` under bats) and prints PASS `rex is at its apt candidate <version>` when `Installed:` equals `Candidate:`; WARN `rex: installed <installed>, apt candidate <candidate>; apt is holding it back (a dependency the dotfiles pin does not allow?): run ./setup_env.sh -t developer, then check apt-get -s install rex` when they differ; WARN `rex: apt has no candidate for rex (the Superlogical source is missing or its key was refused): run ./setup_env.sh -t developer` when `Candidate:` is `(none)`; WARN `rex: cannot read apt-cache policy rex` when the command fails or prints no `Installed:` line; and nothing for this check when `Installed:` is `(none)`.
-- **R3.** Bats tests cover R1 and each R2 outcome; each R1 test and each R2 PASS or WARN test fails against master, and the `Installed: (none)` case is paired with a test in the same file that the same stub with a version installed prints output, so the silent case cannot pass with the check unwired.
-- **V1.** After merge, `./setup_env.sh -t developer` on claude and on workstation ends with `apt-cache policy rex` showing `Installed: 1.1.0~alpha.3579` (or later), `dpkg -s rex-archive-keyring` installed, and `-t doctor` printing the R2 PASS.
+- **R2.** A bats test asserts the exact four-stanza pin file R1 describes and fails against master.
+- **V1.** After merge, `./setup_env.sh -t developer` on claude and on workstation ends with `apt-cache policy rex` showing `Installed: 1.1.0~alpha.3579` (or later), and `dpkg -s rex-archive-keyring` reports it installed.
 - **V2.** `apt-get update` on both hosts after V1 exits 0 with no Superlogical warning.
 - **N1.** No Superlogical package other than `rex` and `rex-archive-keyring` becomes installable.
 - **N2.** dotfiles never restarts `rex.service`.
@@ -142,3 +128,31 @@ Disposition: Addressed — operator 2026-12-22: the packaged-key check and keyri
 ### Adversarial Spec Review (comparison/judge designs only)
 
 N/A — spec has no comparison/evaluator/ambiguous-criteria trigger.
+
+### Round 2
+
+Reviewed at commit: `ff44fb37af3c4cb1a2bd40c5018d4f37d4e37862` (all three lenses re-run after the round-1 reduction)
+
+#### Goal-Fit
+
+Finding: §3 and the old R2 (the doctor check) duplicate `_update_apt_kept_back_check` (`lib/workflows.sh:857`, dotfiles#388), which already WARNs `N package(s) kept back: <names>` after nala, for any package. The Problem's "silent" premise is false. Simpler path: R1 and its test alone, plus V1/V2. Optional: make the kept-back detail line name the pin when the package is `rex`.
+Assumption: the design assumes the existing kept-back signal never reached the operator; the 2026-12-21 `-t update` (about 16:35Z) and the rex 1.1.0 .deb's server mtime (about 16:12Z) point both ways.
+Disposition: Addressed — operator 2026-12-22 "Yes" to cutting the spec to the pin stanza alone: §3, the old R2 and its tests removed; the Problem now records the existing WARN. The detail-line tweak was not taken.
+
+#### Ergonomics
+
+Finding: The old R2 would WARN falsely most days: `apt-daily.timer` refreshes the lists and the `snapshot` channel publishes several builds a day, so `Installed:` differs from `Candidate:` whenever `-t doctor` runs before the next `-t update`. Its remedy points at the heavy `-t developer` and cannot clear a truly held package. A held-back `rex` is already reported by `-t update`.
+Assumption: the design assumes `Installed:` ≠ `Candidate:` means held back, not merely not yet upgraded; refuted by sampling `apt-cache policy rex` daily without upgrading.
+Disposition: Addressed — operator 2026-12-22 "Yes" to cutting the spec to the pin stanza alone: §3 and the old R2 removed.
+
+#### Risk
+
+Finding: §3 is redundant with `_update_apt_kept_back_check` and false-firing. §1 and §2 are sound: `sudo mv -f` replaces the postinst link, never its target; the rc 1 `rm -f` removes only the link; the keyring package's purge `postrm` removes only its own link; rex 1.1.0's `repair_apt_pin` leaves the four-stanza pin alone; a simulated pin resolves `Inst rex-archive-keyring (2026.09.18)` and `rex 1.1.0~alpha.3579`, 0 not upgraded.
+Assumption: "the incident was silent", the whole justification for §3; settled by whether that day's `-t update` apt row showed `1 package(s) kept back: rex` (verified 2026-12-22: `apt-get -s full-upgrade` on claude prints `The following packages have been kept back: rex`).
+Disposition: Addressed — operator 2026-12-22 "Yes" to cutting the spec to the pin stanza alone: §3 and the old R2 removed; §1 and §2 unchanged.
+
+#### Adversarial Spec Review (comparison/judge designs only)
+
+N/A — spec has no comparison/evaluator/ambiguous-criteria trigger.
+
+Round 2's revision only removes text (§3, the old R2 and its tests); the old R3 is now R2; §1, §2 and R1 were clean in both rounds. No round 3 runs; the external review is the re-review.
