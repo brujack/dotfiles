@@ -2255,9 +2255,8 @@ _install_ubuntu_rex() {
   # apt uses the first matching specific-form record (`Package: <name>`): only the two
   # `Package: rex` stanzas are order-sensitive. `Package: rex-archive-keyring` is
   # specific-form too, so it beats the general `Package: *` for that one package only.
-  # `Package: *` is general-form, applied
-  # to packages no specific record matched, and keeps every other package Superlogical's
-  # repo offers from being installed. Each file is staged to .new and renamed, so a
+  # `Package: *` is general-form, applied to packages no specific record matched, and
+  # keeps every other package Superlogical's repo offers from being installed. Each file is staged to .new and renamed, so a
   # failed write never leaves an empty pin or source.
   if ! { printf 'Package: rex\nPin: origin pkgs.superlogical.com\nPin-Priority: 1001\n\nPackage: rex\nPin: release *\nPin-Priority: -1\n\nPackage: rex-archive-keyring\nPin: origin pkgs.superlogical.com\nPin-Priority: 500\n\nPackage: *\nPin: origin pkgs.superlogical.com\nPin-Priority: -1\n' \
     | sudo tee "${_pin}.new" > /dev/null && sudo mv -f "${_pin}.new" "${_pin}"; }; then
