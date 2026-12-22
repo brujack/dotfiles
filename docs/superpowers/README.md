@@ -228,7 +228,7 @@ Master status index for all specs and implementation plans in this directory.
 | 2026-12-16 | [gitleaks-fleet-install](plans/2026-12-16-gitleaks-fleet-install.md) | [spec](specs/2026-12-16-gitleaks-fleet-install-design.md) | Done (dotfiles#554) |
 | 2026-12-21 | [rex-dmg-and-backlog-fixes](plans/2026-12-21-rex-dmg-and-backlog-fixes.md) | [spec](specs/2026-12-21-rex-dmg-and-backlog-fixes-design.md) | Done (dotfiles#564) |
 | 2026-12-22 | rex-session-backend (plan pending) | [spec](specs/2026-12-22-rex-session-backend-design.md) | Spec in review |
-| 2026-12-22 | rex-apt-keyring-dependency (plan pending) | [spec](specs/2026-12-22-rex-apt-keyring-dependency-design.md) | Spec in review |
+| 2026-12-22 | rex-apt-keyring-dependency | [spec](specs/2026-12-22-rex-apt-keyring-dependency-design.md), [plan](plans/2026-12-22-rex-apt-keyring-dependency.md) | In progress |
 
 ---
 
