@@ -3727,7 +3727,8 @@ _tracked_lib_count() {
     git_sync.sh:sync_git_repos helpers.sh:log_info
     launch_agents.sh:install_renovate_held_agent legacy_rsync.sh:sync_legacy_dirs
     linux_shared.sh:install_git_linux linux_ubuntu.sh:install_ubuntu_packages
-    macos.sh:install_rosetta repo_sessions.sh:install_repo_sessions ssh_keys.sh:run_ssh_keys
+    macos.sh:install_rosetta repo_sessions.sh:install_repo_sessions rex_config.sh:install_rex_config
+    ssh_keys.sh:run_ssh_keys
     ssh_authorized_keys.sh:run_authorized_keys ssh_harden.sh:run_ssh_harden
     ssh_wsl.sh:run_wsl_sshd_dropin update_summary.sh:_update_summary
     workflows.sh:setup_claude_plugins)
