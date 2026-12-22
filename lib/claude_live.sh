@@ -6,22 +6,29 @@
 _claude_live_cgroup() {
   local _line _path=""
   [[ -r "${1}/cgroup" ]] || { printf '%s\n' "-"; return 0; }
-  while IFS= read -r _line || [[ -n "${_line}" ]]; do
-    if [[ "${_line}" == 0::* ]]; then
-      _path="${_line##*::}"
-      break
-    fi
-  done < "${1}/cgroup"
+  {
+    while IFS= read -r _line || [[ -n "${_line}" ]]; do
+      if [[ "${_line}" == 0::* ]]; then
+        _path="${_line#0::}"
+        break
+      fi
+    done < "${1}/cgroup"
+  } 2>/dev/null
   printf '%s\n' "${_path:--}"
 }
 
 # claude_live_pids <name> <abs_dir>: print "<pid>\t<cgroup>" for each live
 # Claude of the repo. A process is live when argv[0] has basename `claude` and
 # either `--name <name>` appears as two adjacent argv elements or its cwd is
-# <abs_dir> or below it. Always returns 0.
+# <abs_dir> or below it. <abs_dir> is compared against the canonical cwd the
+# kernel reports (a trailing slash is stripped). A cwd shown as
+# "<abs_dir> (deleted)" is not live (the directory was removed), while
+# "<abs_dir>/sub (deleted)" still is. Always returns 0; a process that vanishes
+# mid-scan is skipped without stderr noise.
 claude_live_pids() {
   local _name="${1}" _abs="${2}"
   local _root="${_PROC_ROOT:-/proc}"
+  [[ "${_abs}" == "/" ]] || _abs="${_abs%/}"
   local _dir _pid _arg _cwd _prev _first _live _argv
   for _dir in "${_root}"/*; do
     [[ -d "${_dir}" ]] || continue
@@ -29,9 +36,11 @@ claude_live_pids() {
     [[ "${_pid}" =~ ^[0-9]+$ ]] || continue
     _argv=()
     [[ -r "${_dir}/cmdline" ]] || continue
-    while IFS= read -r -d '' _arg; do
-      _argv+=("${_arg}")
-    done < "${_dir}/cmdline"
+    {
+      while IFS= read -r -d '' _arg || [[ -n "${_arg}" ]]; do
+        _argv+=("${_arg}")
+      done < "${_dir}/cmdline"
+    } 2>/dev/null
     [[ "${#_argv[@]}" -gt 0 ]] || continue
     _first="${_argv[0]##*/}"
     [[ "${_first}" == "claude" ]] || continue

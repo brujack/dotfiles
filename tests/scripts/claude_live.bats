@@ -1,4 +1,5 @@
 #!/usr/bin/env bats
+bats_require_minimum_version 1.5.0
 # lib/claude_live.sh: claude_live_pids reads a fixture proc root through
 # _PROC_ROOT; no test reads the real /proc.
 
@@ -96,4 +97,99 @@ add_proc() {
   add_proc self "${ABS}" "0::/s/k" claude
   run claude_live_pids dotfiles "${ABS}"
   [ -z "${output}" ]
+}
+
+@test "--name value must equal the name exactly" {
+  add_proc 120 /elsewhere "0::/s/l" claude --name dotfiles-wt-x
+  run claude_live_pids dotfiles "${ABS}"
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
+}
+
+@test "--name must precede the value: name before flag is not live" {
+  add_proc 121 /elsewhere "0::/s/m" claude dotfiles --name other
+  run claude_live_pids dotfiles "${ABS}"
+  [ -z "${output}" ]
+}
+
+@test "a glob in the queried name does not match another name" {
+  add_proc 122 /elsewhere "0::/s/n" claude --name dotfiles
+  run claude_live_pids 'dot*' "${ABS}"
+  [ -z "${output}" ]
+}
+
+@test "glob characters in abs_dir match literally" {
+  local _odd="${BATS_TEST_TMPDIR}/r[x]/dotfiles"
+  add_proc 123 "${BATS_TEST_TMPDIR}/rx/dotfiles/sub" "0::/s/o" claude
+  run claude_live_pids dotfiles "${_odd}"
+  [ -z "${output}" ]
+  add_proc 124 "${_odd}/sub" "0::/s/p" claude
+  run claude_live_pids dotfiles "${_odd}"
+  [ "${output}" = "$(printf '124\t/s/p')" ]
+}
+
+@test "cgroup v1 lines before the 0:: line are skipped" {
+  add_proc 125 "${ABS}" - claude
+  printf '12:pids:/a\n1:name=systemd:/b\n0::/s/x\n' > "${_PROC_ROOT}/125/cgroup"
+  run claude_live_pids dotfiles "${ABS}"
+  [ "${output}" = "$(printf '125\t/s/x')" ]
+}
+
+@test "cgroup path containing :: is kept whole" {
+  add_proc 126 "${ABS}" "0::/s/a::b" claude
+  run claude_live_pids dotfiles "${ABS}"
+  [ "${output}" = "$(printf '126\t/s/a::b')" ]
+}
+
+@test "cmdline without a trailing NUL is read" {
+  mkdir -p "${_PROC_ROOT}/127"
+  printf 'claude\0--name\0dotfiles' > "${_PROC_ROOT}/127/cmdline"
+  ln -s /elsewhere "${_PROC_ROOT}/127/cwd"
+  run claude_live_pids dotfiles "${ABS}"
+  [ "${output}" = "$(printf '127\t-')" ]
+}
+
+@test "trailing slash on abs_dir still matches" {
+  add_proc 128 "${ABS}" "0::/s/q" claude
+  add_proc 129 "${ABS}/sub" "0::/s/r" claude
+  run claude_live_pids dotfiles "${ABS}/"
+  [ "${#lines[@]}" -eq 2 ]
+}
+
+@test "cwd reported as deleted: abs_dir itself is not live, a subdir is" {
+  add_proc 130 "${ABS} (deleted)" "0::/s/s" claude
+  add_proc 131 "${ABS}/sub (deleted)" "0::/s/t" claude
+  run claude_live_pids dotfiles "${ABS}"
+  [ "${output}" = "$(printf '131\t/s/t')" ]
+}
+
+@test "pid with no cwd link and no --name is not live" {
+  mkdir -p "${_PROC_ROOT}/132"
+  printf 'claude\0' > "${_PROC_ROOT}/132/cmdline"
+  run claude_live_pids dotfiles "${ABS}"
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
+}
+
+@test "empty cmdline is not live" {
+  mkdir -p "${_PROC_ROOT}/133"
+  : > "${_PROC_ROOT}/133/cmdline"
+  ln -s "${ABS}" "${_PROC_ROOT}/133/cwd"
+  run claude_live_pids dotfiles "${ABS}"
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
+}
+
+@test "unreadable cmdline is quiet and status 0" {
+  add_proc 134 "${ABS}" "0::/s/u" claude
+  chmod 000 "${_PROC_ROOT}/134/cmdline"
+  run --separate-stderr claude_live_pids dotfiles "${ABS}"
+  [ "${status}" -eq 0 ]
+  [ -z "${stderr}" ]
+  if [[ $(id -u) -eq 0 ]]; then
+    # root reads it regardless, so the process is live
+    [ "${output}" = "$(printf '134\t/s/u')" ]
+  else
+    [ -z "${output}" ]
+  fi
 }
