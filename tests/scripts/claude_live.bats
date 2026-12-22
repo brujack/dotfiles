@@ -193,3 +193,20 @@ add_proc() {
     [ -z "${output}" ]
   fi
 }
+
+@test "--name followed by another value, then the name, is not live" {
+  add_proc 135 /elsewhere "0::/s/v" claude --name other dotfiles
+  run claude_live_pids dotfiles "${ABS}"
+  [ -z "${output}" ]
+}
+
+@test "empty abs_dir or name prints nothing" {
+  add_proc 136 /x "0::/s/w" claude
+  run claude_live_pids dotfiles ""
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
+  add_proc 137 "${ABS}" "0::/s/y" claude --name ""
+  run claude_live_pids "" "${ABS}"
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
+}

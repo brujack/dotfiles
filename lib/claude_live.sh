@@ -24,11 +24,14 @@ _claude_live_cgroup() {
 # kernel reports (a trailing slash is stripped). A cwd shown as
 # "<abs_dir> (deleted)" is not live (the directory was removed), while
 # "<abs_dir>/sub (deleted)" still is. Always returns 0; a process that vanishes
-# mid-scan is skipped without stderr noise.
+# mid-scan is skipped without stderr noise. An empty <name> or <abs_dir> (after
+# the trailing-slash strip) prints nothing, so a bad call never makes every
+# Claude look live.
 claude_live_pids() {
   local _name="${1}" _abs="${2}"
   local _root="${_PROC_ROOT:-/proc}"
   [[ "${_abs}" == "/" ]] || _abs="${_abs%/}"
+  [[ -n "${_name}" && -n "${_abs}" ]] || return 0
   local _dir _pid _arg _cwd _prev _first _live _argv
   for _dir in "${_root}"/*; do
     [[ -d "${_dir}" ]] || continue
