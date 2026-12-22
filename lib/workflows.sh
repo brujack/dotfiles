@@ -1265,7 +1265,7 @@ run_update() {
       # and npm; it is not a reason to lose the run record.
       local _uv
       if ! _uv="$(resolve_uv)"; then
-        _update_skip "pip" "uv not installed — run 'setup_env.sh -t brew_install'"
+        _update_skip "pip" "uv not installed — run 'brew install uv'"
       else
       # Snapshot the venv BEFORE syncing. uv sync prunes and downgrades, and
       # the pre-sync state is not reproducible from the lock — uv pip install

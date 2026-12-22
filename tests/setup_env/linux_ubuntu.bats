@@ -7687,6 +7687,8 @@ _rex_doctor_env() {
   [[ "$output" == *"[WARN]"* ]]
   [[ "$output" == *"systemctl --user restart rex.service"* ]]
   [[ "$output" == *"ends open Rex sessions"* ]]
+  [[ "$output" == *"rex: the running"* ]]
+  [[ "$output" != *"rex: rex:"* ]]
   refute_grep 'restart' "${MOCK_CALLS_FILE}"
 }
 

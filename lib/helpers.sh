@@ -265,7 +265,7 @@ resolve_uv() {
     done
   fi
   if [[ -z "${_uv}" ]]; then
-    log_error "uv not found — run 'setup_env.sh -t brew_install' first"
+    log_error "uv not found — run 'brew install uv' (Homebrew or linuxbrew), or set UV_BIN"
     return 1
   fi
   printf "%s\n" "${_uv}"
@@ -908,6 +908,7 @@ _doctor_check_symlinks() {
     "~/.vimrc          ${HOME}/.vimrc"
     "~/.tmux.conf      ${HOME}/.tmux.conf"
     "~/.ssh/config     ${HOME}/.ssh/config"
+    "~/.ssh/known_hosts_fleet  ${HOME}/.ssh/known_hosts_fleet"
     "~/.config/starship.toml  ${HOME}/.config/starship.toml"
     "~/.config/.zshrc.d       ${HOME}/.config/.zshrc.d"
     "~/.gitconfig      ${HOME}/.gitconfig"
@@ -1542,7 +1543,9 @@ _doctor_check_rex_server() {
 
   printf "\nrex server:\n"
   if _rex_server_stale; then
-    doctor_warn "rex" "$(_rex_server_stale_warning)"
+    local _w
+    _w="$(_rex_server_stale_warning)"
+    doctor_warn "rex" "${_w#rex: }"
   else
     doctor_pass "rex server runs the installed binary"
   fi

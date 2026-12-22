@@ -1219,8 +1219,12 @@ _clone_fails_for() {
   local _out _rc=0
   _out="$(PATH="${BATS_TEST_TMPDIR}" resolve_uv 2>&1)" || _rc=$?
   [ "${_rc}" -ne 0 ]
-  if [[ "${_out}" != *"uv not found"* ]]; then
-    printf "wrong branch: %s\n" "${_out}" >&2
+  if [[ "${_out}" != *"uv not found — run 'brew install uv' (Homebrew or linuxbrew), or set UV_BIN"* ]]; then
+    printf "wrong branch or remedy: %s\n" "${_out}" >&2
+    return 1
+  fi
+  if [[ "${_out}" == *"brew_install"* ]]; then
+    printf "remedy names the nonexistent brew_install workflow: %s\n" "${_out}" >&2
     return 1
   fi
   if [[ "${_out}" == *"UV_BIN is set to"* ]]; then
