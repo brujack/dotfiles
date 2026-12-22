@@ -1,3 +1,4 @@
+tests/gitconfig_aliases.bats
 tests/helpers_git_env.bats
 tests/helpers_http_listener.bats
 tests/helpers_load_mocks.bats
