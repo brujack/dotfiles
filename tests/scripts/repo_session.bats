@@ -363,8 +363,10 @@ tmux_calls() { wc -l < "${TMUX_LOG}" | tr -d ' '; }
 @test "interactive create is detached under the lock, then attaches" {
   run "${SCRIPT}" dotfiles < /dev/null
   [ "${status}" -eq 0 ]
-  [ "$(sed -n 2p "${TMUX_LOG}" | cut -d' ' -f1-3)" = "new-session -d -A" ]
-  [ "$(sed -n 3p "${TMUX_LOG}" | cut -d' ' -f1-2)" = "new-session -A" ]
+  # has-session, has-session again under the lock, create, attach.
+  [ "$(sed -n 2p "${TMUX_LOG}" | cut -d' ' -f1)" = "has-session" ]
+  [ "$(sed -n 3p "${TMUX_LOG}" | cut -d' ' -f1-3)" = "new-session -d -A" ]
+  [ "$(sed -n 4p "${TMUX_LOG}" | cut -d' ' -f1-2)" = "new-session -A" ]
   [ "$(wc -l < "${FLOCK_LOG}" | tr -d ' ')" -eq 1 ]
 }
 
@@ -411,20 +413,97 @@ tmux_calls() { wc -l < "${TMUX_LOG}" | tr -d ' '; }
   [ "$(tmux_calls)" -eq 0 ]
 }
 
-@test "tmux children do not inherit the lock fd; flock gets it" {
+# A tmux stub that records, per call, whether the child inherited fd 9 and, on the
+# attach call (new-session without -d), whether the PARENT shell still holds fd 9.
+make_fd_stub() {
   cat > "${BATS_TEST_TMPDIR}/tmux-fd-stub" <<STUB
 #!/usr/bin/env bash
-if [[ -e /dev/fd/9 ]]; then printf 'fd9-open %s\n' "\$1" >> "${BATS_TEST_TMPDIR}/fd9.log"; fi
+if [[ -e /dev/fd/9 ]]; then printf 'child-fd9 %s\n' "\$1" >> "${BATS_TEST_TMPDIR}/fd9.log"; fi
+if [[ "\$1" == new-session && " \$* " != *" -d "* ]]; then
+  if [[ -d /proc/\$PPID/fd ]]; then
+    [[ -e /proc/\$PPID/fd/9 ]] && printf 'parent-fd9 attach\n' >> "${BATS_TEST_TMPDIR}/fd9.log"
+  elif lsof -a -p "\$PPID" -d 9 > /dev/null 2>&1; then
+    printf 'parent-fd9 attach\n' >> "${BATS_TEST_TMPDIR}/fd9.log"
+  fi
+fi
 printf '%s\n' "\$*" >> "${TMUX_LOG}"
 case "\$1" in has-session) exit 1 ;; esac
 exit 0
 STUB
   chmod +x "${BATS_TEST_TMPDIR}/tmux-fd-stub"
   : > "${BATS_TEST_TMPDIR}/fd9.log"
-  _TMUX_BIN="${BATS_TEST_TMPDIR}/tmux-fd-stub" run "${SCRIPT}" dotfiles < /dev/null
+  export _TMUX_BIN="${BATS_TEST_TMPDIR}/tmux-fd-stub"
+}
+
+@test "interactive: tmux children do not inherit fd 9 and the parent closes it before attach" {
+  make_fd_stub
+  run "${SCRIPT}" dotfiles < /dev/null
   [ "${status}" -eq 0 ]
-  [ "$(tmux_calls)" -eq 3 ]
+  [ "$(tmux_calls)" -eq 4 ]
   [ ! -s "${BATS_TEST_TMPDIR}/fd9.log" ]
+}
+
+@test "--detached: tmux children do not inherit fd 9" {
+  make_fd_stub
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  [ "$(tmux_calls)" -eq 2 ]
+  [ ! -s "${BATS_TEST_TMPDIR}/fd9.log" ]
+}
+
+@test "--detached --all: tmux children do not inherit fd 9" {
+  make_fd_stub
+  run "${SCRIPT}" --detached --all < /dev/null
+  [ "${status}" -eq 0 ]
+  [ "$(tmux_calls)" -eq 6 ]
+  [ ! -s "${BATS_TEST_TMPDIR}/fd9.log" ]
+}
+
+@test "single dir with an absent list exits 3 before the lock and tmux" {
+  export REPO_SESSIONS_FILE="${BATS_TEST_TMPDIR}/absent.sh"
+  run "${SCRIPT}" dotfiles < /dev/null
+  [ "${status}" -eq 3 ]
+  [ "${output}" = "repo-session: cannot read session list: ${REPO_SESSIONS_FILE}" ]
+  [ "$(tmux_calls)" -eq 0 ]
+  [ ! -s "${FLOCK_LOG}" ]
+}
+
+@test "single dir with a list that fails to source exits 3 before the lock and tmux" {
+  printf 'declare -A REPO_SESSIONS=( [testhost]="dotfiles" )\nfalse\n' > "${REPO_SESSIONS_FILE}"
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 3 ]
+  [[ "${output}" == *"${REPO_SESSIONS_FILE}"* ]]
+  [ "$(tmux_calls)" -eq 0 ]
+  [ ! -s "${FLOCK_LOG}" ]
+}
+
+@test "interactive: a session that appears while waiting for the lock is attached, not refused" {
+  live_claude dotfiles 4242
+  local count="${BATS_TEST_TMPDIR}/hs_count"
+  : > "${count}"
+  cat > "${BATS_TEST_TMPDIR}/tmux-race-stub" <<STUB
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "${TMUX_LOG}"
+if [[ "\$1" == has-session ]]; then
+  printf x >> "${count}"
+  [[ "\$(wc -c < "${count}" | tr -d ' ')" -ge 2 ]] && exit 0
+  exit 1
+fi
+exit 0
+STUB
+  chmod +x "${BATS_TEST_TMPDIR}/tmux-race-stub"
+  _TMUX_BIN="${BATS_TEST_TMPDIR}/tmux-race-stub" run "${SCRIPT}" dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  [ "$(grep -c -- '^new-session -d' "${TMUX_LOG}" || true)" -eq 0 ]
+  grep -q -- '^new-session -A -s dotfiles ' "${TMUX_LOG}"
+}
+
+@test "an empty host name exits 3 before anything else" {
+  export _REPO_SESSION_HOST=""
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 3 ]
+  [ "${output}" = "repo-session: cannot determine host name" ]
+  [ "$(tmux_calls)" -eq 0 ]
 }
 
 @test "tests/mocks/rex is inert for an unknown subcommand" {

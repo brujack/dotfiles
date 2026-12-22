@@ -2,19 +2,21 @@
 # repo-session [--detached] <dir> | repo-session --detached --all
 # Attach to (or create) the tmux session for a repo directory under
 # ${HOME}/git-repos/personal, running claude in it with Remote Control.
+# Linux-only: needs /proc and flock.
 
 readonly PERSONAL_ROOT="${HOME}/git-repos/personal"
 
-_self="$(readlink -f "${BASH_SOURCE[0]}" 2> /dev/null || printf '%s' "${BASH_SOURCE[0]}")"
+_self="$(readlink -f "${BASH_SOURCE[0]}")"
 # shellcheck source=../lib/claude_live.sh
-source "${_self%/*}/../lib/claude_live.sh" 2> /dev/null || {
-  printf 'repo-session: cannot load lib/claude_live.sh\n' >&2
+source "${_self%/*}/../lib/claude_live.sh" || {
+  printf 'repo-session: cannot load lib/claude_live.sh (%s/../lib/claude_live.sh)\n' "${_self%/*}" >&2
   exit 1
 }
 
 # Backend of this host ("tmux" or "rex") and the repo-session host name, set by load_host_config.
 BACKEND=tmux
 HOST=""
+ENTRY=""
 # 1 while this process holds the flock on fd 9 (R5).
 LOCK_HELD=0
 
@@ -70,7 +72,7 @@ lock_release() {
   LOCK_HELD=0
 }
 
-# run_tmux_detached <name> <dir> <tmux_bin>: live check, then create unless a session exists.
+# run_tmux_detached <name> <dir> <tmux_bin> <pane_cmd>: live check, then create unless a session exists.
 # The caller holds the lock.
 run_tmux_detached() {
   local name="$1" dir="$2" tmux_bin="$3" pane_cmd="$4"
@@ -89,6 +91,12 @@ run_tmux_interactive() {
   local name="$1" dir="$2" tmux_bin="$3" pane_cmd="$4" live pid cgroup rc
   if ! "${tmux_bin}" has-session -t "=${name}" 2> /dev/null 9>&-; then
     lock_take || return $?
+    # Another run may have created the session while we waited for the lock.
+    if "${tmux_bin}" has-session -t "=${name}" 2> /dev/null 9>&-; then
+      lock_release
+      "${tmux_bin}" new-session -A -s "${name}" -c "${PERSONAL_ROOT}/${dir}" "${pane_cmd}" 9>&- || return 1
+      return 0
+    fi
     live="$(claude_live_pids "${name}" "${PERSONAL_ROOT}/${dir}" | head -n 1)"
     if [[ -n "${live}" ]]; then
       lock_release
@@ -134,19 +142,21 @@ run_one() {
   run_tmux_interactive "${name}" "${dir}" "${tmux_bin}" "${pane_cmd}"
 }
 
-# load_host_config <strict 0|1>: set HOST, BACKEND and ENTRY from the session list. Read in
+# load_host_config: set HOST, BACKEND and ENTRY from the session list. Read in
 # a subshell so the sourced file's variables stay out of this script; printf runs in the
-# same scope as the file's declare. Unreadable list: strict returns 3, otherwise the tmux
-# default stands (single-dir mode never needed the list). Unknown backend returns 5.
+# same scope as the file's declare. An unreadable list or empty host returns 3 (a rex host
+# must never fall back to tmux); an unknown backend returns 5.
 load_host_config() {
-  local strict="$1"
   local list="${REPO_SESSIONS_FILE:-${PERSONAL_ROOT}/dotfiles/config/repo-sessions.sh}"
   local out
-  HOST="${_REPO_SESSION_HOST:-$(hostname -s)}"
+  HOST="${_REPO_SESSION_HOST-$(hostname -s)}"
   BACKEND=tmux
   ENTRY=""
+  if [[ -z "${HOST}" ]]; then
+    printf 'repo-session: cannot determine host name\n' >&2
+    return 3
+  fi
   if [[ ! -r "${list}" ]]; then
-    [[ "${strict}" -eq 0 ]] && return 0
     printf 'repo-session: cannot read session list: %s\n' "${list}" >&2
     return 3
   fi
@@ -155,7 +165,6 @@ load_host_config() {
     # shellcheck source=/dev/null # path is a runtime seam, not statically known
     source "${list}" && printf '%s\n%s\n.' "${REPO_SESSION_BACKEND[${HOST}]-tmux}" "${REPO_SESSIONS[${HOST}]-}"
   )" || {
-    [[ "${strict}" -eq 0 ]] && return 0
     printf 'repo-session: cannot read session list: %s\n' "${list}" >&2
     return 3
   }
@@ -174,7 +183,7 @@ load_host_config() {
 
 run_all() {
   local dir failed=0 dirs rc
-  load_host_config 1
+  load_host_config
   rc=$?
   [[ "${rc}" -eq 0 ]] || return "${rc}"
   if [[ -z "${ENTRY}" ]]; then
@@ -222,7 +231,7 @@ main() {
     usage
     return 2
   fi
-  load_host_config 0 || return $?
+  load_host_config || return $?
   run_one "${detached}" "${dir}"
 }
 
