@@ -1,5 +1,7 @@
 # Rex dmg verification, diskutil mount, and backlog fixes Implementation Plan
 
+> **Status: DONE** — merged as dotfiles#564 (34bb4d3a, 2026-12-22).
+
 spec: docs/superpowers/specs/2026-12-21-rex-dmg-and-backlog-fixes-design.md
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
