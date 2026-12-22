@@ -502,6 +502,7 @@ _rex_stub() {
 _rex_mac_env() {
   export REX_CALLS="${BATS_TEST_TMPDIR}/rex-calls" REX_STUBS="${BATS_TEST_TMPDIR}/rex-stubs"
   export REX_STUB_REQ="-R=${_REX_REQ}"
+  export REX_STUB_DMG_REQ='anchor apple generic and certificate leaf[subject.OU] = "AG92C3PT77"'
   export _REX_APPS_DIR="${BATS_TEST_TMPDIR}/Applications"
   export _REX_TMP_ROOT="${BATS_TEST_TMPDIR}/rex-tmp"
   mkdir -p "${_REX_APPS_DIR}" "${_REX_TMP_ROOT}" "${REX_STUBS}"
@@ -525,15 +526,31 @@ detach)
 esac
 exit 0'
   # reject-call knobs: REX_STUB_CODESIGN_REJECT_CALL / REX_STUB_SPCTL_REJECT_CALL = 1-based call number
-  _rex_stub codesign 'c="${REX_CALLS}.codesign"; n=$(( $(cat "$c" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$c"
+  # dmg calls (last argv ends .dmg) are checked against REX_STUB_DMG_REQ and never counted, so the
+  # REJECT_CALL counters number the app calls only; REX_STUB_DMG_* knobs fail the dmg calls.
+  _rex_stub codesign 'last=""; for a in "$@"; do last="$a"; done
+if [ "${last%.dmg}" != "$last" ]; then
+  [ -n "${REX_STUB_DMG_CODESIGN_FAIL:-}" ] && exit 1
+  found=1; for a in "$@"; do [ "$a" = "-R=${REX_STUB_DMG_REQ}" ] && found=0; done
+  [ "$found" -eq 0 ] || exit 1
+  exit 0
+fi
+c="${REX_CALLS}.codesign"; n=$(( $(cat "$c" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$c"
 found=1; for a in "$@"; do [ "$a" = "$REX_STUB_REQ" ] && found=0; done
 [ "$found" -eq 0 ] || exit 1
 [ "${REX_STUB_CODESIGN_REJECT_CALL:-0}" = "$n" ] && exit 1
 exit 0'
-  _rex_stub spctl 'c="${REX_CALLS}.spctl"; n=$(( $(cat "$c" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$c"
+  _rex_stub spctl 'last=""; for a in "$@"; do last="$a"; done
+if [ "${last%.dmg}" != "$last" ]; then
+  [ -n "${REX_STUB_DMG_SPCTL_FAIL:-}" ] && exit 1
+  [ "$1 $2 $3 $4 $5" = "-a -t open --context context:primary-signature" ] || exit 1
+  exit 0
+fi
+c="${REX_CALLS}.spctl"; n=$(( $(cat "$c" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$c"
 [ "$1 $2 $3" = "-a -t exec" ] || exit 1
 [ "${REX_STUB_SPCTL_REJECT_CALL:-0}" = "$n" ] && exit 1
 exit 0'
+  _rex_stub sw_vers 'printf "%s\n" "${REX_STUB_OS:-27.2.1}"'
   _rex_stub ditto 'src="$1"; dst="$2"
 [ -e "$dst/stale" ] && echo STALE_PRESENT >> "${REX_CALLS}"
 mkdir -p "$dst"; cp -R "$src/." "$dst/"
@@ -542,7 +559,7 @@ mkdir -p "$dst"; cp -R "$src/." "$dst/"
 exit 0'
   export _REX_CURL_BIN="${REX_STUBS}/curl" _REX_HDIUTIL_BIN="${REX_STUBS}/hdiutil"
   export _REX_CODESIGN_BIN="${REX_STUBS}/codesign" _REX_SPCTL_BIN="${REX_STUBS}/spctl"
-  export _REX_DITTO_BIN="${REX_STUBS}/ditto"
+  export _REX_DITTO_BIN="${REX_STUBS}/ditto" _REX_SW_VERS_BIN="${REX_STUBS}/sw_vers"
   export _REX_DMG_URL="https://rex-dmg.invalid/latest.dmg"
 }
 
@@ -578,11 +595,74 @@ _assert_rex_failed_clean() {
   [ "$(grep '^hdiutil detach ' "${REX_CALLS}" | awk '{print $NF}')" = "$(cat "${REX_CALLS}.mnt")" ]
   grep -q '^hdiutil attach -readonly -nobrowse -noautoopen -mountpoint ' "${REX_CALLS}"
   grep -q '^hdiutil detach ' "${REX_CALLS}"
-  [ "$(grep -c '^codesign ' "${REX_CALLS}")" -eq 2 ]
-  [ "$(grep -c '^spctl ' "${REX_CALLS}")" -eq 2 ]
-  grep '^codesign ' "${REX_CALLS}" | sed -n 1p | grep -q '/mnt/Rex.app$'
-  grep '^codesign ' "${REX_CALLS}" | sed -n 2p | grep -q '/Applications/.Rex.app.dotfiles-staging$'
-  grep '^spctl ' "${REX_CALLS}" | sed -n 2p | grep -q '^spctl -a -t exec .*/Applications/.Rex.app.dotfiles-staging$'
+  [ "$(grep -c '^codesign ' "${REX_CALLS}")" -eq 3 ]
+  [ "$(grep -c '^spctl ' "${REX_CALLS}")" -eq 3 ]
+  grep '^codesign ' "${REX_CALLS}" | sed -n 2p | grep -q '/mnt/Rex.app$'
+  grep '^codesign ' "${REX_CALLS}" | sed -n 3p | grep -q '/Applications/.Rex.app.dotfiles-staging$'
+  grep '^spctl ' "${REX_CALLS}" | sed -n 3p | grep -q '^spctl -a -t exec .*/Applications/.Rex.app.dotfiles-staging$'
+}
+
+@test "_install_macos_rex: success path verifies the dmg with codesign then spctl before hdiutil attach" {
+  _rex_mac_env
+  run _install_macos_rex
+  [ "$status" -eq 0 ]
+  local _cs _sp _at
+  _cs="$(grep -n '^codesign --verify --strict -R=anchor apple generic and certificate leaf\[subject.OU\] = "AG92C3PT77" .*/Rex.dmg$' "${REX_CALLS}" | head -1 | cut -d: -f1)"
+  _sp="$(grep -n '^spctl -a -t open --context context:primary-signature .*/Rex.dmg$' "${REX_CALLS}" | head -1 | cut -d: -f1)"
+  _at="$(grep -n '^hdiutil attach ' "${REX_CALLS}" | head -1 | cut -d: -f1)"
+  [ -n "${_cs}" ] && [ -n "${_sp}" ] && [ -n "${_at}" ]
+  [ "${_cs}" -lt "${_sp}" ]
+  [ "${_sp}" -lt "${_at}" ]
+}
+
+@test "_install_macos_rex: dmg codesign fails - exact warning, no spctl, no attach, rc 1" {
+  _rex_mac_env
+  export REX_STUB_DMG_CODESIGN_FAIL=1
+  run _install_macos_rex
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"rex: code signature check failed for the disk image; nothing installed"* ]]
+  run ! grep -q '^spctl ' "${REX_CALLS}"
+  run ! grep -q '^hdiutil attach ' "${REX_CALLS}"
+  [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
+}
+
+@test "_install_macos_rex: dmg spctl fails - exact warning, dmg codesign ran, no attach, rc 1" {
+  _rex_mac_env
+  export REX_STUB_DMG_SPCTL_FAIL=1
+  run _install_macos_rex
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"rex: notarization check (spctl) failed for the disk image; nothing installed"* ]]
+  grep -q '^codesign .*/Rex.dmg$' "${REX_CALLS}"
+  grep -q '^spctl .*/Rex.dmg$' "${REX_CALLS}"
+  run ! grep -q '^hdiutil attach ' "${REX_CALLS}"
+  [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
+}
+
+@test "_install_macos_rex: macOS below 15 - info line, rc 0, no download" {
+  _rex_mac_env
+  export REX_STUB_OS=13.7.8
+  run _install_macos_rex
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[INFO]"*"rex: Rex needs macOS 15.0 or later and this Mac runs 13.7.8; not installed"* ]]
+  run ! grep -q '^curl ' "${REX_CALLS}"
+}
+
+@test "_install_macos_rex: unreadable macOS version - warning, rc 1, no download" {
+  _rex_mac_env
+  export REX_STUB_OS=garbage
+  run _install_macos_rex
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"[WARN]"*"rex: could not read the macOS version ('garbage'); nothing installed"* ]]
+  run ! grep -q '^curl ' "${REX_CALLS}"
+}
+
+@test "_install_macos_rex: guard (passes on master too) - Rex.app present on macOS 13.7.8, rc 0, sw_vers never read" {
+  _rex_mac_env
+  export REX_STUB_OS=13.7.8
+  mkdir -p "${_REX_APPS_DIR}/Rex.app"
+  run _install_macos_rex
+  [ "$status" -eq 0 ]
+  run ! grep -q '^sw_vers ' "${REX_CALLS}"
 }
 
 @test "_install_macos_rex: a failed move of the staged copy fails clean and named" {
@@ -616,7 +696,7 @@ _assert_rex_failed_clean() {
   run _install_macos_rex
   _assert_rex_failed_clean
   grep -q '^codesign ' "${REX_CALLS}"
-  [[ "$output" == *"rex: code signature check failed for the disk image"* ]]
+  [[ "$output" == *"rex: code signature check failed for the disk image's Rex.app; nothing installed"* ]]
   run ! grep -q '^ditto ' "${REX_CALLS}"
 }
 
@@ -632,7 +712,7 @@ _assert_rex_failed_clean() {
   export REX_STUB_SPCTL_REJECT_CALL=1
   run _install_macos_rex
   _assert_rex_failed_clean
-  [[ "$output" == *"rex: notarization check (spctl) failed for the disk image"* ]]
+  [[ "$output" == *"rex: notarization check (spctl) failed for the disk image's Rex.app; nothing installed"* ]]
   grep -q '^spctl ' "${REX_CALLS}"
   run ! grep -q '^ditto ' "${REX_CALLS}"
 }
@@ -644,7 +724,7 @@ _assert_rex_failed_clean() {
   _assert_rex_failed_clean
   [[ "$output" == *"rex: code signature check failed for the staged copy"* ]]
   grep -q '^ditto ' "${REX_CALLS}"
-  [ "$(grep -c '^codesign ' "${REX_CALLS}")" -eq 2 ]
+  [ "$(grep -c '^codesign ' "${REX_CALLS}")" -eq 3 ]
 }
 
 @test "_install_macos_rex: staged copy fails spctl re-verify - staging removed, no Rex.app" {
@@ -653,7 +733,7 @@ _assert_rex_failed_clean() {
   run _install_macos_rex
   _assert_rex_failed_clean
   [[ "$output" == *"rex: notarization check (spctl) failed for the staged copy"* ]]
-  [ "$(grep -c '^spctl ' "${REX_CALLS}")" -eq 2 ]
+  [ "$(grep -c '^spctl ' "${REX_CALLS}")" -eq 3 ]
 }
 
 @test "_install_macos_rex: download failure fails clean and named" {
