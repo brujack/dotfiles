@@ -20,12 +20,50 @@ tab_pairs() {
     }' "$1"
 }
 
-# Print "<host> <dir>" for every entry in config/repo-sessions.sh.
+# Print every host whose REPO_SESSION_BACKEND is rex in map file $1 (read in a subshell).
+rex_hosts() {
+  (
+    # shellcheck source=/dev/null # map path is a caller argument (fixture or shipped map)
+    source "$1" || exit 1
+    local host
+    for host in "${!REPO_SESSION_BACKEND[@]}"; do
+      [[ "${REPO_SESSION_BACKEND[${host}]}" == rex ]] && printf '%s\n' "${host}"
+    done
+  )
+  return 0
+}
+
+# Print the host of every "ssh -t <host> .local/bin/repo-session" exec line in yaml $1.
+attaching_hosts() {
+  awk '
+    /exec: ssh -t [^ ]+ \.local\/bin\/repo-session / {
+      for (i = 1; i <= NF; i++) if ($i == "-t") { print $(i + 1) }
+    }' "$1"
+}
+
+# Fail, naming the host, when any yaml in dir $2 attaches to a rex host of map $1.
+check_no_rex_attach() {
+  local map="$1" dir="$2" rex host y bad=0
+  rex="$(rex_hosts "${map}")" || return 1
+  for y in "${dir}"/*.yaml; do
+    for host in $(attaching_hosts "${y}"); do
+      if printf '%s\n' "${rex}" | grep -qx -- "${host}"; then
+        printf 'FAIL: %s attaches to rex host %s\n' "${y}" "${host}"
+        bad=1
+      fi
+    done
+  done
+  return "${bad}"
+}
+
+# Print "<host> <dir>" for every non-rex entry in config/repo-sessions.sh (a rex host has
+# no tmux session for a Warp tab to attach to).
 expected_pairs() {
   (
     source "${REPO_ROOT}/config/repo-sessions.sh" || exit 1
     local host dir
     for host in "${!REPO_SESSIONS[@]}"; do
+      [[ "${REPO_SESSION_BACKEND[${host}]:-tmux}" == rex ]] && continue
       for dir in ${REPO_SESSIONS[${host}]}; do
         printf '%s %s\n' "${host}" "${dir}"
       done
@@ -242,4 +280,30 @@ PY
     run awk '/exec:/ && /(^|[ ;&|])make /{ print; bad = 1 } END { exit bad }' "${WARP_DIR}/${c}.yaml"
     [ "${status}" -eq 0 ]
   done
+}
+
+@test "R8: a launch config that attaches to a rex-backend host fails the check" {
+  local map="${BATS_TEST_TMPDIR}/map.sh" dir="${BATS_TEST_TMPDIR}/yaml"
+  mkdir -p "${dir}"
+  printf '%s\n' 'declare -A REPO_SESSIONS=([claude]="dotfiles")' \
+    'declare -A REPO_SESSION_BACKEND=([claude]=rex)' > "${map}"
+  printf '%s\n' '        exec: ssh -t claude .local/bin/repo-session dotfiles' > "${dir}/x.yaml"
+  run check_no_rex_attach "${map}" "${dir}"
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *claude* ]]
+}
+
+@test "R8: a tmux-backend host attached by a launch config passes the check" {
+  local map="${BATS_TEST_TMPDIR}/map.sh" dir="${BATS_TEST_TMPDIR}/yaml"
+  mkdir -p "${dir}"
+  printf '%s\n' 'declare -A REPO_SESSIONS=([claude]="dotfiles")' \
+    'declare -A REPO_SESSION_BACKEND=([claude]=tmux)' > "${map}"
+  printf '%s\n' '        exec: ssh -t claude .local/bin/repo-session dotfiles' > "${dir}/x.yaml"
+  run check_no_rex_attach "${map}" "${dir}"
+  [ "${status}" -eq 0 ]
+}
+
+@test "R8: the shipped map and the shipped launch configs pass the check" {
+  run check_no_rex_attach "${REPO_ROOT}/config/repo-sessions.sh" "${WARP_DIR}"
+  [ "${status}" -eq 0 ]
 }
