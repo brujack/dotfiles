@@ -250,3 +250,165 @@ _lua_has_line() { command grep -qxE -e "$2" "${REPO_ROOT}/config/rex/$1"; }
   MOCK_LN_EXIT=1 run install_rex_config
   [ "$status" -eq 1 ]
 }
+
+# --- Rex.app preferences (R16, R17) -----------------------------------------
+# pgrep and defaults are stubs reached through _REX_APP_PGREP / _DEFAULTS_BIN; the
+# plist is a fixture reached through _REX_APP_PLIST. Nothing touches ~/Library.
+
+_rex_app_setup() {
+  export MACOS=1
+  export _REX_CONFIG_HOST=studio
+  export DEFAULTS_CALLS="${BATS_TEST_TMPDIR}/defaults-calls"
+  : > "${DEFAULTS_CALLS}"
+  export _DEFAULTS_BIN="${BATS_TEST_TMPDIR}/defaults-stub"
+  cat > "${_DEFAULTS_BIN}" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${DEFAULTS_CALLS}"
+[[ -z ${MOCK_DEFAULTS_FAIL_KEY:-} || " $* " != *" ${MOCK_DEFAULTS_FAIL_KEY} "* ]]
+STUB
+  chmod +x "${_DEFAULTS_BIN}"
+  export _REX_APP_PGREP="${BATS_TEST_TMPDIR}/pgrep-stub"
+  cat > "${_REX_APP_PGREP}" <<'STUB'
+#!/usr/bin/env bash
+exit "${MOCK_PGREP_EXIT:-1}"
+STUB
+  chmod +x "${_REX_APP_PGREP}"
+  export _REX_APP_PLIST="${BATS_TEST_TMPDIR}/rex.plist"
+  unset MOCK_DEFAULTS_FAIL_KEY MOCK_PGREP_EXIT
+}
+
+# Writes the plist from the tracked files, so it matches config/rex exactly.
+_rex_app_matching_plist() {
+  python3 - "${REPO_ROOT}" "${_REX_APP_PLIST}" <<'PY'
+import json, plistlib, sys
+root, out = sys.argv[1:3]
+d = {}
+for line in open(root + "/config/rex/app-settings"):
+    k, t, v = line.rstrip("\n").split("\t")
+    d[k] = float(v) if t == "float" else v
+theme = json.load(open(root + "/config/rex/green-on-black.theme.json"))
+d["Workspace.customThemes"] = json.dumps([theme], separators=(",", ":")).encode()
+plistlib.dump(d, open(out, "wb"))
+PY
+}
+
+@test "Rex.app running: WARN, no defaults call" {
+  _rex_app_setup
+  MOCK_PGREP_EXIT=0 run install_rex_app_settings
+  [ "$status" -eq 0 ]
+  [[ "${output}" == *"rex: quit Rex.app and re-run setup_user"* ]]
+  [ ! -s "${DEFAULTS_CALLS}" ]
+}
+
+@test "Rex.app not running: defaults write is called per setting" {
+  _rex_app_setup
+  run install_rex_app_settings
+  [ "$status" -eq 0 ]
+  command grep -qxF 'write com.superlogical.rex Workspace.sidebarPosition -string left' "${DEFAULTS_CALLS}"
+  command grep -qxF 'write com.superlogical.rex Workspace.terminalFontName -string MesloLGSDZ Nerd Font Mono' "${DEFAULTS_CALLS}"
+  command grep -qxF 'write com.superlogical.rex Workspace.terminalFontPointSize -float 14' "${DEFAULTS_CALLS}"
+  command grep -q '^write com.superlogical.rex Workspace.customThemes -data [0-9a-f]\{64,\}$' "${DEFAULTS_CALLS}"
+  [ "$(wc -l < "${DEFAULTS_CALLS}")" -eq 10 ]
+}
+
+@test "defaults receives the font name as a single argument" {
+  _rex_app_setup
+  printf '#!/usr/bin/env bash\nprintf "<%%s>\\n" "$@" >> "${DEFAULTS_CALLS}"\n' > "${_DEFAULTS_BIN}"
+  run install_rex_app_settings
+  [ "$status" -eq 0 ]
+  command grep -qxF '<MesloLGSDZ Nerd Font Mono>' "${DEFAULTS_CALLS}"
+}
+
+@test "matching preferences: nothing written (idempotent)" {
+  _rex_app_setup
+  _rex_app_matching_plist
+  run install_rex_app_settings
+  [ "$status" -eq 0 ]
+  [ ! -s "${DEFAULTS_CALLS}" ]
+}
+
+@test "non-client macOS host: nothing written" {
+  _rex_app_setup
+  _REX_CONFIG_HOST=claude run install_rex_app_settings
+  [ "$status" -eq 0 ]
+  [ ! -s "${DEFAULTS_CALLS}" ]
+}
+
+@test "client host that is not macOS: nothing written" {
+  _rex_app_setup
+  unset MACOS
+  run install_rex_app_settings
+  [ "$status" -eq 0 ]
+  [ ! -s "${DEFAULTS_CALLS}" ]
+}
+
+@test "host match is exact: a name that merely contains a client name is not a client" {
+  _rex_app_setup
+  _REX_CONFIG_HOST=studio-2 run install_rex_app_settings
+  [ ! -s "${DEFAULTS_CALLS}" ]
+}
+
+@test "a failing defaults write WARNs and install_rex_app_settings returns 1" {
+  _rex_app_setup
+  MOCK_DEFAULTS_FAIL_KEY=Workspace.tabStyle run install_rex_app_settings
+  [ "$status" -eq 1 ]
+  [[ "${output}" == *"rex: defaults write failed for Workspace.tabStyle"* ]]
+  [ "$(wc -l < "${DEFAULTS_CALLS}")" -eq 10 ]
+}
+
+@test "install_rex_config applies the preferences and returns 1 when defaults fails" {
+  _rex_app_setup
+  MOCK_DEFAULTS_FAIL_KEY=Workspace.tabStyle run install_rex_config
+  [ "$status" -eq 1 ]
+  command grep -q 'Workspace.sidebarPosition -string left' "${DEFAULTS_CALLS}"
+}
+
+@test "an unreadable plist makes install WARN and write nothing" {
+  _rex_app_setup
+  printf 'not a plist' > "${_REX_APP_PLIST}"
+  run install_rex_app_settings
+  [ "$status" -eq 1 ]
+  [[ "${output}" == *"cannot plan Rex.app preferences"* ]]
+  [ ! -s "${DEFAULTS_CALLS}" ]
+}
+
+@test "doctor: one WARN per differing key with the exact text" {
+  _rex_app_setup
+  _rex_app_matching_plist
+  python3 - "${_REX_APP_PLIST}" <<'PY'
+import plistlib, sys
+p = sys.argv[1]
+d = plistlib.load(open(p, "rb"))
+d["Workspace.tabStyle"] = "horizontal"
+del d["Workspace.appearance"]
+plistlib.dump(d, open(p, "wb"))
+PY
+  run _doctor_check_rex_config
+  [ "$status" -eq 0 ]
+  [[ "${output}" == *"rex-app: Workspace.tabStyle differs from config/rex/app-settings — run: quit Rex.app; ./setup_env.sh -t setup_user"* ]]
+  [[ "${output}" == *"rex-app: Workspace.appearance differs from config/rex/app-settings — run: quit Rex.app; ./setup_env.sh -t setup_user"* ]]
+  [ "$(printf '%s\n' "${output}" | command grep -c 'WARN')" -eq 2 ]
+}
+
+@test "doctor: PASS when preferences match" {
+  _rex_app_setup
+  _rex_app_matching_plist
+  run _doctor_check_rex_config
+  [ "$status" -eq 0 ]
+  [[ "${output}" == *"rex-app: preferences match config/rex/app-settings"* ]]
+}
+
+@test "doctor: an unreadable plist is a WARN naming the problem" {
+  _rex_app_setup
+  printf 'not a plist' > "${_REX_APP_PLIST}"
+  run _doctor_check_rex_config
+  [ "$status" -eq 0 ]
+  [[ "${output}" == *"rex-app: cannot compare preferences with config/rex/app-settings"* ]]
+}
+
+@test "doctor: silent on a non-client host" {
+  _rex_app_setup
+  _REX_CONFIG_HOST=claude run _doctor_check_rex_config
+  [ "$status" -eq 0 ]
+  [ -z "${output}" ]
+}
