@@ -442,6 +442,12 @@ Findings:
 
 V7: PASS.
 
+### V2 (2026-12-22, reception Rex.app to claude over ssh, rex 1.1.0~alpha.3642 on claude)
+
+The operator added host `ssh://claude` in Rex.app on reception at work, which reaches claude through cloudflared, the bastion and workstation, and reported that it connected and opened claude's session with the `etch-cli` tab. On claude, `rex --autostart=false client ls --json` listed a client labelled `reception` (platform `macos`), connected at 13:25:04, attached to `humming-isle` (claude's only session, whose one window is `claude etch-cli`). Its transport process (pid 2568918, `sshd-session: bruce@notty`) is a child of claude's `sshd` listener, so the connection came in over ssh and not through a local socket.
+
+V2: PASS.
+
 ## Amendments
 
 - R12 -> `rex-session-start.sh` forwards to `rex __internal session-start` on stdin only the `session_id` field of the SessionStart payload, runs `rex` with no `timeout` or other process between the wrapper and `rex` (the hook entry's own `timeout` bounds it), and still prints only its fixed note or caveat into the session context. — V1 measured: `session_id` alone yields a trusted record, and any `timeout` wrapper, `--foreground` included, yields none.
