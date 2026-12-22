@@ -418,6 +418,19 @@ Findings: Rex needs only `session_id` from the payload (the payload carries `cwd
 
 V1: PASS.
 
+### V8 (2026-12-22, workstation, rex 1.1.0~alpha.3642, no Rex sessions and no clients before)
+
+A probe session ran `rex --autostart=false new restore-probe -c ~/git-repos/personal/dotfiles -- env PATH=/home/linuxbrew/.linuxbrew/bin:$PATH claude --settings <scratch settings> --name restore-probe`, with the V1 `session_id`-only hook; its record was `"trusted": true`, `--resume 69b0b4ed-…`. With `rex client ls` empty, `systemctl --user restart rex.service` (operator-approved), then polling every 0.1 s:
+
+- the first `rex --autostart=false ls --json` answer came 0.40 s after the restart and already listed `restore-probe`;
+- `claude --resume 69b0b4ed-85d9-49b0-be0c-628d46680e29 --settings … --name restore-probe` appeared in `/proc` 1.69 s after the restart, in cgroup `…/rex.service/terminal-01a29e72-…`, with no client attached.
+
+The probe session was then closed and its files removed; workstation again lists no sessions.
+
+Finding: the first attempt, started with an absolute `claude` path from a non-interactive ssh shell, recorded `"untrusted_reason": "program_not_found"`. Claude reports itself as the bare name `claude`, and Rex looks it up in the PATH the pane started with, which there lacked `/home/linuxbrew/.linuxbrew/bin` (the `rex.service` PATH is the same system default on both hosts). R3's create line starts Claude through `zsh -ic`, whose interactive startup files put linuxbrew on PATH, so R3 is unaffected; the plan must keep the `-i`, or resume trust is lost.
+
+V8: PASS.
+
 ## Amendments
 
 - R12 -> `rex-session-start.sh` forwards to `rex __internal session-start` on stdin only the `session_id` field of the SessionStart payload, runs `rex` with no `timeout` or other process between the wrapper and `rex` (the hook entry's own `timeout` bounds it), and still prints only its fixed note or caveat into the session context. — V1 measured: `session_id` alone yields a trusted record, and any `timeout` wrapper, `--foreground` included, yields none.
