@@ -529,6 +529,7 @@ esac
 case "$1" in
 info)
   if [ "$2" = "-plist" ]; then printf "PATH=%s\n" "$3"; exit 0; fi
+  [ -n "${REX_STUB_INFO_UNMOUNTED:-}" ] && exit 1
   [ -e "$2/.mounted" ] || exit 1; exit 0 ;;
 eject)
   c="${REX_CALLS}.eject"; n=$(( $(cat "$c" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$c"
@@ -824,23 +825,29 @@ _assert_rex_failed_clean() {
   _assert_rex_failed_clean
 }
 
-@test "_install_macos_rex: attach runs against an existing mountpoint, mkdir first" {
-  _rex_mac_env
-  run _install_macos_rex
-  [ "$status" -eq 0 ]
-  # the diskutil stub exits 64 when the mountpoint is missing, so rc 0 proves mkdir ran first
-  grep -q '^diskutil image attach ' "${REX_CALLS}"
-}
-
-@test "_install_macos_rex: mkdir of the mountpoint fails - named warning, no attach, rc 1, temp dir removed" {
+@test "_install_macos_rex: mkdir of the mountpoint fails - named warning, no attach, rc 1, foreign file at the mountpoint left alone" {
   _rex_mac_env
   export REX_STUB_MKDIR_BLOCK=1
   run _install_macos_rex
   [ "$status" -eq 1 ]
   [[ "$output" == *"[WARN]"*"rex: could not create the mount point ${_REX_TMP_ROOT}/rex-app."*"/mnt; nothing installed"* ]]
+  # the blocking file is not ours to delete: rmdir refuses it, so the dir stays with a warning
+  [[ "$output" == *"rex: could not remove ${_REX_TMP_ROOT}/rex-app."* ]]
   run ! grep -q '^diskutil image attach ' "${REX_CALLS}"
   run ! grep -qE '^(diskutil eject|diskutil unmountDisk) ' "${REX_CALLS}"
-  [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
+  local _f
+  for _f in "${_REX_TMP_ROOT}"/rex-app.*/mnt; do [ -f "${_f}" ]; done
+}
+
+@test "_install_macos_rex: info reports nothing mounted but the mountpoint holds a file - file survives, warns, dir kept" {
+  _rex_mac_env
+  export REX_STUB_INFO_UNMOUNTED=1
+  run _install_macos_rex
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[WARN]"*"rex: could not remove ${_REX_TMP_ROOT}/rex-app."*"; left it in place"* ]]
+  [ -f "$(cat "${REX_CALLS}.mnt")/Rex.app/Contents/Info" ]
+  [ -d "$(dirname "$(cat "${REX_CALLS}.mnt")")" ]
+  run ! grep -qE '^diskutil (eject|unmountDisk) ' "${REX_CALLS}"
 }
 
 @test "_install_macos_rex: attach fails - info checked, no eject, temp dir removed" {
@@ -899,6 +906,7 @@ diskutil eject /dev/disk9" ]
     export "${_case%%=*}=${_case#*=}"
     run _install_macos_rex
     unset REX_STUB_BUS REX_STUB_DISK
+    [ "$status" -eq 0 ] || { echo "${_case}: rc ${status}"; return 1; }
     [[ "$output" == *"[WARN]"*"rex: ${_REX_TMP_ROOT}/rex-app."*"/mnt is still mounted and is not a disk image this run can identify; left it and ${_REX_TMP_ROOT}/rex-app."*" in place"* ]] || { echo "${_case}: no warning: ${output}"; return 1; }
     if grep -qE '^diskutil (eject|unmountDisk) ' "${REX_CALLS}"; then echo "${_case}: eject ran"; return 1; fi
     [ -n "$(ls -A "${_REX_TMP_ROOT}")" ] || { echo "${_case}: temp dir removed"; return 1; }

@@ -257,6 +257,20 @@ _rex_macos_stage() {
   fi
 }
 
+# _rex_macos_remove_dir
+# Removes exactly what this run created in _dir (the dmg, the mountpoint, then _dir). rmdir,
+# never rm -rf: a mountpoint that is still live (or holds anything) makes rmdir fail instead of
+# a recursive delete walking into the image. Reads _dir and _mnt from _install_macos_rex's locals.
+_rex_macos_remove_dir() {
+  rm -f "${_dir}/Rex.dmg"
+  if [[ -e ${_mnt} || -L ${_mnt} ]]; then
+    rmdir "${_mnt}" 2> /dev/null
+  fi
+  if ! rmdir "${_dir}" 2> /dev/null; then
+    log_warn "rex: could not remove ${_dir}; left it in place"
+  fi
+}
+
 # _rex_macos_unmount
 # Cleanup tail of _install_macos_rex: ejects the disk image mounted at _mnt (if any) and
 # removes _dir. The device comes only from ParentWholeDisk of _mnt, and is ejected only
@@ -266,9 +280,11 @@ _rex_macos_stage() {
 _rex_macos_unmount() {
   local _disk _bus
   if ! "${_diskutil}" info "${_mnt}" > /dev/null 2>&1; then
-    rm -rf "${_dir}"
+    _rex_macos_remove_dir
     return 0
   fi
+  # Measured (spec Measurements): on macOS 13.7.8 and 27.2.1 the image's ParentWholeDisk reports
+  # BusProtocol "Disk Image"; the real Rex dmg is HFS on GUID, with no APFS container.
   _disk="$("${_diskutil}" info -plist "${_mnt}" 2> /dev/null | "${_plutil}" -extract ParentWholeDisk raw - 2> /dev/null)"
   _bus=""
   if [[ ${_disk} =~ ^disk[0-9]+$ ]]; then
@@ -285,7 +301,7 @@ _rex_macos_unmount() {
   if "${_diskutil}" info "${_mnt}" > /dev/null 2>&1; then
     log_warn "rex: could not detach the disk image /dev/${_disk}; left it and ${_dir} in place (run: diskutil unmountDisk force /dev/${_disk} && diskutil eject /dev/${_disk})"
   else
-    rm -rf "${_dir}"
+    _rex_macos_remove_dir
   fi
 }
 
