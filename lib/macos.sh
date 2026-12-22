@@ -207,7 +207,7 @@ _rex_macos_verify() {
 
 # _rex_macos_stage
 # Download, verify the dmg, mount, verify, stage-copy, re-verify and rename Rex.app. Reads
-# _apps, _app, _stage, _dir, _mnt, _url, _curl, _hdiutil, _ditto, _codesign and _spctl
+# _apps, _app, _stage, _dir, _mnt, _url, _curl, _diskutil, _ditto, _codesign and _spctl
 # from _install_macos_rex's locals and never cleans up: the caller's single cleanup does.
 # Returns 0 installed or already installed by a concurrent run, 1 on any failure (each named).
 _rex_macos_stage() {
@@ -225,7 +225,12 @@ _rex_macos_stage() {
     log_warn "rex: notarization check (spctl) failed for the disk image; nothing installed"
     return 1
   fi
-  if ! "${_hdiutil}" attach -readonly -nobrowse -noautoopen -mountpoint "${_mnt}" "${_dir}/Rex.dmg" < /dev/null > /dev/null; then
+  # diskutil attaches only onto an existing directory (macOS 13 refuses otherwise).
+  if ! mkdir "${_mnt}"; then
+    log_warn "rex: could not create the mount point ${_mnt}; nothing installed"
+    return 1
+  fi
+  if ! "${_diskutil}" image attach -readOnly -nobrowse -mountPoint "${_mnt}" "${_dir}/Rex.dmg" < /dev/null > /dev/null; then
     log_warn "rex: could not mount the disk image; nothing installed"
     return 1
   fi
@@ -252,6 +257,38 @@ _rex_macos_stage() {
   fi
 }
 
+# _rex_macos_unmount
+# Cleanup tail of _install_macos_rex: ejects the disk image mounted at _mnt (if any) and
+# removes _dir. The device comes only from ParentWholeDisk of _mnt, and is ejected only
+# when it is diskN and diskutil reports BusProtocol "Disk Image"; anything else is left
+# in place with a warning. rm -rf never runs while _mnt is mounted (it would walk into the
+# image). Reads _diskutil, _plutil, _mnt and _dir from _install_macos_rex's locals.
+_rex_macos_unmount() {
+  local _disk _bus
+  if ! "${_diskutil}" info "${_mnt}" > /dev/null 2>&1; then
+    rm -rf "${_dir}"
+    return 0
+  fi
+  _disk="$("${_diskutil}" info -plist "${_mnt}" 2> /dev/null | "${_plutil}" -extract ParentWholeDisk raw - 2> /dev/null)"
+  _bus=""
+  if [[ ${_disk} =~ ^disk[0-9]+$ ]]; then
+    _bus="$("${_diskutil}" info -plist "/dev/${_disk}" 2> /dev/null | "${_plutil}" -extract BusProtocol raw - 2> /dev/null)"
+  fi
+  if [[ ! ${_disk} =~ ^disk[0-9]+$ || ${_bus} != "Disk Image" ]]; then
+    log_warn "rex: ${_mnt} is still mounted and is not a disk image this run can identify; left it and ${_dir} in place"
+    return 0
+  fi
+  if ! "${_diskutil}" eject "/dev/${_disk}" > /dev/null 2>&1; then
+    "${_diskutil}" unmountDisk force "/dev/${_disk}" > /dev/null 2>&1
+    "${_diskutil}" eject "/dev/${_disk}" > /dev/null 2>&1
+  fi
+  if "${_diskutil}" info "${_mnt}" > /dev/null 2>&1; then
+    log_warn "rex: could not detach the disk image /dev/${_disk}; left it and ${_dir} in place (run: diskutil unmountDisk force /dev/${_disk} && diskutil eject /dev/${_disk})"
+  else
+    rm -rf "${_dir}"
+  fi
+}
+
 # _install_macos_rex
 # Installs Superlogical's notarized Rex.app into /Applications from its latest disk
 # image, with no sudo. Sparkle owns updates, so an existing Rex.app is left alone and
@@ -261,18 +298,19 @@ _rex_macos_stage() {
 # The downloaded dmg itself is codesign- and spctl-checked before it is mounted. With no
 # Rex.app present, a macOS below 15 is skipped (info, rc 0); an unreadable version fails.
 # Seams (honoured only under bats): _REX_APPS_DIR, _REX_DMG_URL, _REX_TMP_ROOT,
-# _REX_CURL_BIN, _REX_HDIUTIL_BIN, _REX_CODESIGN_BIN, _REX_SPCTL_BIN, _REX_DITTO_BIN,
+# _REX_CURL_BIN, _REX_DISKUTIL_BIN, _REX_PLUTIL_BIN, _REX_CODESIGN_BIN, _REX_SPCTL_BIN, _REX_DITTO_BIN,
 # _REX_SW_VERS_BIN.
 # Returns 0 installed or present, 1 otherwise, every failure named and leaving no
 # Rex.app and no staging copy. No EXIT/RETURN trap (check-lib-exit-traps.sh): every
 # path after the mktemp reaches the one cleanup below.
 _install_macos_rex() {
-  local _apps _tmp _url _curl _hdiutil _codesign _spctl _ditto _sw_vers
+  local _apps _tmp _url _curl _diskutil _plutil _codesign _spctl _ditto _sw_vers
   _apps="$(_bats_seam "${_REX_APPS_DIR:-}" /Applications)"
   _tmp="$(_bats_seam "${_REX_TMP_ROOT:-}" "${TMPDIR:-/tmp}")"
   _url="$(_bats_seam "${_REX_DMG_URL:-}" https://blob.superlogical.com/download/rex-app/preview/latest.dmg)"
   _curl="$(_bats_seam "${_REX_CURL_BIN:-}" curl)"
-  _hdiutil="$(_bats_seam "${_REX_HDIUTIL_BIN:-}" /usr/bin/hdiutil)"
+  _diskutil="$(_bats_seam "${_REX_DISKUTIL_BIN:-}" /usr/sbin/diskutil)"
+  _plutil="$(_bats_seam "${_REX_PLUTIL_BIN:-}" /usr/bin/plutil)"
   _codesign="$(_bats_seam "${_REX_CODESIGN_BIN:-}" /usr/bin/codesign)"
   _spctl="$(_bats_seam "${_REX_SPCTL_BIN:-}" /usr/sbin/spctl)"
   _ditto="$(_bats_seam "${_REX_DITTO_BIN:-}" /usr/bin/ditto)"
@@ -306,17 +344,9 @@ _install_macos_rex() {
   _mnt="${_dir}/mnt"
   _rex_macos_stage
   _rc=$?
-  # The one cleanup: always drop the staging copy. Detach (whether or not the attach
-  # happened), forcing if the plain detach fails; the temp dir holds the mountpoint, so
-  # it is removed only when nothing is still mounted (rm -rf would walk into the image).
+  # The one cleanup: always drop the staging copy, then unmount only what this run mounted.
   rm -rf "${_stage}"
-  if ! "${_hdiutil}" detach "${_mnt}" > /dev/null 2>&1 \
-    && ! "${_hdiutil}" detach -force "${_mnt}" > /dev/null 2>&1 \
-    && [[ -d ${_mnt} ]]; then
-    log_warn "rex: could not detach the disk image at ${_mnt}; left it and ${_dir} in place (run: hdiutil detach -force '${_mnt}')"
-  else
-    rm -rf "${_dir}"
-  fi
+  _rex_macos_unmount
   return "${_rc}"
 }
 
