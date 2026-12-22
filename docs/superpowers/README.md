@@ -468,6 +468,7 @@ None open.
 ### P3 — tech-debt
 
 | Feature | Notes |
+| `lib/claude_live.sh` honours an exported `_PROC_ROOT` outside bats | Unlike `_REX_BIN` (honoured only under bats via `_bats_seam`), `claude_live_pids` reads `${_PROC_ROOT:-/proc}` unconditionally, so an exported `_PROC_ROOT` changes a real doctor or `repo-session` verdict. Gate it on `BATS_TEST_TMPDIR` in both `bin/repo-session` and the lib (Phase 2 review, rex-session-backend PR1). |
 | CLAUDE.md pointer for the gitleaks test seams | `install_gitleaks` (`lib/helpers.sh`) adds three bats-only seams, `_GITLEAKS_URL`, `_GITLEAKS_SHA256` and `_GITLEAKS_CONSTANTS_FILE`, described in ai-config `docs/knowledge/dotfiles-test-seams.md` § `gitleaks install seams` but with no one-line rule and pointer in `CLAUDE.md`, which the Test Seams rule asks for. CLAUDE.md had 10 bytes of headroom at the 85000 ceiling, so a line needs a matching trim (branch review, feat/gitleaks-fleet-install, scored 50). |
 | Other WSL distros on cruncher can take port 22 | 2026-12-17: `Ubuntu` (22.04, sshd 8.9p1) and `Ubuntu-24.04` share mirrored networking with `Ubuntu-26.04`; whichever sshd binds 22 first wins, and `ssh.socket` failed `Address already in use`. Terminated by hand; still registered. Setup neither checks nor warns. |
 | `Register-WslBootTask` bakes the default distro in at registration | `-d <Get-WslDefaultDistro>` is written into the task, so `wsl --set-default` does not move it until `setup_windows.ps1 -setup` runs again (cruncher's task started the old `Ubuntu` until re-run, 2026-12-17). |
