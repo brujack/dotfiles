@@ -2252,9 +2252,11 @@ _install_ubuntu_rex() {
     log_warn "rex: cannot determine architecture; pin and source not written"
     return 1
   fi
-  # apt uses the first matching specific-form record (`Package: <name>`): only the two
-  # `Package: rex` stanzas are order-sensitive. `Package: rex-archive-keyring` is
-  # specific-form too, so it beats the general `Package: *` for that one package only.
+  # Four stanzas: rex at 1001, every other rex at -1, rex-archive-keyring at 500, then
+  # everything else from Superlogical's origin at -1. apt uses the first matching
+  # specific-form record (`Package: <name>`): only the two `Package: rex` stanzas are
+  # order-sensitive. `Package: rex-archive-keyring` is specific-form too, so it beats the
+  # general `Package: *` for that one package only.
   # `Package: *` is general-form, applied to packages no specific record matched, and
   # keeps every other package Superlogical's repo offers from being installed. Each file
   # is staged to .new and renamed, so a failed write never leaves an empty pin or source.
