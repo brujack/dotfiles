@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Recording stub for rex (reached through _REX_BIN). Inert by default: logs and exits 0.
+[[ -n "${MOCK_REX_LOG:-}" ]] && printf '%s\n' "$*" >> "${MOCK_REX_LOG}"
+case "$1" in
+  ls)
+    if [[ -n "${MOCK_REX_LS_EXIT:-}" ]]; then exit "${MOCK_REX_LS_EXIT}"; fi
+    [[ -n "${MOCK_REX_LS_FILE:-}" ]] && cat "${MOCK_REX_LS_FILE}"
+    exit 0
+    ;;
+  new)
+    if [[ -n "${MOCK_REX_NEW_MAKES_LIVE:-}" && -n "${_PROC_ROOT:-}" ]]; then
+      cp -R "${MOCK_REX_NEW_MAKES_LIVE}/." "${_PROC_ROOT}/"
+    fi
+    printf '{"session_id":"session:mock"}\n'
+    exit "${MOCK_REX_NEW_EXIT:-0}"
+    ;;
+esac
+exit 0

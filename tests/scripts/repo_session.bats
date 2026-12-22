@@ -40,6 +40,23 @@ STUB
   chmod +x "${BATS_TEST_TMPDIR}/tmux-stub"
   export _TMUX_BIN="${BATS_TEST_TMPDIR}/tmux-stub"
 
+  # No test reads the real /proc, flock or rex.
+  export _PROC_ROOT="${BATS_TEST_TMPDIR}/proc"
+  mkdir -p "${_PROC_ROOT}"
+  FLOCK_LOG="${BATS_TEST_TMPDIR}/flock.log"
+  : > "${FLOCK_LOG}"
+  cat > "${BATS_TEST_TMPDIR}/flock-stub" <<STUB
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "${FLOCK_LOG}"
+exit "\${MOCK_FLOCK_EXIT:-0}"
+STUB
+  chmod +x "${BATS_TEST_TMPDIR}/flock-stub"
+  export _FLOCK_BIN="${BATS_TEST_TMPDIR}/flock-stub"
+  export _REPO_SESSION_LOCK="${BATS_TEST_TMPDIR}/repo-session.lock"
+  export _REX_BIN="${REPO_ROOT}/tests/mocks/rex"
+  export MOCK_REX_LOG="${BATS_TEST_TMPDIR}/rex.log"
+  : > "${MOCK_REX_LOG}"
+
   export REPO_SESSIONS_FILE="${BATS_TEST_TMPDIR}/repo-sessions.sh"
   export _REPO_SESSION_HOST="testhost"
   cat > "${REPO_SESSIONS_FILE}" <<'LIST'
@@ -50,13 +67,21 @@ declare -A REPO_SESSIONS=(
 LIST
 }
 
+# live_claude <name> <pid>: a fixture process `claude --name <name>` in _PROC_ROOT.
+live_claude() {
+  mkdir -p "${_PROC_ROOT}/$2"
+  printf 'claude\0--name\0%s\0--remote-control\0' "$1" > "${_PROC_ROOT}/$2/cmdline"
+  printf '0::/user.slice/rex-%s.scope\n' "$2" > "${_PROC_ROOT}/$2/cgroup"
+}
+
 tmux_calls() { wc -l < "${TMUX_LOG}" | tr -d ' '; }
 
 @test "attach mode: new-session -A with name and path from dir" {
   run "${SCRIPT}" dotfiles < /dev/null
   [ "${status}" -eq 0 ]
   grep -q -- "^new-session -A -s dotfiles -c ${PERSONAL}/dotfiles " "${TMUX_LOG}"
-  ! grep -q -- ' -d ' "${TMUX_LOG}"
+  # Creation is detached under the lock (R2); only the attach call is without -d.
+  ! tail -n 1 "${TMUX_LOG}" | grep -q -- ' -d '
 }
 
 @test "attach mode passes the claude pane command" {
@@ -263,4 +288,147 @@ tmux_calls() { wc -l < "${TMUX_LOG}" | tr -d ' '; }
   run "${SCRIPT}" --detached --all dotfiles < /dev/null
   [ "${status}" -eq 2 ]
   [ "$(tmux_calls)" -eq 0 ]
+}
+
+@test "unknown backend exits 5 with the spec message, single dir" {
+  printf 'declare -A REPO_SESSION_BACKEND=( [testhost]=zellij )\n' >> "${REPO_SESSIONS_FILE}"
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 5 ]
+  [ "${output}" = "repo-session: unknown backend 'zellij' for testhost" ]
+  [ "$(tmux_calls)" -eq 0 ]
+  [ ! -s "${FLOCK_LOG}" ]
+}
+
+@test "unknown backend exits 5 before any repo runs, --all" {
+  printf 'declare -A REPO_SESSION_BACKEND=( [testhost]=zellij )\n' >> "${REPO_SESSIONS_FILE}"
+  run "${SCRIPT}" --detached --all < /dev/null
+  [ "${status}" -eq 5 ]
+  [ "${output}" = "repo-session: unknown backend 'zellij' for testhost" ]
+  [ "$(tmux_calls)" -eq 0 ]
+  [ ! -s "${FLOCK_LOG}" ]
+}
+
+@test "host with no backend entry uses tmux" {
+  printf 'declare -A REPO_SESSION_BACKEND=( [otherhost]=rex )\n' >> "${REPO_SESSIONS_FILE}"
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  grep -q -- '^new-session -d -A -s dotfiles ' "${TMUX_LOG}"
+}
+
+@test "a rex host never falls through to tmux" {
+  printf 'declare -A REPO_SESSION_BACKEND=( [testhost]=rex )\n' >> "${REPO_SESSIONS_FILE}"
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 1 ]
+  [ "$(tmux_calls)" -eq 0 ]
+}
+
+@test "tracked list ships tmux for claude and workstation per R1" {
+  run bash -c 'source "$1"; printf "%s|%s" "${REPO_SESSION_BACKEND[claude]}" "${REPO_SESSION_BACKEND[workstation]}"' _ "${REPO_ROOT}/config/repo-sessions.sh"
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "tmux|tmux" ]
+}
+
+@test "--detached creates nothing for a live repo and succeeds" {
+  live_claude dotfiles 4242
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  ! grep -q -- '^new-session' "${TMUX_LOG}"
+}
+
+@test "--detached --all skips live repos and creates the rest" {
+  live_claude etch-cli 4242
+  run "${SCRIPT}" --detached --all < /dev/null
+  [ "${status}" -eq 0 ]
+  grep -q -- ' -s dotfiles ' "${TMUX_LOG}"
+  grep -q -- ' -s ansible ' "${TMUX_LOG}"
+  ! grep -q -- ' -s etch-cli ' "${TMUX_LOG}"
+}
+
+@test "interactive with a live repo and no tmux session exits 8 naming pid and cgroup" {
+  live_claude dotfiles 4242
+  run "${SCRIPT}" dotfiles < /dev/null
+  [ "${status}" -eq 8 ]
+  [ "${output}" = "repo-session: dotfiles already has a running Claude (pid 4242, cgroup /user.slice/rex-4242.scope); not starting a second one" ]
+  ! grep -q -- '^new-session' "${TMUX_LOG}"
+}
+
+@test "interactive attaches to an existing tmux session even when live" {
+  live_claude dotfiles 4242
+  printf '0\n' > "${HAS_SESSION_RC_FILE}"
+  run "${SCRIPT}" dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  grep -q -- "^new-session -A -s dotfiles -c ${PERSONAL}/dotfiles " "${TMUX_LOG}"
+}
+
+@test "interactive create is detached under the lock, then attaches" {
+  run "${SCRIPT}" dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  [ "$(sed -n 2p "${TMUX_LOG}" | cut -d' ' -f1-3)" = "new-session -d -A" ]
+  [ "$(sed -n 3p "${TMUX_LOG}" | cut -d' ' -f1-2)" = "new-session -A" ]
+  [ "$(wc -l < "${FLOCK_LOG}" | tr -d ' ')" -eq 1 ]
+}
+
+@test "lock is taken with the spec flock arguments" {
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  [ "$(cat "${FLOCK_LOG}")" = "-w 120 -E 7 9" ]
+  REPO_SESSION_LOCK_WAIT=5 run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "$(tail -n 1 "${FLOCK_LOG}")" = "-w 5 -E 7 9" ]
+}
+
+@test "--all takes the lock once around the whole loop" {
+  run "${SCRIPT}" --detached --all < /dev/null
+  [ "${status}" -eq 0 ]
+  [ "$(wc -l < "${FLOCK_LOG}" | tr -d ' ')" -eq 1 ]
+}
+
+@test "lock contention exits 7 with the spec message and creates nothing" {
+  MOCK_FLOCK_EXIT=7 run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 7 ]
+  [ "${output}" = "repo-session: another repo-session run holds the lock on testhost; rerun shortly" ]
+  [ "$(tmux_calls)" -eq 0 ]
+  MOCK_FLOCK_EXIT=7 run "${SCRIPT}" --detached --all < /dev/null
+  [ "${status}" -eq 7 ]
+  [ "$(tmux_calls)" -eq 0 ]
+  MOCK_FLOCK_EXIT=7 run "${SCRIPT}" dotfiles < /dev/null
+  [ "${status}" -eq 7 ]
+  ! grep -q -- '^new-session' "${TMUX_LOG}"
+}
+
+@test "an unopenable lock path exits 7 naming the file" {
+  export _REPO_SESSION_LOCK="${BATS_TEST_TMPDIR}/no/such/dir/repo-session.lock"
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 7 ]
+  [ "${output}" = "repo-session: cannot open the lock file ${_REPO_SESSION_LOCK}" ]
+  [ "$(tmux_calls)" -eq 0 ]
+}
+
+@test "no lock seam and no XDG_RUNTIME_DIR exits 7" {
+  unset _REPO_SESSION_LOCK XDG_RUNTIME_DIR
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${status}" -eq 7 ]
+  [[ "${output}" == "repo-session: cannot open the lock file "* ]]
+  [ "$(tmux_calls)" -eq 0 ]
+}
+
+@test "tmux children do not inherit the lock fd; flock gets it" {
+  cat > "${BATS_TEST_TMPDIR}/tmux-fd-stub" <<STUB
+#!/usr/bin/env bash
+if [[ -e /dev/fd/9 ]]; then printf 'fd9-open %s\n' "\$1" >> "${BATS_TEST_TMPDIR}/fd9.log"; fi
+printf '%s\n' "\$*" >> "${TMUX_LOG}"
+case "\$1" in has-session) exit 1 ;; esac
+exit 0
+STUB
+  chmod +x "${BATS_TEST_TMPDIR}/tmux-fd-stub"
+  : > "${BATS_TEST_TMPDIR}/fd9.log"
+  _TMUX_BIN="${BATS_TEST_TMPDIR}/tmux-fd-stub" run "${SCRIPT}" dotfiles < /dev/null
+  [ "${status}" -eq 0 ]
+  [ "$(tmux_calls)" -eq 3 ]
+  [ ! -s "${BATS_TEST_TMPDIR}/fd9.log" ]
+}
+
+@test "tests/mocks/rex is inert for an unknown subcommand" {
+  run "${REPO_ROOT}/tests/mocks/rex" whatever --autostart=false
+  [ "${status}" -eq 0 ]
+  [ "$(cat "${MOCK_REX_LOG}")" = "whatever --autostart=false" ]
 }
