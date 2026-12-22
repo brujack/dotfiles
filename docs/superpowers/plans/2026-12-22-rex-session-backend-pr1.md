@@ -23,7 +23,7 @@ scope: PR1
 - N1–N6 hold: ssh only, never two live Claudes per repo, no Warp change, no `rex skill setup`, no ADR-0059 routing change, the client action never runs `ssh`.
 - `CLAUDE.md` is 84990/85000 bytes: no task edits it.
 - `make test` runs about 104 s under `bats --jobs 24`; run it as `make test < /dev/null` with a Bash timeout of 600000.
-- New `.bats` files go in `tests/bats-files.txt` (`git ls-files '*.bats' | LC_ALL=C sort > tests/bats-files.txt`) and get a `tests/bats-weights.tsv` row (copy the weight of `tests/scripts/repo_session.bats`).
+- New `.bats` files go in `tests/bats-files.txt` (`git ls-files '*.bats' | LC_ALL=C sort > tests/bats-files.txt`) (no `tests/bats-weights.tsv` row: `repo_session.bats` has none either). Every new tracked `lib/*.sh` is sourced from `setup_env.sh` and gets a `file:marker` entry in `tests/setup_env/unit.bats` (two tests there count them).
 
 ---
 
@@ -42,7 +42,7 @@ acceptance:
   - cmd: make test < /dev/null
     exit_code: 0
 max_retries: 3
-files_touched: [lib/claude_live.sh, tests/scripts/claude_live.bats, tests/bats-files.txt, tests/bats-weights.tsv]
+files_touched: [lib/claude_live.sh, tests/scripts/claude_live.bats, tests/bats-files.txt, setup_env.sh, tests/setup_env/unit.bats]
 depends_on: []
 ```
 
@@ -156,7 +156,7 @@ acceptance:
   - cmd: make test < /dev/null
     exit_code: 0
 max_retries: 3
-files_touched: [config/rex/init.lua, config/rex/clients.lua, lib/rex_config.sh, lib/constants.sh, lib/helpers.sh, lib/workflows.sh, setup_env.sh, tests/setup_env/rex_config.bats, tests/bats-files.txt, tests/bats-weights.tsv]
+files_touched: [config/rex/init.lua, config/rex/clients.lua, lib/rex_config.sh, lib/constants.sh, lib/helpers.sh, lib/workflows.sh, setup_env.sh, tests/setup_env/unit.bats, tests/setup_env/rex_config.bats, tests/bats-files.txt]
 depends_on: []
 ```
 
