@@ -515,3 +515,65 @@ PY
   [ "$status" -eq 0 ]
   [ -z "${output}" ]
 }
+
+# ── doctor: clients.lua link (R11) ───────────────────────────────────────────
+
+_client_src() { printf '%s' "${PERSONAL_GITREPOS}/${DOTFILES}/config/rex/clients.lua"; }
+
+@test "doctor: a client Mac without the clients.lua link FAILs with the setup_user remedy" {
+  _rex_app_setup
+  _rex_app_plist matching
+  run _doctor_check_rex_config
+  [[ "${output}" == *"rex: ~/.config/rex/clients.lua is not this repo's link — run: ./setup_env.sh -t setup_user"* ]]
+}
+
+@test "doctor: a client Mac with a symlink to another file FAILs" {
+  _rex_app_setup
+  _rex_app_plist matching
+  mkdir -p "${HOME}/.config/rex"
+  : > "${BATS_TEST_TMPDIR}/other.lua"
+  ln -s "${BATS_TEST_TMPDIR}/other.lua" "${HOME}/.config/rex/clients.lua"
+  run _doctor_check_rex_config
+  [[ "${output}" == *"rex: ~/.config/rex/clients.lua is not this repo's link — run: ./setup_env.sh -t setup_user"* ]]
+}
+
+@test "doctor: a client Mac with a regular clients.lua FAILs" {
+  _rex_app_setup
+  _rex_app_plist matching
+  mkdir -p "${HOME}/.config/rex"
+  : > "${HOME}/.config/rex/clients.lua"
+  run _doctor_check_rex_config
+  [[ "${output}" == *"rex: ~/.config/rex/clients.lua is not this repo's link — run: ./setup_env.sh -t setup_user"* ]]
+}
+
+@test "doctor: a client Mac with this repo's clients.lua link has no link finding" {
+  _rex_app_setup
+  _rex_app_plist matching
+  mkdir -p "${HOME}/.config/rex"
+  ln -s "$(_client_src)" "${HOME}/.config/rex/clients.lua"
+  run _doctor_check_rex_config
+  [[ "${output}" != *"clients.lua"* ]]
+}
+
+@test "doctor: a Linux host named in REX_CLIENT_HOSTS is not a client Mac" {
+  _rex_app_setup
+  unset MACOS
+  run _doctor_check_rex_config
+  [[ "${output}" != *"clients.lua"* ]]
+}
+
+@test "doctor: a non-client host still linked to this repo's clients.lua WARNs" {
+  mkdir -p "${HOME}/.config/rex"
+  ln -s "$(_client_src)" "${HOME}/.config/rex/clients.lua"
+  run _doctor_check_rex_config
+  [[ "${output}" == *"rex: ~/.config/rex/clients.lua is linked on a non-client host — remove it"* ]]
+}
+
+@test "doctor: a non-client host with an unrelated clients.lua is silent" {
+  mkdir -p "${HOME}/.config/rex"
+  : > "${BATS_TEST_TMPDIR}/other.lua"
+  ln -s "${BATS_TEST_TMPDIR}/other.lua" "${HOME}/.config/rex/clients.lua"
+  run _doctor_check_rex_config
+  [ -z "${output}" ]
+}
+

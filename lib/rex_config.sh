@@ -168,8 +168,30 @@ _doctor_check_rex_app_settings() {
   return 0
 }
 
-# Dispatcher: the rex client-link and host checks are added here.
+# FAIL on a REX_CLIENT_HOSTS Mac when ~/.config/rex/clients.lua is not the symlink to this
+# repo's config/rex/clients.lua. WARN on any other host where it still is (stale after the
+# host left REX_CLIENT_HOSTS).
+_doctor_check_rex_client_link() {
+  local _link="${HOME}/.config/rex/clients.lua"
+  local _src="${PERSONAL_GITREPOS}/${DOTFILES}/config/rex/clients.lua"
+  local _host="${_REX_CONFIG_HOST:-$(hostname -s)}" _h _listed=0 _ours=0
+  [[ -L ${_link} && "$(readlink "${_link}")" == "${_src}" ]] && _ours=1
+  for _h in ${REX_CLIENT_HOSTS}; do
+    [[ ${_h} == "${_host}" ]] && _listed=1
+  done
+  # shellcheck disable=SC2088 # the literal ~ is the operator-facing path in both messages below, not a path to expand
+  if _rex_app_client_host; then
+    [[ ${_ours} -eq 1 ]] \
+      || doctor_fail "rex" "~/.config/rex/clients.lua is not this repo's link — run: ./setup_env.sh -t setup_user"
+  elif [[ ${_listed} -eq 0 && ${_ours} -eq 1 ]]; then
+    doctor_warn "rex" "~/.config/rex/clients.lua is linked on a non-client host — remove it"
+  fi
+  return 0
+}
+
+# Dispatcher for the rex doctor checks.
 _doctor_check_rex_config() {
+  _doctor_check_rex_client_link
   _doctor_check_rex_app_settings
   return 0
 }
