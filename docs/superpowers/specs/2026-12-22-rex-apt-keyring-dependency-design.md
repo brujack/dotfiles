@@ -181,3 +181,8 @@ Report: [round1.md](2026-12-22-rex-apt-keyring-dependency-design.external-review
 Also corrected from the report's measurements: §1 now states `repair_apt_pin`'s exact one-record match text in place of "the old three-line text".
 
 Stopped: reviewer recommended stopping in round 1
+
+## Amendments
+
+- finding R3 (2026-12-22, reviewer both): DIFFERS — The header comment (2192), test title (7516) and REX_GPG_FPR comment (constants.sh:234-237) match, but the inline comment above the pin printf names the rex-archive-keyring stanza without its priority 500 and without describing four stanzas, which R3 requires of both comments.
+- R3 reviewed: fixed by "fix(spec-alignment): name four pin stanzas in comment"
