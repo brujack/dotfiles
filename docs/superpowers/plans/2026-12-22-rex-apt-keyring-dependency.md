@@ -2,6 +2,8 @@
 
 spec: docs/superpowers/specs/2026-12-22-rex-apt-keyring-dependency-design.md
 
+> **Status: DONE** — merged in dotfiles#565 (b0c69e46), 2026-12-22.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Let apt install `rex-archive-keyring` from Superlogical's repo so `rex` 1.1.0 can upgrade, and nothing else from that repo.
