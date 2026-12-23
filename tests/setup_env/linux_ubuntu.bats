@@ -297,24 +297,28 @@ EOF
 }
 
 # math-proofs needs gdb on every Linux host to backtrace native crashes
-# (a lean4lean segfault on claude, 2026-12-21), so it rides the common list
-# that every Ubuntu release installs, not a release or workstation list.
-@test "_install_ubuntu_base_packages: gdb reaches the install on 24.04 and 26.04" {
+# (a lean4lean segfault on claude, 2026-12-21), and terraform_ansible reads
+# post-quantum handshake captures with tshark (ADR-0103). Both ride the common
+# list that every Ubuntu release installs, not a release list, nor the
+# workstation list, which cruncher (no HAS_SNAP) never reads.
+@test "_install_ubuntu_base_packages: gdb and tshark reach the install on 24.04 and 26.04" {
   unset HAS_SNAP
   cd "${REPO_ROOT}"
-  local _rel
+  local _rel _pkg
   for _rel in NOBLE RESOLUTE; do
     unset NOBLE RESOLUTE
     export "${_rel}=1"
     : > "${MOCK_CALLS_FILE}"
     run _install_ubuntu_base_packages
     [ "$status" -eq 0 ]
-    # Positive control: the list really fed the mock, so a missing gdb is a real absence.
+    # Positive control: the list really fed the mock, so a missing package is a real absence.
     grep -qx 'xargs-stdin build-essential' "${MOCK_CALLS_FILE}"
-    grep -qx 'xargs-stdin gdb' "${MOCK_CALLS_FILE}" || {
-      printf 'gdb not installed under %s\n' "${_rel}" >&2
-      return 1
-    }
+    for _pkg in gdb tshark; do
+      grep -qx "xargs-stdin ${_pkg}" "${MOCK_CALLS_FILE}" || {
+        printf '%s not installed under %s\n' "${_pkg}" "${_rel}" >&2
+        return 1
+      }
+    done
   done
 }
 
