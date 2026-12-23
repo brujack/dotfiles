@@ -76,6 +76,7 @@ make_curl_stub() {
   cat > "${_REX_RESTART_CURL}" << 'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$@" > "${MOCK_CURL_ARGV}"
+printf 'x\n' >> "${MOCK_CURL_ARGV}.count"
 cat > "${MOCK_CURL_STDIN}"
 exit "${MOCK_CURL_EXIT:-0}"
 STUB
@@ -438,7 +439,7 @@ add_pane() {
   local uuid="$1" shell="$2" fg="$3" name="$4" status="${5:-{\"records\":[]\}}" resume="${6:-{\"records\":[]\}}"
   local blk="block:${uuid}" d="${MOCK_REX_DIR}/call/block:${uuid}"
   mkdir -p "${d}"
-  printf '{"child":{"pid":%s,"name":"zsh"},"foreground":{"pid":%s,"name":"%s","cwd":"%s"}}\n' "${shell}" "${fg}" "${name}" "${PANE_CWD:-/work/dotfiles}" > "${d}/process.json"
+  printf '{"child":{"pid":%s,"name":"zsh"},"foreground":{"pid":%s,"name":"%s","cwd":"%s"}}\n' "${shell}" "${fg}" "${name}" "${PANE_CWD-/work/dotfiles}" > "${d}/process.json"
   printf '%s\n' "${status}" > "${d}/program_status.json"
   printf '%s\n' "${resume}" > "${d}/program_resume_records.json"
   add_proc "${shell}" 1 "${shell}" S zsh "$(TERM_CG "${uuid}")"
@@ -453,11 +454,11 @@ add_pane() {
     printf 'claude\0--resume\0%s\0' "${_ruuid}" > "${_REX_PROC_ROOT}/${fg}/cmdline"
   fi
   printf '%s\n' "${blk}" >> "${BATS_TEST_TMPDIR}/blocklist"
-  printf '{"sessions": [{"session_id": "session:s1", "label": "dotfiles"}]}\n' > "${MOCK_REX_LS_FILE}"
+  jq -n --arg l "${PANE_LABEL:-dotfiles}" '{sessions: [{session_id: "session:s1", label: $l}]}' > "${MOCK_REX_LS_FILE}"
   jq -Rn '{blocks: [inputs | {block_id: ., flavor: "com.superlogical.terminal.shell"}]}' < "${BATS_TEST_TMPDIR}/blocklist" > "${MOCK_REX_DIR}/blocks/session:s1.json"
 }
 
-TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","abc-123"]}]}'
+TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","0a1b2c3d-0000-4000-8000-000000000001"]}]}'
 
 @test "rex-restart classify refuses a Claude pane without a trusted resume record" {
   add_pane u1 100 101 claude '{"records":[{"state":"idle","owner":{"pid":101,"name":"claude"}}]}'
@@ -496,7 +497,7 @@ TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","abc-123"]}]
   add_pane u1 100 101 claude '{"records":[{"state":"done","owner":{"pid":101}}]}' "${TRUSTED}"
   run_rr
   [ "${status}" -eq 0 ]
-  [[ "${output}" == *"dotfiles / block:u1: claude, claude, state done, resume claude --resume abc-123"* ]]
+  [[ "${output}" == *"dotfiles / block:u1: claude, claude, state done, resume claude --resume 0a1b2c3d-0000-4000-8000-000000000001"* ]]
 }
 
 @test "rex-restart classify refuses a blocked Claude, with and without --force" {
@@ -1009,8 +1010,20 @@ STUB
 # --- the detached worker (R10 R11 R12 R13 R14 R15 R23 R26) -----------------------------
 
 # run_worker [extra args]: the worker as the detached unit starts it; stdin is /dev/null.
-run_worker() {
+run_worker_raw() {
   run "${SCRIPT}" --worker --run t --poll 1 --timeout "${WTIMEOUT:-4}" --verify 1 --log "${BATS_TEST_TMPDIR}/w.log" "$@" < /dev/null
+}
+
+# run_worker [extra args]: run_worker_raw with the result line (R18, always last) taken off
+# output and lines into RESULT_LINE, since most tests are about the lines before it.
+run_worker() {
+  run_worker_raw "$@"
+  RESULT_LINE=""
+  if [[ ${#lines[@]} -gt 0 && "${lines[-1]}" == "rex-restart: result: "* ]]; then
+    RESULT_LINE="${lines[-1]}"
+    unset 'lines[-1]'
+    if [[ ${output} == *$'\n'* ]]; then output="${output%$'\n'*}"; else output=""; fi
+  fi
 }
 
 restart_calls() {
@@ -1274,7 +1287,7 @@ STUB
     local _rc=0
     wait "${_pid}" || _rc=$?
     [ "${_rc}" -eq 130 ]
-    [ "$(tail -n 1 "${BATS_TEST_TMPDIR}/w.out")" = "rex-restart: cancelled; restarted nothing" ]
+    [ "$(tail -n 2 "${BATS_TEST_TMPDIR}/w.out" | head -n 1)" = "rex-restart: cancelled; restarted nothing" ]
     [ "$(tail -n 1 "${BATS_TEST_TMPDIR}/w.log")" = "rex-restart: result: cancelled; restarted nothing (exit 130)" ]
     [ "$(restart_calls)" -eq 0 ]
   done
@@ -1378,7 +1391,7 @@ STUB
   local _rc=0
   wait "${_pid}" || _rc=$?
   [ "${_rc}" -eq 130 ]
-  [ "$(cat "${BATS_TEST_TMPDIR}/w.out")" = "rex-restart: cancelled; restarted nothing" ]
+  [ "$(cat "${BATS_TEST_TMPDIR}/w.out")" = "rex-restart: cancelled; restarted nothing"$'\n'"rex-restart: result: cancelled; restarted nothing (exit 130)" ]
   [ "$(restart_calls)" -eq 0 ]
 }
 
@@ -1520,7 +1533,7 @@ STUB
   local _rc=0
   wait "${_pid}" || _rc=$?
   [ "${_rc}" -eq 130 ]
-  [ "$(cat "${BATS_TEST_TMPDIR}/w.out")" = "rex-restart: cancelled; restarted nothing" ]
+  [ "$(cat "${BATS_TEST_TMPDIR}/w.out")" = "rex-restart: cancelled; restarted nothing"$'\n'"rex-restart: result: cancelled; restarted nothing (exit 130)" ]
   [ "$(restart_calls)" -eq 0 ]
 }
 
@@ -1536,14 +1549,14 @@ ntfy_cfg() {
 }
 
 DONE1='{"records":[{"state":"done","owner":101}]}'
-TRUSTED_ABC='{"records":[{"trusted":true,"command":["claude","--resume","abc-123"]}]}'
+TRUSTED_ABC='{"records":[{"trusted":true,"command":["claude","--resume","0a1b2c3d-0000-4000-8000-000000000001"]}]}'
 
 @test "rex-restart verify: every session and pane back exits 0 with ok lines" {
   add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
   run_worker
   [ "${status}" -eq 0 ]
   [[ "${output}" == *"rex-restart: ok: session session:s1 (dotfiles)"* ]]
-  [[ "${output}" == *"rex-restart: ok: dotfiles / block:u1: claude --resume abc-123 is running"* ]]
+  [[ "${output}" == *"rex-restart: ok: dotfiles / block:u1: claude --resume 0a1b2c3d-0000-4000-8000-000000000001 is running"* ]]
   [[ "${output}" == *"rex-restart: ok: rex.service runs the installed build"* ]]
   [[ "${output}" != *"missing:"* ]]
 }
@@ -1554,9 +1567,9 @@ TRUSTED_ABC='{"records":[{"trusted":true,"command":["claude","--resume","abc-123
   rm -f "${_REX_PROC_ROOT}/101/cmdline"
   run_worker
   [ "${status}" -eq 5 ]
-  [[ "${output}" == *"missing: dotfiles / block:u1: claude --resume abc-123"* ]]
-  [[ "${output}" == *"cd /work/dotfiles && claude --resume abc-123"* ]]
-  [[ "${output}" == *"rex-restart: ok: dotfiles / block:u2: claude --resume abc-123 is running"* ]]
+  [[ "${output}" == *"missing: dotfiles / block:u1: claude --resume 0a1b2c3d-0000-4000-8000-000000000001"* ]]
+  [[ "${output}" == *"cd -- /work/dotfiles && claude --resume 0a1b2c3d-0000-4000-8000-000000000001"* ]]
+  [[ "${output}" == *"rex-restart: ok: dotfiles / block:u2: claude --resume 0a1b2c3d-0000-4000-8000-000000000001 is running"* ]]
   [[ "${output}" != *"missing: dotfiles / block:u2"* ]]
 }
 
@@ -1586,7 +1599,7 @@ WRAP
   [ "${status}" -eq 5 ]
   [ ! -s "${MOCK_REX_LOG}.after" ]
   [[ "${output}" == *"missing: rex.service is failed"* ]]
-  [[ "${output}" == *"cd /work/dotfiles && claude --resume abc-123"* ]]
+  [[ "${output}" == *"cd -- /work/dotfiles && claude --resume 0a1b2c3d-0000-4000-8000-000000000001"* ]]
   [[ "${output}" == *"systemctl --user reset-failed rex.service rex.socket && systemctl --user start rex.socket"* ]]
 }
 
@@ -1605,7 +1618,7 @@ WRAP
   run_worker
   [ "${status}" -eq 5 ]
   [[ "${output}" == *"missing: systemctl --user restart rex.service exited 1"* ]]
-  [[ "${output}" == *"rex-restart: ok: dotfiles / block:u1: claude --resume abc-123 is running"* ]]
+  [[ "${output}" == *"rex-restart: ok: dotfiles / block:u1: claude --resume 0a1b2c3d-0000-4000-8000-000000000001 is running"* ]]
   [ -s "${MOCK_REX_LOG}.after" ]
 }
 
@@ -1620,7 +1633,7 @@ WRAP
   add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}'
   run_worker --force
   [ "${status}" -eq 0 ]
-  [[ "${output}" == *"rex-restart: manual resume: cd /work/dotfiles && claude --name dotfiles --remote-control"* ]]
+  [[ "${output}" == *"rex-restart: manual resume: cd -- /work/dotfiles && claude --name dotfiles --remote-control"* ]]
   [[ "${output}" != *"missing:"* ]]
 }
 
@@ -1651,6 +1664,7 @@ WRAP
   run_worker
   [ "${status}" -eq 0 ]
   local _want
+  [ "${RESULT_LINE}" = "rex-restart: result: rex.service restarted and verified (exit 0)" ]
   _want="$(printf '%s\n' -fsS --max-time 30 -K - --data-raw "rex-restart: result: rex.service restarted and verified (exit 0)" https://ntfy.test/rr)"
   [ "$(cat "${MOCK_CURL_ARGV}")" = "${_want}" ]
   [ "$(cat "${MOCK_CURL_STDIN}")" = "user = \"bruce:${RR_PW}\"" ]
@@ -1738,4 +1752,195 @@ WRAP
   [ "${_n}" -eq 2 ]
   [[ "${lines[0]}" =~ ^rex-restart:\ [0-9]+s:\ waiting\ on\ dotfiles\ /\ block:u1,\ dotfiles\ /\ block:u2$ ]]
   [[ "${output}" == *$'waiting on dotfiles / block:u2\n'* ]]
+}
+
+# --- review fixes: quoting, the result line, stops, matching, retries ---------------------
+
+UUID_BAD='abc-123;touch x'
+
+@test "rex-restart verify: the resume command quotes a cwd and the manual line quotes a label" {
+  PANE_CWD='/tmp/a b;touch x' PANE_LABEL='$(id)' add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
+  rm -f "${_REX_PROC_ROOT}/101/cmdline"
+  run_worker
+  [ "${status}" -eq 5 ]
+  local _want='rex-restart: cd -- /tmp/a\ b\;touch\ x && claude --resume 0a1b2c3d-0000-4000-8000-000000000001'
+  [[ "${output}" == *"${_want}"* ]]
+  bash -n <<< "${_want#rex-restart: }"
+  PANE_CWD='/tmp/a b;touch x' PANE_LABEL='$(id)' add_pane u2 200 201 claude '{"records":[{"state":"done","owner":201}]}'
+  rm -f "${MOCK_CALLS_FILE}" "${MOCK_REX_DIR}"/.count/* "${BATS_TEST_TMPDIR}/blocklist"
+  : > "${MOCK_CALLS_FILE}"
+  PANE_CWD='/tmp/a b;touch x' PANE_LABEL='$(id)' add_pane u2 200 201 claude '{"records":[{"state":"done","owner":201}]}'
+  run_worker --force
+  [ "${status}" -eq 0 ]
+  _want='rex-restart: manual resume: cd -- /tmp/a\ b\;touch\ x && claude --name \$\(id\) --remote-control'
+  [[ "${output}" == *"${_want}"* ]]
+  bash -n <<< "${_want#rex-restart: manual resume: }"
+}
+
+@test "rex-restart verify: control bytes in a cwd or label are replaced in the printed commands" {
+  PANE_CWD='/tmp/x\ty' PANE_LABEL=$'la\033[31mbel' add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}'
+  run_worker --force
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *'rex-restart: manual resume: cd -- /tmp/x\?y && claude --name la\?\[31mbel --remote-control'* ]]
+  [[ "${output}" != *$'\t'* && "${output}" != *$'\033'* ]]
+}
+
+@test "rex-restart verify: an invalid resume uuid prints the not-valid line and no command" {
+  add_pane u1 100 101 claude "${DONE1}" "{\"records\":[{\"trusted\":true,\"command\":[\"claude\",\"--resume\",\"${UUID_BAD}\"]}]}"
+  run_worker
+  [ "${status}" -eq 5 ]
+  [[ "${output}" == *"rex-restart: missing: dotfiles / block:u1: resume uuid not valid"* ]]
+  [[ "${output}" != *"claude --resume"* ]]
+}
+
+@test "rex-restart verify: an unknown cwd leaves the cd out of both commands" {
+  PANE_CWD="" add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
+  rm -f "${_REX_PROC_ROOT}/101/cmdline"
+  run_worker
+  [ "${status}" -eq 5 ]
+  [[ "${output}" == *$'\nrex-restart: claude --resume 0a1b2c3d-0000-4000-8000-000000000001'* ]]
+  [[ "${output}" != *"cd --"* ]]
+}
+
+@test "rex-restart verify: the result line is the last line of stdout and of the log" {
+  run_worker_raw
+  [ "${status}" -eq 0 ]
+  [ "${lines[-1]}" = "rex-restart: result: rex.service restarted and verified (exit 0)" ]
+  [ "$(tail -n 1 "${BATS_TEST_TMPDIR}/w.log")" = "${lines[-1]}" ]
+}
+
+@test "rex-restart verify: with an unopenable log the result line is still on stdout" {
+  : > "${BATS_TEST_TMPDIR}/afile"
+  run_worker_raw --log "${BATS_TEST_TMPDIR}/afile/w.log"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"cannot write the log"* ]]
+  [ "${lines[-1]}" = "rex-restart: result: rex.service restarted and verified (exit 0)" ]
+}
+
+@test "rex-restart verify: a stop after the restart exits 5 with the restarted result and posts once" {
+  ntfy_cfg
+  set_show_after failed
+  env --default-signal=INT "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 20 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
+  local _pid=$! _i _rc=0
+  for _i in $(seq 1 100); do
+    command grep -q -- ' restart rex.service' "${MOCK_CALLS_FILE}" && break
+    sleep 0.1
+  done
+  sleep 0.3
+  kill -TERM "${_pid}"
+  wait "${_pid}" || _rc=$?
+  [ "${_rc}" -eq 5 ]
+  [ "$(tail -n 1 "${BATS_TEST_TMPDIR}/w.log")" = "rex-restart: result: cancelled during verify; rex.service was restarted (exit 5)" ]
+  [ "$(restart_calls)" -eq 1 ]
+  [ "$(wc -l < "${MOCK_CURL_ARGV}.count")" -eq 1 ]
+}
+
+@test "rex-restart verify: a stop signalled to the whole process group still lands the cancel and result lines" {
+  add_pane u1 100 101 claude '{"records":[{"state":"working","owner":101}]}' "${TRUSTED_ABC}"
+  setsid "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 1 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
+  local _pid=$! _rc=0
+  sleep 0.8
+  kill -TERM -- "-$(ps -o pgid= -p "${_pid}" | tr -d ' ')"
+  wait "${_pid}" || _rc=$?
+  [ "${_rc}" -eq 130 ]
+  [ "$(tail -n 2 "${BATS_TEST_TMPDIR}/w.log" | head -n 1)" = "rex-restart: cancelled; restarted nothing" ]
+  [ "$(tail -n 1 "${BATS_TEST_TMPDIR}/w.log")" = "rex-restart: result: cancelled; restarted nothing (exit 130)" ]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart verify: the ntfy body is redacted of the password and token shapes" {
+  ntfy_cfg bruce
+  PANE_LABEL="pane-${RR_PW}-ghp_abcdefghijklmnopqrstuvwxyz0123" add_pane u1 100 101 claude '{"records":[{"state":"working","owner":101}]}' "${TRUSTED_ABC}"
+  WTIMEOUT=1 run_worker
+  [ "${status}" -eq 3 ]
+  command grep -qF -- 'still busy' "${MOCK_CURL_ARGV}"
+  run ! command grep -qF -- "${RR_PW}" "${MOCK_CURL_ARGV}"
+  run ! command grep -qF -- ghp_abcdefghij "${MOCK_CURL_ARGV}"
+  command grep -qF -- '[REDACTED]' "${MOCK_CURL_ARGV}"
+}
+
+@test "rex-restart verify: --resume must follow a claude argv0, directly before the uuid" {
+  add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
+  printf 'claude\0--name\0%s\0' "0a1b2c3d-0000-4000-8000-000000000001" > "${_REX_PROC_ROOT}/101/cmdline"
+  run_worker
+  [ "${status}" -eq 5 ]
+  [[ "${output}" == *"rex-restart: missing: dotfiles / block:u1: claude --resume"* ]]
+  printf 'node\0--resume\0%s\0' "0a1b2c3d-0000-4000-8000-000000000001" > "${_REX_PROC_ROOT}/101/cmdline"
+  rm -f "${MOCK_CALLS_FILE}"
+  : > "${MOCK_CALLS_FILE}"
+  run_worker
+  [ "${status}" -eq 5 ]
+  [[ "${output}" == *"rex-restart: missing: dotfiles / block:u1: claude --resume"* ]]
+  printf '/usr/bin/claude\0--resume\0%s\0' "0a1b2c3d-0000-4000-8000-000000000001" > "${_REX_PROC_ROOT}/101/cmdline"
+  : > "${MOCK_CALLS_FILE}"
+  run_worker
+  [ "${status}" -eq 0 ]
+}
+
+@test "rex-restart verify: a claude that appears on the second pass passes" {
+  add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
+  rm -f "${_REX_PROC_ROOT}/101/cmdline"
+  cat > "${BATS_TEST_TMPDIR}/rexlate" << 'WRAP'
+#!/usr/bin/env bash
+if [[ " $* " == *" ls "* && -s "${MOCK_REX_LOG}.after" ]]; then
+  printf 'claude\0--resume\0%s\0' 0a1b2c3d-0000-4000-8000-000000000001 > "${_REX_PROC_ROOT}/101/cmdline"
+fi
+exec "${REAL_REX}" "$@"
+WRAP
+  chmod +x "${BATS_TEST_TMPDIR}/rexlate"
+  export REAL_REX="${_REX_BIN}" _REX_BIN="${BATS_TEST_TMPDIR}/rexlate"
+  WTIMEOUT=4 run_worker
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"rex-restart: ok: dotfiles / block:u1: claude --resume"* ]]
+}
+
+@test "rex-restart verify: the busy set going empty is logged" {
+  add_pane u1 100 101 claude '{"records":[]}' "${TRUSTED_ABC}"
+  status_seq u1 1 '{"records":[{"state":"working","owner":101}]}'
+  status_seq u1 2 '{"records":[{"state":"done","owner":101}]}'
+  WTIMEOUT=10 run_worker
+  [ "${status}" -eq 0 ]
+  local _re=$'waiting on dotfiles / block:u1\nrex-restart: [0-9]+s: nothing busy'
+  [[ "${output}" =~ ${_re} ]]
+  [ "$(printf '%s\n' "${output}" | command grep -c 'nothing busy')" -eq 1 ]
+}
+
+@test "rex-restart verify: a credential with a line break is logged as not delivered" {
+  printf '%s\n' "NTFY_URL=https://ntfy.test" "NTFY_TOPIC=rr" "NTFY_USER=bruce" "NTFY_PASSWORD=\$'p\\nq'" > "${_REX_RESTART_LOCAL_CFG}"
+  run_worker
+  [ "${status}" -eq 0 ]
+  command grep -qxF -- 'rex-restart: ntfy not delivered: credential contains a line break' "${BATS_TEST_TMPDIR}/w.log"
+}
+
+@test "rex-restart verify: missing credentials are logged as not delivered" {
+  NTFY_OMIT=NTFY_PASSWORD ntfy_cfg
+  run_worker
+  [ "${status}" -eq 0 ]
+  command grep -qxF -- 'rex-restart: ntfy not delivered: credentials missing' "${BATS_TEST_TMPDIR}/w.log"
+}
+
+@test "rex-restart verify: a failed redaction is logged and a withheld notice is sent" {
+  ntfy_cfg
+  mkdir -p "${BATS_TEST_TMPDIR}/failbin"
+  printf '#!/bin/sh\nexit 1\n' > "${BATS_TEST_TMPDIR}/failbin/sed"
+  chmod +x "${BATS_TEST_TMPDIR}/failbin/sed"
+  PATH="${BATS_TEST_TMPDIR}/failbin:${PATH}" run_worker
+  [ "${status}" -eq 0 ]
+  command grep -qxF -- 'rex-restart: ntfy not delivered: redaction failed; sent a withheld notice' "${BATS_TEST_TMPDIR}/w.log"
+  command grep -qF -- 'withheld' "${MOCK_CURL_ARGV}"
+}
+
+@test "rex-restart verify: a failing curl is logged with its exit code" {
+  ntfy_cfg
+  export MOCK_CURL_EXIT=22
+  run_worker
+  [ "${status}" -eq 0 ]
+  command grep -qxF -- 'rex-restart: ntfy not delivered: curl failed (exit 22)' "${BATS_TEST_TMPDIR}/w.log"
+}
+
+@test "rex-restart verify: an unreadable ControlGroup while active is missing and exits 5" {
+  printf 'ActiveState=active\nResult=success\nNRestarts=0\nMainPID=5252\n' > "${BATS_TEST_TMPDIR}/show.after"
+  run_worker
+  [ "${status}" -eq 5 ]
+  [[ "${output}" == *"rex-restart: missing: rex.service control group cannot be read"* ]]
 }
