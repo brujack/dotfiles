@@ -1969,7 +1969,7 @@ _run_pre_push_wired() {
     return 1
   fi
   hash="$(sed -n '/^# >>> push-gates wiring$/,/^# <<< push-gates wiring$/p' "${REPO_ROOT}/scripts/pre-push" | sha256sum | cut -d' ' -f1)"
-  if [[ "${hash}" != "a68b1b5168e8a17363d2db278300ca0811f982b69e3ffe3fe25bd60afba03eb2" ]]; then
+  if [[ "${hash}" != "af792af1bcfd10e3df2345eab908afed915d57448ac15677651da0f76ddf9987" ]]; then
     printf 'push-gates block differs from ai-config docs/templates/pre-push-gates (sha256 %s)\n' "${hash}" >&2
     return 1
   fi
@@ -1981,7 +1981,7 @@ _run_pre_push_wired() {
 @test "wiring: gitleaks-fake matches the sha256 pinned to ai-config docs/templates/gitleaks-fake" {
   local hash fake="${REPO_ROOT}/tests/helpers/gitleaks-fake"
   hash="$(sha256sum < "${fake}" | cut -d' ' -f1)"
-  if [[ "${hash}" != "dc0144d2b82b948d88fdd32b2050e14a02a254d5e0a0a548361dbd4e85198c49" ]]; then
+  if [[ "${hash}" != "fe09388857b4be97ccd4cd6f3cbe472cfa31ecabd2423df8a9668854d8b6c682" ]]; then
     printf 'gitleaks-fake differs from ai-config docs/templates/gitleaks-fake (sha256 %s)\n' "${hash}" >&2
     return 1
   fi
