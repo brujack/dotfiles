@@ -221,6 +221,7 @@ _rr_inventory_read() {
   done < <(jq -r '(.sessions // [])[] | [(.session_id // .id // ""), (.label // "")] | @tsv' <<< "${_listing}")
   for _i in "${!RR_SESSION_IDS[@]}"; do
     _blocks="$("${_rex}" --autostart=false block ls -s "${RR_SESSION_IDS[_i]}" --json)" || return 1
+    jq -e '(.blocks | type) == "array"' <<< "${_blocks}" > /dev/null 2>&1 || return 1
     RR_SESSION_BLOCKS+=("${_blocks}")
   done
 }

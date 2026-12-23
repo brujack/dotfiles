@@ -249,6 +249,47 @@ run_rr_ans() {
   run ! command grep -q -- ' restart rex.service' "${MOCK_CALLS_FILE}"
 }
 
+@test "rex-restart refuses when a block ls prints non-JSON" {
+  printf '{"sessions": [{"session_id": "session:a", "label": "dotfiles"}]}\n' > "${MOCK_REX_LS_FILE}"
+  printf 'not json\n' > "${MOCK_REX_DIR}/blocks/session:a.json"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: cannot list Rex sessions; restarted nothing" ]
+  run ! command grep -q -- ' restart rex.service' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex-restart refuses when a block ls prints a blocks value that is not an array" {
+  printf '{"sessions": [{"session_id": "session:a", "label": "dotfiles"}]}\n' > "${MOCK_REX_LS_FILE}"
+  printf '{"blocks": {}}\n' > "${MOCK_REX_DIR}/blocks/session:a.json"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: cannot list Rex sessions; restarted nothing" ]
+}
+
+@test "rex-restart refuses when a block ls prints nothing" {
+  printf '{"sessions": [{"session_id": "session:a", "label": "dotfiles"}]}\n' > "${MOCK_REX_LS_FILE}"
+  : > "${MOCK_REX_DIR}/blocks/session:a.json"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: cannot list Rex sessions; restarted nothing" ]
+}
+
+@test "rex-restart accepts a block ls with an empty blocks array" {
+  printf '{"sessions": [{"session_id": "session:a", "label": "dotfiles"}]}\n' > "${MOCK_REX_LS_FILE}"
+  printf '{"blocks": []}\n' > "${MOCK_REX_DIR}/blocks/session:a.json"
+  run_rr
+  [ "${status}" -eq 0 ]
+}
+
+@test "rex-restart worker: an initial block ls of the wrong shape refuses with exit 4" {
+  printf '{"sessions": [{"session_id": "session:a", "label": "dotfiles"}]}\n' > "${MOCK_REX_LS_FILE}"
+  printf 'not json\n' > "${MOCK_REX_DIR}/blocks/session:a.json"
+  run_worker
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: cannot list Rex sessions; restarted nothing" ]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
 @test "rex-restart accepts a null sessions value" {
   printf '{"sessions": null}\n' > "${MOCK_REX_LS_FILE}"
   run_rr
@@ -1189,6 +1230,18 @@ status_seq() {
   [ "${status}" -eq 0 ]
   [ "$(restart_calls)" -eq 1 ]
   [ "$(cat "${MOCK_REX_DIR}/.count/block:u1.program_status")" -eq 6 ]
+}
+
+@test "rex-restart worker: a later block ls of the wrong shape is busy, then polling resumes and restarts" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  local _b="${MOCK_REX_DIR}/blocks/session:s1"
+  cp "${_b}.json" "${_b}.1.json"
+  printf 'not json\n' > "${_b}.2.json"
+  cp "${_b}.json" "${_b}.3.json"
+  WTIMEOUT=10 run_worker
+  [ "${status}" -eq 0 ]
+  [ "$(restart_calls)" -eq 1 ]
+  [ "$(cat "${MOCK_REX_DIR}/.count/ls.session:s1")" -ge 3 ]
 }
 
 @test "rex-restart worker: a binary that is current at the final re-check exits 0 without restarting" {
