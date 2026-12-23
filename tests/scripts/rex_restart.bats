@@ -281,6 +281,21 @@ run_rr_ans() {
   [ "${status}" -eq 0 ]
 }
 
+@test "rex-restart refuses when a block ls prints a blocks array holding a non-object" {
+  printf '{"sessions": [{"session_id": "session:a", "label": "dotfiles"}]}\n' > "${MOCK_REX_LS_FILE}"
+  printf '{"blocks": [1]}\n' > "${MOCK_REX_DIR}/blocks/session:a.json"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: cannot list Rex sessions; restarted nothing" ]
+}
+
+@test "rex-restart accepts a block ls whose blocks value is null as zero blocks" {
+  printf '{"sessions": [{"session_id": "session:a", "label": "dotfiles"}]}\n' > "${MOCK_REX_LS_FILE}"
+  printf '{"blocks": null}\n' > "${MOCK_REX_DIR}/blocks/session:a.json"
+  run_rr
+  [ "${status}" -eq 0 ]
+}
+
 @test "rex-restart worker: an initial block ls of the wrong shape refuses with exit 4" {
   printf '{"sessions": [{"session_id": "session:a", "label": "dotfiles"}]}\n' > "${MOCK_REX_LS_FILE}"
   printf 'not json\n' > "${MOCK_REX_DIR}/blocks/session:a.json"
@@ -1262,6 +1277,7 @@ status_seq() {
   [ "${status}" -eq 0 ]
   [ "$(restart_calls)" -eq 1 ]
   [ "$(cat "${MOCK_REX_DIR}/.count/ls.session:s1")" -ge 3 ]
+  [[ "${output}" == *"waiting on cannot list Rex sessions"* ]]
 }
 
 @test "rex-restart worker: a binary that is current at the final re-check exits 0 without restarting" {
