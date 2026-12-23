@@ -309,8 +309,11 @@ Each repo under active work has a tmux session running `claude --remote-control`
   workstation, the `.ssh/config` `Match` lines) updated.
 - `ssh` and git to github.com accept only GitHub's RSA host key, which also ships in
   `.ssh/known_hosts_fleet`. If a pull or push fails with `Host key for github.com has changed`,
-  run `./setup_env.sh -t setup_user` to link that file; if it is linked, compare the key with
-  the `ssh_keys` at <https://api.github.com/meta> before changing anything.
+  check that `~/.ssh/known_hosts_fleet` exists. If it does not, link it by hand from the
+  checkout (`ln -s "$PWD/.ssh/known_hosts_fleet" ~/.ssh/known_hosts_fleet`), because `setup_user`
+  pulls from GitHub before it links the file. If it does, compare the key with the `ssh_keys` at
+  <https://api.github.com/meta> before changing anything. If GitHub rotates the key, update both
+  `.ssh/known_hosts_fleet` and `powershell/bootstrap.ps1`.
 
 Design: `docs/superpowers/specs/2026-11-19-repo-session-management-design.md`; Rex backend:
 `docs/superpowers/specs/2026-12-22-rex-session-backend-design.md`.
