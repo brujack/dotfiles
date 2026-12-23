@@ -518,7 +518,7 @@ TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","abc-123"]}]
   printf '{"clients":[{"connection_state":"connected","info":{"kind":"app","name":"n1","label":"studio"}},{"connection_state":"disconnected","info":{"name":"gone"}},{"connection_state":"connected","info":{"name":"reception"}},{"connection_state":"connected","info":{"kind":"cli","name":"rex"}}]}\n' > "${MOCK_REX_DIR}/clients.json"
   run_rr
   [ "${status}" -eq 0 ]
-  [[ "${output}" == *"2 clients will disconnect: studio, reception"* ]]
+  command grep -qx -- '2 clients will disconnect: studio, reception' <<< "${output}"
 }
 
 @test "rex-restart classify refuses when the client list fails or has the wrong shape" {
@@ -684,4 +684,44 @@ TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","abc-123"]}]
   [ "${status}" -eq 0 ]
   [[ "${output}" == *"waiting on: p?q?r (391)"* ]]
   [[ "${output}" != *$'\x7f'* ]]
+}
+
+@test "rex-restart classify refuses a blocked record even when a later record has an empty state" {
+  add_pane u1 100 101 claude '{"records":[{"state":"blocked","msg":"x","owner":101},{"state":"","owner":101}]}' "${TRUSTED}"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"Claude is waiting on you (x); answer it first"* ]]
+}
+
+@test "rex-restart classify refuses a blocked record with an empty msg and an empty-state sibling" {
+  add_pane u1 100 101 claude '{"records":[{"state":"blocked","msg":"","owner":101},{"owner":101}]}' "${TRUSTED}"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"Claude is waiting on you (); answer it first"* ]]
+}
+
+@test "rex-restart classify treats an owner without a numeric pid as no owner" {
+  local o
+  for o in '{}' '{"pid":null}' '{"pid":"101"}' '"abc"'; do
+    add_pane u1 100 101 claude "{\"records\":[{\"state\":\"blocked\",\"msg\":\"o\",\"owner\":${o}}]}" "${TRUSTED}"
+    run_rr
+    [ "${status}" -eq 4 ]
+    [[ "${output}" == *"Claude is waiting on you (o); answer it first"* ]]
+  done
+}
+
+@test "rex-restart classify keeps raw ids for rex calls and cleans ids, names, states and resume at print" {
+  # The id is a raw ESC byte (add_pane escapes it into the block list); the JSON fixtures
+  # carry the ESC as a \u001b escape, which jq decodes.
+  local esc=$'\e'
+  add_pane u2 200 201 'vi\u001bm'
+  add_pane "u${esc}1" 100 101 claude '{"records":[{"state":"st\u001bate","owner":101}]}' '{"records":[{"trusted":true,"command":["claude","--resume","r\u001b1"]}]}'
+  run_rr
+  [ "${status}" -eq 0 ]
+  [[ "${output}" != *$'\e'* ]]
+  [[ "${output}" == *"block:u?1"* ]]
+  [[ "${output}" == *"other, vi?m"* ]]
+  [[ "${output}" == *"state st?ate"* ]]
+  [[ "${output}" == *"resume claude --resume r?1"* ]]
+  command grep -q -- "block call -b block:u${esc}1 process" "${MOCK_REX_LOG}"
 }

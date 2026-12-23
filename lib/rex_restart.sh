@@ -233,15 +233,14 @@ _rr_block_strays() {
 # _rr_classify_block <label> <block id> <rex> <cgroup root> <control group>: appends one
 # entry to the RR_BLK_* arrays and any refusals. rc 1 when rex or /proc cannot answer.
 _rr_classify_block() {
-  local _label _blk="$2" _rex="$3" _cg="$4" _grp="$5" _bid
-  local _blocked _pjson _shell _fgpid _fgname _kind _pstate="-" _pmsg="" _status _resume=""
+  local _label _blk="$2" _rex="$3" _cg="$4" _grp="$5" _where
+  local _jqmine _blocked _pjson _shell _fgpid _fgname _kind _pstate="-" _pmsg="" _status _resume=""
   local _sline _tpgid _strays="" _note="" _tok _procs _line _skind _scomm _spid
-  _label="$(_rr_clean "$1")"
-  _bid="$(_rr_clean "${_blk}")"
+  _label="$1"
+  _where="$(_rr_clean "${_label}") / $(_rr_clean "${_blk}")"
   _pjson="$("${_rex}" --autostart=false block call -b "${_blk}" process)" || return 1
   jq -e '(.child.pid|type=="number") and (.foreground.pid|type=="number") and ((.foreground.name|type=="string") and (.foreground.name|length>0))' <<< "${_pjson}" > /dev/null 2>&1 || return 1
   IFS=$'\t' read -r _shell _fgpid _fgname < <(jq -r '[.child.pid, .foreground.pid, .foreground.name] | @tsv' <<< "${_pjson}")
-  _fgname="$(_rr_clean "${_fgname}")"
   case ${_fgname} in
     claude) _kind=claude ;;
     bash | zsh | sh | fish) _kind=shell ;;
@@ -250,19 +249,27 @@ _rr_classify_block() {
   if [[ ${_kind} == claude ]]; then
     _status="$("${_rex}" --autostart=false block call -b "${_blk}" program_status)" || return 1
     # Every record owned by the foreground claude (owner {pid} or a bare pid) or carrying no
-    # owner counts: any blocked one refuses (R5); the shown state is the last such record's.
-    IFS=$'\t' read -r _pstate _blocked _pmsg < <(jq -r --argjson p "${_fgpid}" '[.records[]? | select(((.owner // null) | if . == null then true elif type=="object" then .pid == $p else . == $p end))] as $r | [($r | last | .state // "-"), (if any($r[]; .state == "blocked") then "1" else "0" end), ([$r[] | select(.state == "blocked")] | first | .msg // "")] | @tsv' <<< "${_status}") || return 1
+    # usable owner (absent, null, no numeric pid) counts: any blocked one refuses (R5); the
+    # shown state is the last such record's. Each value is its own jq call, so an empty
+    # field can never shift the others.
+    # shellcheck disable=SC2016 # a jq program: $o and $p are jq variables, not shell
+    _jqmine='def mine: (.owner // null) as $o | if ($o | type) == "object" then (if ($o.pid | type) == "number" then $o.pid == $p else true end) elif ($o | type) == "number" then $o == $p else true end;'
+    jq -e --argjson p "${_fgpid}" "${_jqmine}"' any(.records[]?; mine and .state == "blocked")' <<< "${_status}" > /dev/null 2>&1
+    case $? in
+      0) _blocked=1 ;;
+      1) _blocked=0 ;;
+      *) return 1 ;;
+    esac
+    _pstate="$(jq -r --argjson p "${_fgpid}" "${_jqmine}"' [.records[]? | select(mine)] | last | (.state // "-" | tostring) | if . == "" then "-" else . end' <<< "${_status}")" || return 1
+    _pmsg="$(jq -r --argjson p "${_fgpid}" "${_jqmine}"' [.records[]? | select(mine and .state == "blocked")] | first | (.msg // "" | tostring)' <<< "${_status}")" || return 1
     [[ -n ${_pstate} ]] || return 1
-    _pstate="$(_rr_clean "${_pstate}")"
-    _pmsg="$(_rr_clean "${_pmsg}")"
     _resume="$("${_rex}" --autostart=false block call -b "${_blk}" program_resume_records)" || return 1
     _resume="$(jq -er '[.records[]? | select(.trusted == true and (.command | type=="array") and ((.command | map(tostring) | join(" ")) | startswith("claude --resume ")))] | first | if . == null then "" else (.command | map(tostring) | join(" ")) end' <<< "${_resume}")" || return 1
-    _resume="$(_rr_clean "${_resume}")"
     if [[ -z ${_resume} ]]; then
-      RR_REFUSALS_FORCE+=("rex-restart: ${_label} / ${_bid}: no trusted resume record; it would need a manual claude --resume")
+      RR_REFUSALS_FORCE+=("rex-restart: ${_where}: no trusted resume record; it would need a manual claude --resume")
     fi
     if [[ ${_blocked} == 1 ]]; then
-      RR_REFUSALS_HARD+=("rex-restart: ${_label} / ${_bid}: Claude is waiting on you (${_pmsg}); answer it first")
+      RR_REFUSALS_HARD+=("rex-restart: ${_where}: Claude is waiting on you ($(_rr_clean "${_pmsg}")); answer it first")
     fi
   fi
   _sline="$(_rr_stat_fields "${_shell}")" || return 1
@@ -277,13 +284,13 @@ _rr_classify_block() {
   while read -r _skind _spid _scomm; do
     [[ -n ${_skind} ]] || continue
     case ${_skind} in
-      agent) RR_REFUSALS_HARD+=("rex-restart: ${_label} / ${_bid}: ${_scomm} (${_spid}) runs inside rex.service; every shell using it would lose it; start it outside Rex first") ;;
-      tmux) RR_REFUSALS_HARD+=("rex-restart: ${_label} / ${_bid}: a tmux server runs inside rex.service; its sessions would die") ;;
-      stopped) RR_REFUSALS_HARD+=("rex-restart: ${_label} / ${_bid}: ${_scomm} (${_spid}) is stopped; resume or end it first") ;;
+      agent) RR_REFUSALS_HARD+=("rex-restart: ${_where}: ${_scomm} (${_spid}) runs inside rex.service; every shell using it would lose it; start it outside Rex first") ;;
+      tmux) RR_REFUSALS_HARD+=("rex-restart: ${_where}: a tmux server runs inside rex.service; its sessions would die") ;;
+      stopped) RR_REFUSALS_HARD+=("rex-restart: ${_where}: ${_scomm} (${_spid}) is stopped; resume or end it first") ;;
     esac
   done <<< "${_strays}"
   RR_BLK_LABEL+=("${_label}")
-  RR_BLK_ID+=("${_bid}")
+  RR_BLK_ID+=("${_blk}")
   RR_BLK_KIND+=("${_kind}")
   RR_BLK_FGNAME+=("${_fgname}")
   RR_BLK_FGPID+=("${_fgpid}")
@@ -331,9 +338,9 @@ _rr_print_inventory() {
   _clients="$("${_rex}" --autostart=false client ls --json)" || return 1
   jq -e '(.clients | type=="array") and all(.clients[]; type=="object")' <<< "${_clients}" > /dev/null 2>&1 || return 1
   for _i in "${!RR_BLK_ID[@]}"; do
-    _row="${RR_BLK_LABEL[_i]} / ${RR_BLK_ID[_i]}: ${RR_BLK_KIND[_i]}, ${RR_BLK_FGNAME[_i]}"
+    _row="$(_rr_clean "${RR_BLK_LABEL[_i]}") / $(_rr_clean "${RR_BLK_ID[_i]}"): ${RR_BLK_KIND[_i]}, $(_rr_clean "${RR_BLK_FGNAME[_i]}")"
     case ${RR_BLK_KIND[_i]} in
-      claude) _row+=", state ${RR_BLK_STATE[_i]}, resume ${RR_BLK_RESUME[_i]:-none}" ;;
+      claude) _row+=", state $(_rr_clean "${RR_BLK_STATE[_i]}"), resume $(_rr_clean "${RR_BLK_RESUME[_i]:-none}")" ;;
       other) _row+=", will not come back" ;;
     esac
     [[ -z ${RR_BLK_NOTE[_i]} ]] || _row+=", ${RR_BLK_NOTE[_i]}"
