@@ -227,7 +227,7 @@ _rr_inventory_read() {
 
 # Classification (spec Design 1 step 3, Design 3) -------------------------------------
 # Filled by _rr_classify: parallel arrays, one entry per terminal block. RR_BLK_KIND is
-# claude, shell or other; RR_BLK_STRAYS holds one "<kind> <comm> <pid>" line per stray
+# claude, shell or other; RR_BLK_STRAYS holds one "<kind> <pid> <comm>" line per stray
 # (kind agent, tmux, stopped or job). RR_REFUSALS_HARD are refused with or without --force,
 # RR_REFUSALS_FORCE only without it. RR_UNAFFECTED lists Claudes outside rex.service.
 RR_BLK_LABEL=() RR_BLK_ID=() RR_BLK_KIND=() RR_BLK_FGNAME=() RR_BLK_FGPID=()
@@ -1068,18 +1068,10 @@ rex_restart_main() {
   fi
   _rr_refuse_pending || return 4
   if ! _rex_server_stale; then
-    if _rr_service_active; then
-      printf 'rex-restart: rex.service already runs the installed build; nothing to do\n'
-      return 0
-    fi
-    printf 'rex-restart: rex.service is not running; nothing to restart\n' >&2
-    return 4
+    _rr_not_stale_exit
+    return $?
   fi
-  if ! _rr_inventory_read; then
-    printf 'rex-restart: cannot list Rex sessions; restarted nothing\n' >&2
-    return 4
-  fi
-  if ! _rr_classify || ! _rr_print_inventory; then
+  if ! _rr_inventory_read || ! _rr_classify || ! _rr_print_inventory; then
     printf 'rex-restart: cannot list Rex sessions; restarted nothing\n' >&2
     return 4
   fi
