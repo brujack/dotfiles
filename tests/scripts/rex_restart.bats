@@ -296,6 +296,27 @@ run_rr() {
   [ "${output}" = $'ActiveState=active\nMainPID=7' ]
 }
 
+@test "rex-restart _rr_bin ignores its override outside bats" {
+  # Without BATS_TEST_TMPDIR an exported seam must not steer the real front end (spec N5).
+  run env -u BATS_TEST_TMPDIR bash -c 'source "$1/lib/rex_restart.sh"; printf %s "$(_rr_bin /evil real)"' _ "${REPO_ROOT}"
+  [ "${output}" = "real" ]
+}
+
+@test "rex-restart never reaches a real rex when only _REX_BIN is unset" {
+  # systemctl and /proc seams stay set, so the front end gets past R2 and reaches the
+  # listing; with _REX_BIN unset it must fail closed, not run the rex on PATH.
+  fake="${BATS_TEST_TMPDIR}/fakebin"
+  mkdir -p "${fake}"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\nexit 0\n' "${BATS_TEST_TMPDIR}/fake-rex.log" > "${fake}/rex"
+  chmod +x "${fake}/rex"
+  printf '{"sessions": []}\n' > "${MOCK_REX_LS_FILE}"
+  unset _REX_BIN
+  PATH="${fake}:${PATH}" run_rr
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"rex-restart: cannot list Rex sessions; restarted nothing" ]]
+  [ ! -e "${BATS_TEST_TMPDIR}/fake-rex.log" ]
+}
+
 @test "rex-restart never reaches a real systemctl or rex when its seams are unset" {
   # Fakes on PATH record any call. _rex_server_stale keeps its own default (the doctor
   # and install paths), so exactly one `show` may reach the fake systemctl; the front
