@@ -1454,6 +1454,24 @@ STUB
   [ "$(restart_calls)" -eq 0 ]
 }
 
+# sleep_probe: put a `sleep` wrapper first on a PATH kept in SLEEP_PATH. It records every call in
+# sleep-called and, when fd 8 (the lock) is open in the sleep process, a line in sleep-fd8, then
+# runs the real sleep. Only the worker is started with SLEEP_PATH, so the test's own sleeps are
+# never recorded.
+sleep_probe() {
+  local _real _dir="${BATS_TEST_TMPDIR}/sleep-bin"
+  _real="$(command -v sleep)"
+  mkdir -p "${_dir}"
+  cat > "${_dir}/sleep" << STUB
+#!/usr/bin/env bash
+printf 'called\\n' >> "${BATS_TEST_TMPDIR}/sleep-called"
+[[ -e /proc/self/fd/8 ]] && printf 'open\\n' >> "${BATS_TEST_TMPDIR}/sleep-fd8"
+exec "${_real}" "\$@"
+STUB
+  chmod +x "${_dir}/sleep"
+  SLEEP_PATH="${_dir}:${PATH}"
+}
+
 @test "rex-restart worker: the lock is on fd 8 while it waits and no child holds fd 8" {
   add_pane u1 100 101 claude '{"records":[{"state":"working","owner":101}]}' "${TRUSTED}"
   local _w="${BATS_TEST_TMPDIR}/rex-fd" _kids="${BATS_TEST_TMPDIR}/kid-fd8"
@@ -1472,7 +1490,8 @@ exec "${REPO_ROOT}/tests/stubs/rex-restart-systemctl" "\$@"
 STUB
   chmod +x "${_sc}"
   export _REX_SYSTEMCTL_BIN="${_sc}"
-  "${SCRIPT}" --worker --run t --poll 1 --timeout 3 --verify 1 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > /dev/null 2>&1 3>&- &
+  sleep_probe
+  PATH="${SLEEP_PATH}" "${SCRIPT}" --worker --run t --poll 1 --timeout 3 --verify 1 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > /dev/null 2>&1 3>&- &
   local _pid=$! _i _held=0 _link
   for _i in $(seq 1 40); do
     _link="$(readlink "/proc/${_pid}/fd/8" 2> /dev/null || true)"
@@ -1485,6 +1504,18 @@ STUB
   [ "${_held}" -gt 0 ]
   [ ! -e "${_kids}" ]
   [ ! -e "${_scfd}" ]
+  [ -s "${BATS_TEST_TMPDIR}/sleep-called" ]
+  [ ! -e "${BATS_TEST_TMPDIR}/sleep-fd8" ]
+}
+
+@test "rex-restart worker: no sleep of the verify loop holds fd 8" {
+  ln -sfn '/usr/bin/rex (deleted)' "${_REX_PROC_ROOT}/5252/exe"
+  sleep_probe
+  PATH="${SLEEP_PATH}" run "${SCRIPT}" --worker --run t --poll 1 --timeout 4 --verify 2 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null
+  [ "${status}" -eq 5 ]
+  [[ "${output}" == *"missing: rex.service still runs the replaced binary"* ]]
+  [ -s "${BATS_TEST_TMPDIR}/sleep-called" ]
+  [ ! -e "${BATS_TEST_TMPDIR}/sleep-fd8" ]
 }
 
 # wrap_rex <body>: a _REX_BIN wrapper that runs the mock, then <body> with n = the number
