@@ -2048,13 +2048,13 @@ wait_restart_call() {
   PANE_LABEL=$'la\033[31mbel' add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
   run_worker
   [ "${status}" -eq 0 ]
-  [[ "${output}" == *'rex-restart: ok: la\?\[31mbel / block:u1: claude --resume '* ]]
+  [[ "${output}" == *'rex-restart: ok: la?[31mbel / block:u1: claude --resume '* ]]
   [[ "${output}" != *$'\033'* ]]
   rm -f "${_REX_PROC_ROOT}/101/cmdline"
   : > "${MOCK_CALLS_FILE}"
   run_worker
   [ "${status}" -eq 5 ]
-  [[ "${output}" == *'rex-restart: missing: la\?\[31mbel / block:u1: claude --resume '* ]]
+  [[ "${output}" == *'rex-restart: missing: la?[31mbel / block:u1: claude --resume '* ]]
   [[ "${output}" != *$'\033'* ]]
 }
 
@@ -2131,10 +2131,21 @@ WRAP
   [ "$(wc -l < "${MOCK_REX_LOG}.after")" -eq 1 ]
 }
 
-@test "rex-restart verify: a label with a space is shell-quoted on the ok line" {
+@test "rex-restart verify: a label with a space is printed as is on the ok line" {
   PANE_LABEL='my repo' add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
   run_worker
   [ "${status}" -eq 0 ]
-  [[ "${output}" == *'rex-restart: ok: session session:s1 (my\ repo)'* ]]
-  [[ "${output}" == *'rex-restart: ok: my\ repo / block:u1: claude --resume '* ]]
+  [[ "${output}" == *'rex-restart: ok: session session:s1 (my repo)'* ]]
+  [[ "${output}" == *'rex-restart: ok: my repo / block:u1: claude --resume '* ]]
+}
+
+@test "rex-restart verify: a secret-shaped label with a space is redacted in the ntfy body" {
+  ntfy_cfg
+  PANE_LABEL='Bearer abcdef0123456789xyz' add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
+  rm -f "${_REX_PROC_ROOT}/101/cmdline"
+  run_worker
+  [ "${status}" -eq 5 ]
+  command grep -qF -- 'verify failed' "${MOCK_CURL_ARGV}"
+  command grep -qF -- '[REDACTED]' "${MOCK_CURL_ARGV}"
+  run ! command grep -qF -- abcdef0123456789xyz "${MOCK_CURL_ARGV}"
 }

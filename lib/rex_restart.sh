@@ -834,7 +834,7 @@ _rr_verify_sessions() {
   _rex="$(_rr_bin "${_REX_BIN:-}" rex)"
   _listing="$("${_rex}" --autostart=false ls --json 2> /dev/null)" || _listing=""
   for _i in "${!RR_SESSION_IDS[@]}"; do
-    _what="session $(_rr_q "${RR_SESSION_IDS[_i]}") ($(_rr_q "${RR_SESSION_LABELS[_i]}"))"
+    _what="session $(_rr_clean "${RR_SESSION_IDS[_i]}") ($(_rr_clean "${RR_SESSION_LABELS[_i]}"))"
     if jq -e --arg id "${RR_SESSION_IDS[_i]}" 'any(.sessions[]?; (.session_id // .id) == $id)' <<< "${_listing}" > /dev/null 2>&1; then
       RR_WOK+=("${_what}")
     else
@@ -844,7 +844,8 @@ _rr_verify_sessions() {
 }
 
 # _rr_q <text>: prints <text> cleaned of control bytes and shell-quoted, so a printed command
-# can be pasted into a shell whatever Rex reported.
+# can be pasted into a shell whatever Rex reported. Only for pasteable commands: descriptive
+# text feeds the ntfy body, and quoting there could split a secret pattern past redaction.
 _rr_q() {
   local _v
   printf -v _v '%q' "$(_rr_clean "$1")"
@@ -868,7 +869,7 @@ _rr_verify_panes() {
   for _i in "${!RR_BLK_ID[@]}"; do
     [[ ${RR_BLK_KIND[_i]} == claude && -n ${RR_BLK_RESUME[_i]} ]] || continue
     _uuid="$(_rr_resume_uuid "${RR_BLK_RESUME[_i]}")"
-    _where="$(_rr_q "${RR_BLK_LABEL[_i]}") / $(_rr_q "${RR_BLK_ID[_i]}")"
+    _where="$(_rr_clean "${RR_BLK_LABEL[_i]}") / $(_rr_clean "${RR_BLK_ID[_i]}")"
     if [[ ! ${_uuid} =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
       RR_WMISSING+=("${_where}: resume uuid not valid")
       continue
