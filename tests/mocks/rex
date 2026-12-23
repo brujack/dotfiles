@@ -32,5 +32,48 @@ case "${1:-}" in
     printf '{"session_id":"session:mock"}\n'
     exit "${MOCK_REX_NEW_EXIT:-0}"
     ;;
+  block)
+    # Fixtures under MOCK_REX_DIR: blocks/<sid>.json for `block ls -s <sid>`;
+    # call/<blk>/<method>.<n>.json for the n-th `block call -b <blk> <method>`
+    # (n from a per-file counter in .count/, else the highest n present, else <method>.json).
+    if [[ -n "${MOCK_REX_BLOCK_EXIT:-}" ]]; then exit "${MOCK_REX_BLOCK_EXIT}"; fi
+    [[ -n "${MOCK_REX_DIR:-}" ]] || exit 0
+    case "${2:-}" in
+      ls)
+        [[ "${3:-}" == -s ]] && cat "${MOCK_REX_DIR}/blocks/${4:-}.json" 2> /dev/null
+        exit 0
+        ;;
+      call)
+        if [[ "${3:-}" == -b ]]; then
+          _blk="${4:-}"
+          _method="${5:-}"
+          _cdir="${MOCK_REX_DIR}/call/${_blk}"
+          mkdir -p "${MOCK_REX_DIR}/.count"
+          _cfile="${MOCK_REX_DIR}/.count/${_blk}.${_method}"
+          _n=$(($(cat "${_cfile}" 2> /dev/null || printf 0) + 1))
+          printf '%s\n' "${_n}" > "${_cfile}"
+          if [[ -r "${_cdir}/${_method}.${_n}.json" ]]; then
+            cat "${_cdir}/${_method}.${_n}.json"
+          else
+            _last=""
+            for _f in "${_cdir}/${_method}".*.json; do
+              [[ -e "${_f}" ]] && _last="${_f}"
+            done
+            if [[ -n "${_last}" ]]; then
+              cat "${_last}"
+            else
+              cat "${_cdir}/${_method}.json" 2> /dev/null
+            fi
+          fi
+        fi
+        exit 0
+        ;;
+    esac
+    ;;
+  client)
+    if [[ -n "${MOCK_REX_BLOCK_EXIT:-}" ]]; then exit "${MOCK_REX_BLOCK_EXIT}"; fi
+    [[ -n "${MOCK_REX_DIR:-}" ]] && cat "${MOCK_REX_DIR}/clients.json" 2> /dev/null
+    exit 0
+    ;;
 esac
 exit 0

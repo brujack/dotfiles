@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# rex-restart [--poll <s>] [--timeout <s>] [--verify <s>] [--log <path>] [--force] [--dry-run]
+# Operator-run: restart rex.service once every Claude pane is idle. The logic lives in
+# lib/rex_restart.sh; this file only resolves its own path and dispatches.
+# Linux-only: needs systemd --user.
+
+_self="$(readlink -f "${BASH_SOURCE[0]}")"
+# shellcheck source=../lib/rex_restart.sh
+source "${_self%/*}/../lib/rex_restart.sh" || {
+  printf 'rex-restart: cannot load lib/rex_restart.sh (%s/../lib/rex_restart.sh)\n' "${_self%/*}" >&2
+  exit 1
+}
+
+rex_restart_main "$@"
