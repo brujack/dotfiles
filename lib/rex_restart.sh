@@ -122,6 +122,8 @@ _rr_settings() {
   _rr_posint "${RR_POLL}" && _rr_posint "${RR_TIMEOUT}" && _rr_posint "${RR_VERIFY}" || return 2
   RR_RUN="$(_rr_seam "${_REX_RESTART_NOW:-}" "$(date -u +%Y%m%dT%H%M%S)")"
   [[ -n ${RR_LOG} ]] || RR_LOG="${XDG_STATE_HOME:-${HOME}/.local/state}/rex-restart/${RR_RUN}.log"
+  # The unit runs in its own working directory, so a relative path must be fixed here.
+  [[ ${RR_LOG} == /* ]] || RR_LOG="${PWD}/${RR_LOG}"
 }
 
 # _rr_confirm: the R8 prompt; rc 0 only on y or yes (case-insensitive), else 130
@@ -129,7 +131,7 @@ _rr_settings() {
 _rr_confirm() {
   local _ans=""
   printf 'Restart rex.service when every Claude pane is idle? [y/N] '
-  read -r _ans || _ans=""
+  IFS= read -r _ans || _ans=""
   printf '\n'
   case ${_ans,,} in
     y | yes) return 0 ;;
@@ -145,7 +147,8 @@ _rr_detach() {
   _sd="$(_rr_bin "${_REX_RESTART_SYSTEMD_RUN:-}" systemd-run)"
   [[ ${RR_FORCE} -eq 1 ]] && _extra+=(--force)
   [[ ${RR_DRYRUN} -eq 1 ]] && _extra+=(--dry-run)
-  if ! mkdir -p "${RR_LOG%/*}" 2> /dev/null || ! "${_sd}" --user "--unit=${_unit}" --collect --quiet -E "PATH=${PATH}" -- \
+  # shellcheck disable=SC2174 # mode 700 is wanted on the leaf log dir only; parents keep the umask
+  if ! mkdir -p -m 700 "$(dirname "${RR_LOG}")" 2> /dev/null || ! "${_sd}" --user "--unit=${_unit}" --collect --quiet -E "PATH=${PATH}" -- \
     "${REX_RESTART_SELF:-rex-restart}" --worker --run "${RR_RUN}" --poll "${RR_POLL}" \
     --timeout "${RR_TIMEOUT}" --verify "${RR_VERIFY}" --log "${RR_LOG}" "${_extra[@]}"; then
     printf 'rex-restart: could not start the detached run; restarted nothing\n' >&2
@@ -181,6 +184,15 @@ _rr_pending_unit() {
   _unit="${_out%%[[:space:]]*}"
   [[ -n ${_unit} ]] || return 1
   printf '%s\n' "${_unit}"
+}
+
+# _rr_refuse_pending: rc 1 after printing the R23 message when a rex-restart unit is active.
+_rr_refuse_pending() {
+  local _unit
+  if _unit="$(_rr_pending_unit)"; then
+    printf 'rex-restart: run %s is already pending; cancel it with systemctl --user stop %s\n' "${_unit}" "${_unit}" >&2
+    return 1
+  fi
 }
 
 # _rr_service_active: rc 0 when rex.service reports ActiveState=active.
@@ -459,10 +471,7 @@ rex_restart_main() {
     printf 'rex-restart: needs a terminal to confirm; restarted nothing\n' >&2
     return 4
   fi
-  if _unit="$(_rr_pending_unit)"; then
-    printf 'rex-restart: run %s is already pending; cancel it with systemctl --user stop %s\n' "${_unit}" "${_unit}" >&2
-    return 4
-  fi
+  _rr_refuse_pending || return 4
   if ! _rex_server_stale; then
     if _rr_service_active; then
       printf 'rex-restart: rex.service already runs the installed build; nothing to do\n'
@@ -481,6 +490,8 @@ rex_restart_main() {
   fi
   _rr_refusals || return 4
   _rr_confirm || return 130
+  # Another front end may have started a unit while this one waited at the prompt.
+  _rr_refuse_pending || return 4
   _rr_detach
 }
 

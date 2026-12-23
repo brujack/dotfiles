@@ -754,7 +754,7 @@ TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","abc-123"]}]
 
 @test "rex-restart detach: answers other than y or yes exit 130 with no systemd-run call" {
   local _a
-  for _a in n N no "" maybe "yes please" " " yy; do
+  for _a in n N no "" maybe "yes please" " " yy ye yess " yes " "y "; do
     rm -f "${MOCK_SDRUN_ARGV}"
     run_rr_ans "${_a}"
     [ "${status}" -eq 130 ]
@@ -875,4 +875,78 @@ TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","abc-123"]}]
   run "${SCRIPT}" --worker --run 20261223T120000 --poll 5 --timeout 60 --verify 60 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null
   [ "${status}" -eq 0 ]
   [ ! -e "${MOCK_SDRUN_ARGV}" ]
+}
+
+@test "rex-restart detach: a relative --log is made absolute against the working directory" {
+  mkdir -p "${BATS_TEST_TMPDIR}/cwd"
+  cd "${BATS_TEST_TMPDIR}/cwd"
+  run_rr_ans y --log my.log
+  [ "${status}" -eq 0 ]
+  command grep -qxF -- "${PWD}/my.log" "${MOCK_SDRUN_ARGV}"
+  [[ "${output}" == *"result goes to ntfy and ${PWD}/my.log;"* ]]
+  [ ! -e "${PWD}/my.log" ]
+}
+
+@test "rex-restart detach: the log's parent tree is created, mode 700 on the leaf" {
+  run_rr_ans y --log "${BATS_TEST_TMPDIR}/a/b/c.log"
+  [ "${status}" -eq 0 ]
+  [ -d "${BATS_TEST_TMPDIR}/a/b" ]
+  [ ! -e "${BATS_TEST_TMPDIR}/a/b/c.log" ]
+  [ "$(stat -c %a "${BATS_TEST_TMPDIR}/a/b")" = 700 ]
+}
+
+@test "rex-restart detach: the default state directory exists after the detach" {
+  run_rr_ans y
+  [ "${status}" -eq 0 ]
+  [ -d "${XDG_STATE_HOME}/rex-restart" ]
+}
+
+@test "rex-restart detach: a log directory that cannot be created exits 6 with the failure line" {
+  : > "${BATS_TEST_TMPDIR}/afile"
+  run_rr_ans y --log "${BATS_TEST_TMPDIR}/afile/sub/x.log"
+  [ "${status}" -eq 6 ]
+  [[ "${output}" == *"rex-restart: could not start the detached run; restarted nothing" ]]
+  [ ! -e "${MOCK_SDRUN_ARGV}" ]
+}
+
+@test "rex-restart detach: a unit that appears while the prompt waits is refused with exit 4" {
+  local _w="${BATS_TEST_TMPDIR}/sc-wrap" _n="${BATS_TEST_TMPDIR}/lu-count"
+  cat > "${_w}" << STUB
+#!/usr/bin/env bash
+if [[ "\$2" == list-units ]]; then
+  c=\$(cat "${_n}" 2> /dev/null || printf 0)
+  printf '%s' \$((c + 1)) > "${_n}"
+  if [[ \${c} -ge 1 ]]; then
+    printf '%s\\n' "rex-restart-777.service loaded active running rex-restart"
+    exit 0
+  fi
+fi
+exec "${_REX_SYSTEMCTL_BIN}" "\$@"
+STUB
+  chmod +x "${_w}"
+  export _REX_SYSTEMCTL_BIN="${_w}"
+  run_rr_ans y
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"rex-restart: run rex-restart-777.service is already pending; cancel it with systemctl --user stop rex-restart-777.service" ]]
+  [ ! -e "${MOCK_SDRUN_ARGV}" ]
+}
+
+@test "rex-restart detach: the worker path is the real file through a symlink and a relative path" {
+  local _real
+  _real="$(readlink -f "${SCRIPT}")"
+  ln -s "${SCRIPT}" "${BATS_TEST_TMPDIR}/link-rr"
+  run "${BATS_TEST_TMPDIR}/link-rr" <<< "y"
+  [ "${status}" -eq 0 ]
+  command grep -qxF -- "${_real}" "${MOCK_SDRUN_ARGV}"
+  rm -f "${MOCK_SDRUN_ARGV}"
+  cd "${REPO_ROOT}"
+  run bin/rex-restart <<< "y"
+  [ "${status}" -eq 0 ]
+  command grep -qxF -- "${_real}" "${MOCK_SDRUN_ARGV}"
+}
+
+@test "rex-restart detach: a PATH entry with a space is one PATH= argument" {
+  PATH="${PATH}:/opt/with space/bin" run_rr_ans y
+  [ "${status}" -eq 0 ]
+  command grep -qxF -- "PATH=${PATH}:/opt/with space/bin" "${MOCK_SDRUN_ARGV}"
 }
