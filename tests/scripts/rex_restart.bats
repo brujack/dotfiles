@@ -754,7 +754,7 @@ TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","abc-123"]}]
 
 @test "rex-restart detach: answers other than y or yes exit 130 with no systemd-run call" {
   local _a
-  for _a in n N no "" maybe "yes please" " " yy ye yess " yes " "y "; do
+  for _a in n N no "" maybe "yes please" " " yy ye yess " yes " "y " 'y\' '\yes'; do
     rm -f "${MOCK_SDRUN_ARGV}"
     run_rr_ans "${_a}"
     [ "${status}" -eq 130 ]
