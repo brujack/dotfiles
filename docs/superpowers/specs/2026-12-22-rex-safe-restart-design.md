@@ -407,3 +407,48 @@ Report: [round1.md](2026-12-22-rex-safe-restart-design.external-review/round1.md
 | F1.8 | Fixed | The comm allowlist now only selects refusals (agent, tmux); the taxonomy is refuse or wait, with no kill kind. | unjudged | |
 
 Stopped: reviewer recommended stopping in round 1
+
+## Gate results
+
+### V3 (2026-12-23, workstation, rex 1.1.0~alpha.3642, systemd user manager)
+
+Pass. A throwaway Rex session ran, inside its pane, `cat /proc/self/cgroup`, then
+`systemd-run --user --wait --pipe --quiet cat /proc/self/cgroup`, then
+`systemd-run --user --scope --quiet --collect -- cat /proc/self/cgroup`:
+
+- pane (positive control): `0::/user.slice/user-1000.slice/user@1000.service/app.slice/rex.service/terminal-01a2a0b6-…`
+- transient unit: `0::/…/app.slice/run-p2279573-i6494001.service`, rc 0
+- scope: `0::/…/app.slice/run-p2279579-i6494002.scope`, rc 0, output printed to the pane
+
+### V2 (2026-12-23, workstation, rex 1.1.0~alpha.3642)
+
+(a), (b), (c) and (d) pass; (e) is not yet run (it needs the operator's OK to restart
+workstation's `rex.service`).
+
+- **(a)** A throwaway session created with `repo-session`'s exact argv (`zsh -ic 'claude
+  --name "$(basename "$PWD")" --remote-control; exec zsh'`, in `~/git-repos/personal/dotfiles`):
+  at 3, 8 and 15 s, with no turn taken, `program_status` held one record
+  `{"state":"idle","owner":2282632}` and the pane's foreground was `claude` pid 2282632.
+  So a fresh Claude reports before its first turn, and `idle` does occur (the
+  Measurements table never saw it). The tool turn is covered by V1's probe, which used
+  the same argv plus a starting prompt after `--`: `working` from 3 s, `done` at the end,
+  owner the foreground `claude`. A turn can carry two records from the same owner at
+  once, so "the latest record" in R11 must be well defined when a status call returns
+  several.
+- **(b)** That pane's `cgroup.procs`: `zsh` (parent the rex server, 1084815), `claude`
+  (parent that zsh) and four `node-MainThread` children of `claude`. Nothing else;
+  keychain reused the existing agent (pid 6812, outside Rex).
+- **(c)** In a shell pane started as `zsh -ic "setsid -f sleep 300; exec zsh"`, the
+  `sleep` stayed in the pane's `terminal-<block>` cgroup with parent 3735, the user
+  manager, not the rex server. Rex is not a child subreaper.
+- **(d)** That shell pane's `cgroup.procs` held the shell (`zsh`, 2280181) and the probe's
+  own `sleep`, nothing else; `program_status` was `{"records":[]}` and the foreground was
+  `zsh`.
+
+### V1 (2026-12-23, workstation, rex 1.1.0~alpha.3642, Claude Code current)
+
+Pass. Same argv as V2(a), plus `--allowedTools "Bash(sleep 45)" -- "<prompt>"`, asking for
+one background subagent (`run_in_background: true`) that runs `sleep 45`, and an immediate
+reply. `program_status` (owner the foreground `claude`, 2289669) read `working` from 3 s
+through 61 s and `done` at 67 s with msg `background subagent finished sleep 45, replied
+done`. A background subagent keeps the pane `working`, as a background shell does.
