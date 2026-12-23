@@ -67,24 +67,91 @@ _rr_usage() {
   printf 'usage: rex-restart [--poll <s>] [--timeout <s>] [--verify <s>] [--log <path>] [--force] [--dry-run]\n' >&2
 }
 
-# _rr_parse_args "$@": rc 2 on any unknown argument or a flag missing its value. Only
-# validates; the classification and worker tasks add the settings they consume.
+# Settings filled by _rr_parse_args (flags) and _rr_settings (environment and defaults).
+RR_POLL="" RR_TIMEOUT="" RR_VERIFY="" RR_LOG="" RR_DRYRUN=0 RR_WORKER=0 RR_RUN=""
+
+# _rr_posint <value>: rc 0 when <value> is a positive decimal integer.
+_rr_posint() {
+  [[ ${1:-} =~ ^[1-9][0-9]*$ ]]
+}
+
+# _rr_parse_args "$@": rc 2 on any unknown argument, a flag missing its value or a
+# non-positive-integer --poll/--timeout/--verify. --worker and --run are the detached
+# run's own flags (see rex_restart_main).
 _rr_parse_args() {
-  RR_FORCE=0
+  RR_FORCE=0 RR_DRYRUN=0 RR_WORKER=0 RR_POLL="" RR_TIMEOUT="" RR_VERIFY="" RR_LOG="" RR_RUN=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --poll | --timeout | --verify | --log)
+      --poll | --timeout | --verify)
+        [[ $# -ge 2 ]] && _rr_posint "$2" || return 2
+        case "$1" in
+          --poll) RR_POLL="$2" ;;
+          --timeout) RR_TIMEOUT="$2" ;;
+          --verify) RR_VERIFY="$2" ;;
+        esac
+        shift 2
+        ;;
+      --log | --run)
         [[ $# -ge 2 ]] || return 2
+        if [[ $1 == --log ]]; then RR_LOG="$2"; else RR_RUN="$2"; fi
         shift 2
         ;;
       --force)
         RR_FORCE=1
         shift
         ;;
-      --dry-run) shift ;;
+      --dry-run)
+        RR_DRYRUN=1
+        shift
+        ;;
+      --worker)
+        RR_WORKER=1
+        shift
+        ;;
       *) return 2 ;;
     esac
   done
+}
+
+# _rr_settings: resolve poll, timeout and verify (flag, else environment, else default)
+# and the run id; rc 2 when an environment value is not a positive integer.
+_rr_settings() {
+  [[ -n ${RR_POLL} ]] || RR_POLL="${REX_RESTART_POLL-5}"
+  [[ -n ${RR_TIMEOUT} ]] || RR_TIMEOUT="${REX_RESTART_TIMEOUT-43200}"
+  [[ -n ${RR_VERIFY} ]] || RR_VERIFY="${REX_RESTART_VERIFY-60}"
+  _rr_posint "${RR_POLL}" && _rr_posint "${RR_TIMEOUT}" && _rr_posint "${RR_VERIFY}" || return 2
+  RR_RUN="$(_rr_seam "${_REX_RESTART_NOW:-}" "$(date -u +%Y%m%dT%H%M%S)")"
+  [[ -n ${RR_LOG} ]] || RR_LOG="${XDG_STATE_HOME:-${HOME}/.local/state}/rex-restart/${RR_RUN}.log"
+}
+
+# _rr_confirm: the R8 prompt; rc 0 only on y or yes (case-insensitive), else 130
+# (including end of input).
+_rr_confirm() {
+  local _ans=""
+  printf 'Restart rex.service when every Claude pane is idle? [y/N] '
+  read -r _ans || _ans=""
+  printf '\n'
+  case ${_ans,,} in
+    y | yes) return 0 ;;
+  esac
+  return 130
+}
+
+# _rr_detach: R9; start the worker as a transient user unit with every setting a flag.
+# rc 0 started, 6 systemd-run failed. The worker path is bin/rex-restart's own, exported
+# as REX_RESTART_SELF.
+_rr_detach() {
+  local _sd _unit="rex-restart-${RR_RUN}" _extra=()
+  _sd="$(_rr_bin "${_REX_RESTART_SYSTEMD_RUN:-}" systemd-run)"
+  [[ ${RR_FORCE} -eq 1 ]] && _extra+=(--force)
+  [[ ${RR_DRYRUN} -eq 1 ]] && _extra+=(--dry-run)
+  if ! mkdir -p "${RR_LOG%/*}" 2> /dev/null || ! "${_sd}" --user "--unit=${_unit}" --collect --quiet -E "PATH=${PATH}" -- \
+    "${REX_RESTART_SELF:-rex-restart}" --worker --run "${RR_RUN}" --poll "${RR_POLL}" \
+    --timeout "${RR_TIMEOUT}" --verify "${RR_VERIFY}" --log "${RR_LOG}" "${_extra[@]}"; then
+    printf 'rex-restart: could not start the detached run; restarted nothing\n' >&2
+    return 6
+  fi
+  printf 'rex-restart: started %s; result goes to ntfy and %s; cancel with systemctl --user stop %s\n' "${_unit}" "${RR_LOG}" "${_unit}"
 }
 
 # _rr_have_terminal: rc 0 when stdin and stdout are both terminals. Under bats
@@ -382,6 +449,12 @@ rex_restart_main() {
     _rr_usage
     return 2
   fi
+  # The detached run (Task 6 implements it): accepted and a no-op until then.
+  [[ ${RR_WORKER} -eq 1 ]] && return 0
+  _rr_settings || {
+    _rr_usage
+    return 2
+  }
   if ! _rr_have_terminal; then
     printf 'rex-restart: needs a terminal to confirm; restarted nothing\n' >&2
     return 4
@@ -407,8 +480,8 @@ rex_restart_main() {
     return 4
   fi
   _rr_refusals || return 4
-  # The prompt and the detach follow here (later tasks).
-  return 0
+  _rr_confirm || return 130
+  _rr_detach
 }
 
 [[ "${BASH_SOURCE[0]}" != "${0}" ]] && return 0

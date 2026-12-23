@@ -24,6 +24,10 @@ setup() {
   export MOCK_REX_LOG="${BATS_TEST_TMPDIR}/rex.log"
   export MOCK_CALLS_FILE="${BATS_TEST_TMPDIR}/systemctl.log"
   export MOCK_RR_SHOW="${BATS_TEST_TMPDIR}/show"
+  export MOCK_SDRUN_ARGV="${BATS_TEST_TMPDIR}/sdrun.argv"
+  export _REX_RESTART_SYSTEMD_RUN="${BATS_TEST_TMPDIR}/systemd-run"
+  export _REX_RESTART_NOW="20261223T120000"
+  make_systemd_run_stub
   mkdir -p "${MOCK_REX_DIR}/blocks" "${_REX_PROC_ROOT}" "${_CGROUP_ROOT}"
   printf '{"clients": []}\n' > "${MOCK_REX_DIR}/clients.json"
   : > "${MOCK_REX_LOG}"
@@ -39,6 +43,17 @@ setup() {
   printf '{"sessions": []}\n' > "${MOCK_REX_LS_FILE}"
 }
 
+# A recording systemd-run stub: one argv word per line in MOCK_SDRUN_ARGV; exits
+# MOCK_SDRUN_EXIT (default 0). Never reaches a real systemd-run.
+make_systemd_run_stub() {
+  cat > "${_REX_RESTART_SYSTEMD_RUN}" << 'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "${MOCK_SDRUN_ARGV}"
+exit "${MOCK_SDRUN_EXIT:-0}"
+STUB
+  chmod +x "${_REX_RESTART_SYSTEMD_RUN}"
+}
+
 RR_CG=/user.slice/app.slice/rex.service
 
 # set_show <ActiveState> <MainPID>: what `systemctl --user show rex.service` reports.
@@ -47,8 +62,17 @@ set_show() {
 }
 
 # Run the script from a non-terminal stdin, as bats does; the terminal seam is separate.
+# The confirmation prompt (R8) reads stdin; the default answer is yes, so a test of the
+# classification or a refusal reaches the same end it did before the prompt existed.
 run_rr() {
-  run "${SCRIPT}" "$@" < /dev/null
+  run "${SCRIPT}" "$@" <<< "y"
+}
+
+# run_rr_ans <answer> [args]: run with stdin holding exactly <answer> and a newline.
+run_rr_ans() {
+  local _ans="$1"
+  shift
+  run "${SCRIPT}" "$@" <<< "${_ans}"
 }
 
 @test "rex-restart without a terminal refuses and makes no rex call" {
@@ -724,4 +748,131 @@ TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","abc-123"]}]
   [[ "${output}" == *"state st?ate"* ]]
   [[ "${output}" == *"resume claude --resume r?1"* ]]
   command grep -q -- "block call -b block:u${esc}1 process" "${MOCK_REX_LOG}"
+}
+
+# --- confirm and detach (R8, R9) ---
+
+@test "rex-restart detach: answers other than y or yes exit 130 with no systemd-run call" {
+  local _a
+  for _a in n N no "" maybe "yes please" " " yy; do
+    rm -f "${MOCK_SDRUN_ARGV}"
+    run_rr_ans "${_a}"
+    [ "${status}" -eq 130 ]
+    [ ! -e "${MOCK_SDRUN_ARGV}" ]
+  done
+}
+
+@test "rex-restart detach: end of input on the prompt exits 130 with no systemd-run call" {
+  run "${SCRIPT}" < /dev/null
+  [ "${status}" -eq 130 ]
+  [ ! -e "${MOCK_SDRUN_ARGV}" ]
+}
+
+@test "rex-restart detach: prompt text is the R8 question" {
+  run_rr_ans n
+  [[ "${output}" == *"Restart rex.service when every Claude pane is idle? [y/N]"* ]]
+}
+
+@test "rex-restart detach: y, yes, Y and YES start the worker" {
+  local _a
+  for _a in y yes Y YES Yes; do
+    rm -f "${MOCK_SDRUN_ARGV}"
+    run_rr_ans "${_a}"
+    [ "${status}" -eq 0 ]
+    [ -s "${MOCK_SDRUN_ARGV}" ]
+  done
+}
+
+@test "rex-restart detach: systemd-run gets the exact argv with the defaults" {
+  run_rr_ans y
+  [ "${status}" -eq 0 ]
+  local _self _want
+  _self="$(readlink -f "${SCRIPT}")"
+  _want="$(printf '%s\n' --user --unit=rex-restart-20261223T120000 --collect --quiet -E "PATH=${PATH}" -- "${_self}" --worker --run 20261223T120000 --poll 5 --timeout 43200 --verify 60 --log "${XDG_STATE_HOME}/rex-restart/20261223T120000.log")"
+  [ "$(cat "${MOCK_SDRUN_ARGV}")" = "${_want}" ]
+}
+
+@test "rex-restart detach: log path falls back to HOME/.local/state without XDG_STATE_HOME" {
+  unset XDG_STATE_HOME
+  run_rr_ans y
+  [ "${status}" -eq 0 ]
+  command grep -qxF -- "${HOME}/.local/state/rex-restart/20261223T120000.log" "${MOCK_SDRUN_ARGV}"
+}
+
+@test "rex-restart detach: the environment sets poll, timeout and verify" {
+  REX_RESTART_POLL=7 REX_RESTART_TIMEOUT=100 REX_RESTART_VERIFY=9 run_rr_ans y
+  [ "${status}" -eq 0 ]
+  local _args
+  _args="$(tr '\n' ' ' < "${MOCK_SDRUN_ARGV}")"
+  [[ "${_args}" == *" --poll 7 --timeout 100 --verify 9 "* ]]
+}
+
+@test "rex-restart detach: a flag beats the environment" {
+  REX_RESTART_POLL=7 run_rr_ans y --poll 3 --timeout 50 --verify 8 --log "${BATS_TEST_TMPDIR}/my.log"
+  [ "${status}" -eq 0 ]
+  local _args
+  _args="$(tr '\n' ' ' < "${MOCK_SDRUN_ARGV}")"
+  [[ "${_args}" == *" --poll 3 --timeout 50 --verify 8 --log ${BATS_TEST_TMPDIR}/my.log "* ]]
+}
+
+@test "rex-restart detach: a bad value is a usage error, exit 2, no prompt and no systemd-run" {
+  local _v
+  for _v in 0 -3 abc 1.5 ""; do
+    REX_RESTART_POLL="${_v}" run_rr_ans y
+    [ "${status}" -eq 2 ]
+  done
+  REX_RESTART_TIMEOUT=x run_rr_ans y
+  [ "${status}" -eq 2 ]
+  REX_RESTART_VERIFY=0 run_rr_ans y
+  [ "${status}" -eq 2 ]
+  run_rr_ans y --poll 0
+  [ "${status}" -eq 2 ]
+  run_rr_ans y --timeout abc
+  [ "${status}" -eq 2 ]
+  [[ "${output}" != *"[y/N]"* ]]
+  [ ! -e "${MOCK_SDRUN_ARGV}" ]
+}
+
+@test "rex-restart detach: --force and --dry-run are passed through" {
+  run_rr_ans y --force --dry-run
+  [ "${status}" -eq 0 ]
+  command grep -qxF -- --force "${MOCK_SDRUN_ARGV}"
+  command grep -qxF -- --dry-run "${MOCK_SDRUN_ARGV}"
+}
+
+@test "rex-restart detach: without --force and --dry-run neither is passed" {
+  run_rr_ans y
+  run ! command grep -qxF -- --force "${MOCK_SDRUN_ARGV}"
+  run ! command grep -qxF -- --dry-run "${MOCK_SDRUN_ARGV}"
+}
+
+@test "rex-restart detach: prints the R9 start line and exits 0" {
+  run_rr_ans y
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"rex-restart: started rex-restart-20261223T120000; result goes to ntfy and ${XDG_STATE_HOME}/rex-restart/20261223T120000.log; cancel with systemctl --user stop rex-restart-20261223T120000" ]]
+}
+
+@test "rex-restart detach: a failing systemd-run prints the R9 failure line and exits 6" {
+  MOCK_SDRUN_EXIT=1 run_rr_ans y
+  [ "${status}" -eq 6 ]
+  [[ "${output}" == *"rex-restart: could not start the detached run; restarted nothing" ]]
+  [[ "${output}" != *"started rex-restart-"* ]]
+}
+
+@test "rex-restart detach: a refusal makes no systemd-run call" {
+  set_show inactive 0
+  run_rr_ans y
+  [ "${status}" -eq 4 ]
+  [ ! -e "${MOCK_SDRUN_ARGV}" ]
+  set_show active 4242
+  export MOCK_RR_UNITS="rex-restart-1234.service loaded active running rex-restart"
+  run_rr_ans y
+  [ "${status}" -eq 4 ]
+  [ ! -e "${MOCK_SDRUN_ARGV}" ]
+}
+
+@test "rex-restart detach: the worker flag is accepted and returns 0 without prompting" {
+  run "${SCRIPT}" --worker --run 20261223T120000 --poll 5 --timeout 60 --verify 60 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null
+  [ "${status}" -eq 0 ]
+  [ ! -e "${MOCK_SDRUN_ARGV}" ]
 }
