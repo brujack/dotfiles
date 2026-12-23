@@ -221,7 +221,7 @@ _rr_inventory_read() {
   done < <(jq -r '(.sessions // [])[] | [(.session_id // .id // ""), (.label // "")] | @tsv' <<< "${_listing}")
   for _i in "${!RR_SESSION_IDS[@]}"; do
     _blocks="$("${_rex}" --autostart=false block ls -s "${RR_SESSION_IDS[_i]}" --json)" || return 1
-    jq -e 'type == "object" and has("blocks") and ((.blocks // []) | type == "array" and all(type == "object" and ((.flavor // "") | type == "string") and ((.block_id // "") | type == "string")))' <<< "${_blocks}" > /dev/null 2>&1 || return 1
+    jq -e 'type == "object" and has("blocks") and ((.blocks // []) | type == "array" and all(type == "object" and ((.flavor // "") | type == "string") and (.block_id | type == "string" and length > 0)))' <<< "${_blocks}" > /dev/null 2>&1 || return 1
     RR_SESSION_BLOCKS+=("${_blocks}")
   done
 }

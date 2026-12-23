@@ -305,6 +305,30 @@ run_rr_ans() {
   [ "${output}" = "rex-restart: cannot list Rex sessions; restarted nothing" ]
 }
 
+@test "rex-restart refuses when a terminal block has a missing block_id" {
+  printf '{"sessions": [{"session_id": "session:a", "label": "dotfiles"}]}\n' > "${MOCK_REX_LS_FILE}"
+  printf '{"blocks": [{"flavor": "com.superlogical.terminal.shell"}]}\n' > "${MOCK_REX_DIR}/blocks/session:a.json"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: cannot list Rex sessions; restarted nothing" ]
+}
+
+@test "rex-restart refuses when a terminal block has a null block_id" {
+  printf '{"sessions": [{"session_id": "session:a", "label": "dotfiles"}]}\n' > "${MOCK_REX_LS_FILE}"
+  printf '{"blocks": [{"block_id": null, "flavor": "com.superlogical.terminal.shell"}]}\n' > "${MOCK_REX_DIR}/blocks/session:a.json"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: cannot list Rex sessions; restarted nothing" ]
+}
+
+@test "rex-restart refuses when a terminal block has an empty block_id" {
+  printf '{"sessions": [{"session_id": "session:a", "label": "dotfiles"}]}\n' > "${MOCK_REX_LS_FILE}"
+  printf '{"blocks": [{"block_id": "", "flavor": "com.superlogical.terminal.shell"}]}\n' > "${MOCK_REX_DIR}/blocks/session:a.json"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: cannot list Rex sessions; restarted nothing" ]
+}
+
 @test "rex-restart refuses when a block ls is an object without a blocks key" {
   printf '{"sessions": [{"session_id": "session:a", "label": "dotfiles"}]}\n' > "${MOCK_REX_LS_FILE}"
   printf '{}\n' > "${MOCK_REX_DIR}/blocks/session:a.json"
