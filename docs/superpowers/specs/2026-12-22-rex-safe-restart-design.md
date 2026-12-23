@@ -520,3 +520,28 @@ one background subagent (`run_in_background: true`) that runs `sleep 45`, and an
 reply. `program_status` (owner the foreground `claude`, 2289669) read `working` from 3 s
 through 61 s and `done` at 67 s with msg `background subagent finished sleep 45, replied
 done`. A background subagent keeps the pane `working`, as a background shell does.
+
+## Spec alignment (2026-12-23)
+
+- spec: docs/superpowers/specs/2026-12-22-rex-safe-restart-design.md
+- anchor: 5f6b9a4b86a1987fb114361757a9e7442b5d316b
+- in scope: R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11, R12, R13, R14, R15, R16, R17, R18, R19, R20, R21, R22, R23, R24, R25, R26, R27, R28
+- out of scope: none
+
+### Findings
+
+| ID | Reviewer | Verdict | Reason | Amendment |
+| --- | --- | --- | --- | --- |
+
+### Reviewed
+
+- none
+
+### Verifications
+
+- V1: Pass (2026-12-23, workstation): background subagent kept program_status working 3-61 s, done at 67 s; spec Gate results V1.
+- V2: (a)-(d) pass (2026-12-23, workstation); (e) ids identical across two rex.service restarts, resume blocked until ai-config R12 shipped (ai-config#425), then a throwaway restart resumed the same --resume uuid; spec Gate results V2 and V2(e).
+- V3: Pass (2026-12-23, workstation): transient unit and scope both printed 0:: paths under app.slice outside rex.service, scope output shown in the pane; spec Gate results V3.
+- V4: Pass after one finding (2026-12-23, workstation, branch at 29bb5261): dry run logged v4-busy busy, reached the dry-run line at 48 s, exit 0, ntfy message read back; missing-NTFY_URL silent skip fixed per the R18 amendment; spec Gate results V4.
+- V5: no evidence recorded
+- V6: no evidence recorded
