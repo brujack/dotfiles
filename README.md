@@ -288,6 +288,9 @@ Each repo under active work has a tmux session running `claude --remote-control`
   with `defaults write` (left vertical tabs, dark, the green-on-black theme). `-t doctor`
   reports drift in both. A restart of `rex.service` ends every pane's in-flight work, so
   `repo-session` never starts tmux inside it.
+- `rex-restart` (linked into `~/.local/bin` on a listed Linux host) is the one sanctioned way
+  to restart `rex.service`: the operator runs it, it confirms at a terminal and waits for
+  idle. Setup, update and doctor never restart.
 - Each Mac has a Warp launch config (`.warp/launch_configurations/studio.yaml`,
   `laptop.yaml`, `reception.yaml`) with one tab per session. `studio.yaml` also keeps the
   Studio's update tabs and its local working tabs (`ansible-local`, `ratna`,

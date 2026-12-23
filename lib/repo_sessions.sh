@@ -57,6 +57,8 @@ _repo_sessions_install_linux() {
 
     _repo_sessions_link "${_root}/bin/repo-session" \
         "${HOME}/.local/bin/repo-session" "repo-session" || return 1
+    _repo_sessions_link "${_root}/bin/rex-restart" \
+        "${HOME}/.local/bin/rex-restart" "rex-restart" || return 1
 
     # Linger first (N1 above).
     _linger="$("${_loginctl}" show-user "${USER}" -p Linger 2> /dev/null)" || {

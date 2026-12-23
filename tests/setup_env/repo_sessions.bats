@@ -285,6 +285,30 @@ _set_sessions() { printf '%s\n' "$@" > "${STUB_DIR}/sessions"; }
   [ -d "${_SYSTEMD_USER_DIR}" ]
 }
 
+@test "install: rex-restart is linked on a listed Linux host" {
+  export LINUX=1
+  run install_repo_sessions
+  [ "$status" -eq 0 ]
+  [ "$(readlink "${HOME}/.local/bin/rex-restart")" = "${REPO_ROOT}/bin/rex-restart" ]
+}
+
+@test "install: rex-restart is not linked on a Linux host without an entry" {
+  export LINUX=1 _REPO_SESSION_HOST=unlisted
+  run install_repo_sessions
+  [ "$status" -eq 0 ]
+  [ ! -e "${HOME}/.local/bin/rex-restart" ]
+  [ ! -L "${HOME}/.local/bin/rex-restart" ]
+}
+
+@test "install: rex-restart link is idempotent on a second run" {
+  export LINUX=1
+  run install_repo_sessions
+  [ "$status" -eq 0 ]
+  run install_repo_sessions
+  [ "$status" -eq 0 ]
+  [ "$(readlink "${HOME}/.local/bin/rex-restart")" = "${REPO_ROOT}/bin/rex-restart" ]
+}
+
 @test "install: a second run makes no sudo call and no new enable" {
   export LINUX=1
   run install_repo_sessions
