@@ -7,11 +7,20 @@
 #   MOCK_RR_RESTART_EXIT exit status of `restart rex.service` (default 0)
 #   MOCK_RR_SHOW_SLOW    "<n>:<s>" the n-th post-restart `show` sleeps <s> seconds first
 #   MOCK_RR_RESTART_SLEEP seconds `restart rex.service` takes before it exits
+#   MOCK_RR_NEED_RELOAD  value served for `show rex.service -p NeedDaemonReload` (default "no";
+#                        set but empty serves `NeedDaemonReload=`; "__fail__" exits 1, no output)
+#   MOCK_RR_RELOAD_EXIT  exit status of `daemon-reload` (default 0)
 [[ -n "${MOCK_CALLS_FILE:-}" ]] && printf '%s\n' "$*" >> "${MOCK_CALLS_FILE}"
 [[ "${1:-}" == --user ]] && shift
 case "${1:-}" in
   show)
     shift
+    # `-p NeedDaemonReload` alone is served from its own knob, never from the show file.
+    if [[ "$*" == *"-p NeedDaemonReload"* ]]; then
+      [[ "${MOCK_RR_NEED_RELOAD-no}" == __fail__ ]] && exit 1
+      printf 'NeedDaemonReload=%s\n' "${MOCK_RR_NEED_RELOAD-no}"
+      exit 0
+    fi
     file="${MOCK_RR_SHOW:-}"
     if [[ -n "${MOCK_RR_SHOW_AFTER:-}" && -n "${MOCK_CALLS_FILE:-}" ]] &&
       grep -q -- ' restart rex.service' "${MOCK_CALLS_FILE}" 2> /dev/null; then
@@ -43,6 +52,9 @@ case "${1:-}" in
   list-units)
     [[ -n "${MOCK_RR_UNITS:-}" ]] && printf '%s\n' "${MOCK_RR_UNITS}"
     exit 0
+    ;;
+  daemon-reload)
+    exit "${MOCK_RR_RELOAD_EXIT:-0}"
     ;;
   restart)
     [[ -n "${MOCK_RR_RESTART_SLEEP:-}" ]] && sleep "${MOCK_RR_RESTART_SLEEP}"

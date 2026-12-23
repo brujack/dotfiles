@@ -1275,6 +1275,65 @@ STUB
   [ "$(restart_calls)" -eq 0 ]
 }
 
+# R28: daemon-reload before the restart when the unit file changed on disk.
+reload_calls() {
+  command grep -c -- ' daemon-reload' "${MOCK_CALLS_FILE}" || true
+}
+
+@test "rex-restart worker: NeedDaemonReload=yes runs one daemon-reload before the restart and logs it" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  MOCK_RR_NEED_RELOAD=yes run_worker
+  [ "${status}" -eq 0 ]
+  [ "$(reload_calls)" -eq 1 ]
+  [ "$(restart_calls)" -eq 1 ]
+  [[ "${output}" == *"rex-restart: unit file changed on disk; ran daemon-reload"* ]]
+  local _r _s
+  _r="$(command grep -n -- ' daemon-reload' "${MOCK_CALLS_FILE}" | cut -d: -f1)"
+  _s="$(command grep -n -- ' restart rex.service' "${MOCK_CALLS_FILE}" | cut -d: -f1)"
+  [ "${_r}" -lt "${_s}" ]
+}
+
+@test "rex-restart worker: NeedDaemonReload=no runs no daemon-reload and logs nothing about it" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  MOCK_RR_NEED_RELOAD=no run_worker
+  [ "${status}" -eq 0 ]
+  [ "$(reload_calls)" -eq 0 ]
+  [ "$(restart_calls)" -eq 1 ]
+  [[ "${output}" != *"daemon-reload"* ]]
+}
+
+@test "rex-restart worker: an empty, garbage or unreadable NeedDaemonReload runs the reload (fail closed)" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  local _v
+  for _v in "" maybe __fail__; do
+    : > "${MOCK_CALLS_FILE}"
+    MOCK_RR_NEED_RELOAD="${_v}" run_worker
+    [ "${status}" -eq 0 ]
+    [ "$(reload_calls)" -eq 1 ]
+    [ "$(restart_calls)" -eq 1 ]
+  done
+}
+
+@test "rex-restart worker: a failed daemon-reload exits 4, restarts nothing and says so in the result" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  ntfy_cfg bruce
+  MOCK_RR_NEED_RELOAD=yes MOCK_RR_RELOAD_EXIT=3 run_worker
+  [ "${status}" -eq 4 ]
+  [ "$(restart_calls)" -eq 0 ]
+  [[ "${output}" == *"rex-restart: systemctl --user daemon-reload exited 3; restarted nothing" ]]
+  [ "${RESULT_LINE}" = "rex-restart: result: systemctl --user daemon-reload exited 3; restarted nothing (exit 4)" ]
+  command grep -qF -- "systemctl --user daemon-reload exited 3; restarted nothing (exit 4)" "${MOCK_CURL_ARGV}"
+}
+
+@test "rex-restart worker: --dry-run neither reads NeedDaemonReload nor reloads" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  MOCK_RR_NEED_RELOAD=yes run_worker --dry-run
+  [ "${status}" -eq 0 ]
+  [ "$(reload_calls)" -eq 0 ]
+  [[ "${output}" == *"rex-restart: dry run: would restart rex.service now" ]]
+  run ! command grep -q -- 'NeedDaemonReload' "${MOCK_CALLS_FILE}"
+}
+
 @test "rex-restart worker: SIGINT and SIGTERM during the wait cancel with exit 130 and never restart" {
   add_pane u1 100 101 claude '{"records":[{"state":"working","owner":101}]}' "${TRUSTED}"
   local _sig

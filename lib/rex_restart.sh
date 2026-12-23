@@ -668,6 +668,18 @@ _rr_worker_run() {
     RR_RESULT="dry run: would restart rex.service now"
     return 0
   fi
+  # R28: pick up a unit file changed on disk before the restart. Still under the _rr_cancel trap,
+  # so a stop during the reload reports "restarted nothing"; a failed reload restarted nothing.
+  if [[ "$("${_sc}" --user show rex.service -p NeedDaemonReload 8>&-)" != "NeedDaemonReload=no" ]]; then
+    "${_sc}" --user daemon-reload 8>&-
+    _rc=$?
+    if [[ ${_rc} -ne 0 ]]; then
+      printf 'rex-restart: systemctl --user daemon-reload exited %s; restarted nothing\n' "${_rc}" >&2
+      RR_RESULT="systemctl --user daemon-reload exited ${_rc}; restarted nothing"
+      return 4
+    fi
+    printf 'rex-restart: unit file changed on disk; ran daemon-reload\n'
+  fi
   # A stop from here on, even mid-call, still has to report the restart that may have happened.
   RR_VPASS_DONE=0 RR_RESTART_RC=""
   trap _rr_cancel_verify INT TERM
