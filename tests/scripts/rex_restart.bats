@@ -1297,7 +1297,7 @@ STUB
   [ "$(restart_calls)" -eq 0 ]
 }
 
-@test "rex-restart worker: a stopped stray already present at the first poll is waited on without a refusal" {
+@test "rex-restart worker: a stopped stray already present at the first poll is refused with exit 4" {
   add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
   add_proc 300 1 300 T vim "$(TERM_CG u1)"
   run_worker
@@ -1375,4 +1375,113 @@ STUB
   [ "${_held}" -gt 0 ]
   [ ! -e "${_kids}" ]
   [ ! -e "${_scfd}" ]
+}
+
+# wrap_rex <body>: a _REX_BIN wrapper that runs the mock, then <body> with n = the number
+# of program_status calls block:u1 has seen.
+wrap_rex() {
+  local _w="${BATS_TEST_TMPDIR}/rex-wrap"
+  cat > "${_w}" << STUB
+#!/usr/bin/env bash
+"${REPO_ROOT}/tests/mocks/rex" "\$@"
+rc=\$?
+n=\$(cat "${MOCK_REX_DIR}/.count/block:u1.program_status" 2> /dev/null || printf 0)
+$1
+exit \${rc}
+STUB
+  chmod +x "${_w}"
+  export _REX_BIN="${_w}"
+}
+
+@test "rex-restart worker: a first-poll job that turns stopped mid-wait is refused with exit 4" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  add_proc 300 1 300 S vim "$(TERM_CG u1)"
+  wrap_rex "[[ \${n} -ge 2 ]] && sed -i 's/^300 (vim) S/300 (vim) T/' \"${_REX_PROC_ROOT}/300/stat\""
+  WTIMEOUT=10 run_worker
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"vim (300) is stopped; resume or end it first"* ]]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: a known pane that loses its resume record mid-wait is refused with exit 4" {
+  add_pane u1 100 101 claude '{"records":[]}' "${TRUSTED}"
+  status_seq u1 1 '{"records":[{"state":"working","owner":101}]}'
+  status_seq u1 2 '{"records":[{"state":"done","owner":101}]}'
+  wrap_rex "[[ \${n} -ge 2 ]] && printf '{\"records\":[]}\\n' > \"${MOCK_REX_DIR}/call/block:u1/program_resume_records.json\""
+  WTIMEOUT=10 run_worker
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"rex-restart: dotfiles / block:u1: no trusted resume record; it would need a manual claude --resume"* ]]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: --force prints the R4 notice of a pane that loses its resume record mid-wait and goes on" {
+  add_pane u1 100 101 claude '{"records":[]}' "${TRUSTED}"
+  status_seq u1 1 '{"records":[{"state":"working","owner":101}]}'
+  status_seq u1 2 '{"records":[{"state":"done","owner":101}]}'
+  wrap_rex "[[ \${n} -ge 2 ]] && printf '{\"records\":[]}\\n' > \"${MOCK_REX_DIR}/call/block:u1/program_resume_records.json\""
+  WTIMEOUT=10 run_worker --force
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"no trusted resume record; it would need a manual claude --resume"* ]]
+  [ "$(restart_calls)" -eq 1 ]
+}
+
+@test "rex-restart worker: _rr_pane_busy is busy for a stopped, agent or tmux stray, never for none" {
+  source "${REPO_ROOT}/lib/rex_restart.sh"
+  # shellcheck disable=SC2034 # read by _rr_pane_busy from the sourced lib/rex_restart.sh
+  RR_BLK_NOTE=("") RR_BLK_KIND=(shell) RR_BLK_FGPID=(100) RR_BLK_STATUS=("")
+  local _k
+  for _k in "stopped 5 vim" "agent 5 ssh-agent" "tmux 5 tmux" "job 5 sleep"; do
+    # shellcheck disable=SC2034 # read by _rr_pane_busy from the sourced lib/rex_restart.sh
+    RR_BLK_STRAYS=("${_k}")
+    _rr_pane_busy 0
+  done
+  # shellcheck disable=SC2034 # read by _rr_pane_busy from the sourced lib/rex_restart.sh
+  RR_BLK_STRAYS=("")
+  run _rr_pane_busy 0
+  [ "${status}" -eq 1 ]
+}
+
+@test "rex-restart worker: rex.service inactive at the final re-read exits 4 with the not-running message" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  wrap_rex "[[ \${n} -ge 3 ]] && printf 'ActiveState=inactive\\nMainPID=0\\nControlGroup=${RR_CG}\\n' > \"${MOCK_RR_SHOW}\""
+  WTIMEOUT=10 run_worker
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: rex.service is not running; nothing to restart" ]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: no child holds fd 8 through the final re-check and the restart" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  local _sc="${BATS_TEST_TMPDIR}/sc-fd" _scfd="${BATS_TEST_TMPDIR}/sc-fd8"
+  cat > "${_sc}" << STUB
+#!/usr/bin/env bash
+[[ -e /proc/self/fd/8 ]] && printf '%s\\n' "\$*" >> "${_scfd}"
+exec "${REPO_ROOT}/tests/stubs/rex-restart-systemctl" "\$@"
+STUB
+  chmod +x "${_sc}"
+  export _REX_SYSTEMCTL_BIN="${_sc}"
+  WTIMEOUT=10 run_worker
+  [ "${status}" -eq 0 ]
+  [ "$(restart_calls)" -eq 1 ]
+  [ ! -e "${_scfd}" ]
+}
+
+@test "rex-restart worker: a SIGTERM while the flock runs cancels with exit 130" {
+  local _fl="${BATS_TEST_TMPDIR}/flock-slow"
+  cat > "${_fl}" << STUB
+#!/usr/bin/env bash
+sleep 1
+exec "$(command -v flock)" "\$@"
+STUB
+  chmod +x "${_fl}"
+  export _FLOCK_BIN="${_fl}"
+  "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 1 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
+  local _pid=$!
+  sleep 0.3
+  kill -TERM "${_pid}"
+  local _rc=0
+  wait "${_pid}" || _rc=$?
+  [ "${_rc}" -eq 130 ]
+  [ "$(cat "${BATS_TEST_TMPDIR}/w.out")" = "rex-restart: cancelled; restarted nothing" ]
+  [ "$(restart_calls)" -eq 0 ]
 }

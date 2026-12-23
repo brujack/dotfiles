@@ -233,10 +233,10 @@ _rr_inventory_read() {
 RR_BLK_LABEL=() RR_BLK_ID=() RR_BLK_KIND=() RR_BLK_FGNAME=() RR_BLK_FGPID=()
 RR_BLK_STATE=() RR_BLK_RESUME=() RR_BLK_STRAYS=() RR_BLK_NOTE=() RR_BLK_STATUS=()
 RR_REFUSALS_HARD=() RR_REFUSALS_FORCE=() RR_UNAFFECTED=()
-# The worker's first poll records the blocks and stray pids it saw (space-delimited, with
-# a leading and trailing space); once RR_KNOWN_ACTIVE=1 a later poll applies R4/R5 only to
-# a block outside the first set and R24 only to a stray pid outside it (R26).
-RR_KNOWN_ACTIVE=0 RR_KNOWN_BLOCKS=" " RR_KNOWN_STRAYS=" "
+# The worker's first poll records the blocks it saw (space-delimited, with a leading and
+# trailing space); once RR_KNOWN_ACTIVE=1 a later poll lifts only R5 (blocked: busy, not
+# refused) for a block in that set. R4 and R24 apply to every pane and stray on every poll.
+RR_KNOWN_ACTIVE=0 RR_KNOWN_BLOCKS=" "
 
 # The jq definitions shared by the classifier and the worker's idle test; $p is the
 # foreground claude's pid (--argjson p). `mine`: the record's owner is that claude or it
@@ -359,7 +359,7 @@ _rr_classify_block() {
     [[ -n ${_pstate} ]] || return 1
     _resume="$("${_rex}" --autostart=false block call -b "${_blk}" program_resume_records)" || return 1
     _resume="$(jq -er '[.records[]? | select(.trusted == true and (.command | type=="array") and ((.command | map(tostring) | join(" ")) | startswith("claude --resume ")))] | first | if . == null then "" else (.command | map(tostring) | join(" ")) end' <<< "${_resume}")" || return 1
-    if [[ -z ${_resume} && ${_known} -eq 0 ]]; then
+    if [[ -z ${_resume} ]]; then
       RR_REFUSALS_FORCE+=("rex-restart: ${_where}: no trusted resume record; it would need a manual claude --resume")
     fi
     if [[ ${_blocked} == 1 && ${_known} -eq 0 ]]; then
@@ -377,11 +377,6 @@ _rr_classify_block() {
   fi
   while read -r _skind _spid _scomm; do
     [[ -n ${_skind} ]] || continue
-    if [[ ${RR_KNOWN_ACTIVE} -eq 1 ]]; then
-      [[ ${RR_KNOWN_STRAYS} == *" ${_spid} "* ]] && continue
-    else
-      RR_KNOWN_STRAYS+="${_spid} "
-    fi
     case ${_skind} in
       agent) RR_REFUSALS_HARD+=("rex-restart: ${_where}: ${_scomm} (${_spid}) runs inside rex.service; every shell using it would lose it; start it outside Rex first") ;;
       tmux) RR_REFUSALS_HARD+=("rex-restart: ${_where}: a tmux server runs inside rex.service; its sessions would die") ;;
@@ -412,7 +407,7 @@ _rr_classify() {
   RR_BLK_STATE=() RR_BLK_RESUME=() RR_BLK_STRAYS=() RR_BLK_NOTE=() RR_BLK_STATUS=()
   RR_REFUSALS_HARD=() RR_REFUSALS_FORCE=() RR_UNAFFECTED=()
   _show="$("${_sc}" --user show rex.service -p ControlGroup 2> /dev/null)" || return 1
-  [[ ${RR_KNOWN_ACTIVE} -eq 1 ]] || RR_KNOWN_BLOCKS=" " RR_KNOWN_STRAYS=" "
+  [[ ${RR_KNOWN_ACTIVE} -eq 1 ]] || RR_KNOWN_BLOCKS=" "
   _grp="${_show#ControlGroup=}"
   [[ ${_show} == ControlGroup=/* && ${_grp} != *$'\n'* ]] || return 1
   for _i in "${!RR_SESSION_IDS[@]}"; do
@@ -482,6 +477,8 @@ _rr_refusals() {
 
 # Names the panes the last poll found busy ("<label> / <block id>", comma separated).
 RR_BUSY_PANES=""
+# The R4 notices a forced run has printed already, one per line, so a poll prints a new one once.
+RR_NOTICED=""
 # The pid of the sleep between polls, so a cancel can end it.
 RR_SLEEP_PID=""
 
@@ -495,8 +492,10 @@ _rr_now() {
 _rr_pane_busy() {
   local _i="$1" _skind _spid _scomm
   [[ ${RR_BLK_NOTE[_i]} == *unreadable* ]] && return 0
+  # Any stray at all (job, stopped, agent, tmux) is busy, so a refusal that was skipped or
+  # lifted can never lead to a restart.
   while read -r _skind _spid _scomm; do
-    [[ ${_skind} == job ]] && return 0
+    case ${_skind} in job | stopped | agent | tmux) return 0 ;; esac
   done <<< "${RR_BLK_STRAYS[_i]}"
   [[ ${RR_BLK_KIND[_i]} == claude ]] || return 1
   # Idle: at least one record owned by the foreground claude, and every record that is its
@@ -513,7 +512,7 @@ _rr_pane_busy() {
 # printed). <first> = 1 is the check before the wait: it prints the R4 notices a forced run
 # lets through, and an unreadable inventory refuses; later polls treat that as busy.
 _rr_poll_once() {
-  local _i _sep=""
+  local _i _m _sep=""
   RR_BUSY_PANES=""
   if ! _rr_inventory_read || ! _rr_classify; then
     if [[ $1 -eq 1 ]]; then
@@ -525,7 +524,15 @@ _rr_poll_once() {
   fi
   if [[ $1 -eq 1 ]]; then
     _rr_refusals || return 4
+    for _m in "${RR_REFUSALS_FORCE[@]}"; do RR_NOTICED+="${_m}"$'\n'; done
   else
+    if [[ ${RR_FORCE} -eq 1 ]]; then
+      for _m in "${RR_REFUSALS_FORCE[@]}"; do
+        [[ ${RR_NOTICED} == *"${_m}"$'\n'* ]] && continue
+        printf '%s\n' "${_m}" >&2
+        RR_NOTICED+="${_m}"$'\n'
+      done
+    fi
     _rr_refusals 2> /dev/null || {
       _rr_refusals
       return 4
@@ -562,7 +569,7 @@ _rr_worker_run() {
   local _start _idle=0 _first=1 _rc _sc _sleep
   _sc="$(_rr_bin "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
   _sleep="$(_rr_seam "${_REX_RESTART_SLEEP:-}" "${RR_POLL}")"
-  RR_KNOWN_ACTIVE=0
+  RR_KNOWN_ACTIVE=0 RR_NOTICED=""
   # fd 8 is closed for every child of the worker: the lock outlives none of them.
   _rex_server_stale 8>&- || {
     _rr_not_stale_exit 8>&-
