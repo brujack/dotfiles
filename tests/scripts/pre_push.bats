@@ -25,6 +25,9 @@ printf '%s\n' "\$*" >> "${BATS_TEST_TMPDIR}/gh.calls"
 exit "\${MOCK_GH_EXIT:-1}"
 GHEOF
   chmod +x "${MAKE_MOCK_DIR}/gh"
+  # The hook scans every push with gitleaks (ADR-0104). The double sits first on every
+  # hook run's PATH; HOME is a fixture above, so the pinned real binary is out of reach.
+  ln -s "${REPO_ROOT}/tests/helpers/gitleaks-fake" "${MAKE_MOCK_DIR}/gitleaks" || return 1
   # Canonical (symlink-resolved) so the hook's make -C argument equals the mock's pwd -P (/var is a symlink on macOS).
   TMPDIR="$(_canon "${BATS_TEST_TMPDIR}/tmp")"
   export TMPDIR
@@ -126,6 +129,36 @@ _run_pre_push() {
     unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
     cd '${REPO_DIR}' && bash '${PG_HOOK}'
   "
+}
+
+# --- fixtures for the secret scan, which runs before everything below it (ADR-0104) ---
+
+# _scan_origin [<sha>] -- gives REPO_DIR an origin whose URL is the one _pg_run passes, so
+# the scan trusts it when the remote sha is all zeros or unknown. No tracking ref exists
+# unless <sha> is given, so the hook's own root-commit fallback stays in play. With <sha>,
+# origin already holds that commit: the scan has nothing new to read, which lets a test
+# damage its objects and still reach the code under test.
+_scan_origin() {
+  _pg_fx remote add origin https://example.invalid/r.git
+  [[ -z "${1:-}" ]] || _pg_fx update-ref refs/remotes/origin/held "${1}"
+}
+
+# _drop_scan_lines -- removes the scan's two informational lines from $output. The per-ref
+# "clean" line names every pushed ref, so an "only the refused ref is named" check has to
+# look past it. A blocking scan line is never removed.
+_drop_scan_lines() {
+  output="$(printf '%s\n' "${output}" | command grep -vE '^pre-push: secret scan: (.*: [0-9]+ commits clean|scanning with default rules \(.*\))$')"
+}
+
+# _shim_git <condition> -- puts a git first on CLEAN_PATH that exits 1 when the bash
+# condition holds for its arguments and is the real git otherwise.
+_shim_git() {
+  local _real _shim="${BATS_TEST_TMPDIR}/gitshim"
+  _real="$(PATH="${CLEAN_PATH}" command -v git)"
+  mkdir -p "${_shim}"
+  printf '#!/usr/bin/env bash\nif %s; then exit 1; fi\nexec "%s" "$@"\n' "${1}" "${_real}" > "${_shim}/git"
+  chmod +x "${_shim}/git"
+  CLEAN_PATH="${_shim}:${CLEAN_PATH}"
 }
 
 @test "pre-push skips the test run when only non-triggering files changed" {
@@ -260,7 +293,8 @@ _run_pre_push() {
   _commit_file "README.md" "v1" "docs: v1" > /dev/null
   local_sha=$(_commit_file "deploy.sh" "echo hi" "feat: add deploy script")
   _write_make_mock 0
-  run _run_pre_push "refs/heads/feature ${local_sha} refs/heads/feature 0000000000000000000000000000000000000000\n"
+  _scan_origin
+  run _pg_run "refs/heads/feature ${local_sha} refs/heads/feature 0000000000000000000000000000000000000000\n"
   [ "$status" -eq 0 ]
   _assert_make_ran
 }
@@ -543,7 +577,8 @@ _assert_make_inputs_stripped() {
   local_sha=$(_commit_file "README.md" "v1" "docs: v1")
   bogus_sha="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
   _write_make_mock 0
-  run _run_pre_push "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${bogus_sha}\n"
+  _scan_origin
+  run _pg_run "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${bogus_sha}\n"
   [ "$status" -eq 0 ]
   _assert_make_ran
 }
@@ -720,7 +755,8 @@ ZERO_SHA="0000000000000000000000000000000000000000"
 @test "first push of a single-commit branch carrying a.py runs the suite" {
   local_sha=$(_commit_file "a.py" "print(1)" "feat: first")
   _write_make_mock 0
-  run _run_pre_push "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${ZERO_SHA}\n"
+  _scan_origin
+  run _pg_run "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${ZERO_SHA}\n"
   [ "$status" -eq 0 ]
   _assert_suite_ran
 }
@@ -728,7 +764,8 @@ ZERO_SHA="0000000000000000000000000000000000000000"
 @test "first push of a single docs commit skips the suite" {
   local_sha=$(_commit_file "docs/a.md" "x" "docs: first")
   _write_make_mock 0
-  run _run_pre_push "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${ZERO_SHA}\n"
+  _scan_origin
+  run _pg_run "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${ZERO_SHA}\n"
   [ "$status" -eq 0 ]
   [ ! -f "${MOCK_CALLS_FILE}" ]
 }
@@ -737,6 +774,7 @@ ZERO_SHA="0000000000000000000000000000000000000000"
   local_sha=$(_commit_file "README.md" "v1" "docs: v1")
   bogus_sha="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
   _write_make_mock 0
+  _scan_origin
   run _run_pre_push_wired "refs/heads/master ${local_sha} refs/heads/master ${bogus_sha}\n" permit
   [ "$status" -eq 1 ]
   [[ "$output" == *"cannot resolve the diff range"* ]]
@@ -901,7 +939,8 @@ _assert_suite_ran_anywhere() {
   [ -f "${obj}" ]
   rm -f "${obj}"
   _write_make_mock 0
-  run _run_pre_push "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${base_sha}\n"
+  _scan_origin "${local_sha}"
+  run _pg_run "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${base_sha}\n"
   [ "$status" -eq 0 ]
   _assert_make_ran
 }
@@ -955,6 +994,7 @@ _pushed_vs_head() {
   if [[ "${_pushed}" == "gone" ]]; then
     _s=$(_git_clean "rev-parse ${PUSHED_SHA}:docs/a.md")
     rm -f "${REPO_DIR}/.git/objects/${_s:0:2}/${_s:2}"
+    _scan_origin "${PUSHED_SHA}"
   fi
   BASE_SHA="${_base}"
   _git_clean "checkout --quiet -B feat ${_base}"
@@ -963,7 +1003,7 @@ _pushed_vs_head() {
     plain) _commit_raw "docs/a.md" "${BATS_TEST_TMPDIR}/pl" "docs: head" > /dev/null ;;
   esac
   _write_make_mock 0
-  run _run_pre_push "refs/heads/feat/x ${PUSHED_SHA} refs/heads/feat/x ${BASE_SHA}\n"
+  run _pg_run "refs/heads/feat/x ${PUSHED_SHA} refs/heads/feat/x ${BASE_SHA}\n"
 }
 
 # The suite is wanted but the pushed commit is not this checkout's HEAD.
@@ -1074,6 +1114,7 @@ _budget_commit() {
   _write_make_mock 0
   run _run_pre_push "refs/heads/bad ${bad_sha} refs/heads/bad ${base_sha}\nrefs/heads/good ${good_sha} refs/heads/good ${base_sha}\n"
   [ "$status" -eq 1 ]
+  _drop_scan_lines
   [[ "$output" == *"refs/heads/bad"* ]]
   [[ "$output" != *"refs/heads/good"* ]]
 }
@@ -1130,13 +1171,27 @@ SHIM
   [[ "$output" == *"bytes, ceiling 85000"* ]]
 }
 
-@test "budget gate refuses when git ls-tree fails on a nonexistent local sha" {
+@test "budget gate refuses when git ls-tree cannot read the pushed commit's tree" {
+  base_sha=$(_budget_commit 100)
+  local_sha=$(_budget_commit 200)
+  tree=$(_git_clean "rev-parse '${local_sha}^{tree}'")
+  _scan_origin "${local_sha}"
+  rm -f "${REPO_DIR}/.git/objects/${tree:0:2}/${tree:2}"
+  _write_make_mock 0
+  run _pg_run "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${base_sha}\n"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"CLAUDE.md budget check failed"* ]]
+  [ ! -f "${MOCK_CALLS_FILE}" ]
+}
+
+@test "a push of a sha this repository does not have is refused by the secret scan" {
   base_sha=$(_budget_commit 100)
   ghost=1234567890123456789012345678901234567890
   _write_make_mock 0
   run _run_pre_push "refs/heads/ghost ${ghost} refs/heads/ghost ${base_sha}\n"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"CLAUDE.md budget check failed"* ]]
+  [[ "$output" == *"secret scan: cannot resolve the commits to scan for ${ghost:0:12}"* ]]
+  [ ! -f "${MOCK_CALLS_FILE}" ]
 }
 
 @test "budget gate names every over-ceiling ref in a multi-ref push" {
@@ -1174,8 +1229,9 @@ _run_pre_push_at() {
   sha1=$(_commit_file "a.sh" "echo 1" "feat: a")
   sha2=$(_commit_file "b.sh" "echo 2" "feat: b")
   _write_make_mock 0
+  _scan_origin
   # New branch (remote_sha all zeros): the commonest real wrong-tree push.
-  run _run_pre_push "refs/heads/feat ${sha1} refs/heads/feat ${ZERO_SHA}\n"
+  run _pg_run "refs/heads/feat ${sha1} refs/heads/feat ${ZERO_SHA}\n"
   [ "$status" -eq 1 ]
   [[ "$output" == *"not the pushed commit"* ]]
   [[ "$output" == *"${sha1:0:7}"* ]]
@@ -1229,13 +1285,14 @@ _run_pre_push_at() {
   # than appended its per-ref lines would name only the last stale one.
   run _run_pre_push "refs/heads/docs1 ${old1} refs/heads/docs1 ${base_sha}\nrefs/heads/docs2 ${old2} refs/heads/docs2 ${base_sha}\nrefs/heads/feat ${sha2} refs/heads/feat ${base_sha}\n"
   [ "$status" -eq 1 ]
+  _drop_scan_lines
   [[ "$output" == *"refs/heads/docs1"* ]]
   [[ "$output" == *"refs/heads/docs2"* ]]
   [[ "$output" != *"refs/heads/feat"* ]]
   [ ! -f "${MOCK_CALLS_FILE}" ]
 }
 
-@test "wrong-tree: a tag that peels to no commit is refused as unresolved" {
+@test "a tag that peels to no commit is refused by the secret scan" {
   base_sha=$(_commit_file "README.md" "v1" "docs: v1")
   _commit_file "a.sh" "echo 1" "feat: a" > /dev/null
   _git_clean "tag -a t -m t \"\$(git -C '${REPO_DIR}' rev-parse 'HEAD^{tree}')\""
@@ -1243,8 +1300,21 @@ _run_pre_push_at() {
   _write_make_mock 0
   run _run_pre_push "refs/tags/t ${tag_sha} refs/tags/t ${base_sha}\n"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"unresolved"* ]]
+  [[ "$output" == *"secret scan: refs/tags/t does not point at a commit"* ]]
   [[ "$output" != *"expected commit type"* ]]
+  [ ! -f "${MOCK_CALLS_FILE}" ]
+}
+
+# The scan refuses an unpeelable object first, so only a git that fails the hook's own
+# peel reaches this guard. The shim matches that one call, which the scan never makes.
+@test "wrong-tree: a ref whose commit cannot be peeled is refused as unresolved" {
+  base_sha=$(_commit_file "README.md" "v1" "docs: v1")
+  local_sha=$(_commit_file "a.sh" "echo 1" "feat: a")
+  _write_make_mock 0
+  _shim_git "[[ \"\$*\" == \"rev-parse --verify --quiet ${local_sha}^{commit}\" ]]"
+  run _run_pre_push "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${base_sha}\n"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"refs/heads/feat/x is at unresolved;"* ]]
   [ ! -f "${MOCK_CALLS_FILE}" ]
 }
 
@@ -1270,22 +1340,20 @@ _run_pre_push_at() {
   # Both reads fail here, and two empty values compare equal: only the -z
   # guards keep this fail-closed.
   base_sha=$(_commit_file "README.md" "v1" "docs: v1")
-  _commit_file "a.sh" "echo 1" "feat: a" > /dev/null
-  _git_clean "tag -a t -m t \"\$(git -C '${REPO_DIR}' rev-parse 'HEAD^{tree}')\""
-  tag_sha=$(_git_clean "rev-parse t")
+  local_sha=$(_commit_file "a.sh" "echo 1" "feat: a")
   second="${BATS_TEST_TMPDIR}/repo2"
   bash -c "
     export PATH='${CLEAN_PATH}'
     unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
     git clone --quiet '${REPO_DIR}' '${second}'
-    git -C '${second}' fetch --quiet origin 'refs/tags/t:refs/tags/t'
     git -C '${second}' checkout --quiet --orphan empty
     git -C '${second}' rm -rf --quiet --cached .
   "
   _write_make_mock 0
-  run _run_pre_push_at "${second}" "refs/tags/t ${tag_sha} refs/tags/t ${base_sha}\n"
+  _shim_git "[[ \"\$*\" == \"rev-parse --verify --quiet ${local_sha}^{commit}\" ]]"
+  run _run_pre_push_at "${second}" "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${base_sha}\n"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"unresolved"* ]]
+  [[ "$output" == *"is at unresolved; this checkout"*"is at unresolved."* ]]
   [ ! -f "${MOCK_CALLS_FILE}" ]
 }
 
@@ -1334,6 +1402,7 @@ _run_pre_push_at() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"  ${sha1} is at ${sha1:0:7};"* ]]
   [[ "$output" == *"  git push origin ${sha1}:refs/heads/feat"* ]]
+  _drop_scan_lines
   [[ "$output" != *"HEAD~1"* ]]
 }
 
@@ -1573,7 +1642,13 @@ _no_checkout_line() {
 @test "dirty-tree: mktemp fails" {
   _dirty_fixture
   _dirty_edit "echo 2"
-  export TMPDIR="${BATS_TEST_TMPDIR}/no-such-dir"
+  # Only the checkout's mktemp fails: a broken TMPDIR would stop the push at the scan.
+  local _real _shim="${BATS_TEST_TMPDIR}/mktempshim"
+  _real="$(PATH="${CLEAN_PATH}" command -v mktemp)"
+  mkdir -p "${_shim}"
+  printf '#!/usr/bin/env bash\n[[ "$*" != *pre-push.XXXXXX* ]] || exit 1\nexec "%s" "$@"\n' "${_real}" > "${_shim}/mktemp"
+  chmod +x "${_shim}/mktemp"
+  CLEAN_PATH="${_shim}:${CLEAN_PATH}"
   run _dirty_push
   [ "$status" -eq 1 ]
   [[ "$output" == *"$(_no_checkout_line)"* ]]
@@ -1891,10 +1966,63 @@ _run_pre_push_wired() {
     return 1
   fi
   hash="$(sed -n '/^# >>> push-gates wiring$/,/^# <<< push-gates wiring$/p' "${REPO_ROOT}/scripts/pre-push" | sha256sum | cut -d' ' -f1)"
-  if [[ "${hash}" != "e38c2b5fa6a5de641a421a1e1e71fe10061ab6d6ccf4c7aa4749de9156794689" ]]; then
+  if [[ "${hash}" != "a68b1b5168e8a17363d2db278300ca0811f982b69e3ffe3fe25bd60afba03eb2" ]]; then
     printf 'push-gates block differs from ai-config docs/templates/pre-push-gates (sha256 %s)\n' "${hash}" >&2
     return 1
   fi
+}
+
+# --- secret scan (ADR-0104 phase 2, R23-R25). The scan logic is tested in ai-config;
+# these pin the copied test double and prove this hook reaches the scan. ---
+
+@test "wiring: gitleaks-fake matches the sha256 pinned to ai-config docs/templates/gitleaks-fake" {
+  local hash fake="${REPO_ROOT}/tests/helpers/gitleaks-fake"
+  hash="$(sha256sum < "${fake}" | cut -d' ' -f1)"
+  if [[ "${hash}" != "dc0144d2b82b948d88fdd32b2050e14a02a254d5e0a0a548361dbd4e85198c49" ]]; then
+    printf 'gitleaks-fake differs from ai-config docs/templates/gitleaks-fake (sha256 %s)\n' "${hash}" >&2
+    return 1
+  fi
+  # Not an exact 0755: a checkout under umask 002 (claude, workstation) is 0775.
+  [ -x "${fake}" ]
+}
+
+# _scan_toolbin -- prints a directory holding only what the hook needs up to and through
+# the scan, so gitleaks is unreachable whatever the host has installed.
+_scan_toolbin() {
+  local dir="${BATS_TEST_TMPDIR}/toolbin" tool src
+  mkdir -p "${dir}" || return 1
+  for tool in bash env git mktemp mkdir rm cat awk; do
+    src="$(PATH="${CLEAN_PATH}" command -v "${tool}")" || return 1
+    ln -s "${src}" "${dir}/${tool}" || return 1
+  done
+  printf '%s' "${dir}"
+}
+
+# _scan_push <PATH> <stdin> -- the hook with exactly <PATH>.
+_scan_push() {
+  (
+    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+    cd "${REPO_DIR}" || exit 99
+    export PATH="${1}"
+    printf '%b' "${2}" | bash "${PG_HOOK}" origin https://example.invalid/r.git
+  )
+}
+
+@test "wiring: a push with no gitleaks reachable blocks before anything is fetched" {
+  local bin
+  base_sha=$(_commit_file "README.md" "v1" "docs: v1")
+  local_sha=$(_commit_file "deploy.sh" "echo hi" "feat: deploy")
+  bin="$(_scan_toolbin)"
+  run _scan_push "${bin}" "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${base_sha}\n"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"gitleaks 8.30.1 required (found: none)"* ]]
+  [ ! -f "${FETCH_LOG}" ]
+  # Positive control: the same PATH plus the double gets past the scan, so the block
+  # above came from gitleaks being absent and not from a missing tool.
+  ln -s "${REPO_ROOT}/tests/helpers/gitleaks-fake" "${bin}/gitleaks"
+  run _scan_push "${bin}" "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${base_sha}\n"
+  [[ "$output" == *"pre-push: secret scan: refs/heads/feat/x: 1 commits clean"* ]]
+  [ -f "${FETCH_LOG}" ]
 }
 
 # --- push-gates placement (ADR-0099 2A, R16). The block runs on EVERY push, so each
@@ -1944,6 +2072,7 @@ MK
   _write_make_mock 0
   FAKE_MASTER_FAIL=1 run _pg_run "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${base_sha}\n"
   [ "$status" -eq 1 ]
+  _drop_scan_lines
   [ "$output" = "pre-push: gates: cannot load push gates from GitHub; push blocked" ]
   [ ! -f "${GATES_LOG}" ]
   [ ! -f "${MOCK_CALLS_FILE}" ]
@@ -2005,6 +2134,8 @@ _pg_assert_not_fetched() {
   FAKE_MASTER_FAIL=1 run _pg_run "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${base_sha}\n"
   [ "$status" -eq 0 ]
   [[ "$output" == *"pre-push: gates: every pushed ref is a deletion or a docs-only branch; gates not run"* ]]
+  # Exempt from the gates, never from the secret scan.
+  [[ "$output" == *"pre-push: secret scan: refs/heads/feat/x: 1 commits clean"* ]]
   _pg_assert_not_fetched
 }
 

@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Test double for gitleaks 8.30.1 (ADR-0099 R19). It exists so push-gates tests
+# can run the hook without the real binary. It never scans for secrets: `git`
+# mode only counts commits the way R10 defines the expected count, so a hook
+# that compares gitleaks' count with its own derived count sees agreement.
+# Refuses to run outside bats so it cannot be mistaken for a real scanner.
+
+# _count_commits: read `git log -p -U0 --format=%H` on stdin, print the number
+# of commits with at least one @@ hunk in a file section that is not a deletion.
+# It calls `command -p awk` so a test that stubs awk on PATH cannot break it.
+_count_commits() {
+  command -p awk '
+    # A commit id line. Diff content lines always start with + - space or a
+    # backslash, so a bare hex line cannot be content. No {n} intervals: mawk.
+    (length($0) == 40 || length($0) == 64) && /^[0-9a-f]+$/ { counted = 0; in_file = 0; in_hunk = 0; next }
+    /^diff --git / { in_file = 1; in_hunk = 0; deletion = 0; next }
+    in_file && !in_hunk && /^deleted file mode / { deletion = 1; next }
+    in_file && !in_hunk && /^\+\+\+ \/dev\/null$/ { deletion = 1; next }
+    in_file && /^@@ / {
+      if (!in_hunk && !deletion && !counted) { n++; counted = 1 }
+      in_hunk = 1
+      next
+    }
+    END { print n + 0 }
+  '
+}
+
+_main() {
+  if [[ -z "${BATS_TEST_TMPDIR:-}" ]]; then
+    printf 'gitleaks-fake: test use only\n' >&2
+    return 2
+  fi
+  case "${1:-}" in
+    version)
+      printf '8.30.1\n'
+      return 0
+      ;;
+    stdin)
+      cat > /dev/null
+      printf '7:13PM WRN leaks found: 1\n' >&2
+      return 1
+      ;;
+    git)
+      _git_mode "$@"
+      return $?
+      ;;
+    *)
+      printf 'gitleaks-fake: unsupported arguments\n' >&2
+      return 2
+      ;;
+  esac
+}
+
+# _git_mode git [flags...]: honours an inherited GIT_DIR and the --log-opts value.
+_git_mode() {
+  local arg log_opts="" want_value=0 count opt
+  shift
+  for arg in "$@"; do
+    if [[ "${want_value}" -eq 1 ]]; then
+      log_opts="${arg}"
+      want_value=0
+    elif [[ "${arg}" == --log-opts=* ]]; then
+      log_opts="${arg#--log-opts=}"
+    elif [[ "${arg}" == --log-opts ]]; then
+      want_value=1
+    fi
+  done
+  if [[ "${want_value}" -eq 1 ]]; then
+    printf 'gitleaks-fake: --log-opts needs a value\n' >&2
+    return 2
+  fi
+  # The real binary splits on single spaces, so a leading, trailing or doubled
+  # space would hand git an empty argument.
+  if [[ "${log_opts}" == " "* || "${log_opts}" == *" " || "${log_opts}" == *"  "* ]]; then
+    printf 'gitleaks-fake: --log-opts must be single-space separated\n' >&2
+    return 2
+  fi
+  local -a raw opts=()
+  read -r -a raw <<< "${log_opts}"
+  # The hook passes --pretty=medium for gitleaks' parser; here --format=%H must
+  # stay the fake's only format, placed before the options so a "--" inside
+  # them cannot turn it into a path.
+  for opt in "${raw[@]}"; do
+    case "${opt}" in
+      --pretty | --pretty=* | --format=* | --oneline) ;;
+      *) opts+=("${opt}") ;;
+    esac
+  done
+  (
+    out="$(mktemp)" || exit 2
+    err="$(mktemp)" || { rm -f "${out}"; exit 2; }
+    trap 'rm -f "${out}" "${err}"' EXIT
+    if ! git log -p -U0 --format=%H "${opts[@]}" > "${out}" 2> "${err}"; then
+      printf '7:13PM ERR git log failed: %s\n' "$(head -n1 "${err}")" >&2
+      exit 2
+    fi
+    count="$(_count_commits < "${out}")"
+    printf '7:13PM INF %s commits scanned.\n' "${count}" >&2
+  )
+  return $?
+}
+
+_main "$@"
+exit $?
