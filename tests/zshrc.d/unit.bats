@@ -1150,6 +1150,15 @@ printf '%s\n' "\$*" >> "${1}/sr_calls"
 exit 1
 EOF
   fi
+  if [[ "${3:-}" == "kcfail" ]]; then
+    cat > "${1}/mock_keychain" << EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "${1}/kc_calls"
+printf 'export SSH_AUTH_SOCK=/x; false;\n'
+printf 'keychain-stub-error\n' >&2
+exit 1
+EOF
+  fi
   chmod +x "${1}/mock_keychain" "${1}/mock_sysrun"
   : > "${1}/kc_calls"
   : > "${1}/sr_calls"
@@ -1163,7 +1172,7 @@ _scope_run() { # <dir> <sysrun path> [OS setup]
     export _OVERRIDE_KEYCHAIN_BIN='${1}/mock_keychain'
     export _OVERRIDE_SYSTEMD_RUN_BIN='${2}'
     export _OVERRIDE_HOMEBREW_PREFIX_ARM='${1}'
-    source '${ZSHRC_D}/5_general.zsh' 2>/dev/null
+    source '${ZSHRC_D}/5_general.zsh'
     printf 'SOCK=%s\n' \"\${SSH_AUTH_SOCK:-unset}\"
   " < /dev/null
 }
@@ -1173,7 +1182,8 @@ _scope_run() { # <dir> <sysrun path> [OS setup]
   mkdir -p "${_d}"
   _scope_stubs "${_d}" run
   _scope_run "${_d}" "${_d}/mock_sysrun"
-  [ "$(cat "${_d}/sr_calls")" = "--user --scope --quiet --collect -- ${_d}/mock_keychain --eval --ignore-missing id_rsa" ]
+  [ "$(cat "${_d}/sr_calls")" = "--user --scope --quiet --collect -- true
+--user --scope --quiet --collect -- ${_d}/mock_keychain --eval --ignore-missing id_rsa" ]
   [ "$(wc -l < "${_d}/kc_calls" | tr -d ' ')" = "1" ]
   [ "$(printf '%s\n' "$output" | tail -1)" = "SOCK=/x" ]
 }
@@ -1188,13 +1198,24 @@ _scope_run() { # <dir> <sysrun path> [OS setup]
   [ "$(printf '%s\n' "$output" | tail -1)" = "SOCK=/x" ]
 }
 
-@test "5_general.zsh keychain scope falls back to a direct call when systemd-run fails" {
+@test "5_general.zsh keychain scope falls back to a direct call when the systemd-run probe fails" {
   local _d="${BATS_TEST_TMPDIR}/scope_c"
   mkdir -p "${_d}"
   _scope_stubs "${_d}" fail
   _scope_run "${_d}" "${_d}/mock_sysrun"
-  [ "$(wc -l < "${_d}/sr_calls" | tr -d ' ')" = "1" ]
+  [ "$(cat "${_d}/sr_calls")" = "--user --scope --quiet --collect -- true" ]
   [ "$(cat "${_d}/kc_calls")" = "--eval --ignore-missing id_rsa" ]
+  [ "$(printf '%s\n' "$output" | tail -1)" = "SOCK=/x" ]
+}
+
+@test "5_general.zsh keychain scope runs keychain once and passes its stderr through when keychain fails" {
+  local _d="${BATS_TEST_TMPDIR}/scope_e"
+  mkdir -p "${_d}"
+  _scope_stubs "${_d}" run kcfail
+  _scope_run "${_d}" "${_d}/mock_sysrun"
+  [ "$(wc -l < "${_d}/kc_calls" | tr -d ' ')" = "1" ]
+  [ "$(wc -l < "${_d}/sr_calls" | tr -d ' ')" = "2" ]
+  [[ "${output}" == *"keychain-stub-error"* ]]
   [ "$(printf '%s\n' "$output" | tail -1)" = "SOCK=/x" ]
 }
 

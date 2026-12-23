@@ -339,6 +339,10 @@ repo must not satisfy a missing one.
 - **N4.** No rollback or automatic retry after a restart.
 - **N5.** The front end never starts a worker without a `y` typed on a terminal; its terminal seam is honoured only when `BATS_TEST_TMPDIR` is non-empty. A direct `--worker` call is a test and recovery entry point, not an access control, and is refused only inside rex.service.
 
+## Amendments
+
+- R27 -> On Linux, `.config/.zshrc.d/5_general.zsh` probes `<systemd-run> --user --scope --quiet --collect -- true` (stderr discarded), with `<systemd-run>` from `${_OVERRIDE_SYSTEMD_RUN_BIN:-systemd-run}`; when that binary is executable and the probe exits 0 it runs its keychain call as `<systemd-run> --user --scope --quiet --collect -- <keychain> --eval …` with keychain's stderr and exit status passed through as before, otherwise it makes the plain keychain call; the macOS branch is unchanged. — systemd-run --scope returns the child's exit status, so falling back on a non-zero exit re-ran keychain after its own failure (a second passphrase round) and hid its errors.
+
 ## Multi-Lens Review
 
 Reviewed at commit: `5bb9e930` (round 1)

@@ -276,17 +276,17 @@ if [[ -o interactive ]]; then
     fi
     # Linux: start the agent in its own systemd scope. Otherwise ssh-agent lives
     # in the first Rex pane's cgroup and dies with a rex.service restart (spec
-    # 2026-12-22-rex-safe-restart-design, Design section 6, R27). Fall back to the
-    # plain call when systemd-run is absent or fails. _OVERRIDE_SYSTEMD_RUN_BIN
-    # is a test seam.
-    _keychain_out=
-    if [[ ${LINUX} && ! ${MACOS} ]]; then
-      _keychain_sysrun="${_OVERRIDE_SYSTEMD_RUN_BIN:-systemd-run}"
-      if command -v "${_keychain_sysrun}" > /dev/null 2>&1; then
-        _keychain_out="$("${_keychain_sysrun}" --user --scope --quiet --collect -- "${_keychain}" --eval --ignore-missing "${_keychain_keys[@]}" 2> /dev/null)" || _keychain_out=
-      fi
+    # 2026-12-22-rex-safe-restart-design, Design section 6, R27). Probe the scope
+    # once with `true`: systemd-run --scope returns the child's exit status, so a
+    # failing keychain must never be mistaken for a failing scope and re-run.
+    # _OVERRIDE_SYSTEMD_RUN_BIN is a test seam.
+    _keychain_sysrun="${_OVERRIDE_SYSTEMD_RUN_BIN:-systemd-run}"
+    if [[ ${LINUX} ]] && command -v "${_keychain_sysrun}" > /dev/null 2>&1 \
+      && "${_keychain_sysrun}" --user --scope --quiet --collect -- true 2> /dev/null; then
+      _keychain_out="$("${_keychain_sysrun}" --user --scope --quiet --collect -- "${_keychain}" --eval --ignore-missing "${_keychain_keys[@]}")"
+    else
+      _keychain_out="$("${_keychain}" --eval --ignore-missing "${_keychain_keys[@]}")"
     fi
-    [[ -n ${_keychain_out} ]] || _keychain_out="$("${_keychain}" --eval --ignore-missing "${_keychain_keys[@]}")"
     eval "${_keychain_out}"
 
     # legacy:replacement pairs; an empty replacement means "always remove".
