@@ -1,5 +1,7 @@
 # Rex Safe Restart (`rex-restart`) Implementation Plan
 
+> **Status: DONE** — merged as dotfiles#567 (fc3cb26b) 2026-12-23.
+
 spec: docs/superpowers/specs/2026-12-22-rex-safe-restart-design.md
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
