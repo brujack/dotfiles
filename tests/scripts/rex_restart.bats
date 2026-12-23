@@ -912,7 +912,7 @@ TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","0a1b2c3d-00
 
 @test "rex-restart detach: a bad value is a usage error, exit 2, no prompt and no systemd-run" {
   local _v
-  for _v in 0 -3 abc 1.5 ""; do
+  for _v in 0 -3 abc 1.5; do
     REX_RESTART_POLL="${_v}" run_rr_ans y
     [ "${status}" -eq 2 ]
   done
@@ -926,6 +926,26 @@ TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","0a1b2c3d-00
   [ "${status}" -eq 2 ]
   [[ "${output}" != *"[y/N]"* ]]
   [ ! -e "${MOCK_SDRUN_ARGV}" ]
+}
+
+@test "rex-restart detach: an empty environment value uses the default" {
+  REX_RESTART_POLL="" REX_RESTART_TIMEOUT="" REX_RESTART_VERIFY="" run_rr_ans y
+  [ "${status}" -eq 0 ]
+  local _args
+  _args="$(tr '\n' ' ' < "${MOCK_SDRUN_ARGV}")"
+  [[ "${_args}" == *" --poll 5 --timeout 43200 --verify 60 "* ]]
+}
+
+@test "rex-restart detach: each empty environment value alone uses its own default" {
+  REX_RESTART_POLL="" REX_RESTART_TIMEOUT=100 REX_RESTART_VERIFY=9 run_rr_ans y
+  [ "${status}" -eq 0 ]
+  [[ "$(tr '\n' ' ' < "${MOCK_SDRUN_ARGV}")" == *" --poll 5 --timeout 100 --verify 9 "* ]]
+  REX_RESTART_POLL=7 REX_RESTART_TIMEOUT="" REX_RESTART_VERIFY=9 run_rr_ans y
+  [ "${status}" -eq 0 ]
+  [[ "$(tr '\n' ' ' < "${MOCK_SDRUN_ARGV}")" == *" --poll 7 --timeout 43200 --verify 9 "* ]]
+  REX_RESTART_POLL=7 REX_RESTART_TIMEOUT=100 REX_RESTART_VERIFY="" run_rr_ans y
+  [ "${status}" -eq 0 ]
+  [[ "$(tr '\n' ' ' < "${MOCK_SDRUN_ARGV}")" == *" --poll 7 --timeout 100 --verify 60 "* ]]
 }
 
 @test "rex-restart detach: --force and --dry-run are passed through" {

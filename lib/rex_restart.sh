@@ -116,9 +116,9 @@ _rr_parse_args() {
 # _rr_settings: resolve poll, timeout and verify (flag, else environment, else default)
 # and the run id; rc 2 when an environment value is not a positive integer.
 _rr_settings() {
-  [[ -n ${RR_POLL} ]] || RR_POLL="${REX_RESTART_POLL-5}"
-  [[ -n ${RR_TIMEOUT} ]] || RR_TIMEOUT="${REX_RESTART_TIMEOUT-43200}"
-  [[ -n ${RR_VERIFY} ]] || RR_VERIFY="${REX_RESTART_VERIFY-60}"
+  [[ -n ${RR_POLL} ]] || RR_POLL="${REX_RESTART_POLL:-5}"
+  [[ -n ${RR_TIMEOUT} ]] || RR_TIMEOUT="${REX_RESTART_TIMEOUT:-43200}"
+  [[ -n ${RR_VERIFY} ]] || RR_VERIFY="${REX_RESTART_VERIFY:-60}"
   _rr_posint "${RR_POLL}" && _rr_posint "${RR_TIMEOUT}" && _rr_posint "${RR_VERIFY}" || return 2
   RR_RUN="$(_rr_seam "${_REX_RESTART_NOW:-}" "$(date -u +%Y%m%dT%H%M%S)")"
   [[ -n ${RR_LOG} ]] || RR_LOG="${XDG_STATE_HOME:-${HOME}/.local/state}/rex-restart/${RR_RUN}.log"
