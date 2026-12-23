@@ -68,6 +68,7 @@ thermald
 tk-dev
 tmux
 traceroute
+tshark
 unattended-upgrades
 unrar
 unzip
