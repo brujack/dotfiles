@@ -574,8 +574,9 @@ _rr_cancel_verify() {
   [[ -z ${RR_SLEEP_PID} ]] || kill "${RR_SLEEP_PID}" 2> /dev/null
   RR_SLEEP_PID=""
   if [[ ${RR_VPASS_DONE} -ne 1 ]]; then
-    RR_VMISSING=() RR_VOK=() RR_VRESUME=() RR_VSTATE=""
+    RR_WMISSING=() RR_WOK=() RR_WRESUME=() RR_WSTATE=""
     _rr_verify_panes ""
+    _rr_verify_publish
   fi
   if [[ -z ${RR_RESTART_RC} ]]; then
     printf 'rex-restart: stopped during the restart call\n' >&2
@@ -685,7 +686,10 @@ RR_RESULT=""
 # missing pane, and the unit's ActiveState.
 RR_VMISSING=() RR_VOK=() RR_VRESUME=()
 RR_VSTATE=""
-# 1 once a verify pass has completed (its arrays are then the latest findings); the restart
+# The pass in progress (RR_W*), published into RR_V* only when the pass has completed.
+RR_WMISSING=() RR_WOK=() RR_WRESUME=()
+RR_WSTATE=""
+# 1 once a verify pass has completed (RR_V* are then the latest completed pass; never reset); the restart
 # call's exit status once it has returned, empty before.
 RR_VPASS_DONE=0 RR_RESTART_RC=""
 # The pid of the tee that copies the worker's output into the log; empty when there is none.
@@ -824,17 +828,17 @@ _rr_pane_resumed() {
 }
 
 # _rr_verify_sessions: one ok or missing line per session of the final inventory, from a fresh
-# listing. Appends to RR_VOK and RR_VMISSING.
+# listing. Appends to RR_WOK and RR_WMISSING.
 _rr_verify_sessions() {
   local _rex _listing _i _what
   _rex="$(_rr_bin "${_REX_BIN:-}" rex)"
   _listing="$("${_rex}" --autostart=false ls --json 2> /dev/null)" || _listing=""
   for _i in "${!RR_SESSION_IDS[@]}"; do
-    _what="session $(_rr_clean "${RR_SESSION_IDS[_i]}") ($(_rr_clean "${RR_SESSION_LABELS[_i]}"))"
+    _what="session $(_rr_q "${RR_SESSION_IDS[_i]}") ($(_rr_q "${RR_SESSION_LABELS[_i]}"))"
     if jq -e --arg id "${RR_SESSION_IDS[_i]}" 'any(.sessions[]?; (.session_id // .id) == $id)' <<< "${_listing}" > /dev/null 2>&1; then
-      RR_VOK+=("${_what}")
+      RR_WOK+=("${_what}")
     else
-      RR_VMISSING+=("${_what}")
+      RR_WMISSING+=("${_what}")
     fi
   done
 }
@@ -857,34 +861,34 @@ _rr_cd_prefix() {
 # resume record, from the cgroup of that block alone. A missing pane also gets its quoted
 # resume command; a pane whose uuid is not a uuid gets a not-valid line and no command. A
 # <control group> that is not an absolute path (the unit is not active, or its group cannot be
-# read) leaves every such pane missing. Appends to RR_VOK, RR_VMISSING and RR_VRESUME.
+# read) leaves every such pane missing. Appends to RR_WOK, RR_WMISSING and RR_WRESUME.
 _rr_verify_panes() {
   local _cg _i _uuid _where
   _cg="$(_rr_bin "${_CGROUP_ROOT:-}" /sys/fs/cgroup)"
   for _i in "${!RR_BLK_ID[@]}"; do
     [[ ${RR_BLK_KIND[_i]} == claude && -n ${RR_BLK_RESUME[_i]} ]] || continue
     _uuid="$(_rr_resume_uuid "${RR_BLK_RESUME[_i]}")"
-    _where="$(_rr_clean "${RR_BLK_LABEL[_i]}") / $(_rr_clean "${RR_BLK_ID[_i]}")"
+    _where="$(_rr_q "${RR_BLK_LABEL[_i]}") / $(_rr_q "${RR_BLK_ID[_i]}")"
     if [[ ! ${_uuid} =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
-      RR_VMISSING+=("${_where}: resume uuid not valid")
+      RR_WMISSING+=("${_where}: resume uuid not valid")
       continue
     fi
     if [[ $1 == /* ]] && _rr_pane_resumed "${_cg}$1/terminal-${RR_BLK_ID[_i]#block:}/cgroup.procs" "${_uuid}"; then
-      RR_VOK+=("${_where}: claude --resume ${_uuid} is running")
+      RR_WOK+=("${_where}: claude --resume ${_uuid} is running")
     else
-      RR_VMISSING+=("${_where}: claude --resume ${_uuid}")
-      RR_VRESUME+=("$(_rr_cd_prefix "${RR_BLK_CWD[_i]}")claude --resume ${_uuid}")
+      RR_WMISSING+=("${_where}: claude --resume ${_uuid}")
+      RR_WRESUME+=("$(_rr_cd_prefix "${RR_BLK_CWD[_i]}")claude --resume ${_uuid}")
     fi
   done
 }
 
-# _rr_verify_pass: one look at the restarted unit (R16). rc 0 when nothing is missing. Rex is
-# called only while ActiveState reads active.
-_rr_verify_pass() {
+# _rr_verify_collect: one look at the restarted unit (R16) into the working arrays RR_W*. rc 0
+# when nothing is missing. Rex is called only while ActiveState reads active.
+_rr_verify_collect() {
   local _sc _show _line _state="" _result="" _nrestarts="" _grp=""
   _sc="$(_rr_bin "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
-  RR_VMISSING=() RR_VOK=() RR_VRESUME=()
-  RR_VSTATE=""
+  RR_WMISSING=() RR_WOK=() RR_WRESUME=()
+  RR_WSTATE=""
   if _show="$("${_sc}" --user show rex.service -p ActiveState,Result,NRestarts -p ControlGroup 2> /dev/null 8>&-)"; then
     while IFS= read -r _line; do
       case ${_line} in
@@ -895,21 +899,40 @@ _rr_verify_pass() {
       esac
     done <<< "${_show}"
   fi
-  RR_VSTATE="${_state}"
+  RR_WSTATE="${_state}"
   if [[ ${_state} != active ]]; then
-    RR_VMISSING+=("rex.service is $(_rr_clean "${_state:-unreadable}") (Result=$(_rr_clean "${_result:-?}"), NRestarts=$(_rr_clean "${_nrestarts:-?}"))")
+    RR_WMISSING+=("rex.service is $(_rr_clean "${_state:-unreadable}") (Result=$(_rr_clean "${_result:-?}"), NRestarts=$(_rr_clean "${_nrestarts:-?}"))")
     _rr_verify_panes "" 8>&-
     return 1
   fi
   _rr_verify_sessions 8>&-
   if _rex_server_stale 8>&-; then
-    RR_VMISSING+=("rex.service still runs the replaced binary")
+    RR_WMISSING+=("rex.service still runs the replaced binary")
   else
-    RR_VOK+=("rex.service runs the installed build")
+    RR_WOK+=("rex.service runs the installed build")
   fi
-  [[ ${_grp} == /* ]] || RR_VMISSING+=("rex.service control group cannot be read")
+  [[ ${_grp} == /* ]] || RR_WMISSING+=("rex.service control group cannot be read")
   _rr_verify_panes "${_grp}" 8>&-
-  [[ ${#RR_VMISSING[@]} -eq 0 ]]
+  [[ ${#RR_WMISSING[@]} -eq 0 ]]
+}
+
+# _rr_verify_publish: the working findings become the latest completed pass's (RR_V*), in one
+# block, so a stop that lands mid-pass still reports the last completed pass.
+_rr_verify_publish() {
+  RR_VMISSING=("${RR_WMISSING[@]}")
+  RR_VOK=("${RR_WOK[@]}")
+  RR_VRESUME=("${RR_WRESUME[@]}")
+  RR_VSTATE="${RR_WSTATE}"
+}
+
+# _rr_verify_pass: one pass (R16); the publish is the last thing it does. rc 0 when nothing is
+# missing.
+_rr_verify_pass() {
+  local _prc
+  _rr_verify_collect
+  _prc=$?
+  _rr_verify_publish
+  return "${_prc}"
 }
 
 # _rr_verify_report <restart rc>: print what the last pass found, the manual-resume lines of
@@ -944,7 +967,6 @@ _rr_verify() {
   _sleep="$(_rr_seam "${_REX_RESTART_SLEEP:-}" 1)"
   _start="$(_rr_now)"
   while :; do
-    RR_VPASS_DONE=0
     _rr_verify_pass
     _prc=$?
     RR_VPASS_DONE=1

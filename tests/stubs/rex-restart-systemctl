@@ -5,6 +5,7 @@
 #   MOCK_RR_SHOW_AFTER   file served instead once a `restart` call was recorded
 #   MOCK_RR_UNITS        text printed for `list-units 'rex-restart-*' ...`
 #   MOCK_RR_RESTART_EXIT exit status of `restart rex.service` (default 0)
+#   MOCK_RR_SHOW_SLOW    "<n>:<s>" the n-th post-restart `show` sleeps <s> seconds first
 #   MOCK_RR_RESTART_SLEEP seconds `restart rex.service` takes before it exits
 [[ -n "${MOCK_CALLS_FILE:-}" ]] && printf '%s\n' "$*" >> "${MOCK_CALLS_FILE}"
 [[ "${1:-}" == --user ]] && shift
@@ -15,6 +16,12 @@ case "${1:-}" in
     if [[ -n "${MOCK_RR_SHOW_AFTER:-}" && -n "${MOCK_CALLS_FILE:-}" ]] &&
       grep -q -- ' restart rex.service' "${MOCK_CALLS_FILE}" 2> /dev/null; then
       file="${MOCK_RR_SHOW_AFTER}"
+    fi
+    # MOCK_RR_SHOW_SLOW="<n>:<seconds>": the n-th `show` served after the restart sleeps first.
+    if [[ "${file}" == "${MOCK_RR_SHOW_AFTER:-}" && -n "${MOCK_RR_SHOW_SLOW:-}" && -n "${MOCK_CALLS_FILE:-}" ]]; then
+      _n=$(($(cat "${MOCK_CALLS_FILE}.showcount" 2> /dev/null || printf 0) + 1))
+      printf '%s\n' "${_n}" > "${MOCK_CALLS_FILE}.showcount"
+      [[ "${_n}" == "${MOCK_RR_SHOW_SLOW%%:*}" ]] && sleep "${MOCK_RR_SHOW_SLOW#*:}"
     fi
     [[ -n "${file}" && -r "${file}" ]] || exit 1
     # Serve only the requested properties, like systemctl does.

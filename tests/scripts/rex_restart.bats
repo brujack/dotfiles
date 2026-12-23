@@ -1986,8 +1986,7 @@ wait_restart_call() {
   kill -TERM -- "-$(ps -o pgid= -p "${_pid}" | tr -d ' ')"
   wait "${_pid}" || _rc=$?
   [ "${_rc}" -eq 5 ]
-  [ "$(tail -n 1 "${BATS_TEST_TMPDIR}/w.log" | cut -c1-23)" = "rex-restart: result: ca" ]
-  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/w.log")" == *"(exit 5)" ]]
+  [ "$(tail -n 1 "${BATS_TEST_TMPDIR}/w.log")" = "rex-restart: result: cancelled during the restart call; rex.service may have restarted (exit 5)" ]
   command grep -qxF -- "rex-restart: cd -- /work/dotfiles && claude --resume ${U1}" "${BATS_TEST_TMPDIR}/w.log"
   command grep -qF -- "restart rex.service was interrupted" "${BATS_TEST_TMPDIR}/w.log"
   [ "$(restart_calls)" -eq 1 ]
@@ -2049,12 +2048,93 @@ wait_restart_call() {
   PANE_LABEL=$'la\033[31mbel' add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
   run_worker
   [ "${status}" -eq 0 ]
-  [[ "${output}" == *'rex-restart: ok: la?[31mbel / block:u1: claude --resume '* ]]
+  [[ "${output}" == *'rex-restart: ok: la\?\[31mbel / block:u1: claude --resume '* ]]
   [[ "${output}" != *$'\033'* ]]
   rm -f "${_REX_PROC_ROOT}/101/cmdline"
   : > "${MOCK_CALLS_FILE}"
   run_worker
   [ "${status}" -eq 5 ]
-  [[ "${output}" == *'rex-restart: missing: la?[31mbel / block:u1: claude --resume '* ]]
+  [[ "${output}" == *'rex-restart: missing: la\?\[31mbel / block:u1: claude --resume '* ]]
   [[ "${output}" != *$'\033'* ]]
+}
+
+# --- third round: a stop mid-pass reports the last completed pass --------------------------
+
+# stop_in_pass2 <slow show call>: run the worker with the n-th post-restart `show` slow, then
+# signal its whole process group while that call (the second verify pass) runs. Sets _rc.
+stop_in_pass2() {
+  export MOCK_RR_SHOW_SLOW="$1:3"
+  setsid "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 20 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
+  local _pid=$! _i
+  _rc=0
+  for _i in $(seq 1 100); do
+    [[ "$(cat "${MOCK_CALLS_FILE}.showcount" 2> /dev/null || printf 0)" -ge "$1" ]] && break
+    sleep 0.1
+  done
+  sleep 0.2
+  kill -TERM -- "-$(ps -o pgid= -p "${_pid}" | tr -d ' ')"
+  wait "${_pid}" || _rc=$?
+}
+
+@test "rex-restart verify: a stop in the second pass keeps the first pass's recovery line" {
+  add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
+  rm -f "${_REX_PROC_ROOT}/101/cmdline"
+  set_show_after failed
+  local _rc
+  stop_in_pass2 2
+  [ "${_rc}" -eq 5 ]
+  command grep -qxF -- 'rex-restart: systemctl --user reset-failed rex.service rex.socket && systemctl --user start rex.socket' "${BATS_TEST_TMPDIR}/w.log"
+  command grep -qF -- 'rex-restart: missing: rex.service is failed' "${BATS_TEST_TMPDIR}/w.log"
+}
+
+@test "rex-restart verify: a stop in the second pass keeps the first pass's missing session" {
+  add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
+  printf '{"sessions": []}\n' > "${BATS_TEST_TMPDIR}/ls.after"
+  cat > "${BATS_TEST_TMPDIR}/rexwrap" << 'WRAP'
+#!/usr/bin/env bash
+if grep -q -- ' restart rex.service' "${MOCK_CALLS_FILE}" 2> /dev/null && [[ " $* " == *" ls "* ]]; then
+  cat "${BATS_TEST_TMPDIR}/ls.after"
+  exit 0
+fi
+exec "${REAL_REX}" "$@"
+WRAP
+  chmod +x "${BATS_TEST_TMPDIR}/rexwrap"
+  export REAL_REX="${_REX_BIN}" _REX_BIN="${BATS_TEST_TMPDIR}/rexwrap"
+  local _rc
+  stop_in_pass2 3
+  [ "${_rc}" -eq 5 ]
+  command grep -qxF -- 'rex-restart: missing: session session:s1 (dotfiles)' "${BATS_TEST_TMPDIR}/w.log"
+}
+
+@test "rex-restart verify: a stop in the second pass keeps the first pass's stale-binary line" {
+  ln -sfn '/usr/bin/rex (deleted)' "${_REX_PROC_ROOT}/5252/exe"
+  local _rc
+  stop_in_pass2 3
+  [ "${_rc}" -eq 5 ]
+  command grep -qxF -- 'rex-restart: missing: rex.service still runs the replaced binary' "${BATS_TEST_TMPDIR}/w.log"
+}
+
+@test "rex-restart verify: a stop after a completed pass does not call a running pane missing" {
+  add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
+  ln -sfn '/usr/bin/rex (deleted)' "${_REX_PROC_ROOT}/5252/exe"
+  local _rc
+  stop_in_pass2 3
+  [ "${_rc}" -eq 5 ]
+  command grep -qxF -- "rex-restart: ok: dotfiles / block:u1: claude --resume ${U1} is running" "${BATS_TEST_TMPDIR}/w.log"
+  run ! command grep -qF -- 'rex-restart: missing: dotfiles / block:u1' "${BATS_TEST_TMPDIR}/w.log"
+}
+
+@test "rex-restart verify: after a clean pass verify makes no further pass" {
+  add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
+  run_worker --verify 3
+  [ "${status}" -eq 0 ]
+  [ "$(wc -l < "${MOCK_REX_LOG}.after")" -eq 1 ]
+}
+
+@test "rex-restart verify: a label with a space is shell-quoted on the ok line" {
+  PANE_LABEL='my repo' add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
+  run_worker
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *'rex-restart: ok: session session:s1 (my\ repo)'* ]]
+  [[ "${output}" == *'rex-restart: ok: my\ repo / block:u1: claude --resume '* ]]
 }
