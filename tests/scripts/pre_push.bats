@@ -26,7 +26,8 @@ exit "\${MOCK_GH_EXIT:-1}"
 GHEOF
   chmod +x "${MAKE_MOCK_DIR}/gh"
   # The hook scans every push with gitleaks (ADR-0104). The double sits first on every
-  # hook run's PATH; HOME is a fixture above, so the pinned real binary is out of reach.
+  # hook run's PATH, except where a test needs gitleaks absent; HOME is a fixture above,
+  # so the pinned real binary is out of reach.
   ln -s "${REPO_ROOT}/tests/helpers/gitleaks-fake" "${MAKE_MOCK_DIR}/gitleaks" || return 1
   # Canonical (symlink-resolved) so the hook's make -C argument equals the mock's pwd -P (/var is a symlink on macOS).
   TMPDIR="$(_canon "${BATS_TEST_TMPDIR}/tmp")"
@@ -150,13 +151,13 @@ _drop_scan_lines() {
   output="$(printf '%s\n' "${output}" | command grep -vE '^pre-push: secret scan: (.*: [0-9]+ commits clean|scanning with default rules \(.*\))$')"
 }
 
-# _shim_git <condition> -- puts a git first on CLEAN_PATH that exits 1 when the bash
-# condition holds for its arguments and is the real git otherwise.
+# _shim_git <condition> -- puts a git first on CLEAN_PATH that complains on stderr and
+# exits 1 when the bash condition holds for its arguments, and is the real git otherwise.
 _shim_git() {
   local _real _shim="${BATS_TEST_TMPDIR}/gitshim"
   _real="$(PATH="${CLEAN_PATH}" command -v git)"
   mkdir -p "${_shim}"
-  printf '#!/usr/bin/env bash\nif %s; then exit 1; fi\nexec "%s" "$@"\n' "${1}" "${_real}" > "${_shim}/git"
+  printf '#!/usr/bin/env bash\nif %s; then echo "shim: expected commit type" >&2; exit 1; fi\nexec "%s" "$@"\n' "${1}" "${_real}" > "${_shim}/git"
   chmod +x "${_shim}/git"
   CLEAN_PATH="${_shim}:${CLEAN_PATH}"
 }
@@ -1315,6 +1316,8 @@ _run_pre_push_at() {
   run _run_pre_push "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${base_sha}\n"
   [ "$status" -eq 1 ]
   [[ "$output" == *"refs/heads/feat/x is at unresolved;"* ]]
+  # git explains a failed peel on stderr even with --quiet; the hook hides that noise.
+  [[ "$output" != *"expected commit type"* ]]
   [ ! -f "${MOCK_CALLS_FILE}" ]
 }
 

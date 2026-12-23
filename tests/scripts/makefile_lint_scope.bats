@@ -1484,7 +1484,7 @@ _clean_shell_files() {
 }
 
 # The fake is a byte-pinned copy from ai-config, so an info-level finding in it cannot be
-# suppressed inline; the recipe lints it at warning severity, as ai-config does.
+# suppressed inline; the recipe lints it at warning severity.
 @test "lint accepts the byte-pinned gitleaks-fake and still fails an info finding beside it" {
   command -v shellcheck > /dev/null || skip "shellcheck absent"
   local _clean _info _bats

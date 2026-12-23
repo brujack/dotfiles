@@ -142,7 +142,7 @@ help:
 	@printf "  make help              Show this help\n"
 
 # Byte-for-byte copies from ai-config whose sha256 a test pins, so an info-level finding
-# cannot be suppressed inline. Linted at ai-config's own floor, --severity=warning.
+# cannot be suppressed inline. Linted at --severity=warning instead, like the bats files.
 PINNED_COPY_FILES := tests/helpers/gitleaks-fake
 
 # shellcheck is single-threaded, so both passes fan the file list out through
