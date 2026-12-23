@@ -422,8 +422,7 @@ Pass. A throwaway Rex session ran, inside its pane, `cat /proc/self/cgroup`, the
 
 ### V2 (2026-12-23, workstation, rex 1.1.0~alpha.3642)
 
-(a), (b), (c) and (d) pass; (e) is not yet run (it needs the operator's OK to restart
-workstation's `rex.service`).
+(a), (b), (c) and (d) pass; (e) is recorded below.
 
 - **(a)** A throwaway session created with `repo-session`'s exact argv (`zsh -ic 'claude
   --name "$(basename "$PWD")" --remote-control; exec zsh'`, in `~/git-repos/personal/dotfiles`):
@@ -444,6 +443,32 @@ workstation's `rex.service`).
 - **(d)** That shell pane's `cgroup.procs` held the shell (`zsh`, 2280181) and the probe's
   own `sleep`, nothing else; `program_status` was `{"records":[]}` and the foreground was
   `zsh`.
+
+### V2(e) (2026-12-23, workstation, rex 1.1.0~alpha.3642)
+
+Ids: pass. Resume: blocked by ai-config R12 (backend spec), not by this design.
+
+- With one throwaway Claude session, `systemctl --user restart rex.service` (MainPID
+  1084815 → 2303871, rc 0): the session id and block id were identical before and after.
+  So were both in a second run with two sessions (MainPID 2305990 → 2312114).
+- Neither run resumed a Claude: each pane came back as a bare `-zsh`, because
+  `program_resume_records` was `[]` before the restart, both for a Claude that had never
+  taken a turn (state `idle`) and for one that had (state `done`).
+- Two causes, both outside this spec:
+  - workstation had no `~/.config/rex/init.lua` link, because `setup_user` had not run
+    there since dotfiles#566. It was linked by hand for the second run (`rex config
+    check` then listed the `claude --resume <uuid>` rule), and records were still empty;
+  - the production hook `~/.claude/hooks/rex-session-start.sh` reads and discards its
+    stdin (`cat > /dev/null`) and runs `rex __internal session-start … < /dev/null`, so
+    Rex never receives the Claude `session_id` it records a resume from. V8 passed only
+    because its probe used a scratch hook that forwarded `session_id`. The fix is
+    ai-config R12 of `2026-12-22-rex-session-backend-design.md`, not yet shipped.
+- Until R12 ships, R4 refuses every Claude pane (no trusted resume record), which is the
+  intended fail-closed behaviour. The R12 hook change is therefore a precondition for
+  `rex-restart` doing anything useful, and for the cutover keeping any resume at all.
+- The second run's two Claude panes also showed each Claude's MCP servers
+  (`firecrawl-mcp`, `context7-mcp`, `exa-mcp-server`, context-mode `server.mjs`) as
+  children of `claude` in the pane's cgroup: in its foreground, so not strays (R12).
 
 ### V1 (2026-12-23, workstation, rex 1.1.0~alpha.3642, Claude Code current)
 
