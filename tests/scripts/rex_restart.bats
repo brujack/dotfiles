@@ -5,6 +5,15 @@
 
 bats_require_minimum_version 1.5.0
 
+# rex-restart drives rex.service through systemd --user and flock: Linux only.
+setup_file() {
+  if [[ "$(uname -s)" == Darwin ]]; then
+    skip "rex-restart is Linux-only (systemd user services)"
+  fi
+  # A worker timeout that stops working fails by name instead of hanging the suite.
+  export BATS_TEST_TIMEOUT=30
+}
+
 setup() {
   unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
@@ -1238,4 +1247,132 @@ STUB
   run_worker
   [ "${status}" -eq 5 ]
   [ "$(restart_calls)" -eq 1 ]
+}
+
+@test "rex-restart worker: a known pane that goes blocked mid-wait is busy, not refused, and restarts once when done" {
+  add_pane u1 100 101 claude '{"records":[]}' "${TRUSTED}"
+  status_seq u1 1 '{"records":[{"state":"working","owner":101}]}'
+  status_seq u1 2 '{"records":[{"state":"blocked","msg":"ok?","owner":101}]}'
+  status_seq u1 3 '{"records":[{"state":"done","owner":101}]}'
+  WTIMEOUT=10 run_worker
+  [ "${status}" -eq 0 ]
+  [ "$(restart_calls)" -eq 1 ]
+  [[ "${output}" != *"waiting on you"* ]]
+}
+
+@test "rex-restart worker: a new pane with a blocked record mid-wait is refused with exit 4" {
+  add_pane u1 100 101 claude '{"records":[{"state":"working","owner":101}]}' "${TRUSTED}"
+  cp "${MOCK_REX_DIR}/blocks/session:s1.json" "${MOCK_REX_DIR}/blocks/session:s1.1.json"
+  add_pane u2 200 201 claude '{"records":[{"state":"blocked","msg":"new","owner":201}]}' "${TRUSTED}"
+  cp "${MOCK_REX_DIR}/blocks/session:s1.json" "${MOCK_REX_DIR}/blocks/session:s1.2.json"
+  WTIMEOUT=10 run_worker
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"rex-restart: dotfiles / block:u2: Claude is waiting on you (new); answer it first"* ]]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: a stopped stray first seen in a known pane mid-wait is refused with exit 4" {
+  add_pane u1 100 101 claude '{"records":[]}' "${TRUSTED}"
+  status_seq u1 1 '{"records":[{"state":"working","owner":101}]}'
+  status_seq u1 2 '{"records":[{"state":"working","owner":101}]}'
+  local _w="${BATS_TEST_TMPDIR}/rex-wrap"
+  cat > "${_w}" << STUB
+#!/usr/bin/env bash
+"${REPO_ROOT}/tests/mocks/rex" "\$@"
+rc=\$?
+n=\$(cat "${MOCK_REX_DIR}/.count/block:u1.program_status" 2> /dev/null || printf 0)
+if [[ \${n} -ge 2 && ! -e "${_REX_PROC_ROOT}/300" ]]; then
+  mkdir -p "${_REX_PROC_ROOT}/300"
+  printf '300 (vim) T 1 300 300 0 300 0\n' > "${_REX_PROC_ROOT}/300/stat"
+  printf 'vim\n' > "${_REX_PROC_ROOT}/300/comm"
+  printf '300\n' >> "${_CGROUP_ROOT}$(TERM_CG u1)/cgroup.procs"
+fi
+exit \${rc}
+STUB
+  chmod +x "${_w}"
+  export _REX_BIN="${_w}"
+  WTIMEOUT=10 run_worker
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"vim (300) is stopped; resume or end it first"* ]]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: a stopped stray already present at the first poll is waited on without a refusal" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  add_proc 300 1 300 T vim "$(TERM_CG u1)"
+  run_worker
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"vim (300) is stopped"* ]]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: a blocked record at the first poll refuses at the start even when later ones are done" {
+  add_pane u1 100 101 claude '{"records":[]}' "${TRUSTED}"
+  status_seq u1 1 '{"records":[{"state":"blocked","msg":"first","owner":101}]}'
+  status_seq u1 2 '{"records":[{"state":"done","owner":101}]}'
+  run_worker
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"Claude is waiting on you (first); answer it first"* ]]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: --force prints the R4 notice for a pane without a resume record and goes on" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}'
+  run_worker --force
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"rex-restart: dotfiles / block:u1: no trusted resume record; it would need a manual claude --resume"* ]]
+  [ "$(restart_calls)" -eq 1 ]
+}
+
+@test "rex-restart worker: a SIGTERM during the first stale check cancels with exit 130" {
+  local _w="${BATS_TEST_TMPDIR}/sc-slow"
+  cat > "${_w}" << STUB
+#!/usr/bin/env bash
+sleep 1
+exec "${REPO_ROOT}/tests/stubs/rex-restart-systemctl" "\$@"
+STUB
+  chmod +x "${_w}"
+  export _REX_SYSTEMCTL_BIN="${_w}"
+  "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 1 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
+  local _pid=$!
+  sleep 0.3
+  kill -TERM "${_pid}"
+  local _rc=0
+  wait "${_pid}" || _rc=$?
+  [ "${_rc}" -eq 130 ]
+  [ "$(cat "${BATS_TEST_TMPDIR}/w.out")" = "rex-restart: cancelled; restarted nothing" ]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: the lock is on fd 8 while it waits and no child holds fd 8" {
+  add_pane u1 100 101 claude '{"records":[{"state":"working","owner":101}]}' "${TRUSTED}"
+  local _w="${BATS_TEST_TMPDIR}/rex-fd" _kids="${BATS_TEST_TMPDIR}/kid-fd8"
+  cat > "${_w}" << STUB
+#!/usr/bin/env bash
+[[ -e /proc/self/fd/8 ]] && printf 'open\n' >> "${_kids}"
+exec "${REPO_ROOT}/tests/mocks/rex" "\$@"
+STUB
+  chmod +x "${_w}"
+  export _REX_BIN="${_w}"
+  local _sc="${BATS_TEST_TMPDIR}/sc-fd" _scfd="${BATS_TEST_TMPDIR}/sc-fd8"
+  cat > "${_sc}" << STUB
+#!/usr/bin/env bash
+[[ -e /proc/self/fd/8 ]] && printf 'open\n' >> "${_scfd}"
+exec "${REPO_ROOT}/tests/stubs/rex-restart-systemctl" "\$@"
+STUB
+  chmod +x "${_sc}"
+  export _REX_SYSTEMCTL_BIN="${_sc}"
+  "${SCRIPT}" --worker --run t --poll 1 --timeout 3 --verify 1 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > /dev/null 2>&1 3>&- &
+  local _pid=$! _i _held=0 _link
+  for _i in $(seq 1 40); do
+    _link="$(readlink "/proc/${_pid}/fd/8" 2> /dev/null || true)"
+    [[ ${_link} == "${_REX_RESTART_LOCK}" ]] && _held=$((_held + 1))
+    [[ -z ${_link} || ${_link} == "${_REX_RESTART_LOCK}" ]] || { kill "${_pid}"; false; }
+    sleep 0.05
+  done
+  kill "${_pid}" 2> /dev/null
+  wait "${_pid}" 2> /dev/null || true
+  [ "${_held}" -gt 0 ]
+  [ ! -e "${_kids}" ]
+  [ ! -e "${_scfd}" ]
 }
