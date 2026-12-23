@@ -274,7 +274,20 @@ if [[ -o interactive ]]; then
     else
       _keychain_keys+=(id_rsa)
     fi
-    eval "$("${_keychain}" --eval --ignore-missing "${_keychain_keys[@]}")"
+    # Linux: start the agent in its own systemd scope. Otherwise ssh-agent lives
+    # in the first Rex pane's cgroup and dies with a rex.service restart (spec
+    # 2026-12-22-rex-safe-restart-design, Design section 6, R27). Fall back to the
+    # plain call when systemd-run is absent or fails. _OVERRIDE_SYSTEMD_RUN_BIN
+    # is a test seam.
+    _keychain_out=
+    if [[ ${LINUX} && ! ${MACOS} ]]; then
+      _keychain_sysrun="${_OVERRIDE_SYSTEMD_RUN_BIN:-systemd-run}"
+      if command -v "${_keychain_sysrun}" > /dev/null 2>&1; then
+        _keychain_out="$("${_keychain_sysrun}" --user --scope --quiet --collect -- "${_keychain}" --eval --ignore-missing "${_keychain_keys[@]}" 2> /dev/null)" || _keychain_out=
+      fi
+    fi
+    [[ -n ${_keychain_out} ]] || _keychain_out="$("${_keychain}" --eval --ignore-missing "${_keychain_keys[@]}")"
+    eval "${_keychain_out}"
 
     # legacy:replacement pairs; an empty replacement means "always remove".
     for _keychain_pair in github:github_rsa id_rsa:fleet_rsa gitlab:; do
@@ -299,7 +312,8 @@ if [[ -o interactive ]]; then
     done
   fi
   unset _keychain _keychain_keys _keychain_github _keychain_ssh_dir _keychain_pair \
-    _keychain_legacy _keychain_new _keychain_blob _keychain_keep _keychain_k
+    _keychain_legacy _keychain_new _keychain_blob _keychain_keep _keychain_k \
+    _keychain_out _keychain_sysrun
 fi
 
 # _homebrew_prefix_arm/_homebrew_prefix_intel are read by both the
