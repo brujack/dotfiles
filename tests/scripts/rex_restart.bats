@@ -289,6 +289,30 @@ run_rr_ans() {
   [ "${output}" = "rex-restart: cannot list Rex sessions; restarted nothing" ]
 }
 
+@test "rex-restart refuses when a block ls holds a non-string flavor ahead of a block" {
+  printf '{"sessions": [{"session_id": "session:a", "label": "dotfiles"}]}\n' > "${MOCK_REX_LS_FILE}"
+  printf '{"blocks": [{"block_id": "block:1", "flavor": 7}, {"block_id": "block:2", "flavor": "com.superlogical.terminal.shell"}]}\n' > "${MOCK_REX_DIR}/blocks/session:a.json"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: cannot list Rex sessions; restarted nothing" ]
+}
+
+@test "rex-restart refuses when a block ls holds a non-string block_id" {
+  printf '{"sessions": [{"session_id": "session:a", "label": "dotfiles"}]}\n' > "${MOCK_REX_LS_FILE}"
+  printf '{"blocks": [{"block_id": 7, "flavor": "com.superlogical.terminal.shell"}]}\n' > "${MOCK_REX_DIR}/blocks/session:a.json"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: cannot list Rex sessions; restarted nothing" ]
+}
+
+@test "rex-restart refuses when a block ls is an object without a blocks key" {
+  printf '{"sessions": [{"session_id": "session:a", "label": "dotfiles"}]}\n' > "${MOCK_REX_LS_FILE}"
+  printf '{}\n' > "${MOCK_REX_DIR}/blocks/session:a.json"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: cannot list Rex sessions; restarted nothing" ]
+}
+
 @test "rex-restart accepts a block ls whose blocks value is null as zero blocks" {
   printf '{"sessions": [{"session_id": "session:a", "label": "dotfiles"}]}\n' > "${MOCK_REX_LS_FILE}"
   printf '{"blocks": null}\n' > "${MOCK_REX_DIR}/blocks/session:a.json"

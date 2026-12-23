@@ -221,7 +221,7 @@ _rr_inventory_read() {
   done < <(jq -r '(.sessions // [])[] | [(.session_id // .id // ""), (.label // "")] | @tsv' <<< "${_listing}")
   for _i in "${!RR_SESSION_IDS[@]}"; do
     _blocks="$("${_rex}" --autostart=false block ls -s "${RR_SESSION_IDS[_i]}" --json)" || return 1
-    jq -e 'type == "object" and ((.blocks // []) | type == "array" and all(type == "object"))' <<< "${_blocks}" > /dev/null 2>&1 || return 1
+    jq -e 'type == "object" and has("blocks") and ((.blocks // []) | type == "array" and all(type == "object" and ((.flavor // "") | type == "string") and ((.block_id // "") | type == "string")))' <<< "${_blocks}" > /dev/null 2>&1 || return 1
     RR_SESSION_BLOCKS+=("${_blocks}")
   done
 }
@@ -403,7 +403,7 @@ _rr_classify_block() {
 # _rr_classify: classify every terminal block of the inventory read by _rr_inventory_read
 # and list the Claudes outside rex.service. rc 1 when rex, systemctl or /proc cannot answer.
 _rr_classify() {
-  local _rex _sc _cg _grp _show _i _blk _label _proc _p _cgline
+  local _rex _sc _cg _grp _show _i _blk _label _proc _p _cgline _ids
   _rex="$(_rr_bin "${_REX_BIN:-}" rex)"
   _sc="$(_rr_bin "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
   _cg="$(_rr_bin "${_CGROUP_ROOT:-}" /sys/fs/cgroup)"
@@ -417,10 +417,13 @@ _rr_classify() {
   [[ ${_show} == ControlGroup=/* && ${_grp} != *$'\n'* ]] || return 1
   for _i in "${!RR_SESSION_IDS[@]}"; do
     _label="${RR_SESSION_LABELS[_i]}"
+    # Capture first: a jq failure in a process substitution is lost and would drop this
+    # session's later blocks silently, so any failure here fails the whole classify.
+    _ids="$(jq -r '(.blocks // [])[] | select(((.flavor // "") | startswith("com.superlogical.terminal")) and ((.block_id // "") | type=="string" and length>0)) | .block_id' <<< "${RR_SESSION_BLOCKS[_i]}" 2> /dev/null)" || return 1
     while IFS= read -r _blk; do
       [[ -n ${_blk} ]] || continue
       _rr_classify_block "${_label}" "${_blk}" "${_rex}" "${_cg}" "${_grp}" || return 1
-    done < <(jq -r '(.blocks // [])[] | select(((.flavor // "") | startswith("com.superlogical.terminal")) and ((.block_id // "") | type=="string" and length>0)) | .block_id' <<< "${RR_SESSION_BLOCKS[_i]}")
+    done <<< "${_ids}"
   done
   for _p in "${_proc}"/[0-9]*; do
     [[ "$(_rr_comm "${_p##*/}" 2> /dev/null)" == claude ]] || continue
