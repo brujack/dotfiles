@@ -18,12 +18,14 @@ setup() {
   export _REX_BIN="${REPO_ROOT}/tests/mocks/rex"
   export _REX_SYSTEMCTL_BIN="${REPO_ROOT}/tests/stubs/rex-restart-systemctl"
   export _REX_PROC_ROOT="${BATS_TEST_TMPDIR}/proc"
+  export _CGROUP_ROOT="${BATS_TEST_TMPDIR}/cgroup"
   export _REX_RESTART_TTY=1
   export MOCK_REX_DIR="${BATS_TEST_TMPDIR}/rexfix"
   export MOCK_REX_LOG="${BATS_TEST_TMPDIR}/rex.log"
   export MOCK_CALLS_FILE="${BATS_TEST_TMPDIR}/systemctl.log"
   export MOCK_RR_SHOW="${BATS_TEST_TMPDIR}/show"
-  mkdir -p "${MOCK_REX_DIR}/blocks" "${_REX_PROC_ROOT}"
+  mkdir -p "${MOCK_REX_DIR}/blocks" "${_REX_PROC_ROOT}" "${_CGROUP_ROOT}"
+  printf '{"clients": []}\n' > "${MOCK_REX_DIR}/clients.json"
   : > "${MOCK_REX_LOG}"
   : > "${MOCK_CALLS_FILE}"
   unset MOCK_RR_UNITS MOCK_REX_BLOCK_EXIT MOCK_REX_LS_EXIT
@@ -37,9 +39,11 @@ setup() {
   printf '{"sessions": []}\n' > "${MOCK_REX_LS_FILE}"
 }
 
+RR_CG=/user.slice/app.slice/rex.service
+
 # set_show <ActiveState> <MainPID>: what `systemctl --user show rex.service` reports.
 set_show() {
-  printf 'ActiveState=%s\nMainPID=%s\n' "$1" "$2" > "${MOCK_RR_SHOW}"
+  printf 'ActiveState=%s\nMainPID=%s\nControlGroup=%s\n' "$1" "$2" "${RR_CG}" > "${MOCK_RR_SHOW}"
 }
 
 # Run the script from a non-terminal stdin, as bats does; the terminal seam is separate.
@@ -186,7 +190,8 @@ run_rr() {
   printf '{"blocks": []}\n' > "${MOCK_REX_DIR}/blocks/session:b.json"
   run_rr
   [ "${status}" -eq 0 ]
-  [ "$(wc -l < "${MOCK_REX_LOG}")" -eq 3 ]
+  # ls, two block ls calls and the client list
+  [ "$(wc -l < "${MOCK_REX_LOG}")" -eq 4 ]
   command grep -qx -- '--autostart=false block ls -s session:a --json' "${MOCK_REX_LOG}"
   command grep -qx -- '--autostart=false block ls -s session:b --json' "${MOCK_REX_LOG}"
   ! command grep -qv '^--autostart=false ' "${MOCK_REX_LOG}"
@@ -332,4 +337,280 @@ run_rr() {
   [ "${output}" = "rex-restart: rex.service is not running; nothing to restart" ]
   [ ! -e "${BATS_TEST_TMPDIR}/fake-rex.log" ]
   [ "$(cat "${BATS_TEST_TMPDIR}/fake-sc.log")" = "--user show rex.service -p ActiveState -p MainPID" ]
+}
+
+# --- classification, refusals and inventory (R4 R5 R6 R7 R24 R25) ---------------------
+
+# add_proc <pid> <ppid> <pgrp> <state> <comm> <cgroup> <argv...>: one fixture process. The
+# stat tpgid (field 8) defaults to its own group; set_tpgid overrides it for a shell.
+add_proc() {
+  local pid="$1" ppid="$2" pgrp="$3" state="$4" comm="$5" cg="$6"
+  mkdir -p "${_REX_PROC_ROOT}/${pid}" "${_CGROUP_ROOT}${cg}"
+  printf '%s (%s) %s %s %s %s 0 %s 0\n' "${pid}" "${comm}" "${state}" "${ppid}" "${pgrp}" "${pgrp}" "${pgrp}" > "${_REX_PROC_ROOT}/${pid}/stat"
+  printf '%s\n' "${comm}" > "${_REX_PROC_ROOT}/${pid}/comm"
+  printf '0::%s\n' "${cg}" > "${_REX_PROC_ROOT}/${pid}/cgroup"
+  printf '%s\n' "${pid}" >> "${_CGROUP_ROOT}${cg}/cgroup.procs"
+}
+
+# set_tpgid <shell pid> <tpgid>: the terminal's foreground group as the shell's stat shows it.
+set_tpgid() {
+  sed -i -E "s/^(([^ ]+) \(.*\) [A-Z] [0-9]+ [0-9]+ [0-9]+ 0) [0-9-]+ /\1 $2 /" "${_REX_PROC_ROOT}/$1/stat"
+}
+
+TERM_CG() { printf '%s/terminal-%s' "${RR_CG}" "$1"; }
+
+# add_pane <uuid> <shell pid> <fg pid> <fg name> [status json] [resume json]: a terminal
+# block of session "dotfiles" whose shell and foreground the process call reports. The
+# shell and foreground processes are created in the block's cgroup (shell group = its pid,
+# foreground group = its pid, tpgid = foreground group unless it is the shell).
+add_pane() {
+  local uuid="$1" shell="$2" fg="$3" name="$4" status="${5:-{\"records\":[]\}}" resume="${6:-{\"records\":[]\}}"
+  local blk="block:${uuid}" d="${MOCK_REX_DIR}/call/block:${uuid}"
+  mkdir -p "${d}"
+  printf '{"child":{"pid":%s,"name":"zsh"},"foreground":{"pid":%s,"name":"%s"}}\n' "${shell}" "${fg}" "${name}" > "${d}/process.json"
+  printf '%s\n' "${status}" > "${d}/program_status.json"
+  printf '%s\n' "${resume}" > "${d}/program_resume_records.json"
+  add_proc "${shell}" 1 "${shell}" S zsh "$(TERM_CG "${uuid}")"
+  if [[ ${fg} != "${shell}" ]]; then
+    add_proc "${fg}" "${shell}" "${fg}" S "${name}" "$(TERM_CG "${uuid}")"
+    set_tpgid "${shell}" "${fg}"
+  fi
+  printf '%s\n' "${blk}" >> "${BATS_TEST_TMPDIR}/blocklist"
+  printf '{"sessions": [{"session_id": "session:s1", "label": "dotfiles"}]}\n' > "${MOCK_REX_LS_FILE}"
+  jq -Rn '{blocks: [inputs | {block_id: ., flavor: "com.superlogical.terminal.shell"}]}' < "${BATS_TEST_TMPDIR}/blocklist" > "${MOCK_REX_DIR}/blocks/session:s1.json"
+}
+
+TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","abc-123"]}]}'
+
+@test "rex-restart classify refuses a Claude pane without a trusted resume record" {
+  add_pane u1 100 101 claude '{"records":[{"state":"idle","owner":{"pid":101,"name":"claude"}}]}'
+  run_rr
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"rex-restart: dotfiles / block:u1: no trusted resume record; it would need a manual claude --resume"* ]]
+}
+
+@test "rex-restart classify refuses an untrusted or non-claude resume record" {
+  add_pane u1 100 101 claude '{"records":[{"state":"idle","owner":{"pid":101}}]}' '{"records":[{"trusted":false,"command":["claude","--resume","a"]},{"trusted":true,"command":["claude","--continue"]}]}'
+  run_rr
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"no trusted resume record"* ]]
+}
+
+@test "rex-restart classify --force waives the missing resume record" {
+  add_pane u1 100 101 claude '{"records":[{"state":"idle","owner":{"pid":101}}]}'
+  run_rr --force
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"dotfiles / block:u1: claude, claude, state idle, resume none"* ]]
+  [[ "${output}" != *"no trusted resume record"* ]]
+}
+
+@test "rex-restart classify accepts a trusted resume record and prints the row" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":{"pid":101}}]}' "${TRUSTED}"
+  run_rr
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"dotfiles / block:u1: claude, claude, state done, resume claude --resume abc-123"* ]]
+}
+
+@test "rex-restart classify refuses a blocked Claude, with and without --force" {
+  add_pane u1 100 101 claude '{"records":[{"state":"blocked","msg":"approve Bash?","owner":{"pid":101}}]}' "${TRUSTED}"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"rex-restart: dotfiles / block:u1: Claude is waiting on you (approve Bash?); answer it first"* ]]
+  run_rr --force
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"Claude is waiting on you (approve Bash?); answer it first"* ]]
+}
+
+@test "rex-restart classify ignores a blocked record owned by another claude" {
+  add_pane u1 100 101 claude '{"records":[{"state":"blocked","msg":"old","owner":{"pid":55}},{"state":"done","owner":{"pid":101}}]}' "${TRUSTED}"
+  run_rr
+  [ "${status}" -eq 0 ]
+  [[ "${output}" != *"waiting on you"* ]]
+}
+
+@test "rex-restart classify judges a Claude by its latest record, not an earlier blocked one" {
+  add_pane u1 100 101 claude '{"records":[{"state":"blocked","msg":"x","owner":{"pid":101}},{"state":"working","owner":{"pid":101}}]}' "${TRUSTED}"
+  run_rr
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"state working"* ]]
+}
+
+@test "rex-restart classify lists a vim pane as will not come back and ignores its children" {
+  add_pane u2 200 201 vim
+  add_proc 202 201 201 S git "$(TERM_CG u2)"
+  run_rr
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"dotfiles / block:u2: other, vim, will not come back"* ]]
+  [[ "${output}" != *"waiting on:"* ]]
+}
+
+@test "rex-restart classify lists a shell pane at its prompt without waiting on it" {
+  add_pane u3 300 300 zsh
+  run_rr
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"dotfiles / block:u3: shell, zsh"* ]]
+  [[ "${output}" != *"will not come back"* ]]
+}
+
+@test "rex-restart classify skips a block that is not a terminal" {
+  add_pane u3 300 300 zsh
+  jq '.blocks += [{"block_id":"block:web","flavor":"com.superlogical.browser"}]' "${MOCK_REX_DIR}/blocks/session:s1.json" > "${BATS_TEST_TMPDIR}/b.json"
+  mv "${BATS_TEST_TMPDIR}/b.json" "${MOCK_REX_DIR}/blocks/session:s1.json"
+  run_rr
+  [ "${status}" -eq 0 ]
+  [[ "${output}" != *"block:web"* ]]
+}
+
+@test "rex-restart classify refuses when the process call is unusable" {
+  add_pane u3 300 300 zsh
+  printf 'not json\n' > "${MOCK_REX_DIR}/call/block:u3/process.json"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: cannot list Rex sessions; restarted nothing" ]
+}
+
+@test "rex-restart classify refuses when the pane shell's stat is unreadable" {
+  add_pane u3 300 300 zsh
+  rm "${_REX_PROC_ROOT}/300/stat"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: cannot list Rex sessions; restarted nothing" ]
+}
+
+@test "rex-restart classify refuses when ControlGroup cannot be read" {
+  add_pane u3 300 300 zsh
+  printf 'ActiveState=active\nMainPID=4242\n' > "${MOCK_RR_SHOW}"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: cannot list Rex sessions; restarted nothing" ]
+}
+
+@test "rex-restart classify prints the connected clients that will disconnect" {
+  printf '{"clients":[{"connection_state":"connected","info":{"kind":"app","name":"n1","label":"studio"}},{"connection_state":"disconnected","info":{"name":"gone"}},{"connection_state":"connected","info":{"name":"reception"}}]}\n' > "${MOCK_REX_DIR}/clients.json"
+  run_rr
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"2 clients will disconnect: studio, reception"* ]]
+}
+
+@test "rex-restart classify refuses when the client list fails or has the wrong shape" {
+  export MOCK_REX_CLIENT_EXIT=1
+  run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: cannot list Rex sessions; restarted nothing" ]
+  unset MOCK_REX_CLIENT_EXIT
+  printf '{"clients": 3}\n' > "${MOCK_REX_DIR}/clients.json"
+  run_rr
+  [ "${status}" -eq 4 ]
+}
+
+@test "rex-restart stray agent is refused with and without --force" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":{"pid":101}}]}' "${TRUSTED}"
+  add_proc 150 1 150 S ssh-agent "$(TERM_CG u1)"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"rex-restart: dotfiles / block:u1: ssh-agent (150) runs inside rex.service; every shell using it would lose it; start it outside Rex first"* ]]
+  run_rr --force
+  [ "${status}" -eq 4 ]
+}
+
+@test "rex-restart stray gpg-agent is refused as an agent" {
+  add_pane u3 300 300 zsh
+  add_proc 350 1 350 S gpg-agent "$(TERM_CG u3)"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"gpg-agent (350) runs inside rex.service"* ]]
+}
+
+@test "rex-restart stray tmux server is refused, bare or with a title" {
+  add_pane u3 300 300 zsh
+  add_proc 350 1 350 S tmux "$(TERM_CG u3)"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"rex-restart: dotfiles / block:u3: a tmux server runs inside rex.service; its sessions would die"* ]]
+  printf 'tmux: server\n' > "${_REX_PROC_ROOT}/350/comm"
+  run_rr --force
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"a tmux server runs inside rex.service"* ]]
+}
+
+@test "rex-restart stray stopped process is refused" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":{"pid":101}}]}' "${TRUSTED}"
+  add_proc 160 1 160 T claude "$(TERM_CG u1)"
+  run_rr --force
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"rex-restart: dotfiles / block:u1: claude (160) is stopped; resume or end it first"* ]]
+}
+
+@test "rex-restart stray make job is listed as waiting on and not refused" {
+  add_pane u3 300 300 zsh
+  add_proc 360 300 360 S make "$(TERM_CG u3)"
+  add_proc 361 1 361 S nohup-job "$(TERM_CG u3)"
+  run_rr
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"waiting on: make (360)"* ]]
+  [[ "${output}" == *"waiting on: nohup-job (361)"* ]]
+}
+
+@test "rex-restart stray detection never reads the parent" {
+  # A job whose parent is the foreground claude is still a stray when its group is not the
+  # foreground group and it is not a descendant by ppid within the foreground set.
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":{"pid":101}}]}' "${TRUSTED}"
+  add_proc 170 999 170 S setsid-job "$(TERM_CG u1)"
+  run_rr
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"waiting on: setsid-job (170)"* ]]
+}
+
+@test "rex-restart stray not counted for a Claude's node child and its grandchild" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":{"pid":101}}]}' "${TRUSTED}"
+  add_proc 102 101 102 S node-MainThread "$(TERM_CG u1)"
+  add_proc 103 102 103 S firecrawl-mcp "$(TERM_CG u1)"
+  run_rr
+  [ "${status}" -eq 0 ]
+  [[ "${output}" != *"waiting on:"* ]]
+}
+
+@test "rex-restart stray in a vim pane is still a job but its foreground is not" {
+  add_pane u2 200 201 vim
+  add_proc 202 201 201 S git "$(TERM_CG u2)"
+  add_proc 260 1 260 S make "$(TERM_CG u2)"
+  run_rr
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"waiting on: make (260)"* ]]
+  [[ "${output}" != *"waiting on: git"* ]]
+}
+
+@test "rex-restart stray cgroup.procs that cannot be read is noted, not refused" {
+  add_pane u3 300 300 zsh
+  rm "${_CGROUP_ROOT}$(TERM_CG u3)/cgroup.procs"
+  run_rr
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"cgroup.procs unreadable; waited on as busy"* ]]
+}
+
+@test "rex-restart stray reads a comm with spaces and parentheses in stat" {
+  add_pane u3 300 300 zsh
+  add_proc 370 1 370 S 'a) S 1 (b' "$(TERM_CG u3)"
+  printf 'weird\n' > "${_REX_PROC_ROOT}/370/comm"
+  printf '370 (a) S 1 (b) S 1 370 370 0 370 0\n' > "${_REX_PROC_ROOT}/370/stat"
+  run_rr
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"waiting on: weird (370)"* ]]
+}
+
+@test "rex-restart stray process that vanished from /proc is skipped" {
+  add_pane u3 300 300 zsh
+  printf '999\n' >> "${_CGROUP_ROOT}$(TERM_CG u3)/cgroup.procs"
+  run_rr
+  [ "${status}" -eq 0 ]
+  [[ "${output}" != *"(999)"* ]]
+}
+
+@test "rex-restart tmux claude outside rex.service prints unaffected" {
+  add_proc 500 1 500 S claude /user.slice/user-1000.slice/tmux-spawn-1.scope
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":{"pid":101}}]}' "${TRUSTED}"
+  run_rr
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"claude (500) outside rex.service: unaffected"* ]]
+  [[ "${output}" != *"claude (101) outside"* ]]
 }
