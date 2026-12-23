@@ -1483,6 +1483,22 @@ _clean_shell_files() {
   printf '%s' "${_list}"
 }
 
+# The fake is a byte-pinned copy from ai-config, so an info-level finding in it cannot be
+# suppressed inline; the recipe lints it at warning severity.
+@test "lint accepts the byte-pinned gitleaks-fake and still fails an info finding beside it" {
+  command -v shellcheck > /dev/null || skip "shellcheck absent"
+  local _clean _info _bats
+  _clean="$(_clean_shell_files)"
+  _info="$(_lint_fixture info.sh "echo '\$HOME'")"
+  _bats="$(_lint_fixture ok.bats 'printf "%s\n" ok')"
+  _lint_run "${_clean} tests/helpers/gitleaks-fake" "${_bats}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"shellcheck OK"* ]]
+  _lint_run "${_clean} tests/helpers/gitleaks-fake ${_info}" "${_bats}"
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *"shellcheck FAIL"* ]]
+}
+
 @test "lint shellcheck pass fails when a sixth-position file has a finding" {
   command -v shellcheck > /dev/null || skip "shellcheck absent"
   local _clean _bad _bats

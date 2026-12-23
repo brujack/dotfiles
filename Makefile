@@ -141,6 +141,10 @@ help:
 	@printf "  make install-pinned-uv Install the pinned uv under ~/.local/share/dotfiles/pinned (no HAS_DEVTOOLS gate)\n"
 	@printf "  make help              Show this help\n"
 
+# Byte-for-byte copies from ai-config whose sha256 a test pins, so an info-level finding
+# cannot be suppressed inline. Linted at --severity=warning instead, like the bats files.
+PINNED_COPY_FILES := tests/helpers/gitleaks-fake
+
 # shellcheck is single-threaded, so both passes fan the file list out through
 # xargs with 4 files per process and JOBS workers (measured on claude: 27.4s to 3.5s and 28.6s to
 # 8.6s). xargs -P exists in GNU and BSD xargs. Any non-zero xargs exit
@@ -169,10 +173,10 @@ lint:
 	done; \
 	if [ -n "$(SHELLCHECK)" ]; then \
 	  if [ -n "$(SHELL_FILES)" ]; then \
-	    printf '%s\n' $(SHELL_FILES) | xargs -n 4 -P $(JOBS) shellcheck && printf "shellcheck OK\n" || { printf "shellcheck FAIL\n"; failed=1; }; \
+	    printf '%s\n' $(filter-out $(PINNED_COPY_FILES),$(SHELL_FILES)) | xargs -n 4 -P $(JOBS) shellcheck && printf "shellcheck OK\n" || { printf "shellcheck FAIL\n"; failed=1; }; \
 	  fi; \
 	  if [ -n "$(BATS_FILES)" ]; then \
-	    printf '%s\n' $(BATS_FILES) | xargs -n 4 -P $(JOBS) shellcheck --severity=warning && printf "shellcheck bats OK\n" || { printf "shellcheck bats FAIL\n"; failed=1; }; \
+	    printf '%s\n' $(BATS_FILES) $(filter $(PINNED_COPY_FILES),$(SHELL_FILES)) | xargs -n 4 -P $(JOBS) shellcheck --severity=warning && printf "shellcheck bats OK\n" || { printf "shellcheck bats FAIL\n"; failed=1; }; \
 	  fi; \
 	elif [ "$${REQUIRE_TOOLS:-}" = 1 ]; then \
 	  printf "shellcheck not found and REQUIRE_TOOLS=1: refusing to skip shellcheck (CI installs the pinned shellcheck before lint; check that step)\n"; \
