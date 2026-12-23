@@ -347,19 +347,19 @@ Reviewed at commit: `5bb9e930` (round 1)
 
 Finding: R5 failed open: a Claude pane with no `program_status` record counted as idle, which is the case that kills an in-flight turn (a resumed Claude before its first report, or a build that stops reporting). V2 passed vacuously on workstation's empty inventory (`{"sessions": []}`). No "already current" precondition: a run with nothing to pick up still restarted and resumed every Claude. The R4 message overstated the loss ("would not come back"); a manual `claude --resume` recovers it. The tool is not on the critical path of today's restart: claude's only Rex session is a bare zsh pane, and all 7 Claudes are in tmux.
 Assumption: with the fleet in Rex, every Claude pane is non-`working` for two consecutive polls within 1800 s often enough; if not, the tool mostly exits 3. Confirm by sampling `program_status` across a working day after migration.
-Disposition: Addressed — no-record and wrong-owner records are busy (R11); V4 requires a busy throwaway pane; R2 adds the already-current exit; R4 reworded. Operator chose option 1 (detach) on 2026-12-23 and did not object to the listed revisions. The idle-window assumption stays open, measured after migration.
+Disposition: Addressed (confirmed by the operator, 2026-12-23: "Dispositions good") — no-record and wrong-owner records are busy (R11); V4 requires a busy throwaway pane; R2 adds the already-current exit; R4 reworded. Operator chose option 1 (detach) on 2026-12-23 and did not object to the listed revisions. The idle-window assumption stays open, measured after migration.
 
 ### Ergonomics
 
 Finding: the operator's normal terminal on claude is a Rex pane, which R2 refused, so every run (2–3 a week per host) needed a non-Rex ssh shell held open for up to 30 min; SIGHUP was unhandled and the result printed to an unwatched shell. A `blocked` pane or a non-shell foreground program turned into a silent 30-min wait and exit 3. Exit 5 gave no next step. The restart's disconnection of Rex.app clients was unstated.
 Assumption: Rex.app clients reconnect by themselves after `systemctl --user restart rex.service`. Confirm in V5 with a Studio client attached.
-Disposition: Addressed — confirm-then-detach via `systemd-run --user` with the result to ntfy and a log (operator chose option 1); `blocked` refused before asking (R5); other foreground programs listed as `will not come back` (R6); exit 5 prints per-pane resume commands (R17); clients listed (R7); client reconnection added to V5.
+Disposition: Addressed (confirmed by the operator, 2026-12-23: "Dispositions good") — confirm-then-detach via `systemd-run --user` with the result to ntfy and a log (operator chose option 1); `blocked` refused before asking (R5); other foreground programs listed as `will not come back` (R6); exit 5 prints per-pane resume commands (R17); clients listed (R7); client reconnection added to V5.
 
 ### Risk
 
 Finding: the inventory missed work inside rex.service that is not a pane's foreground (background jobs, a Ctrl-Z Claude, a tmux server forked from a pane), which `KillMode=mixed` SIGKILLs. The double-idle rule did not address the poll-to-SIGTERM race. Verify could pass with nothing behind it: `claude_live_pids` matches any Claude in the repo dir, and an empty inventory passes trivially. A start failure was unspecified, and verify's socket polling could push a crashing build past the start limit.
 Assumption: Claude Code emits `working` for every in-flight turn in the production launch shapes (the `repo-session` create argv and the Rex-resumed `claude --resume`). Confirm with V2 and V5.
-Disposition: Addressed — terminal-cgroup stray-process rule (R12); final re-check before restart, residual window named (R13, Design §4); per-block cgroup plus `--resume <uuid>` match (R16); verify reads `ActiveState` before polling, and on failure prints the recovery line (R16, R17).
+Disposition: Addressed (confirmed by the operator, 2026-12-23: "Dispositions good") — terminal-cgroup stray-process rule (R12); final re-check before restart, residual window named (R13, Design §4); per-block cgroup plus `--resume <uuid>` match (R16); verify reads `ActiveState` before polling, and on failure prints the recovery line (R16, R17).
 
 ### Round 2 (reviewed at `bc33f53b`)
 
@@ -367,22 +367,18 @@ All three lenses ran against the revised body.
 
 **Goal-Fit.** Finding: the R12 stray rule as written makes the likeliest outcome a full wait then exit 3, because a daemon that reparents to `systemd --user` (keychain's `ssh-agent`, started by every interactive zsh) stays in the pane's cgroup and never turns idle; a Ctrl-Z Claude never clears either. Simpler path: a one-shot "restart now if idle" covers the stated problem with half the requirements. Worker exit codes have no programmatic reader (`--collect`). V3 could pass on empty output. A Claude reading the stale warning could run `rex-restart --yes` itself. Assumption: daemons start inside Rex panes after migration (evidence says yes).
 Revision made: strays split by origin (R12, R25), stopped strays refused (R24); the one-shot alternative recorded as rejected by the operator's own choices (Design, top); V3 requires a non-empty path; `--yes` removed, a terminal required (R22, N5).
-Disposition:
-
+Disposition: Addressed (operator, 2026-12-23: "Dispositions good") — the revision listed above.
 **Ergonomics.** Finding: the same R12 defect, measured on claude and workstation. The 1800 s timeout is sized for the old foreground wait; CI watchers and `/steward` keep a Claude `working` for hours. A second run races the first. The trigger is weak: 6 of 10 rex upgrades on claude came from unattended-upgrades, and nothing tells the operator a restart is due until `-t doctor` or `-t setup`. Assumption: a host reaches an all-Claude-idle moment within the timeout.
 Revision made: default timeout 12 h with `--timeout` (R14); pending-run refusal and worker lock (R23). Not revised: the stale-build nudge (an ntfy when `rex.service` runs a deleted binary) is outside this spec.
-Disposition:
-
+Disposition: Addressed (operator, 2026-12-23: "Dispositions good") — the revision listed above.
 **Risk.** Finding: the same R12 defect, recurring after every restart. The terminal cgroup lives under `/sys/fs/cgroup`, not `/proc`, and an unreadable `cgroup.procs` was unspecified. Two workers could restart twice, and the binary was not re-checked at the restart point. Over-engineering: the poll loop, timeout, cancel path, log and ntfy exist only for the wait. Assumption: a freshly started or resumed Claude publishes a `program_status` record before its first turn; if not, R11 makes every untouched Claude busy.
 Revision made: `_CGROUP_ROOT` from `ControlGroup`, unreadable is busy (R12); binary re-checked in the final pass (R13); V2(a) measures the fresh-Claude record.
-Disposition:
-
+Disposition: Addressed (operator, 2026-12-23: "Dispositions good") — the revision listed above.
 ### Round 3 (reviewed at `104a729e`, Risk lens, scoped to the round-2 changes)
 
 Finding: the round-2 rule "parent is the user manager = not busy" failed open: a `nohup` job started by a Claude's Bash tool reparents to the user manager too (measured: `nohup sleep 45 &` from a tmux pane, ppid 4729 `systemd --user`, cgroup the pane's scope), so it would be killed without consent, and over a 12 h wait new ones would be too. A tmux server forked from a Rex pane was listed as one stray while every Claude in it would die. N5 overclaimed: `--worker` needs no terminal, and an environment seam for the terminal check would let a pipe confirm. Polls did not re-list blocks, so a Claude pane opened during the wait skipped the refusals. V2(b) passed on an empty `cgroup.procs`. Assumption: the Rex server is not a child subreaper, so orphans in a pane reparent to `systemd --user`.
 Revision made: strays classified by kind, parent not consulted: `ssh-agent`/`gpg-agent` will be killed, tmux and stopped refused, anything else waited on (R12, R24, R25); each poll re-lists and refuses what it would have refused at the prompt (R26); terminal seam honoured only under bats and N5 reworded; V2(b) requires the shell's pid; V2(c) records the parent, which the design no longer depends on.
-Disposition:
-
+Disposition: Addressed (operator, 2026-12-23: "Dispositions good") — the revision listed above.
 ### Adversarial Spec Review (comparison/judge designs only)
 
 N/A — spec has no comparison/evaluator/ambiguous-criteria trigger.
@@ -397,14 +393,14 @@ Report: [round1.md](2026-12-22-rex-safe-restart-design.external-review/round1.md
 
 | finding | disposition | evidence | reviewer verdict | operator (Step 9) |
 | ------- | ----------- | -------- | ---------------- | ----------------- |
-| F1.1 | Fixed | keychain runs under `systemd-run --user --scope` on Linux, so its agent lives outside `rex.service` (Design §6, R27); an agent stray in a Rex pane is refused, not killed (R24, R25); V3 covers the scope from a Rex pane, V6 the agent's cgroup and `ssh-add -l` after a reboot. Operator chose this fix (option 1) on 2026-12-23 over a systemd `ssh-agent.socket` and refuse-only. | unjudged | |
-| F1.2 | Fixed | Foreground defined as the terminal's foreground process group (field 8 of `/proc/<shell>/stat`) plus descendants (Design §1 step 3, R12); an Other pane's foreground is not waited on (R6); V2(d) measures a plain shell pane. | unjudged | |
-| F1.3 | Fixed | R11 is one predicate: the latest record whose `owner.pid` is the foreground `claude`; idle only on `done`, `idle` or `error`; other owners ignored. `error` is idle because the turn has ended. | unjudged | |
-| F1.4 | Fixed | The front end resolves every setting and passes `--poll`, `--timeout`, `--verify`, `--log` and `-E PATH=` (Design §1 step 6, R9); the worker reads no `REX_RESTART_*` variable. | unjudged | |
-| F1.5 | Fixed | The front end reuses `_rex_server_stale`; "not running" has its own message and exit 4 (R2). | unjudged | |
-| F1.6 | Fixed | `--force` panes are not verified and are logged as `manual resume: cd <cwd> && claude --name <name> --remote-control` (R16). | unjudged | |
-| F1.7 | Fixed | V2(e) compares session and block ids across a restart of workstation's `rex.service`, before planning, with the operator's OK. | unjudged | |
-| F1.8 | Fixed | The comm allowlist now only selects refusals (agent, tmux); the taxonomy is refuse or wait, with no kill kind. | unjudged | |
+| F1.1 | Fixed | keychain runs under `systemd-run --user --scope` on Linux, so its agent lives outside `rex.service` (Design §6, R27); an agent stray in a Rex pane is refused, not killed (R24, R25); V3 covers the scope from a Rex pane, V6 the agent's cgroup and `ssh-add -l` after a reboot. Operator chose this fix (option 1) on 2026-12-23 over a systemd `ssh-agent.socket` and refuse-only. | unjudged | accepted (operator, 2026-12-23: "Dispositions good") |
+| F1.2 | Fixed | Foreground defined as the terminal's foreground process group (field 8 of `/proc/<shell>/stat`) plus descendants (Design §1 step 3, R12); an Other pane's foreground is not waited on (R6); V2(d) measures a plain shell pane. | unjudged | accepted (operator, 2026-12-23: "Dispositions good") |
+| F1.3 | Fixed | R11 is one predicate: the latest record whose `owner.pid` is the foreground `claude`; idle only on `done`, `idle` or `error`; other owners ignored. `error` is idle because the turn has ended. | unjudged | accepted (operator, 2026-12-23: "Dispositions good") |
+| F1.4 | Fixed | The front end resolves every setting and passes `--poll`, `--timeout`, `--verify`, `--log` and `-E PATH=` (Design §1 step 6, R9); the worker reads no `REX_RESTART_*` variable. | unjudged | accepted (operator, 2026-12-23: "Dispositions good") |
+| F1.5 | Fixed | The front end reuses `_rex_server_stale`; "not running" has its own message and exit 4 (R2). | unjudged | accepted (operator, 2026-12-23: "Dispositions good") |
+| F1.6 | Fixed | `--force` panes are not verified and are logged as `manual resume: cd <cwd> && claude --name <name> --remote-control` (R16). | unjudged | accepted (operator, 2026-12-23: "Dispositions good") |
+| F1.7 | Fixed | V2(e) compares session and block ids across a restart of workstation's `rex.service`, before planning, with the operator's OK. | unjudged | accepted (operator, 2026-12-23: "Dispositions good") |
+| F1.8 | Fixed | The comm allowlist now only selects refusals (agent, tmux); the taxonomy is refuse or wait, with no kill kind. | unjudged | accepted (operator, 2026-12-23: "Dispositions good") |
 
 Stopped: reviewer recommended stopping in round 1
 
@@ -463,7 +459,8 @@ Ids: pass. Resume: blocked by ai-config R12 (backend spec), not by this design.
     Rex never receives the Claude `session_id` it records a resume from. V8 passed only
     because its probe used a scratch hook that forwarded `session_id`. The fix is
     ai-config R12 of `2026-12-22-rex-session-backend-design.md`, not yet shipped.
-- Until R12 ships, R4 refuses every Claude pane (no trusted resume record), which is the
+- R12 shipped as ai-config#425 (merged 2026-12-23, d82310a1). Before merge, its hook was run on workstation as a throwaway session's SessionStart hook: a trusted record `claude --resume 6364da39-…`, and after a `rex.service` restart the same block ran `claude --resume 6364da39-…` (`program_status` `idle`, owner the resumed pid).
+- Until R12 shipped, R4 refused every Claude pane (no trusted resume record), which is the
   intended fail-closed behaviour. The R12 hook change is therefore a precondition for
   `rex-restart` doing anything useful, and for the cutover keeping any resume at all.
 - The second run's two Claude panes also showed each Claude's MCP servers
