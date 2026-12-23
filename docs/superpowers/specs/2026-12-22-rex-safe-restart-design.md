@@ -1,7 +1,8 @@
 # Safe restart of the Rex backend (`rex-restart`)
 
 - **Date:** 2026-12-22
-- **Status:** Draft
+- **Status:** Approved; gates V1, V2 and V3 run before planning
+- **Approved:** 2026-12-23
 - **Related:** spec `2026-12-22-rex-session-backend-design.md` (V8 restore measurement, R15 warning text), ADR-0064 (Rex install: nothing restarts `rex.service` automatically), spec `2026-12-22-rex-apt-keyring-dependency-design.md` (N2).
 
 ## Problem
