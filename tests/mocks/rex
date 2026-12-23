@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Recording stub for rex (reached through _REX_BIN). Inert by default: logs and exits 0.
 [[ -n "${MOCK_REX_LOG:-}" ]] && printf '%s\n' "$*" >> "${MOCK_REX_LOG}"
+# Calls made after the restart (the systemctl stub logged one) also go to <log>.after, so a
+# test can assert that rex was never called while the unit was not active.
+if [[ -n "${MOCK_REX_LOG:-}" && -n "${MOCK_CALLS_FILE:-}" ]] &&
+  grep -q -- ' restart rex.service' "${MOCK_CALLS_FILE}" 2> /dev/null; then
+  printf '%s\n' "$*" >> "${MOCK_REX_LOG}.after"
+fi
 # _serve_seq <counter file> <fixture stem>: prints <stem>.<n>.json for the n-th call (n from
 # the counter file), else the highest numbered <stem>.*.json, else <stem>.json.
 _serve_seq() {

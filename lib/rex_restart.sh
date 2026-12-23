@@ -231,7 +231,7 @@ _rr_inventory_read() {
 # (kind agent, tmux, stopped or job). RR_REFUSALS_HARD are refused with or without --force,
 # RR_REFUSALS_FORCE only without it. RR_UNAFFECTED lists Claudes outside rex.service.
 RR_BLK_LABEL=() RR_BLK_ID=() RR_BLK_KIND=() RR_BLK_FGNAME=() RR_BLK_FGPID=()
-RR_BLK_STATE=() RR_BLK_RESUME=() RR_BLK_STRAYS=() RR_BLK_NOTE=() RR_BLK_STATUS=()
+RR_BLK_STATE=() RR_BLK_RESUME=() RR_BLK_STRAYS=() RR_BLK_NOTE=() RR_BLK_STATUS=() RR_BLK_CWD=()
 RR_REFUSALS_HARD=() RR_REFUSALS_FORCE=() RR_UNAFFECTED=()
 # The worker's first poll records the blocks it saw (space-delimited, with a leading and
 # trailing space); once RR_KNOWN_ACTIVE=1 a later poll lifts only R5 (blocked: busy, not
@@ -324,7 +324,7 @@ _rr_block_strays() {
 _rr_classify_block() {
   local _label _blk="$2" _rex="$3" _cg="$4" _grp="$5" _where
   local _jqmine _blocked _pjson _shell _fgpid _fgname _kind _pstate="-" _pmsg="" _status _resume=""
-  local _sline _tpgid _strays="" _note="" _tok _procs _line _skind _scomm _spid
+  local _sline _tpgid _strays="" _note="" _tok _procs _line _skind _scomm _spid _cwd
   _label="$1"
   local _known=0
   if [[ ${RR_KNOWN_ACTIVE} -eq 1 ]]; then
@@ -336,6 +336,9 @@ _rr_classify_block() {
   _pjson="$("${_rex}" --autostart=false block call -b "${_blk}" process)" || return 1
   jq -e '(.child.pid|type=="number") and (.foreground.pid|type=="number") and ((.foreground.name|type=="string") and (.foreground.name|length>0))' <<< "${_pjson}" > /dev/null 2>&1 || return 1
   IFS=$'\t' read -r _shell _fgpid _fgname < <(jq -r '[.child.pid, .foreground.pid, .foreground.name] | @tsv' <<< "${_pjson}")
+  # The foreground's working directory (the manual-resume and resume lines need it); empty
+  # when Rex does not report one. Its own jq call, so an empty value shifts nothing.
+  _cwd="$(jq -r '.foreground.cwd | if type == "string" then . else "" end' <<< "${_pjson}")" || return 1
   case ${_fgname} in
     claude) _kind=claude ;;
     bash | zsh | sh | fish) _kind=shell ;;
@@ -393,6 +396,7 @@ _rr_classify_block() {
   RR_BLK_STRAYS+=("${_strays}")
   RR_BLK_NOTE+=("${_note}")
   RR_BLK_STATUS+=("${_status}")
+  RR_BLK_CWD+=("${_cwd}")
 }
 
 # _rr_classify: classify every terminal block of the inventory read by _rr_inventory_read
@@ -404,7 +408,7 @@ _rr_classify() {
   _cg="$(_rr_bin "${_CGROUP_ROOT:-}" /sys/fs/cgroup)"
   _proc="$(_rr_bin "${_REX_PROC_ROOT:-}" /proc)"
   RR_BLK_LABEL=() RR_BLK_ID=() RR_BLK_KIND=() RR_BLK_FGNAME=() RR_BLK_FGPID=()
-  RR_BLK_STATE=() RR_BLK_RESUME=() RR_BLK_STRAYS=() RR_BLK_NOTE=() RR_BLK_STATUS=()
+  RR_BLK_STATE=() RR_BLK_RESUME=() RR_BLK_STRAYS=() RR_BLK_NOTE=() RR_BLK_STATUS=() RR_BLK_CWD=()
   RR_REFUSALS_HARD=() RR_REFUSALS_FORCE=() RR_UNAFFECTED=()
   _show="$("${_sc}" --user show rex.service -p ControlGroup 2> /dev/null)" || return 1
   [[ ${RR_KNOWN_ACTIVE} -eq 1 ]] || RR_KNOWN_BLOCKS=" "
@@ -547,10 +551,22 @@ _rr_poll_once() {
   [[ -z ${RR_BUSY_PANES} ]]
 }
 
+# _rr_log_busy_change <start epoch>: prints one line when the set of busy panes differs from
+# the last poll's (Design 4.1), never one per poll. RR_LAST_BUSY remembers the last set.
+RR_LAST_BUSY=""
+_rr_log_busy_change() {
+  if [[ ${RR_BUSY_PANES} != "${RR_LAST_BUSY}" && -n ${RR_BUSY_PANES} ]]; then
+    printf 'rex-restart: %ss: waiting on %s\n' "$(($(_rr_now) - $1))" "${RR_BUSY_PANES}"
+  fi
+  RR_LAST_BUSY="${RR_BUSY_PANES}"
+}
+
 # _rr_cancel: the INT/TERM trap (R14); never restarts.
 _rr_cancel() {
   [[ -z ${RR_SLEEP_PID} ]] || kill "${RR_SLEEP_PID}" 2> /dev/null
   printf 'rex-restart: cancelled; restarted nothing\n' >&2
+  RR_RESULT="cancelled; restarted nothing"
+  _rr_finish 130
   exit 130
 }
 
@@ -558,9 +574,11 @@ _rr_cancel() {
 _rr_not_stale_exit() {
   if _rr_service_active; then
     printf 'rex-restart: rex.service already runs the installed build; nothing to do\n'
+    RR_RESULT="rex.service already runs the installed build; nothing to do"
     return 0
   fi
   printf 'rex-restart: rex.service is not running; nothing to restart\n' >&2
+  RR_RESULT="rex.service is not running; nothing restarted"
   return 4
 }
 
@@ -576,9 +594,11 @@ _rr_worker_run() {
     return $?
   }
   _start="$(_rr_now)"
+  RR_LAST_BUSY=""
   while :; do
     _rr_poll_once "${_first}" 8>&-
     _rc=$?
+    _rr_log_busy_change "${_start}"
     _first=0
     RR_KNOWN_ACTIVE=1
     case ${_rc} in
@@ -590,6 +610,7 @@ _rr_worker_run() {
       # R13: one more read of every pane and of the binary before the restart.
       _rr_poll_once 0 8>&-
       _rc=$?
+      _rr_log_busy_change "${_start}"
       _rex_server_stale 8>&- || {
         _rr_not_stale_exit 8>&-
         return $?
@@ -602,6 +623,7 @@ _rr_worker_run() {
     fi
     if [[ ${_rc} -ne 0 ]] && (($(_rr_now) - _start >= RR_TIMEOUT)); then
       printf 'rex-restart: still busy after %ss: %s; restarted nothing\n' "${RR_TIMEOUT}" "${RR_BUSY_PANES}" >&2
+      RR_RESULT="still busy after ${RR_TIMEOUT}s: ${RR_BUSY_PANES}; restarted nothing"
       return 3
     fi
     sleep "${_sleep}" 8>&- &
@@ -612,23 +634,245 @@ _rr_worker_run() {
   trap - INT TERM
   if [[ ${RR_DRYRUN} -eq 1 ]]; then
     printf 'rex-restart: dry run: would restart rex.service now\n'
+    RR_RESULT="dry run: would restart rex.service now"
     return 0
   fi
-  "${_sc}" --user restart rex.service 8>&- || return 5
-  # Task 7 adds the verify window, the report and ntfy after this point; until then a
-  # restart that the unit accepted is the end of the run.
+  # The one restart. Its status does not end the run: verify still reads what came back.
+  "${_sc}" --user restart rex.service 8>&-
+  _rc=$?
+  _rr_verify "${_rc}"
+}
+
+# Verify, log and report (R16, R17, R18) ----------------------------------------------
+
+# The result line's text, set where the outcome is known; _rr_result_text fills the rest.
+RR_RESULT=""
+# What one verify pass found: missing and ok lines (already cleaned), one resume command per
+# missing pane, and the unit's ActiveState.
+RR_VMISSING=() RR_VOK=() RR_VRESUME=()
+RR_VSTATE=""
+# The pid of the tee that copies the worker's output into the log; empty when there is none.
+RR_TEE_PID=""
+
+# _rr_log_open: R18; append every line the worker prints to --log (created, mode 600). The
+# tee ignores INT and TERM so a stop still lands its cancel message in the log. A log that
+# cannot be written is reported and the run goes on without one.
+_rr_log_open() {
+  RR_TEE_PID=""
+  # shellcheck disable=SC2174 # mode 700 is wanted on the leaf log dir only; parents keep the umask
+  if ! mkdir -p -m 700 "${RR_LOG%/*}" 2> /dev/null || ! (umask 077 && : >> "${RR_LOG}") 2> /dev/null || ! chmod 600 "${RR_LOG}" 2> /dev/null; then
+    printf 'rex-restart: cannot write the log %s; going on without it\n' "${RR_LOG}" >&2
+    return 0
+  fi
+  exec > >(trap '' INT TERM && exec tee -a "${RR_LOG}") 2>&1
+  RR_TEE_PID=$!
+}
+
+# _rr_result_text <rc>: the result line's text for an exit status nothing named.
+_rr_result_text() {
+  case $1 in
+    0) printf 'finished' ;;
+    2) printf 'usage error' ;;
+    3) printf 'still busy; restarted nothing' ;;
+    4) printf 'refused; restarted nothing' ;;
+    5) printf 'restart or verify failed' ;;
+    130) printf 'cancelled; restarted nothing' ;;
+    *) printf 'failed' ;;
+  esac
+}
+
+# _rr_notify <message>: R18; post <message> to ${NTFY_URL}/${NTFY_TOPIC} by the rules of
+# scripts/cadence-notify.sh (target, credentials on stdin via `curl -K -`, a credential with a
+# line break refused, redaction, --data-raw). NTFY_* come from config/local.sh beside the repo
+# root of REX_RESTART_SELF, read in a subshell so the worker's variables never change; the
+# subshell starts without any inherited NTFY_*. Delivery is best effort: nothing here changes
+# the worker's exit status, and no channel or no credential means no curl call.
+_rr_notify() {
+  local _msg="$1" _root _cfg _curl
+  [[ -n ${REX_RESTART_SELF:-} ]] || return 0
+  _root="${REX_RESTART_SELF%/*}/.."
+  _cfg="$(_rr_seam "${_REX_RESTART_LOCAL_CFG:-}" "${_root}/config/local.sh")"
+  _curl="$(_rr_bin "${_REX_RESTART_CURL:-}" curl)"
+  (
+    unset NTFY_URL NTFY_TOPIC NTFY_USER NTFY_PASSWORD
+    # shellcheck source=../scripts/cadence-notify.sh
+    source "${_root}/scripts/cadence-notify.sh" > /dev/null 2>&1 || exit 0
+    _RHN_LOCAL_CFG="${_cfg}"
+    _rhn_load_channel
+    [[ -n ${NTFY_URL:-} && -n ${NTFY_USER:-} && -n ${NTFY_PASSWORD:-} ]] || exit 0
+    case "${NTFY_USER}${NTFY_PASSWORD}" in
+      *$'\n'* | *$'\r'*) exit 0 ;;
+    esac
+    _msg="$(_rhn_redact "${_msg}")" || _msg="rex-restart notification withheld: redaction failed"
+    _cred="${NTFY_USER}:${NTFY_PASSWORD}"
+    _cred="${_cred//\\/\\\\}"
+    _cred="${_cred//\"/\\\"}"
+    # Best effort by design: a failed delivery must not reach the worker's exit status.
+    printf 'user = "%s"\n' "${_cred}" | "${_curl}" -fsS --max-time 30 -K - --data-raw "${_msg}" "$(_rhn_ntfy_target)" > /dev/null 2>&1 8>&- || exit 0
+  ) 8>&-
   return 0
 }
 
-# rex_restart_worker: the detached run; the exit status is the spec's Design 7 table.
-rex_restart_worker() {
-  local _proc _line _inside=0 _lock _flock _rc
-  # First, so a stop at any point before the restart is a cancel (R14).
-  trap _rr_cancel INT TERM
-  if [[ -z ${RR_RUN} || -z ${RR_POLL} || -z ${RR_TIMEOUT} || -z ${RR_VERIFY} || -z ${RR_LOG} ]]; then
-    _rr_usage
-    return 2
+# _rr_finish <rc>: the worker's last act. Ends the tee (so the log holds every printed line),
+# appends the result line with the exit code to the log and posts it. The line is not printed.
+_rr_finish() {
+  local _rc="$1" _line
+  trap - INT TERM
+  [[ -n ${RR_RESULT} ]] || RR_RESULT="$(_rr_result_text "${_rc}")"
+  _line="rex-restart: result: ${RR_RESULT} (exit ${_rc})"
+  if [[ -n ${RR_TEE_PID} ]]; then
+    exec > /dev/null 2>&1
+    wait "${RR_TEE_PID}" 2> /dev/null
+    RR_TEE_PID=""
+    printf '%s\n' "${_line}" >> "${RR_LOG}"
   fi
+  _rr_notify "${_line}"
+}
+
+# _rr_resume_uuid <resume command>: prints the uuid of "claude --resume <uuid> ...".
+_rr_resume_uuid() {
+  local _t="${1#claude --resume }"
+  printf '%s' "${_t%% *}"
+}
+
+# _rr_cmdline_resumes <pid> <uuid>: rc 0 when <proc>/<pid>/cmdline holds `--resume <uuid>`.
+_rr_cmdline_resumes() {
+  local _proc _arg _prev=""
+  _proc="$(_rr_bin "${_REX_PROC_ROOT:-}" /proc)"
+  [[ -r ${_proc}/$1/cmdline ]] || return 1
+  while IFS= read -r -d '' _arg || [[ -n ${_arg} ]]; do
+    [[ ${_prev} == --resume && ${_arg} == "$2" ]] && return 0
+    _prev="${_arg}"
+  done < "${_proc}/$1/cmdline"
+  return 1
+}
+
+# _rr_pane_resumed <cgroup.procs> <uuid>: rc 0 when a process in that block's cgroup runs
+# `--resume <uuid>`. Only this block's cgroup is read, so another block's claude never counts.
+_rr_pane_resumed() {
+  local _pid
+  [[ -r $1 ]] || return 1
+  while IFS= read -r _pid; do
+    [[ ${_pid} =~ ^[0-9]+$ ]] || continue
+    _rr_cmdline_resumes "${_pid}" "$2" && return 0
+  done < "$1"
+  return 1
+}
+
+# _rr_verify_sessions: one ok or missing line per session of the final inventory, from a fresh
+# listing. Appends to RR_VOK and RR_VMISSING.
+_rr_verify_sessions() {
+  local _rex _listing _i _what
+  _rex="$(_rr_bin "${_REX_BIN:-}" rex)"
+  _listing="$("${_rex}" --autostart=false ls --json 2> /dev/null)" || _listing=""
+  for _i in "${!RR_SESSION_IDS[@]}"; do
+    _what="session $(_rr_clean "${RR_SESSION_IDS[_i]}") ($(_rr_clean "${RR_SESSION_LABELS[_i]}"))"
+    if jq -e --arg id "${RR_SESSION_IDS[_i]}" 'any(.sessions[]?; (.session_id // .id) == $id)' <<< "${_listing}" > /dev/null 2>&1; then
+      RR_VOK+=("${_what}")
+    else
+      RR_VMISSING+=("${_what}")
+    fi
+  done
+}
+
+# _rr_verify_panes <control group>: one ok or missing line per Claude pane that had a trusted
+# resume record, from the cgroup of that block alone. A missing pane also gets its resume
+# command. A <control group> that is not an absolute path (the unit is not active, or its
+# group cannot be read) leaves every such pane missing. Appends to RR_VOK, RR_VMISSING and
+# RR_VRESUME.
+_rr_verify_panes() {
+  local _cg _i _uuid _where _cwd
+  _cg="$(_rr_bin "${_CGROUP_ROOT:-}" /sys/fs/cgroup)"
+  for _i in "${!RR_BLK_ID[@]}"; do
+    [[ ${RR_BLK_KIND[_i]} == claude && -n ${RR_BLK_RESUME[_i]} ]] || continue
+    _uuid="$(_rr_resume_uuid "${RR_BLK_RESUME[_i]}")"
+    _where="$(_rr_clean "${RR_BLK_LABEL[_i]}") / $(_rr_clean "${RR_BLK_ID[_i]}"): claude --resume $(_rr_clean "${_uuid}")"
+    if [[ $1 == /* ]] && _rr_pane_resumed "${_cg}$1/terminal-${RR_BLK_ID[_i]#block:}/cgroup.procs" "${_uuid}"; then
+      RR_VOK+=("${_where} is running")
+    else
+      _cwd="$(_rr_clean "${RR_BLK_CWD[_i]}")"
+      RR_VMISSING+=("${_where}")
+      RR_VRESUME+=("cd ${_cwd:-<cwd unknown>} && claude --resume $(_rr_clean "${_uuid}")")
+    fi
+  done
+}
+
+# _rr_verify_pass: one look at the restarted unit (R16). rc 0 when nothing is missing. Rex is
+# called only while ActiveState reads active.
+_rr_verify_pass() {
+  local _sc _show _line _state="" _result="" _nrestarts="" _grp=""
+  _sc="$(_rr_bin "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
+  RR_VMISSING=() RR_VOK=() RR_VRESUME=()
+  RR_VSTATE=""
+  if _show="$("${_sc}" --user show rex.service -p ActiveState,Result,NRestarts -p ControlGroup 2> /dev/null 8>&-)"; then
+    while IFS= read -r _line; do
+      case ${_line} in
+        ActiveState=*) _state="${_line#ActiveState=}" ;;
+        Result=*) _result="${_line#Result=}" ;;
+        NRestarts=*) _nrestarts="${_line#NRestarts=}" ;;
+        ControlGroup=*) _grp="${_line#ControlGroup=}" ;;
+      esac
+    done <<< "${_show}"
+  fi
+  RR_VSTATE="${_state}"
+  if [[ ${_state} != active ]]; then
+    RR_VMISSING+=("rex.service is $(_rr_clean "${_state:-unreadable}") (Result=$(_rr_clean "${_result:-?}"), NRestarts=$(_rr_clean "${_nrestarts:-?}"))")
+    _rr_verify_panes "" 8>&-
+    return 1
+  fi
+  _rr_verify_sessions 8>&-
+  if _rex_server_stale 8>&-; then
+    RR_VMISSING+=("rex.service still runs the replaced binary")
+  else
+    RR_VOK+=("rex.service runs the installed build")
+  fi
+  [[ ${_grp} == /* ]] || RR_VMISSING+=("rex.service control group cannot be read")
+  _rr_verify_panes "${_grp}" 8>&-
+  [[ ${#RR_VMISSING[@]} -eq 0 ]]
+}
+
+# _rr_verify_report <restart rc>: print what the last pass found, the manual-resume lines of
+# forced panes and, on failure, the resume and recovery commands (R16, R17). Sets RR_RESULT.
+_rr_verify_report() {
+  local _rrc="$1" _i _m _joined=""
+  for _m in "${RR_VOK[@]}"; do printf 'rex-restart: ok: %s\n' "${_m}"; done
+  for _i in "${!RR_BLK_ID[@]}"; do
+    [[ ${RR_BLK_KIND[_i]} == claude && -z ${RR_BLK_RESUME[_i]} ]] || continue
+    printf 'rex-restart: manual resume: cd %s && claude --name %s --remote-control\n' "$(_rr_clean "${RR_BLK_CWD[_i]:-<cwd unknown>}")" "$(_rr_clean "${RR_BLK_LABEL[_i]}")"
+  done
+  [[ ${_rrc} -eq 0 ]] || RR_VMISSING=("systemctl --user restart rex.service exited ${_rrc}" "${RR_VMISSING[@]}")
+  for _m in "${RR_VMISSING[@]}"; do
+    printf 'rex-restart: missing: %s\n' "${_m}"
+    _joined+="${_joined:+; }${_m}"
+  done
+  for _m in "${RR_VRESUME[@]}"; do printf 'rex-restart: %s\n' "${_m}"; done
+  if [[ ${RR_VSTATE} == failed ]]; then
+    printf 'rex-restart: systemctl --user reset-failed rex.service rex.socket && systemctl --user start rex.socket\n'
+  fi
+  if [[ -n ${_joined} ]]; then
+    RR_RESULT="verify failed: ${_joined}"
+    return 5
+  fi
+  RR_RESULT="rex.service restarted and verified"
+}
+
+# _rr_verify <restart rc>: R16 and R17; for up to --verify seconds, once a second, read the
+# unit until a pass finds nothing missing, then report. rc 0 verified, 5 otherwise.
+_rr_verify() {
+  local _start _sleep
+  _sleep="$(_rr_seam "${_REX_RESTART_SLEEP:-}" 1)"
+  _start="$(_rr_now)"
+  while ! _rr_verify_pass; do
+    (($(_rr_now) - _start >= RR_VERIFY)) && break
+    sleep "${_sleep}" 8>&-
+  done
+  _rr_verify_report "$1"
+}
+
+# _rr_worker_guarded: the checks that come before any wait (R10, R23), then the run itself;
+# the exit status is the spec's Design 7 table.
+_rr_worker_guarded() {
+  local _proc _line _inside=0 _lock _flock _rc
   # R10: a worker in rex.service's own cgroup would be killed by the restart it makes. An
   # unreadable cgroup file counts as inside: refusing is the safe answer.
   _proc="$(_rr_bin "${_REX_PROC_ROOT:-}" /proc)"
@@ -653,6 +897,23 @@ rex_restart_worker() {
   _rr_worker_run
   _rc=$?
   exec 8>&-
+  return "${_rc}"
+}
+
+# rex_restart_worker: the detached run; the exit status is the spec's Design 7 table.
+rex_restart_worker() {
+  local _rc
+  # First, so a stop at any point before the restart is a cancel (R14).
+  trap _rr_cancel INT TERM
+  if [[ -z ${RR_RUN} || -z ${RR_POLL} || -z ${RR_TIMEOUT} || -z ${RR_VERIFY} || -z ${RR_LOG} ]]; then
+    _rr_usage
+    return 2
+  fi
+  RR_RESULT=""
+  _rr_log_open
+  _rr_worker_guarded
+  _rc=$?
+  _rr_finish "${_rc}"
   return "${_rc}"
 }
 

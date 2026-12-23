@@ -59,6 +59,35 @@ setup() {
   export _FLOCK_BIN
   _FLOCK_BIN="$(command -v flock)"
   export _REX_RESTART_SLEEP=0.1
+
+  # After a restart: the unit is active again on a fresh binary (pid 5252), and ntfy is
+  # unconfigured (no local.sh) with curl a recording stub.
+  set_show_after active
+  unset NTFY_URL NTFY_TOPIC NTFY_USER NTFY_PASSWORD
+  export _REX_RESTART_LOCAL_CFG="${BATS_TEST_TMPDIR}/no-local.sh"
+  export MOCK_CURL_ARGV="${BATS_TEST_TMPDIR}/curl.argv" MOCK_CURL_STDIN="${BATS_TEST_TMPDIR}/curl.stdin"
+  export _REX_RESTART_CURL="${BATS_TEST_TMPDIR}/curl"
+  make_curl_stub
+}
+
+# A recording curl stub: one argv word per line in MOCK_CURL_ARGV, stdin in MOCK_CURL_STDIN;
+# exits MOCK_CURL_EXIT (default 0). Never reaches a real curl or network.
+make_curl_stub() {
+  cat > "${_REX_RESTART_CURL}" << 'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "${MOCK_CURL_ARGV}"
+cat > "${MOCK_CURL_STDIN}"
+exit "${MOCK_CURL_EXIT:-0}"
+STUB
+  chmod +x "${_REX_RESTART_CURL}"
+}
+
+# set_show_after <ActiveState>: what `systemctl --user show` reports once restart was called.
+set_show_after() {
+  printf 'ActiveState=%s\nResult=success\nNRestarts=0\nMainPID=5252\nControlGroup=%s\n' "$1" "${RR_CG}" > "${BATS_TEST_TMPDIR}/show.after"
+  export MOCK_RR_SHOW_AFTER="${BATS_TEST_TMPDIR}/show.after"
+  mkdir -p "${_REX_PROC_ROOT}/5252"
+  ln -sfn /usr/bin/rex "${_REX_PROC_ROOT}/5252/exe"
 }
 
 # A recording systemd-run stub: one argv word per line in MOCK_SDRUN_ARGV; exits
@@ -409,13 +438,19 @@ add_pane() {
   local uuid="$1" shell="$2" fg="$3" name="$4" status="${5:-{\"records\":[]\}}" resume="${6:-{\"records\":[]\}}"
   local blk="block:${uuid}" d="${MOCK_REX_DIR}/call/block:${uuid}"
   mkdir -p "${d}"
-  printf '{"child":{"pid":%s,"name":"zsh"},"foreground":{"pid":%s,"name":"%s"}}\n' "${shell}" "${fg}" "${name}" > "${d}/process.json"
+  printf '{"child":{"pid":%s,"name":"zsh"},"foreground":{"pid":%s,"name":"%s","cwd":"%s"}}\n' "${shell}" "${fg}" "${name}" "${PANE_CWD:-/work/dotfiles}" > "${d}/process.json"
   printf '%s\n' "${status}" > "${d}/program_status.json"
   printf '%s\n' "${resume}" > "${d}/program_resume_records.json"
   add_proc "${shell}" 1 "${shell}" S zsh "$(TERM_CG "${uuid}")"
   if [[ ${fg} != "${shell}" ]]; then
     add_proc "${fg}" "${shell}" "${fg}" S "${name}" "$(TERM_CG "${uuid}")"
     set_tpgid "${shell}" "${fg}"
+  fi
+  # The restarted claude of a pane with a trusted resume record runs `claude --resume <uuid>`.
+  local _ruuid
+  _ruuid="$(jq -r '.records[0].command[2] // empty' <<< "${resume}")"
+  if [[ -n ${_ruuid} && ${fg} != "${shell}" ]]; then
+    printf 'claude\0--resume\0%s\0' "${_ruuid}" > "${_REX_PROC_ROOT}/${fg}/cmdline"
   fi
   printf '%s\n' "${blk}" >> "${BATS_TEST_TMPDIR}/blocklist"
   printf '{"sessions": [{"session_id": "session:s1", "label": "dotfiles"}]}\n' > "${MOCK_REX_LS_FILE}"
@@ -1065,7 +1100,9 @@ status_seq() {
   add_pane u1 100 101 claude '{"records":[]}' "${TRUSTED}"
   WTIMEOUT=1 run_worker
   [ "${status}" -eq 3 ]
-  [ "${output}" = "rex-restart: still busy after 1s: dotfiles / block:u1; restarted nothing" ]
+  [[ "${lines[0]}" =~ ^rex-restart:\ [0-9]+s:\ waiting\ on\ dotfiles\ /\ block:u1$ ]]
+  [ "${lines[1]}" = "rex-restart: still busy after 1s: dotfiles / block:u1; restarted nothing" ]
+  [ "${#lines[@]}" -eq 2 ]
   [ "$(restart_calls)" -eq 0 ]
 }
 
@@ -1237,7 +1274,8 @@ STUB
     local _rc=0
     wait "${_pid}" || _rc=$?
     [ "${_rc}" -eq 130 ]
-    [ "$(cat "${BATS_TEST_TMPDIR}/w.out")" = "rex-restart: cancelled; restarted nothing" ]
+    [ "$(tail -n 1 "${BATS_TEST_TMPDIR}/w.out")" = "rex-restart: cancelled; restarted nothing" ]
+    [ "$(tail -n 1 "${BATS_TEST_TMPDIR}/w.log")" = "rex-restart: result: cancelled; restarted nothing (exit 130)" ]
     [ "$(restart_calls)" -eq 0 ]
   done
 }
@@ -1370,7 +1408,7 @@ STUB
     [[ -z ${_link} || ${_link} == "${_REX_RESTART_LOCK}" ]] || { kill "${_pid}"; false; }
     sleep 0.05
   done
-  kill "${_pid}" 2> /dev/null
+  kill "${_pid}" 2> /dev/null || true # the worker may already have ended on a loaded box
   wait "${_pid}" 2> /dev/null || true
   [ "${_held}" -gt 0 ]
   [ ! -e "${_kids}" ]
@@ -1484,4 +1522,220 @@ STUB
   [ "${_rc}" -eq 130 ]
   [ "$(cat "${BATS_TEST_TMPDIR}/w.out")" = "rex-restart: cancelled; restarted nothing" ]
   [ "$(restart_calls)" -eq 0 ]
+}
+
+# --- verify, report and ntfy (R16 R17 R18) ---------------------------------------------
+
+# A config file holding the ntfy channel, read through _REX_RESTART_LOCAL_CFG.
+# The default password is built per run so no password-shaped literal sits in the file.
+ntfy_cfg() {
+  RR_PW="${2:-pw${BATS_TEST_NUMBER}x${RANDOM}}"
+  printf 'NTFY_URL=https://ntfy.test\nNTFY_TOPIC=rr\nNTFY_USER=%q\nNTFY_PASSWORD=%q\n' "${1:-bruce}" "${RR_PW}" > "${_REX_RESTART_LOCAL_CFG}"
+  # NTFY_OMIT=<name> leaves that setting out of the file.
+  [[ -z ${NTFY_OMIT:-} ]] || sed -i "/^${NTFY_OMIT}=/d" "${_REX_RESTART_LOCAL_CFG}"
+}
+
+DONE1='{"records":[{"state":"done","owner":101}]}'
+TRUSTED_ABC='{"records":[{"trusted":true,"command":["claude","--resume","abc-123"]}]}'
+
+@test "rex-restart verify: every session and pane back exits 0 with ok lines" {
+  add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
+  run_worker
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"rex-restart: ok: session session:s1 (dotfiles)"* ]]
+  [[ "${output}" == *"rex-restart: ok: dotfiles / block:u1: claude --resume abc-123 is running"* ]]
+  [[ "${output}" == *"rex-restart: ok: rex.service runs the installed build"* ]]
+  [[ "${output}" != *"missing:"* ]]
+}
+
+@test "rex-restart verify: a Claude in another block does not satisfy a missing pane" {
+  add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
+  add_pane u2 200 201 claude '{"records":[{"state":"done","owner":201}]}' "${TRUSTED_ABC}"
+  rm -f "${_REX_PROC_ROOT}/101/cmdline"
+  run_worker
+  [ "${status}" -eq 5 ]
+  [[ "${output}" == *"missing: dotfiles / block:u1: claude --resume abc-123"* ]]
+  [[ "${output}" == *"cd /work/dotfiles && claude --resume abc-123"* ]]
+  [[ "${output}" == *"rex-restart: ok: dotfiles / block:u2: claude --resume abc-123 is running"* ]]
+  [[ "${output}" != *"missing: dotfiles / block:u2"* ]]
+}
+
+@test "rex-restart verify: a session that is not listed again is missing" {
+  add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
+  printf '{"sessions": []}\n' > "${BATS_TEST_TMPDIR}/ls.after"
+  # the listing is read once before the restart; afterwards the file is swapped by the stub
+  cat > "${BATS_TEST_TMPDIR}/rexwrap" << 'WRAP'
+#!/usr/bin/env bash
+if grep -q -- ' restart rex.service' "${MOCK_CALLS_FILE}" 2> /dev/null && [[ " $* " == *" ls "* ]]; then
+  cat "${BATS_TEST_TMPDIR}/ls.after"
+  exit 0
+fi
+exec "${REAL_REX}" "$@"
+WRAP
+  chmod +x "${BATS_TEST_TMPDIR}/rexwrap"
+  export REAL_REX="${_REX_BIN}" _REX_BIN="${BATS_TEST_TMPDIR}/rexwrap"
+  run_worker
+  [ "${status}" -eq 5 ]
+  [[ "${output}" == *"missing: session session:s1 (dotfiles)"* ]]
+}
+
+@test "rex-restart verify: a failed unit makes no rex call and prints the recovery line" {
+  add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
+  set_show_after failed
+  run_worker
+  [ "${status}" -eq 5 ]
+  [ ! -s "${MOCK_REX_LOG}.after" ]
+  [[ "${output}" == *"missing: rex.service is failed"* ]]
+  [[ "${output}" == *"cd /work/dotfiles && claude --resume abc-123"* ]]
+  [[ "${output}" == *"systemctl --user reset-failed rex.service rex.socket && systemctl --user start rex.socket"* ]]
+}
+
+@test "rex-restart verify: an inactive unit gets no recovery line" {
+  set_show_after inactive
+  run_worker
+  [ "${status}" -eq 5 ]
+  [[ "${output}" == *"missing: rex.service is inactive"* ]]
+  [[ "${output}" != *"reset-failed"* ]]
+  [ ! -s "${MOCK_REX_LOG}.after" ]
+}
+
+@test "rex-restart verify: a restart that exits 1 still verifies and exits 5" {
+  add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
+  export MOCK_RR_RESTART_EXIT=1
+  run_worker
+  [ "${status}" -eq 5 ]
+  [[ "${output}" == *"missing: systemctl --user restart rex.service exited 1"* ]]
+  [[ "${output}" == *"rex-restart: ok: dotfiles / block:u1: claude --resume abc-123 is running"* ]]
+  [ -s "${MOCK_REX_LOG}.after" ]
+}
+
+@test "rex-restart verify: a server still on the deleted binary is missing" {
+  ln -sfn '/usr/bin/rex (deleted)' "${_REX_PROC_ROOT}/5252/exe"
+  run_worker
+  [ "${status}" -eq 5 ]
+  [[ "${output}" == *"missing: rex.service still runs the replaced binary"* ]]
+}
+
+@test "rex-restart verify: a --force pane without a resume record is logged for manual resume, not checked" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}'
+  run_worker --force
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"rex-restart: manual resume: cd /work/dotfiles && claude --name dotfiles --remote-control"* ]]
+  [[ "${output}" != *"missing:"* ]]
+}
+
+@test "rex-restart verify: every printed line is in the log, mode 600" {
+  add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
+  rm -f "${_REX_PROC_ROOT}/101/cmdline"
+  run_worker
+  [ "${status}" -eq 5 ]
+  local _line
+  while IFS= read -r _line; do
+    command grep -qxF -- "${_line}" "${BATS_TEST_TMPDIR}/w.log"
+  done <<< "${output}"
+  [ "$(stat -c %a "${BATS_TEST_TMPDIR}/w.log")" = 600 ]
+  [ "$(tail -n 1 "${BATS_TEST_TMPDIR}/w.log" | cut -c1-23)" = "rex-restart: result: ve" ]
+}
+
+@test "rex-restart verify: the log is appended to, not replaced" {
+  printf 'earlier run\n' > "${BATS_TEST_TMPDIR}/w.log"
+  chmod 644 "${BATS_TEST_TMPDIR}/w.log"
+  run_worker
+  [ "${status}" -eq 0 ]
+  [ "$(head -n 1 "${BATS_TEST_TMPDIR}/w.log")" = "earlier run" ]
+  [ "$(stat -c %a "${BATS_TEST_TMPDIR}/w.log")" = 600 ]
+}
+
+@test "rex-restart verify: ntfy gets the result line and exit code on --data-raw, credentials on stdin" {
+  ntfy_cfg bruce
+  run_worker
+  [ "${status}" -eq 0 ]
+  local _want
+  _want="$(printf '%s\n' -fsS --max-time 30 -K - --data-raw "rex-restart: result: rex.service restarted and verified (exit 0)" https://ntfy.test/rr)"
+  [ "$(cat "${MOCK_CURL_ARGV}")" = "${_want}" ]
+  [ "$(cat "${MOCK_CURL_STDIN}")" = "user = \"bruce:${RR_PW}\"" ]
+  run ! command grep -qF -- "${RR_PW}" "${MOCK_CURL_ARGV}"
+}
+
+@test "rex-restart verify: ntfy carries a failure exit code" {
+  ntfy_cfg
+  export MOCK_RR_RESTART_EXIT=1
+  run_worker
+  [ "${status}" -eq 5 ]
+  command grep -qF -- "(exit 5)" "${MOCK_CURL_ARGV}"
+  command grep -qF -- "restart rex.service exited 1" "${MOCK_CURL_ARGV}"
+}
+
+@test "rex-restart verify: a credential holding a newline sends nothing" {
+  printf '%s\n' "NTFY_URL=https://ntfy.test" "NTFY_TOPIC=rr" "NTFY_USER=bruce" "NTFY_PASSWORD=\$'p\\noutput = /tmp/x'" > "${_REX_RESTART_LOCAL_CFG}"
+  run_worker
+  [ "${status}" -eq 0 ]
+  [ ! -e "${MOCK_CURL_ARGV}" ]
+}
+
+@test "rex-restart verify: a credential with a quote or backslash is escaped on stdin" {
+  ntfy_cfg 'bru"ce' 'pa\ss'
+  run_worker
+  [ "${status}" -eq 0 ]
+  [ "$(cat "${MOCK_CURL_STDIN}")" = 'user = "bru\"ce:pa\\ss"' ]
+}
+
+@test "rex-restart verify: no NTFY_URL sends nothing" {
+  NTFY_OMIT=NTFY_URL ntfy_cfg
+  run_worker
+  [ "${status}" -eq 0 ]
+  [ ! -e "${MOCK_CURL_ARGV}" ]
+}
+
+@test "rex-restart verify: no credentials sends nothing" {
+  NTFY_OMIT=NTFY_PASSWORD ntfy_cfg
+  run_worker
+  [ ! -e "${MOCK_CURL_ARGV}" ]
+}
+
+@test "rex-restart verify: ntfy settings never reach the worker's own environment" {
+  ntfy_cfg
+  export NTFY_URL=https://leak.test
+  run_worker
+  [ "${status}" -eq 0 ]
+  command grep -qxF -- https://ntfy.test/rr "${MOCK_CURL_ARGV}"
+}
+
+@test "rex-restart verify: a failing curl keeps the worker's exit code" {
+  ntfy_cfg
+  export MOCK_CURL_EXIT=22
+  run_worker
+  [ "${status}" -eq 0 ]
+}
+
+@test "rex-restart verify: a failing curl keeps a failing worker's exit code" {
+  ntfy_cfg
+  export MOCK_CURL_EXIT=22
+  export MOCK_RR_RESTART_EXIT=1
+  run_worker
+  [ "${status}" -eq 5 ]
+}
+
+@test "rex-restart verify: a refusal is posted to ntfy too" {
+  ntfy_cfg
+  set_show inactive 0
+  run_worker
+  [ "${status}" -eq 4 ]
+  command grep -qF -- "(exit 4)" "${MOCK_CURL_ARGV}"
+}
+
+@test "rex-restart verify: the busy set is logged once per change, not per poll" {
+  add_pane u1 100 101 claude '{"records":[]}' "${TRUSTED_ABC}"
+  add_pane u2 200 201 claude '{"records":[]}' "${TRUSTED_ABC}"
+  local _n
+  for _n in 1 2; do status_seq u1 "${_n}" '{"records":[{"state":"working","owner":101}]}'; done
+  status_seq u1 3 '{"records":[{"state":"done","owner":101}]}'
+  for _n in 1 2 3; do status_seq u2 "${_n}" '{"records":[{"state":"working","owner":201}]}'; done
+  status_seq u2 4 '{"records":[{"state":"done","owner":201}]}'
+  WTIMEOUT=20 run_worker
+  [ "${status}" -eq 0 ]
+  _n="$(printf '%s\n' "${output}" | command grep -c 'waiting on')"
+  [ "${_n}" -eq 2 ]
+  [[ "${lines[0]}" =~ ^rex-restart:\ [0-9]+s:\ waiting\ on\ dotfiles\ /\ block:u1,\ dotfiles\ /\ block:u2$ ]]
+  [[ "${output}" == *$'waiting on dotfiles / block:u2\n'* ]]
 }
