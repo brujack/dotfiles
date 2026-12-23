@@ -702,7 +702,7 @@ TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","abc-123"]}]
 
 @test "rex-restart classify treats an owner without a numeric pid as no owner" {
   local o
-  for o in '{}' '{"pid":null}' '{"pid":"101"}' '"abc"'; do
+  for o in '{}' '{"pid":null}' '{"pid":"101"}' '{"pid":"999"}' '"abc"'; do
     add_pane u1 100 101 claude "{\"records\":[{\"state\":\"blocked\",\"msg\":\"o\",\"owner\":${o}}]}" "${TRUSTED}"
     run_rr
     [ "${status}" -eq 4 ]
