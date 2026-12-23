@@ -1889,7 +1889,8 @@ exec "${REAL_REX}" "$@"
 WRAP
   chmod +x "${BATS_TEST_TMPDIR}/rexlate"
   export REAL_REX="${_REX_BIN}" _REX_BIN="${BATS_TEST_TMPDIR}/rexlate"
-  WTIMEOUT=4 run_worker
+  # a generous window: the second pass must happen even on a loaded box
+  WTIMEOUT=4 run_worker --verify 10
   [ "${status}" -eq 0 ]
   [[ "${output}" == *"rex-restart: ok: dotfiles / block:u1: claude --resume"* ]]
 }
@@ -1943,4 +1944,117 @@ WRAP
   run_worker
   [ "${status}" -eq 5 ]
   [[ "${output}" == *"rex-restart: missing: rex.service control group cannot be read"* ]]
+}
+
+# --- second review round: stops report like failures, drain and anchor pins ---------------
+
+U1=0a1b2c3d-0000-4000-8000-000000000001
+
+# wait_restart_call: until the systemctl stub has logged the restart call (about 10 s at most).
+wait_restart_call() {
+  local _i
+  for _i in $(seq 1 100); do
+    command grep -q -- ' restart rex.service' "${MOCK_CALLS_FILE}" && return 0
+    sleep 0.1
+  done
+  return 1
+}
+
+@test "rex-restart verify: a stop during verify reports the missing pane and its resume command" {
+  add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
+  rm -f "${_REX_PROC_ROOT}/101/cmdline"
+  env --default-signal=INT "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 20 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
+  local _pid=$! _rc=0
+  wait_restart_call
+  sleep 0.5
+  kill -TERM "${_pid}"
+  wait "${_pid}" || _rc=$?
+  [ "${_rc}" -eq 5 ]
+  command grep -qxF -- "rex-restart: missing: dotfiles / block:u1: claude --resume ${U1}" "${BATS_TEST_TMPDIR}/w.log"
+  command grep -qxF -- "rex-restart: cd -- /work/dotfiles && claude --resume ${U1}" "${BATS_TEST_TMPDIR}/w.log"
+  [ "$(tail -n 1 "${BATS_TEST_TMPDIR}/w.log")" = "rex-restart: result: cancelled during verify; rex.service was restarted (exit 5)" ]
+}
+
+@test "rex-restart verify: a stop during the restart call exits 5, reports every pane missing and posts once" {
+  ntfy_cfg
+  add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
+  export MOCK_RR_RESTART_SLEEP=2
+  setsid "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 20 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
+  local _pid=$! _rc=0
+  wait_restart_call
+  sleep 0.3
+  kill -TERM -- "-$(ps -o pgid= -p "${_pid}" | tr -d ' ')"
+  wait "${_pid}" || _rc=$?
+  [ "${_rc}" -eq 5 ]
+  [ "$(tail -n 1 "${BATS_TEST_TMPDIR}/w.log" | cut -c1-23)" = "rex-restart: result: ca" ]
+  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/w.log")" == *"(exit 5)" ]]
+  command grep -qxF -- "rex-restart: cd -- /work/dotfiles && claude --resume ${U1}" "${BATS_TEST_TMPDIR}/w.log"
+  command grep -qF -- "restart rex.service was interrupted" "${BATS_TEST_TMPDIR}/w.log"
+  [ "$(restart_calls)" -eq 1 ]
+  [ "$(wc -l < "${MOCK_CURL_ARGV}.count")" -eq 1 ]
+}
+
+@test "rex-restart verify: a stop ends the pending verify sleep at once" {
+  export _REX_RESTART_SLEEP=3
+  set_show_after failed
+  env --default-signal=INT "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 20 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
+  local _pid=$! _rc=0 _t0 _t1
+  wait_restart_call
+  sleep 0.5
+  _t0="${EPOCHREALTIME}"
+  kill -TERM "${_pid}"
+  wait "${_pid}" || _rc=$?
+  _t1="${EPOCHREALTIME}"
+  [ "${_rc}" -eq 5 ]
+  awk -v a="${_t0}" -v b="${_t1}" 'BEGIN { exit !(b - a < 1.5) }'
+}
+
+@test "rex-restart verify: the worker waits for a slow tee, so the log ends with the result line" {
+  mkdir -p "${BATS_TEST_TMPDIR}/slowbin"
+  printf '#!/bin/sh\nsleep 1\nexec /usr/bin/tee "$@"\n' > "${BATS_TEST_TMPDIR}/slowbin/tee"
+  chmod +x "${BATS_TEST_TMPDIR}/slowbin/tee"
+  [ -x /usr/bin/tee ]
+  PATH="${BATS_TEST_TMPDIR}/slowbin:${PATH}" "${SCRIPT}" --worker --run t --poll 1 --timeout 4 --verify 1 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&-
+  [ "$(tail -n 1 "${BATS_TEST_TMPDIR}/w.log")" = "rex-restart: result: rex.service restarted and verified (exit 0)" ]
+}
+
+@test "rex-restart verify: a uuid with a suffix or a prefix is not valid and nothing runs" {
+  local _bad _scratch="${BATS_TEST_TMPDIR}/scratch"
+  mkdir -p "${_scratch}"
+  for _bad in "${U1};touch\${IFS}pwned" "x${U1}" "${U1}"$'\n'"x"; do
+    : > "${MOCK_CALLS_FILE}"
+    rm -f "${BATS_TEST_TMPDIR}/blocklist"
+    add_pane u1 100 101 claude "${DONE1}" "$(jq -nc --arg u "${_bad}" '{records:[{trusted:true,command:["claude","--resume",$u]}]}')"
+    run_worker
+    [ "${status}" -eq 5 ]
+    [[ "${output}" == *"rex-restart: missing: dotfiles / block:u1: resume uuid not valid"* ]]
+    [[ "${output}" != *"claude --resume"* ]]
+    (cd "${_scratch}" && bash -c "${output}" > /dev/null 2>&1) || true
+    [ ! -e "${_scratch}/pwned" ]
+  done
+}
+
+@test "rex-restart verify: a redactor that fails after partial output sends only the withheld notice" {
+  ntfy_cfg
+  mkdir -p "${BATS_TEST_TMPDIR}/failbin"
+  printf '#!/bin/sh\nprintf PARTIALTEXT\nexit 1\n' > "${BATS_TEST_TMPDIR}/failbin/sed"
+  chmod +x "${BATS_TEST_TMPDIR}/failbin/sed"
+  PATH="${BATS_TEST_TMPDIR}/failbin:${PATH}" run_worker
+  [ "${status}" -eq 0 ]
+  command grep -qF -- 'withheld' "${MOCK_CURL_ARGV}"
+  run ! command grep -qF -- PARTIALTEXT "${MOCK_CURL_ARGV}"
+}
+
+@test "rex-restart verify: control bytes in a label are replaced on the ok and missing lines" {
+  PANE_LABEL=$'la\033[31mbel' add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
+  run_worker
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *'rex-restart: ok: la?[31mbel / block:u1: claude --resume '* ]]
+  [[ "${output}" != *$'\033'* ]]
+  rm -f "${_REX_PROC_ROOT}/101/cmdline"
+  : > "${MOCK_CALLS_FILE}"
+  run_worker
+  [ "${status}" -eq 5 ]
+  [[ "${output}" == *'rex-restart: missing: la?[31mbel / block:u1: claude --resume '* ]]
+  [[ "${output}" != *$'\033'* ]]
 }

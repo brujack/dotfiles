@@ -5,6 +5,7 @@
 #   MOCK_RR_SHOW_AFTER   file served instead once a `restart` call was recorded
 #   MOCK_RR_UNITS        text printed for `list-units 'rex-restart-*' ...`
 #   MOCK_RR_RESTART_EXIT exit status of `restart rex.service` (default 0)
+#   MOCK_RR_RESTART_SLEEP seconds `restart rex.service` takes before it exits
 [[ -n "${MOCK_CALLS_FILE:-}" ]] && printf '%s\n' "$*" >> "${MOCK_CALLS_FILE}"
 [[ "${1:-}" == --user ]] && shift
 case "${1:-}" in
@@ -37,6 +38,7 @@ case "${1:-}" in
     exit 0
     ;;
   restart)
+    [[ -n "${MOCK_RR_RESTART_SLEEP:-}" ]] && sleep "${MOCK_RR_RESTART_SLEEP}"
     exit "${MOCK_RR_RESTART_EXIT:-0}"
     ;;
 esac

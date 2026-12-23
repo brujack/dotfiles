@@ -565,11 +565,28 @@ _rr_log_busy_change() {
   RR_LAST_BUSY="${RR_BUSY_PANES}"
 }
 
-# _rr_cancel_verify: the INT/TERM trap once rex.service was restarted (R17); exits 5.
+# _rr_cancel_verify: the INT/TERM trap from just before the restart call on (R17); exits 5.
+# It reports like a failed verify: the latest completed pass's missing pieces and resume
+# commands, or, when no pass completed (a stop mid-call or mid-pass), every pane with a
+# trusted resume record as missing, from the inventory captured before the restart.
 _rr_cancel_verify() {
+  local _text="cancelled during verify; rex.service was restarted"
   [[ -z ${RR_SLEEP_PID} ]] || kill "${RR_SLEEP_PID}" 2> /dev/null
-  printf 'rex-restart: stopped during verify; rex.service was restarted\n' >&2
-  RR_RESULT="cancelled during verify; rex.service was restarted"
+  RR_SLEEP_PID=""
+  if [[ ${RR_VPASS_DONE} -ne 1 ]]; then
+    RR_VMISSING=() RR_VOK=() RR_VRESUME=() RR_VSTATE=""
+    _rr_verify_panes ""
+  fi
+  if [[ -z ${RR_RESTART_RC} ]]; then
+    printf 'rex-restart: stopped during the restart call\n' >&2
+    RR_VMISSING=("systemctl --user restart rex.service was interrupted" "${RR_VMISSING[@]}")
+    _text="cancelled during the restart call; rex.service may have restarted"
+    RR_RESTART_RC=0
+  else
+    printf 'rex-restart: stopped during verify; rex.service was restarted\n' >&2
+  fi
+  _rr_verify_report "${RR_RESTART_RC}"
+  RR_RESULT="${_text}"
   _rr_finish 5
   exit 5
 }
@@ -644,17 +661,19 @@ _rr_worker_run() {
     wait "${RR_SLEEP_PID}"
     RR_SLEEP_PID=""
   done
-  trap - INT TERM
   if [[ ${RR_DRYRUN} -eq 1 ]]; then
+    trap - INT TERM
     printf 'rex-restart: dry run: would restart rex.service now\n'
     RR_RESULT="dry run: would restart rex.service now"
     return 0
   fi
+  # A stop from here on, even mid-call, still has to report the restart that may have happened.
+  RR_VPASS_DONE=0 RR_RESTART_RC=""
+  trap _rr_cancel_verify INT TERM
   # The one restart. Its status does not end the run: verify still reads what came back.
   "${_sc}" --user restart rex.service 8>&-
   _rc=$?
-  # A stop from here on still has to report the restart that already happened.
-  trap _rr_cancel_verify INT TERM
+  RR_RESTART_RC="${_rc}"
   _rr_verify "${_rc}"
 }
 
@@ -666,6 +685,9 @@ RR_RESULT=""
 # missing pane, and the unit's ActiveState.
 RR_VMISSING=() RR_VOK=() RR_VRESUME=()
 RR_VSTATE=""
+# 1 once a verify pass has completed (its arrays are then the latest findings); the restart
+# call's exit status once it has returned, empty before.
+RR_VPASS_DONE=0 RR_RESTART_RC=""
 # The pid of the tee that copies the worker's output into the log; empty when there is none.
 RR_TEE_PID=""
 
@@ -918,10 +940,15 @@ _rr_verify_report() {
 # _rr_verify <restart rc>: R16 and R17; for up to --verify seconds, once a second, read the
 # unit until a pass finds nothing missing, then report. rc 0 verified, 5 otherwise.
 _rr_verify() {
-  local _start _sleep
+  local _start _sleep _prc
   _sleep="$(_rr_seam "${_REX_RESTART_SLEEP:-}" 1)"
   _start="$(_rr_now)"
-  while ! _rr_verify_pass; do
+  while :; do
+    RR_VPASS_DONE=0
+    _rr_verify_pass
+    _prc=$?
+    RR_VPASS_DONE=1
+    [[ ${_prc} -eq 0 ]] && break
     (($(_rr_now) - _start >= RR_VERIFY)) && break
     sleep "${_sleep}" 8>&- &
     RR_SLEEP_PID=$!
