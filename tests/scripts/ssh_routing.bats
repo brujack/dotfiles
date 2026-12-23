@@ -17,7 +17,8 @@ studio RSA SHA256:Gl18+CJvTvF0+cWwZwy7uHYyQff4pJZvaNnELveMoBQ
 laptop RSA SHA256:CsTEHnwcjn+xHj/iNbl/Ss2i5MeXjH7Xrzlslq0fxB0
 ratna RSA SHA256:+8yGFVrYr/47ypoL+B8YzHutzTw9MbhccGUQUfjkRps
 cruncher RSA SHA256:uhc7WFXck++R357MUzGhEbRe8fLEVumnTf81K5pLVaY
-[cruncher]:2222 RSA SHA256:I7r8QCDZ38E4cFwI8LViTmDOzzG2JNDopUs0+tv0GZA"
+[cruncher]:2222 RSA SHA256:I7r8QCDZ38E4cFwI8LViTmDOzzG2JNDopUs0+tv0GZA
+github.com RSA SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"
 
 setup() {
   unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
@@ -244,7 +245,8 @@ fleet_ids() {
     full="${full}.home.conecrazy.ca"
     ssh-keygen -F "${full}" -f "${fleet}" > /dev/null || { printf 'not in known_hosts_fleet: %s\n' "${full}"; return 1; }
   done
-  for lit in $(config_literals) github.com example.org 192.168.51.17 192.168.51.12 192.168.51.20 \
+  ssh-keygen -F github.com -f "${fleet}" > /dev/null || { echo 'not in known_hosts_fleet: github.com'; return 1; }
+  for lit in $(config_literals) github.com example.org gitlab.com 192.168.51.17 192.168.51.12 192.168.51.20 \
     {claude,workstation,studio,studio-1,laptop,laptop-1,ratna,ratna-1,cruncher}.home.conecrazy.ca; do
     for plat in Darwin Linux; do
       resolve "${plat}" "${lit}"
@@ -304,13 +306,15 @@ fleet_ids() {
   done
 }
 
-@test "known_hosts_fleet: plain text, each host pinned to its own RSA-4096 fingerprint" {
+@test "known_hosts_fleet: plain text, each host pinned to its own RSA fingerprint, ours 4096-bit" {
   local file="${REPO_ROOT}/.ssh/known_hosts_fleet"
   run ! command grep -q '^|' "${file}"
   run ssh-keygen -lf "${file}"
   [ "${status}" -eq 0 ]
-  [ "${#lines[@]}" -eq 7 ]
+  [ "${#lines[@]}" -eq 8 ]
   [ "$(printf '%s\n' "${output}" | awk '$4 == "(RSA)" && $1 == 4096' | wc -l)" -eq 7 ]
+  # GitHub's key is GitHub's to size: 3072 bits.
+  [ "$(printf '%s\n' "${output}" | awk '$4 == "(RSA)" && $1 == 3072 { print $3 }')" = "github.com" ]
   [ "$(printf '%s\n' "${output}" | awk '{ split($3, n, ","); gsub(/[()]/, "", $4); print n[1], $4, $2 }' | LC_ALL=C sort)" = "$(printf '%s\n' "${FLEET_KEYS}" | LC_ALL=C sort)" ]
 }
 
