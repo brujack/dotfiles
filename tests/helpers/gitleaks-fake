@@ -36,9 +36,17 @@ _main() {
       return 0
       ;;
     stdin)
-      cat > /dev/null
-      printf '7:13PM WRN leaks found: 1\n' >&2
-      return 1
+      # The canary token leaks; ordinary commit and tag messages do not.
+      # The trailing x keeps the final newlines that $(...) strips; bytes, not characters, are counted.
+      local LC_ALL=C text
+      text="$(cat; printf x)"
+      printf '7:13PM INF scanned ~%s bytes (%s bytes) in 1ms\n' "$((${#text} - 1))" "$((${#text} - 1))" >&2
+      if [[ "${text}" =~ ghp_[0-9A-Za-z]{36} ]]; then
+        printf '7:13PM WRN leaks found: 1\n' >&2
+        return 1
+      fi
+      printf '7:13PM INF no leaks found\n' >&2
+      return 0
       ;;
     git)
       _git_mode "$@"
