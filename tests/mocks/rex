@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Recording stub for rex (reached through _REX_BIN). Inert by default: logs and exits 0.
+[[ -n "${MOCK_REX_LOG:-}" ]] && printf '%s\n' "$*" >> "${MOCK_REX_LOG}"
+# Global flags precede the subcommand.
+while [[ "${1:-}" == --* ]]; do shift; done
+case "${1:-}" in
+  ls)
+    if [[ -n "${MOCK_REX_LS_EXIT:-}" ]]; then exit "${MOCK_REX_LS_EXIT}"; fi
+    [[ -n "${MOCK_REX_LS_FILE:-}" ]] && cat "${MOCK_REX_LS_FILE}"
+    exit 0
+    ;;
+  new)
+    if [[ -n "${MOCK_REX_NEW_MAKES_LIVE:-}" && -n "${_PROC_ROOT:-}" && -n "${MOCK_REX_NEW_LIVE_DELAY:-}" ]]; then
+      # Return at once; a detached child makes the repo live later. It records whether the
+      # parent (repo-session) still holds fd 8 (the lock) at that moment.
+      _parent="${PPID}"
+      (
+        sleep "${MOCK_REX_NEW_LIVE_DELAY}"
+        if [[ -d "/proc/${_parent}/fd" ]]; then
+          if [[ -e "/proc/${_parent}/fd/8" ]]; then _held=held; else _held=released; fi
+        elif command -v lsof > /dev/null 2>&1; then
+          if [[ -n "$(lsof -a -p "${_parent}" -d 8 2> /dev/null)" ]]; then _held=held; else _held=released; fi
+        else
+          _held=unknown
+        fi
+        [[ -z "${MOCK_REX_FD9_LOG:-}" ]] || printf '%s\n' "${_held}" >> "${MOCK_REX_FD9_LOG}"
+        cp -R "${MOCK_REX_NEW_MAKES_LIVE}/." "${_PROC_ROOT}/" 2> /dev/null
+      ) < /dev/null > /dev/null 2>&1 8>&- &
+    elif [[ -n "${MOCK_REX_NEW_MAKES_LIVE:-}" && -n "${_PROC_ROOT:-}" ]]; then
+      cp -R "${MOCK_REX_NEW_MAKES_LIVE}/." "${_PROC_ROOT}/"
+    fi
+    printf '{"session_id":"session:mock"}\n'
+    exit "${MOCK_REX_NEW_EXIT:-0}"
+    ;;
+esac
+exit 0

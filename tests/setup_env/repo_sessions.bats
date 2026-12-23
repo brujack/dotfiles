@@ -39,6 +39,12 @@ setup() {
   export _LOGINCTL_BIN="${STUB_DIR}/loginctl"
   export _TMUX_BIN="${STUB_DIR}/tmux"
   export _SYSTEMD_USER_DIR="${HOME}/.config/systemd/user"
+  # Doctor reads live Claudes from a fixture /proc and reaches rex only through the mock.
+  export _PROC_ROOT="${BATS_TEST_TMPDIR}/proc"
+  mkdir -p "${_PROC_ROOT}"
+  export _REX_BIN="${REPO_ROOT}/tests/mocks/rex"
+  export MOCK_REX_LOG="${BATS_TEST_TMPDIR}/rex-log"
+  : > "${MOCK_REX_LOG}"
 
   export REPO_SESSIONS_FILE="${BATS_TEST_TMPDIR}/repo-sessions.sh"
   cat > "${REPO_SESSIONS_FILE}" <<'EOF'
@@ -76,6 +82,9 @@ case "$2" in
   is-failed)
     if [[ -e "${STUB_DIR}/failed" ]]; then printf 'failed\n'; exit 0; fi
     printf 'active\n'; exit 1 ;;
+  is-active)
+    if [[ -e "${STUB_DIR}/active_$3" ]]; then printf 'active\n'; exit 0; fi
+    printf 'inactive\n'; exit 3 ;;
   enable) : > "${STUB_DIR}/enabled" ;;
 esac
 exit 0
@@ -114,7 +123,7 @@ _set_sessions() { printf '%s\n' "$@" > "${STUB_DIR}/sessions"; }
 @test "unit: carries KillMode=process, TimeoutStartSec=180 and an ExecStart with no dash prefix" {
   grep -qx 'KillMode=process' "${UNIT_SRC}"
   grep -qx 'TimeoutStartSec=180' "${UNIT_SRC}"
-  grep -qx 'ExecStart=%h/.local/bin/repo-session --detached --all' "${UNIT_SRC}"
+  grep -qx 'ExecStart=%h/.local/bin/repo-session --detached --all --boot' "${UNIT_SRC}"
   run ! grep -q '^ExecStart=-' "${UNIT_SRC}"
 }
 
@@ -442,6 +451,7 @@ _healthy() {
   [[ "${output}" == *"FAIL"* ]]
   [[ "${output}" == *'systemctl --user restart repo-sessions.service'* ]]
   [[ "${output}" != *"WARN"* ]]
+  [[ "${output}" != *"PASS"* ]]
 }
 
 @test "doctor: one missing session warns naming it with the repo-session remedy" {
@@ -454,6 +464,7 @@ _healthy() {
   [[ "${output}" == *'repo-session --detached --all'* ]]
   [[ "${output}" != *"FAIL"* ]]
   grep -qxF 'tmux has-session -t =dotfiles' "${MOCK_CALLS_FILE}"
+  [[ "${output}" != *"PASS"* ]]
 }
 
 @test "doctor: two missing sessions are each named in the WARN" {
@@ -561,3 +572,287 @@ _healthy() {
   [ "$status" -eq 0 ]
   [[ "${output}" == *"_doctor_check_repo_sessions"* ]]
 }
+
+# ── doctor: rex host and live duplicates (R11) ───────────────────────────────
+
+# _live <pid> <name> [cgroup]: a fixture /proc entry for a live Claude of repo <name>.
+_live() {
+  local _d="${_PROC_ROOT}/$1"
+  mkdir -p "${_d}"
+  printf 'claude\0--name\0%s\0' "$2" > "${_d}/cmdline"
+  printf '0::%s\n' "${3:-/user.slice/user-1000.slice/user@1000.service/app.slice/rex.service/s1}" > "${_d}/cgroup"
+}
+
+_rex_host() {
+  cat > "${REPO_SESSIONS_FILE}" <<'EOF'
+declare -A REPO_SESSIONS=(
+  [claude]="etch-cli dotfiles"
+)
+declare -A REPO_SESSION_BACKEND=(
+  [claude]=rex
+)
+EOF
+}
+
+_rex_ls() {
+  export MOCK_REX_LS_FILE="${BATS_TEST_TMPDIR}/rex-ls.json"
+  printf '%s\n' "$1" > "${MOCK_REX_LS_FILE}"
+}
+
+# A healthy rex host: linger, unit enabled, rex.socket active, both repos live in rex.service.
+_rex_healthy() {
+  printf 'yes\n' > "${STUB_DIR}/linger"
+  : > "${STUB_DIR}/enabled"
+  : > "${STUB_DIR}/active_rex.socket"
+  _rex_host
+  _rex_ls '{"sessions": [{"label": "etch-cli", "session_id": "s1"}, {"label": "dotfiles", "session_id": "s2"}]}'
+  _live 101 etch-cli
+  _live 102 dotfiles
+}
+
+@test "doctor rex: healthy host passes, lists with --autostart=false and warns about nothing" {
+  _rex_healthy
+  run _doctor_check_repo_sessions
+  [ "$status" -eq 0 ]
+  [[ "${output}" == *"PASS"*"repo-sessions"* ]]
+  [[ "${output}" != *"FAIL"* ]]
+  [[ "${output}" != *"WARN"* ]]
+  [ "$(cat "${MOCK_REX_LOG}")" = "--autostart=false ls --json" ]
+}
+
+@test "doctor rex: a rex host never asks tmux about sessions" {
+  _rex_healthy
+  run _doctor_check_repo_sessions
+  [ "$status" -eq 0 ]
+  run command grep -c '^tmux ' "${MOCK_CALLS_FILE}"
+  [ "${output}" = "0" ]
+}
+
+@test "doctor rex: rex.service and rex.socket both inactive fails with the start remedy" {
+  _rex_healthy
+  rm "${STUB_DIR}/active_rex.socket"
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: rex.service and rex.socket are both inactive — run: systemctl --user start rex.socket"* ]]
+  [[ "${output}" != *"PASS"* ]]
+}
+
+@test "doctor rex: only rex.socket active is not a failure" {
+  _rex_healthy
+  run _doctor_check_repo_sessions
+  [[ "${output}" != *"are both inactive"* ]]
+}
+
+@test "doctor rex: only rex.service active is not a failure" {
+  _rex_healthy
+  rm "${STUB_DIR}/active_rex.socket"
+  : > "${STUB_DIR}/active_rex.service"
+  run _doctor_check_repo_sessions
+  [[ "${output}" != *"are both inactive"* ]]
+}
+
+@test "doctor rex: linger off still fails on a rex host" {
+  _rex_healthy
+  printf 'no\n' > "${STUB_DIR}/linger"
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *'repo-sessions: linger is off — run: sudo loginctl enable-linger "$USER"'* ]]
+}
+
+@test "doctor rex: a failing rex ls fails with the listing remedy and no PASS" {
+  _rex_healthy
+  export MOCK_REX_LS_EXIT=1
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"FAIL"*"repo-sessions: cannot list Rex sessions — run: rex --autostart=false ls"* ]]
+  [[ "${output}" != *"PASS"* ]]
+}
+
+@test "doctor rex: a listing that is not JSON fails as cannot list" {
+  _rex_healthy
+  _rex_ls 'not json'
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: cannot list Rex sessions — run: rex --autostart=false ls"* ]]
+}
+
+@test "doctor rex: a listing without a sessions key fails as cannot list" {
+  _rex_healthy
+  _rex_ls '{"other": []}'
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: cannot list Rex sessions — run: rex --autostart=false ls"* ]]
+}
+
+@test "doctor rex: a non-object session entry fails as cannot list" {
+  _rex_healthy
+  _rex_ls '{"sessions": ["etch-cli"]}'
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: cannot list Rex sessions — run: rex --autostart=false ls"* ]]
+}
+
+@test "doctor rex: sessions null is a valid empty listing" {
+  _rex_healthy
+  _rex_ls '{"sessions": null}'
+  run _doctor_check_repo_sessions
+  [[ "${output}" != *"cannot list"* ]]
+  [[ "${output}" != *"FAIL"* ]]
+}
+
+@test "doctor rex: a repo with no live Claude is named with the action remedy" {
+  _rex_healthy
+  rm -r "${_PROC_ROOT}/102"
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: no live Claude for: dotfiles — run the repo-sessions action"* ]]
+  [[ "${output}" != *"PASS"* ]]
+}
+
+@test "doctor rex: every repo without a live Claude is named in one WARN" {
+  _rex_healthy
+  rm -r "${_PROC_ROOT}/101" "${_PROC_ROOT}/102"
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: no live Claude for: etch-cli, dotfiles — run the repo-sessions action"* ]]
+  [[ "${output}" != *"PASS"* ]]
+}
+
+@test "doctor rex: a live Claude outside the rex.service cgroup is named with its pid" {
+  _rex_healthy
+  _live 101 etch-cli /user.slice/user-1000.slice/session-3.scope
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: Claude outside rex.service: etch-cli (pid 101)"* ]]
+  [[ "${output}" != *"Claude outside rex.service: dotfiles"* ]]
+  [[ "${output}" != *"PASS"* ]]
+}
+
+@test "doctor rex: a cgroup that merely contains rex is still outside rex.service" {
+  _rex_healthy
+  _live 102 dotfiles /user.slice/not-rex-at-all.service/s1
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: Claude outside rex.service: dotfiles (pid 102)"* ]]
+  [[ "${output}" != *"PASS"* ]]
+}
+
+@test "doctor rex: open repo-sessions-run sessions are listed by session_id" {
+  _rex_healthy
+  _rex_ls '{"sessions": [{"label": "repo-sessions-run", "session_id": "sess-a"}, {"label": "etch-cli", "session_id": "s1"}, {"label": "repo-sessions-run", "session_id": "sess-b"}]}'
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: open repo-sessions-run session(s): sess-a sess-b — close them in Rex.app"* ]]
+  [[ "${output}" != *"PASS"* ]]
+}
+
+@test "doctor rex: no repo-sessions-run session means no such WARN" {
+  _rex_healthy
+  run _doctor_check_repo_sessions
+  [[ "${output}" != *"repo-sessions-run"* ]]
+}
+
+@test "doctor rex: two live Claudes for one repo warn naming it" {
+  _rex_healthy
+  _live 103 etch-cli
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: more than one live Claude for: etch-cli"* ]]
+  [[ "${output}" != *"live Claude for: etch-cli, dotfiles"* ]]
+  [[ "${output}" != *"PASS"* ]]
+}
+
+@test "doctor: exactly one live Claude per repo is not a duplicate" {
+  _rex_healthy
+  run _doctor_check_repo_sessions
+  [[ "${output}" != *"more than one live Claude"* ]]
+}
+
+@test "doctor tmux: two live Claudes for one repo warn, and no rex call is made" {
+  _healthy
+  _live 201 etch-cli /user.slice/session-1.scope
+  _live 202 etch-cli /user.slice/session-2.scope
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: more than one live Claude for: etch-cli"* ]]
+  [ ! -s "${MOCK_REX_LOG}" ]
+  run command grep -c 'is-active' "${MOCK_CALLS_FILE}"
+  [ "${output}" = "0" ]
+  [[ "${output}" != *"PASS"* ]]
+}
+
+@test "doctor tmux: a live Claude outside rex.service is not a WARN" {
+  _healthy
+  _live 201 etch-cli /user.slice/session-1.scope
+  run _doctor_check_repo_sessions
+  [[ "${output}" != *"outside rex.service"* ]]
+  [ ! -s "${MOCK_REX_LOG}" ]
+}
+
+@test "doctor: an unknown backend fails naming it" {
+  _healthy
+  cat > "${REPO_SESSIONS_FILE}" <<'EOF'
+declare -A REPO_SESSIONS=( [claude]="etch-cli dotfiles" )
+declare -A REPO_SESSION_BACKEND=( [claude]=zellij )
+EOF
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: unknown backend 'zellij' — expected tmux or rex"* ]]
+  [ ! -s "${MOCK_REX_LOG}" ]
+  [[ "${output}" != *"PASS"* ]]
+}
+
+@test "doctor: the rex ls shape check is the same expression as bin/repo-session's" {
+  local _bin _lib
+  _bin="$(sed -n "s/.*jq -e '\(type==\"object\" and has(\"sessions\")[^']*\)'.*/\1/p" "${REPO_ROOT}/bin/repo-session")"
+  _lib="$(sed -n "s/^_REPO_SESSIONS_REX_LS_SHAPE='\(.*\)'\$/\1/p" "${REPO_ROOT}/lib/repo_sessions.sh")"
+  [ -n "${_bin}" ]
+  [ "${_bin}" = "${_lib}" ]
+}
+
+@test "doctor rex: a rex ls that hangs fails after the probe timeout" {
+  _rex_healthy
+  export _REX_BIN="${BATS_TEST_TMPDIR}/rex-sleeper"
+  # A busy loop, not sleep: load_mocks puts a sleep mock first on PATH. It is
+  # bounded at 15 s so a host with no timeout binary fails this test, not hangs.
+  printf '#!/usr/bin/env bash\nwhile (( SECONDS < 15 )); do :; done\n' > "${_REX_BIN}"
+  chmod +x "${_REX_BIN}"
+  export _DOCTOR_PROBE_TIMEOUT=1
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: rex ls timed out after 1s — run: systemctl --user status rex.service"* ]]
+  [[ "${output}" != *"cannot list"* ]]
+  [[ "${output}" != *"PASS"* ]]
+}
+
+@test "doctor rex: without jq it fails before calling rex" {
+  _rex_healthy
+  export _JQ_BIN="${BATS_TEST_TMPDIR}/no-such-jq"
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: jq not found — install jq"* ]]
+  [[ "${output}" != *"PASS"* ]]
+  [ ! -s "${MOCK_REX_LOG}" ]
+}
+
+@test "doctor rex: rex ls reads stdin from /dev/null" {
+  _rex_healthy
+  export _REX_BIN="${BATS_TEST_TMPDIR}/rex-stdin"
+  cat > "${_REX_BIN}" <<'STUB'
+#!/usr/bin/env bash
+# /dev/null is a character device and not a terminal; a pipe or file is neither.
+if [[ -c /dev/stdin && ! -t 0 ]]; then printf 'chr\n' >> "${MOCK_REX_LOG}"; else printf 'other\n' >> "${MOCK_REX_LOG}"; fi
+cat "${MOCK_REX_LS_FILE}"
+STUB
+  chmod +x "${_REX_BIN}"
+  run _doctor_check_repo_sessions <<< "not for rex"
+  [ "$(cat "${MOCK_REX_LOG}")" = "chr" ]
+}
+
+@test "doctor: without claude_live_pids loaded it fails instead of loading another copy" {
+  _rex_healthy
+  unset -f claude_live_pids
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: claude_live_pids is not loaded — reload lib/claude_live.sh via setup_env.sh"* ]]
+  [ ! -s "${MOCK_REX_LOG}" ]
+}
+
+@test "doctor: two dirs with one basename warn once and are not counted as duplicate Claudes" {
+  _rex_healthy
+  cat > "${REPO_SESSIONS_FILE}" <<'EOF'
+declare -A REPO_SESSIONS=( [claude]="a/x b/x etch-cli" )
+declare -A REPO_SESSION_BACKEND=( [claude]=rex )
+EOF
+  _live 301 x
+  _live 302 x
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"repo-sessions: duplicate session name x in REPO_SESSIONS for claude"* ]]
+  [ "$(printf '%s\n' "${output}" | command grep -c 'duplicate session name')" -eq 1 ]
+  [[ "${output}" != *"more than one live Claude"* ]]
+  [[ "${output}" != *"PASS"* ]]
+}
+

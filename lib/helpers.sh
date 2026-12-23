@@ -857,6 +857,7 @@ run_doctor() {
   _doctor_check_kernel_keys
   _doctor_check_perf_paranoid
   _doctor_check_rex_server
+  _doctor_check_rex_config
   _doctor_check_pyenv_shims
   _doctor_check_plugin_node_paths
   _doctor_check_renovate_cadence
@@ -2566,9 +2567,7 @@ setup_dotfile_symlinks() {
   mkdir -p "${HOME}"/.config
   safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.config/ccstatusline" "${HOME}/.config/ccstatusline"
 
-  # Only the theme is managed; the rest of ~/.config/rex (init.lua) stays local.
-  mkdir -p "${HOME}/.config/rex/themes"
-  safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.config/rex/themes/green-on-black" "${HOME}/.config/rex/themes/green-on-black"
+  # ~/.config/rex (theme, init.lua, clients.lua) is linked by install_rex_config.
 
   safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.zprofile" "${HOME}/.zprofile"
 

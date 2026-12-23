@@ -238,6 +238,8 @@ HASHICORP_GPG_FPR="D55C0D1AC78A8D8126CB631CFC9CA96ACA026560"
 # read by lib/linux_ubuntu.sh:_install_ubuntu_rex
 REX_GPG_FPR="E28636AC71905C6DDE40C1EDFAA6B80F641307A7"
 REX_KEY_URL="https://pkgs.superlogical.com/rex/keys/rex.asc"
+# Hosts that get config/rex/clients.lua (read by lib/rex_config.sh:install_rex_config).
+readonly REX_CLIENT_HOSTS="studio studio-1 laptop laptop-1 reception reception-1"
 
 # locations of directories
 # read by lib/macos.sh:install_macos_casks/install_macos_packages, lib/workflows.sh:run_brew_install, lib/helpers.sh:run_doctor

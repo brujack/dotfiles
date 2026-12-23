@@ -24,6 +24,7 @@ tests/scripts/ci_test_macos_log.bats
 tests/scripts/ci_test_macos_shard.bats
 tests/scripts/ci_test_shard.bats
 tests/scripts/ci_uv_pin.bats
+tests/scripts/claude_live.bats
 tests/scripts/commit_msg.bats
 tests/scripts/digest_pr.bats
 tests/scripts/digest_pr_workflow.bats
@@ -107,6 +108,7 @@ tests/setup_env/release_asset_pins.bats
 tests/setup_env/release_binary.bats
 tests/setup_env/repo_sessions.bats
 tests/setup_env/requirements_ci.bats
+tests/setup_env/rex_config.bats
 tests/setup_env/run_or_exit.bats
 tests/setup_env/run_tmpdir_traps.bats
 tests/setup_env/sha256_helpers.bats

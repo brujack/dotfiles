@@ -1,0 +1,9 @@
+Workspace.sidebarPosition	string	left
+Workspace.tabStyle	string	vertical
+Workspace.appearance	string	dark
+Workspace.terminalFontName	string	MesloLGSDZ Nerd Font Mono
+Workspace.terminalFontPointSize	float	14
+Workspace.terminalCursorStyle	string	bar
+Workspace.inactivePaneFadeMode	string	both
+Workspace.tabIconTintMode	string	off
+Workspace.darkThemeID	string	custom-8220ABF8-05DF-4DCA-AFA6-332962E7DA35

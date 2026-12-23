@@ -7627,7 +7627,8 @@ _rex_seed_existing() {
   run --separate-stderr _install_ubuntu_rex
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"systemctl --user restart rex.service"* ]]
-  [[ "$stderr" == *"ends open Rex sessions"* ]]
+  [[ "$stderr" == *"in-flight work in each Claude is lost"* ]]
+  [[ "$stderr" == *"systemctl --user restart rex.service"* ]]
   refute_grep 'restart' "${MOCK_CALLS_FILE}"
   grep -qxF 'systemctl --user show rex.service -p ActiveState -p MainPID' "${MOCK_CALLS_FILE}"
 }
@@ -7666,7 +7667,8 @@ _rex_seed_existing() {
   run _rex_server_stale_warning
   [ "$status" -eq 0 ]
   [[ "$output" == *"systemctl --user restart rex.service"* ]]
-  [[ "$output" == *"ends open Rex sessions"* ]]
+  [[ "$output" == *"in-flight work in each Claude is lost"* ]]
+  [[ "$output" == *"systemctl --user restart rex.service"* ]]
 }
 
 # ── _doctor_check_rex_server ─────────────────────────────────────────────────
@@ -7686,7 +7688,8 @@ _rex_doctor_env() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"[WARN]"* ]]
   [[ "$output" == *"systemctl --user restart rex.service"* ]]
-  [[ "$output" == *"ends open Rex sessions"* ]]
+  [[ "$output" == *"in-flight work in each Claude is lost"* ]]
+  [[ "$output" == *"systemctl --user restart rex.service"* ]]
   [[ "$output" == *"rex: the running"* ]]
   [[ "$output" != *"rex: rex:"* ]]
   refute_grep 'restart' "${MOCK_CALLS_FILE}"
