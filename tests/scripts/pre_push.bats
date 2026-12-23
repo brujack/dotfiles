@@ -1645,7 +1645,7 @@ _no_checkout_line() {
 @test "dirty-tree: mktemp fails" {
   _dirty_fixture
   _dirty_edit "echo 2"
-  # Only the checkout's mktemp fails: a broken TMPDIR would stop the push at the scan.
+  # Only the checkout's mktemp fails: with GNU mktemp a broken TMPDIR stops the push at the scan.
   local _real _shim="${BATS_TEST_TMPDIR}/mktempshim"
   _real="$(PATH="${CLEAN_PATH}" command -v mktemp)"
   mkdir -p "${_shim}"

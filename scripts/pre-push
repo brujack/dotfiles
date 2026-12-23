@@ -2,7 +2,7 @@
 # Pre-push hook: runs full test suite locally before push reaches GitHub.
 # Permanent: provides fast local feedback and conserves GitHub Actions minutes.
 # GitHub Actions is the final merge gate on PRs.
-# Every push except a deletion is first scanned for secrets with gitleaks 8.30.1 (ADR-0104);
+# Every push except a deletion is scanned for secrets with gitleaks 8.30.1 (ADR-0104);
 # a machine without that version cannot push until setup_env.sh installs it.
 set -e
 
