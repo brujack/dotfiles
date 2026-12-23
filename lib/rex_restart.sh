@@ -14,6 +14,19 @@ _rr_seam() {
   fi
 }
 
+# _rr_bin <override> <default>: the path of a program or root rex-restart itself resolves.
+# Outside bats it is <default>. Under bats it is <override> when set, else a path that
+# cannot exist, so a test that forgot a seam fails closed instead of reaching the real tool.
+_rr_bin() {
+  if [[ -z ${BATS_TEST_TMPDIR:-} ]]; then
+    printf '%s' "$2"
+  elif [[ -n ${1:-} ]]; then
+    printf '%s' "$1"
+  else
+    printf '/nonexistent/rr-unset-seam/%s' "$2"
+  fi
+}
+
 # Rc 0 when the user rex.service is active and its main process runs a binary dpkg
 # has since replaced (its /proc/<pid>/exe link reads "... (deleted)"); 1 otherwise,
 # including when there is no server, no user manager or an unreadable link. Never
@@ -68,16 +81,29 @@ _rr_parse_args() {
   done
 }
 
-# _rr_have_terminal: rc 0 when stdin and stdout are terminals (or the bats seam says so).
+# _rr_have_terminal: rc 0 when stdin and stdout are both terminals. Under bats
+# _REX_RESTART_TTY replaces the real test: 1 = both, in = stdin only, out = stdout only,
+# anything else = neither.
 _rr_have_terminal() {
-  [[ "$(_rr_seam "${_REX_RESTART_TTY:-}" 0)" == 1 ]] && return 0
-  [[ -t 0 && -t 1 ]]
+  local _tty _in=1 _out=1
+  _tty="$(_rr_seam "${_REX_RESTART_TTY:-}" "")"
+  if [[ -n ${_tty} ]]; then
+    case ${_tty} in
+      1) _in=0 _out=0 ;;
+      in) _in=0 ;;
+      out) _out=0 ;;
+    esac
+  else
+    [[ -t 0 ]] && _in=0
+    [[ -t 1 ]] && _out=0
+  fi
+  [[ ${_in} -eq 0 && ${_out} -eq 0 ]]
 }
 
 # _rr_pending_unit: prints the first active rex-restart-* unit; rc 0 when one exists.
 _rr_pending_unit() {
   local _sc _out _unit
-  _sc="$(_rr_seam "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
+  _sc="$(_rr_bin "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
   _out="$("${_sc}" --user list-units 'rex-restart-*' --state=active --no-legend --plain 2> /dev/null)" || return 1
   _unit="${_out%%[[:space:]]*}"
   [[ -n ${_unit} ]] || return 1
@@ -87,7 +113,7 @@ _rr_pending_unit() {
 # _rr_service_active: rc 0 when rex.service reports ActiveState=active.
 _rr_service_active() {
   local _sc _show
-  _sc="$(_rr_seam "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
+  _sc="$(_rr_bin "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
   _show="$("${_sc}" --user show rex.service -p ActiveState 2> /dev/null)" || return 1
   [[ ${_show} == *$'\n'* ]] && return 1
   [[ ${_show} == "ActiveState=active" ]]
@@ -97,7 +123,7 @@ _rr_service_active() {
 # arrays. rc 1 on any rex failure or a listing of the wrong shape (the repo-session check).
 _rr_inventory_read() {
   local _rex _listing _id _label _blocks _i
-  _rex="$(_rr_seam "${_REX_BIN:-}" rex)"
+  _rex="$(_rr_bin "${_REX_BIN:-}" rex)"
   RR_SESSION_IDS=() RR_SESSION_LABELS=() RR_SESSION_BLOCKS=()
   _listing="$("${_rex}" --autostart=false ls --json)" || return 1
   jq -e 'type=="object" and has("sessions") and ((.sessions|type)=="array" or .sessions==null) and all(.sessions[]?; type=="object")' <<< "${_listing}" > /dev/null 2>&1 || return 1

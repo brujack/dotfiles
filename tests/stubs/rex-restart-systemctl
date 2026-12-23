@@ -19,7 +19,10 @@ case "${1:-}" in
     # Serve only the requested properties, like systemctl does.
     props=()
     while [[ $# -gt 0 ]]; do
-      [[ "$1" == -p ]] && props+=("$2")
+      if [[ "$1" == -p ]]; then
+        IFS=, read -r -a _more <<< "$2"
+        props+=("${_more[@]}")
+      fi
       shift
     done
     while IFS= read -r line; do

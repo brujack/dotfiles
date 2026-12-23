@@ -242,3 +242,73 @@ run_rr() {
   run_rr --poll 5 --timeout 60 --verify 30 --log "${BATS_TEST_TMPDIR}/rr.log" --force --dry-run
   [ "${status}" -eq 0 ]
 }
+
+@test "rex-restart refuses without a terminal when only stdin is one" {
+  export _REX_RESTART_TTY=in
+  run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: needs a terminal to confirm; restarted nothing" ]
+}
+
+@test "rex-restart refuses without a terminal when only stdout is one" {
+  export _REX_RESTART_TTY=out
+  run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: needs a terminal to confirm; restarted nothing" ]
+}
+
+@test "rex-restart refuses without a terminal when the seam names neither" {
+  export _REX_RESTART_TTY=none
+  run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: needs a terminal to confirm; restarted nothing" ]
+}
+
+@test "rex-restart refuses when rex ls prints a valid listing but exits non-zero" {
+  export MOCK_REX_LS_PRINT_THEN_EXIT=1 MOCK_REX_LS_EXIT=1
+  run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: cannot list Rex sessions; restarted nothing" ]
+}
+
+@test "rex mock serves the highest numbered block call fixture, not the lexically last" {
+  d="${MOCK_REX_DIR}/call/blk:3"
+  mkdir -p "${d}" "${MOCK_REX_DIR}/.count"
+  printf 'two\n' > "${d}/program_status.2.json"
+  printf 'ten\n' > "${d}/program_status.10.json"
+  printf '5\n' > "${MOCK_REX_DIR}/.count/blk:3.program_status"
+  run "${_REX_BIN}" block call -b blk:3 program_status
+  [ "${output}" = "ten" ]
+}
+
+@test "rex mock fails client ls and block independently" {
+  MOCK_REX_CLIENT_EXIT=4 run "${_REX_BIN}" client ls --json
+  [ "${status}" -eq 4 ]
+  MOCK_REX_CLIENT_EXIT=4 run "${_REX_BIN}" block ls -s x --json
+  [ "${status}" -eq 0 ]
+  MOCK_REX_BLOCK_EXIT=3 run "${_REX_BIN}" client ls --json
+  [ "${status}" -eq 0 ]
+}
+
+@test "rex-restart systemctl stub accepts comma separated properties" {
+  printf 'ActiveState=active\nMainPID=7\nOther=x\n' > "${MOCK_RR_SHOW}"
+  run "${_REX_SYSTEMCTL_BIN}" --user show rex.service -p ActiveState,MainPID
+  [ "${output}" = $'ActiveState=active\nMainPID=7' ]
+}
+
+@test "rex-restart never reaches a real systemctl or rex when its seams are unset" {
+  # Fakes on PATH record any call. _rex_server_stale keeps its own default (the doctor
+  # and install paths), so exactly one `show` may reach the fake systemctl; the front
+  # end's own systemctl and rex calls must fail closed on the nonexistent seam path.
+  fake="${BATS_TEST_TMPDIR}/fakebin"
+  mkdir -p "${fake}"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\nexit 1\n' "${BATS_TEST_TMPDIR}/fake-sc.log" > "${fake}/systemctl"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\nexit 1\n' "${BATS_TEST_TMPDIR}/fake-rex.log" > "${fake}/rex"
+  chmod +x "${fake}/systemctl" "${fake}/rex"
+  unset _REX_SYSTEMCTL_BIN _REX_BIN _REX_PROC_ROOT
+  PATH="${fake}:${PATH}" run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: rex.service is not running; nothing to restart" ]
+  [ ! -e "${BATS_TEST_TMPDIR}/fake-rex.log" ]
+  [ "$(cat "${BATS_TEST_TMPDIR}/fake-sc.log")" = "--user show rex.service -p ActiveState -p MainPID" ]
+}

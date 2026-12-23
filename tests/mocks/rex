@@ -5,8 +5,11 @@
 while [[ "${1:-}" == --* ]]; do shift; done
 case "${1:-}" in
   ls)
-    if [[ -n "${MOCK_REX_LS_EXIT:-}" ]]; then exit "${MOCK_REX_LS_EXIT}"; fi
+    # MOCK_REX_LS_PRINT_THEN_EXIT=1: print the fixture first, then exit MOCK_REX_LS_EXIT
+    # (a failing rex that still wrote valid output).
+    if [[ -n "${MOCK_REX_LS_EXIT:-}" && -z "${MOCK_REX_LS_PRINT_THEN_EXIT:-}" ]]; then exit "${MOCK_REX_LS_EXIT}"; fi
     [[ -n "${MOCK_REX_LS_FILE:-}" ]] && cat "${MOCK_REX_LS_FILE}"
+    [[ -n "${MOCK_REX_LS_PRINT_THEN_EXIT:-}" ]] && exit "${MOCK_REX_LS_EXIT:-0}"
     exit 0
     ;;
   new)
@@ -55,10 +58,9 @@ case "${1:-}" in
           if [[ -r "${_cdir}/${_method}.${_n}.json" ]]; then
             cat "${_cdir}/${_method}.${_n}.json"
           else
-            _last=""
-            for _f in "${_cdir}/${_method}".*.json; do
-              [[ -e "${_f}" ]] && _last="${_f}"
-            done
+            # Highest numeric n, not the lexically last name (n=10 beats n=9).
+            _last="$(printf '%s\n' "${_cdir}/${_method}".*.json | sort -V | tail -n 1)"
+            [[ -e "${_last}" ]] || _last=""
             if [[ -n "${_last}" ]]; then
               cat "${_last}"
             else
@@ -71,7 +73,7 @@ case "${1:-}" in
     esac
     ;;
   client)
-    if [[ -n "${MOCK_REX_BLOCK_EXIT:-}" ]]; then exit "${MOCK_REX_BLOCK_EXIT}"; fi
+    if [[ -n "${MOCK_REX_CLIENT_EXIT:-}" ]]; then exit "${MOCK_REX_CLIENT_EXIT}"; fi
     [[ -n "${MOCK_REX_DIR:-}" ]] && cat "${MOCK_REX_DIR}/clients.json" 2> /dev/null
     exit 0
     ;;
