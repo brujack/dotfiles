@@ -351,6 +351,7 @@ repo must not satisfy a missing one.
 - R26 -> Each worker poll re-lists sessions and blocks; a Claude pane first seen after the worker's first poll that R4 or R5 would refuse, or a stray process first seen after it that R24 would refuse, on any pane, makes the worker report that message and exit 4 without calling `systemctl restart`; a pane present at the first poll that later has a `blocked` record is busy, not refused. — a known Claude asking for permission mid-turn is the normal case and must keep the run waiting, while a new tmux server or stopped process would still die unseen.
 - R26 -> Each worker poll re-lists sessions and blocks; on every poll the R4 refusal applies to every Claude pane and the R24 refusal to every stray process, and a Claude pane first seen after the worker's first poll that R5 would refuse makes the worker report the R5 message and exit 4; a pane present at the first poll that later has a `blocked` record is busy, not refused; none of these refusals calls `systemctl restart`. — only the blocked refusal must be lifted for a known pane (a Claude asking for permission mid-turn is normal); a stray that turns stopped or a pane that loses its resume record mid-wait must still be refused, or the restart kills it unseen.
 - R17 -> On verify failure, or when `systemctl --user restart` exits non-zero, or when the worker is stopped after the restart, the worker exits 5, printing `missing: <what>` per missing piece, for each missing Claude pane the shell-quoted command `cd -- <cwd> && claude --resume <uuid>` (without the `cd` part when its cwd is unknown, and `missing: <label> / <block>: resume uuid not valid` instead when the uuid is not a uuid), and, when `ActiveState` is `failed`, `systemctl --user reset-failed rex.service rex.socket && systemctl --user start rex.socket`. — the printed commands are pasted into a shell and their parts come from Rex, so each is quoted; a stop during verify must still report the restart that already happened.
+- R18 -> The worker writes every line it prints to `${XDG_STATE_HOME:-~/.local/state}/rex-restart/<run id>.log` and posts its final result line, with the exit code, to `${NTFY_URL}/${NTFY_TOPIC}` with credentials on stdin via `curl -K -`, refusing a credential that contains a newline; when `NTFY_URL` is unset but any of `NTFY_TOPIC`, `NTFY_USER` or `NTFY_PASSWORD` is set it posts nothing and logs `rex-restart: ntfy not delivered: NTFY_URL not set`; with none of the four set it posts nothing and logs nothing. — V4 found workstation's config with a topic and credentials but no URL, and the result was dropped without a trace while the front end said it would go to ntfy.
 
 ## Multi-Lens Review
 
@@ -418,6 +419,32 @@ Report: [round1.md](2026-12-22-rex-safe-restart-design.external-review/round1.md
 Stopped: reviewer recommended stopping in round 1
 
 ## Gate results
+
+### V4 (2026-12-23, workstation, rex upgraded 1.1.0~alpha.3642 to 1.1.0~alpha.3726, branch feat/rex-safe-restart at 29bb5261, run from a `git archive` in `/tmp/rr-v4`)
+
+Pass, after one finding.
+
+- First attempt, before the upgrade: the server ran the installed build, so the front end
+  printed `rex-restart: rex.service already runs the installed build; nothing to do` and
+  exited 0 (R2), never reaching the wait. With the operator's OK, `rex` was upgraded to
+  3726, which left `/proc/<MainPID>/exe` as `/usr/bin/rex (deleted)` with the service active.
+- Run: a throwaway session `v4-busy` with `repo-session`'s create shape, its Claude told to
+  run `sleep 60` with `run_in_background` and wait for it. At 25 s its `program_status` was
+  `["working","working"]`. `printf 'y\n' | script -qec "bin/rex-restart --dry-run" /dev/null`:
+  the inventory listed the pane (`state working`, trusted resume command), the stray
+  `claude (7090) outside rex.service: unaffected` and `0 clients will disconnect`; after `y`
+  the front end started `rex-restart-20261223T151912` and exited 0.
+- Worker log: `1s: waiting on v4-busy / block:…`, `48s: nothing busy`,
+  `dry run: would restart rex.service now`, `result: … (exit 0)`. The unit ended
+  `Result=success`, `ExecMainStatus=0`, 55 s wall clock. The pane ended `["done"]`.
+- ntfy: reading the topic back (`json?poll=1&since=15m`) shows the message
+  `rex-restart: result: dry run: would restart rex.service now (exit 0)`.
+- **Finding.** The first run (20261223T151655) delivered nothing: workstation's
+  `config/local.sh` sets `NTFY_TOPIC`, `NTFY_USER` and `NTFY_PASSWORD` but no `NTFY_URL`, and
+  `_rr_notify` exits 0 without a log note when `NTFY_URL` is empty, although the front end
+  had printed "result goes to ntfy". The passing run used a temporary copy of the config
+  with `NTFY_URL` added, deleted afterwards. The silent skip is fixed on this branch: see
+  the R18 amendment.
 
 ### V3 (2026-12-23, workstation, rex 1.1.0~alpha.3642, systemd user manager)
 
