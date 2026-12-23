@@ -1,5 +1,7 @@
 # Rex Session Backend (PR1) Implementation Plan
 
+> **Status: DONE** — merged as dotfiles#566 (93f7e563), 2026-12-23.
+
 spec: docs/superpowers/specs/2026-12-22-rex-session-backend-design.md
 scope: PR1
 
