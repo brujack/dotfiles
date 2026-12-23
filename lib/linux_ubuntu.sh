@@ -2160,33 +2160,6 @@ _install_ubuntu_albert() {
   return 0
 }
 
-# Rc 0 when the user rex.service is active and its main process runs a binary dpkg
-# has since replaced (its /proc/<pid>/exe link reads "... (deleted)"); 1 otherwise,
-# including when there is no server, no user manager or an unreadable link. Never
-# restarts anything. Seams (honoured only under bats): _REX_SYSTEMCTL_BIN, _REX_PROC_ROOT.
-# Read by _install_ubuntu_rex and the -t doctor Rex check.
-_rex_server_stale() {
-  local _sc _proc _show _line _state="" _pid="" _exe
-  _sc="$(_bats_seam "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
-  _proc="$(_bats_seam "${_REX_PROC_ROOT:-}" /proc)"
-  _show="$("${_sc}" --user show rex.service -p ActiveState -p MainPID 2> /dev/null)" || return 1
-  while IFS= read -r _line; do
-    case ${_line} in
-      ActiveState=*) _state="${_line#ActiveState=}" ;;
-      MainPID=*) _pid="${_line#MainPID=}" ;;
-    esac
-  done <<< "${_show}"
-  [[ ${_state} == active ]] || return 1
-  [[ ${_pid} =~ ^[0-9]+$ ]] && ((_pid > 0)) || return 1
-  _exe="$(readlink "${_proc}/${_pid}/exe" 2> /dev/null)" || return 1
-  [[ ${_exe} == *" (deleted)" ]]
-}
-
-# The warning text for a stale Rex server, shared by the install step and -t doctor.
-_rex_server_stale_warning() {
-  printf '%s\n' "rex: the running Rex server is an old build (dpkg replaced its binary and a user service keeps running the old one until restarted); run: systemctl --user restart rex.service when every Claude is idle. The restart keeps Rex's sessions and resumes Claude, but in-flight work in each Claude is lost, so dotfiles never does it for you"
-}
-
 # Superlogical's Rex server from its apt repo. Ubuntu's universe `rex` is an unrelated
 # Perl tool, so an apt pin (Superlogical's origin at 1001 for rex, every other `rex` at -1,
 # `rex-archive-keyring` from Superlogical's origin at 500 because rex 1.1.0 depends on it,

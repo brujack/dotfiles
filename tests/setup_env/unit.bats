@@ -2719,7 +2719,7 @@ STUB
   _doctor_check_renovate_cadence()     { :; }
   _doctor_check_ledger_drift_cadence() { :; }
   run run_doctor
-  [[ "$output" == *"[WARN]"*"rex"*"systemctl --user restart rex.service"* ]]
+  [[ "$output" == *"[WARN]"*"rex"*"run rex-restart from a terminal"* ]]
 }
 
 # ── _update_record_start legacy-rsync ─────────────────────────────────────────
@@ -3728,6 +3728,7 @@ _tracked_lib_count() {
     launch_agents.sh:install_renovate_held_agent legacy_rsync.sh:sync_legacy_dirs
     linux_shared.sh:install_git_linux linux_ubuntu.sh:install_ubuntu_packages
     macos.sh:install_rosetta repo_sessions.sh:install_repo_sessions rex_config.sh:install_rex_config
+    rex_restart.sh:_rex_server_stale
     ssh_keys.sh:run_ssh_keys
     ssh_authorized_keys.sh:run_authorized_keys ssh_harden.sh:run_ssh_harden
     ssh_wsl.sh:run_wsl_sshd_dropin update_summary.sh:_update_summary
