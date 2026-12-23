@@ -98,13 +98,22 @@ restart can happen while they are away.
    - **Shell pane:** the foreground program is `bash`, `zsh`, `sh` or `fish`.
    - **Other pane:** any other foreground program (`vim`, `less`, `tail -f`, `make`). It
      is listed as `will not come back` and is not waited on. The operator's yes covers it.
-   - **Strays.** Read each pane's terminal cgroup (§3). A stray in state `T` (stopped,
-     such as a Claude suspended with Ctrl-Z) is refused before asking: print
-     `rex-restart: <session label> / <block id>: <comm> (<pid>) is stopped; resume or end
-     it first` and exit 4. A stray whose parent is the user manager (a daemon that
-     reparented, such as keychain's `ssh-agent`, a `setsid` job or a tmux server forked
-     from the pane) is listed as `will be killed: <comm> (<pid>)` and is not waited on.
-     The operator's yes covers it.
+   - **Strays.** A stray is a process in the pane's terminal cgroup (§3) that is not the
+     pane's shell, not its foreground process and not a descendant of a foreground
+     `claude`. Its parent is not used: a `nohup` job started by a Claude's Bash tool and a
+     daemon both reparent to the user manager (measured on claude 2026-12-23). Each stray
+     is one of:
+     - **agent:** its comm is `ssh-agent` or `gpg-agent`. It is listed as `will be
+       killed: <comm> (<pid>)` and is not waited on; the next interactive shell starts
+       a new one.
+     - **tmux:** its comm is `tmux` or starts `tmux: `. Refused before asking: print
+       `rex-restart: <session label> / <block id>: a tmux server runs inside rex.service;
+       its sessions would die` and exit 4.
+     - **stopped:** its state is `T` (a Claude suspended with Ctrl-Z). Refused before
+       asking: print `rex-restart: <session label> / <block id>: <comm> (<pid>) is
+       stopped; resume or end it first` and exit 4.
+     - **job:** anything else (`make test &`, a `nohup` job, `git gc --auto`). The pane
+       is busy until it exits, and the inventory lists it as `waiting on: <comm> (<pid>)`.
 4. **Inventory.** Print one row per pane (session, block, kind, foreground program,
    state, resume command). Print the attached clients from `rex --autostart=false client
    ls --json` as `<n> clients will disconnect: <names>`. Print each live Claude outside
@@ -148,25 +157,26 @@ A **Claude pane** is busy when any of these holds:
   process. Unknown is busy: a Claude that has not reported, or one that never reports,
   times out (exit 3) rather than being killed mid-turn.
 
-**Any pane** is busy when its terminal cgroup holds a process that is a descendant of the
-pane's shell but is neither its foreground process nor a descendant of a foreground
-`claude`: a background job such as `make test &`. The cgroup is
+**Any pane** is busy while its terminal cgroup holds a **job** stray (§1 step 3). The cgroup is
 `${_CGROUP_ROOT:-/sys/fs/cgroup}<ControlGroup>/terminal-<block id>/cgroup.procs`, where
 `<ControlGroup>` comes from `systemctl --user show rex.service -p ControlGroup`. A
 `cgroup.procs` that cannot be read makes the pane busy.
 
 Not busy: a Claude's own MCP servers and tool children (its descendants; its background
-shells are covered by `working`), and a process whose parent is the user manager. Such a
-process has daemonized out of the pane's tree and never turns idle (keychain's
-`ssh-agent` is started by every interactive zsh, so after the migration it lives in the
-first Rex pane opened after boot; measured on claude 2026-12-23: pid 9145, parent
-`systemd --user`, cgroup the `tmux-spawn` scope of the shell that started it). The
-inventory lists it as `will be killed`, and the restart's `KillMode=mixed` SIGKILLs it.
-A new daemon that appears during the wait is logged and not waited on.
+shells are covered by `working`), and an **agent** stray. keychain's `ssh-agent` is
+started by every interactive zsh and stays in the cgroup of the shell that started it
+(measured on claude 2026-12-23: pid 9145, parent `systemd --user`, cgroup the
+`tmux-spawn` scope of that shell), so after the migration it lives in the first Rex pane
+opened after boot. It never turns idle, so waiting on it would always time out.
+
+Each poll re-lists sessions and blocks, not only their status. A Claude pane opened after
+the front end ran that has no trusted resume record, a `blocked` record at its first
+sight, a **tmux** stray or a **stopped** stray makes the worker exit 4 with the front
+end's message: nothing the operator did not see at the prompt is killed except an
+**agent** stray.
 
 A pane classified as **Other** at inventory is not waited on. Its cgroup rule still
-applies, apart from its foreground process. A stray that enters state `T` during the
-wait keeps the pane busy until the timeout.
+applies, apart from its foreground process.
 
 ### 4. Wait, re-check, restart
 
@@ -234,7 +244,7 @@ Nothing is rolled back or retried automatically.
 | 0    | worker started, or nothing to do (binary current)            | restarted and verified, dry run reached the restart point, or nothing to do |
 | 2    | usage error                                                  | usage error                                     |
 | 3    | —                                                            | timed out waiting for idle; restarted nothing   |
-| 4    | refused: no terminal, a run pending, `rex` unusable, no trusted resume record (no `--force`), blocked pane, stopped stray | refused: inside rex.service, lock held, or a front-end refusal on re-check |
+| 4    | refused: no terminal, a run pending, `rex` unusable, no trusted resume record (no `--force`), blocked pane, stopped or tmux stray | refused: inside rex.service, lock held, or a front-end refusal on a later poll |
 | 5    | —                                                            | restarted, verification failed                  |
 | 6    | `systemd-run` failed; restarted nothing                      | —                                               |
 | 130  | not confirmed                                                | cancelled before the restart                    |
@@ -247,7 +257,7 @@ bats, with `tests/mocks/rex` extended for `block ls`, `program_status`,
 - a `systemctl` seam and a `systemd-run` seam, both stubs that record their calls;
 - `_PROC_ROOT` fixtures for `self/cgroup`, `stat` and `exe`, and `_CGROUP_ROOT` fixtures
   for the terminal cgroups;
-- a tty seam for the terminal check;
+- a terminal seam (`_REX_RESTART_TTY`), honoured only when `BATS_TEST_TMPDIR` is non-empty;
 - a curl seam for ntfy;
 - seams for the poll interval, the timeout and the verify window.
 
@@ -271,7 +281,7 @@ repo must not satisfy a missing one.
 - **R9.** On confirmation the front end runs `systemd-run --user --unit=rex-restart-<run id> --collect --quiet` with the worker command (`--worker --run <run id>`, passing `--force`, `--dry-run` and `--timeout <seconds>` through), prints `rex-restart: started rex-restart-<run id>; result goes to ntfy and ~/.local/state/rex-restart/<run id>.log; cancel with systemctl --user stop rex-restart-<run id>`, and exits 0; when `systemd-run` exits non-zero it prints `rex-restart: could not start the detached run; restarted nothing` and exits 6.
 - **R10.** The worker exits 4 with `rex-restart: worker is inside rex.service; restarted nothing`, calling neither `rex` nor `systemctl`, when the `0::` line of `${_PROC_ROOT:-/proc}/self/cgroup` contains `/rex.service/`; it re-runs the R2–R5 and R24 checks itself before waiting.
 - **R11.** A Claude pane counts as busy when its `program_status` holds a `working` or `blocked` record, or holds no record whose `owner.pid` is the pane's foreground `claude` pid.
-- **R12.** Any pane counts as busy when its terminal cgroup (`${_CGROUP_ROOT:-/sys/fs/cgroup}<ControlGroup of rex.service>/terminal-<block id>/cgroup.procs`) lists a descendant of the pane's shell that is neither its foreground process nor a descendant of a foreground `claude`, or when that `cgroup.procs` cannot be read; a process whose parent is the user manager does not make a pane busy.
+- **R12.** Any pane counts as busy while its terminal cgroup (`${_CGROUP_ROOT:-/sys/fs/cgroup}<ControlGroup of rex.service>/terminal-<block id>/cgroup.procs`) lists a process that is not the pane's shell, not its foreground process, not a descendant of a foreground `claude`, and whose comm is not `ssh-agent`, `gpg-agent`, `tmux` or `tmux: …`, or while that `cgroup.procs` cannot be read; the process's parent is not consulted.
 - **R13.** The worker polls every `${REX_RESTART_POLL:-5}` seconds; after two consecutive polls with no busy pane it re-reads every pane and the main process's binary once more, exits 0 with `rex-restart: rex.service already runs the installed build; nothing to do` if the binary is no longer deleted, and otherwise calls `systemctl --user restart rex.service` exactly once only if that pass finds no busy pane, else it resumes polling.
 - **R14.** When `--timeout <seconds>` (default `${REX_RESTART_TIMEOUT:-43200}`) passes without a restart the worker reports `rex-restart: still busy after <n>s: <panes>; restarted nothing` and exits 3; SIGINT or SIGTERM before the restart reports `rex-restart: cancelled; restarted nothing` and exits 130; neither calls `systemctl restart`.
 - **R15.** With `--dry-run` the worker runs every check and the idle wait, reports `rex-restart: dry run: would restart rex.service now` at the restart point, never calls `systemctl restart`, and exits 0.
@@ -283,10 +293,11 @@ repo must not satisfy a missing one.
 - **R21.** Each R item has a bats test that fails against master, with `rex` reached only through `_REX_BIN` and `tests/mocks/rex`, `systemctl`, `systemd-run` and `curl` only through seams, `/proc` only through `_PROC_ROOT`, `/sys/fs/cgroup` only through `_CGROUP_ROOT`, and the terminal check through a seam.
 - **R22.** When stdin or stdout is not a terminal, the front end prints `rex-restart: needs a terminal to confirm; restarted nothing` and exits 4 before any `rex` call.
 - **R23.** When `systemctl --user list-units 'rex-restart-*' --state=active` lists a unit, the front end prints `rex-restart: run <unit> is already pending; cancel it with systemctl --user stop <unit>` and exits 4; the worker holds `flock` on `${XDG_RUNTIME_DIR}/rex-restart.lock` on fd 8 for its whole run and, when the lock is held, exits 4 with `rex-restart: another run holds the lock; restarted nothing`.
-- **R24.** A terminal-cgroup process in state `T` at inventory makes the front end print `rex-restart: <session label> / <block id>: <comm> (<pid>) is stopped; resume or end it first` and exit 4 before asking, with or without `--force`.
-- **R25.** A terminal-cgroup process whose parent is the user manager is printed in the inventory as `will be killed: <comm> (<pid>)` and is not waited on.
+- **R24.** A terminal-cgroup stray in state `T`, or whose comm is `tmux` or starts `tmux: `, makes the front end print `rex-restart: <session label> / <block id>: <comm> (<pid>) is stopped; resume or end it first` or `rex-restart: <session label> / <block id>: a tmux server runs inside rex.service; its sessions would die` and exit 4 before asking, with or without `--force`.
+- **R25.** A terminal-cgroup stray whose comm is `ssh-agent` or `gpg-agent` is printed in the inventory as `will be killed: <comm> (<pid>)` and is not waited on; every other non-refused stray is printed as `waiting on: <comm> (<pid>)`.
+- **R26.** Each worker poll re-lists sessions and blocks; a Claude pane or stray first seen after the front end ran that R4, R5 or R24 would refuse makes the worker report that message and exit 4 without calling `systemctl restart`.
 - **V1.** Before planning: on workstation, a Claude in a Rex pane that starts a background subagent reports `working` in `program_status` until the subagent finishes, as it does for a background shell.
-- **V2.** Before planning: in a throwaway Rex session started with `repo-session`'s exact create argv (`zsh -ic 'claude --name … --remote-control; exec zsh'`), (a) a freshly started Claude, before its first turn, has a `program_status` record whose `owner.pid` is the pane's foreground `claude`, and a tool turn shows `working` then `done`; (b) that pane's `cgroup.procs` holds only the shell, the foreground process, the `claude` descendant tree and processes whose parent is the user manager; (c) a `setsid -f sleep 300` started in a shell pane has the user manager as its parent and stays in that pane's cgroup.
+- **V2.** Before planning: in a throwaway Rex session started with `repo-session`'s exact create argv (`zsh -ic 'claude --name … --remote-control; exec zsh'`), (a) a freshly started Claude, before its first turn, has a `program_status` record whose `owner.pid` is the pane's foreground `claude`, and a tool turn shows `working` then `done`; (b) that pane's `cgroup.procs` lists at least the shell's pid and otherwise only the foreground process, the `claude` descendant tree and `ssh-agent`/`gpg-agent`; (c) a `setsid -f sleep 300` started in a shell pane stays in that pane's cgroup, and its parent is recorded (the user manager or the rex server; the design does not depend on which).
 - **V3.** Before planning: `systemd-run --user --wait --pipe cat /proc/self/cgroup`, run from a Rex pane, prints a non-empty `0::` path that does not contain `/rex.service/`.
 - **V4.** Before merging: on workstation, `rex-restart --dry-run`, confirmed at the prompt, with one throwaway Claude pane running a background `sleep 60` logs that pane busy, reaches the dry-run line only after it turns `done`, exits 0, and delivers the result to ntfy.
 - **V5.** After merging: `rex-restart`, confirmed at the prompt, on workstation with one throwaway Claude session restarts `rex.service` and verifies with exit 0; the same session, block and `--resume` uuid are back; a Rex.app client attached from the Studio reconnects to it with no operator action; and the resumed Claude's `--remote-control` is reachable from claude.ai.
@@ -294,7 +305,7 @@ repo must not satisfy a missing one.
 - **N2.** `rex-restart` never sends input, keys or signals to a pane and never kills a session.
 - **N3.** `rex-restart` acts on the local host only; it never runs `ssh`.
 - **N4.** No rollback or automatic retry after a restart.
-- **N5.** No flag or environment variable lets `rex-restart` start a worker without the operator answering the prompt on a terminal.
+- **N5.** The front end never starts a worker without a `y` typed on a terminal; its terminal seam is honoured only when `BATS_TEST_TMPDIR` is non-empty. A direct `--worker` call is a test and recovery entry point, not an access control, and is refused only inside rex.service.
 
 ## Multi-Lens Review
 
@@ -332,6 +343,12 @@ Disposition:
 
 **Risk.** Finding: the same R12 defect, recurring after every restart. The terminal cgroup lives under `/sys/fs/cgroup`, not `/proc`, and an unreadable `cgroup.procs` was unspecified. Two workers could restart twice, and the binary was not re-checked at the restart point. Over-engineering: the poll loop, timeout, cancel path, log and ntfy exist only for the wait. Assumption: a freshly started or resumed Claude publishes a `program_status` record before its first turn; if not, R11 makes every untouched Claude busy.
 Revision made: `_CGROUP_ROOT` from `ControlGroup`, unreadable is busy (R12); binary re-checked in the final pass (R13); V2(a) measures the fresh-Claude record.
+Disposition:
+
+### Round 3 (reviewed at `104a729e`, Risk lens, scoped to the round-2 changes)
+
+Finding: the round-2 rule "parent is the user manager = not busy" failed open: a `nohup` job started by a Claude's Bash tool reparents to the user manager too (measured: `nohup sleep 45 &` from a tmux pane, ppid 4729 `systemd --user`, cgroup the pane's scope), so it would be killed without consent, and over a 12 h wait new ones would be too. A tmux server forked from a Rex pane was listed as one stray while every Claude in it would die. N5 overclaimed: `--worker` needs no terminal, and an environment seam for the terminal check would let a pipe confirm. Polls did not re-list blocks, so a Claude pane opened during the wait skipped the refusals. V2(b) passed on an empty `cgroup.procs`. Assumption: the Rex server is not a child subreaper, so orphans in a pane reparent to `systemd --user`.
+Revision made: strays classified by kind, parent not consulted: `ssh-agent`/`gpg-agent` will be killed, tmux and stopped refused, anything else waited on (R12, R24, R25); each poll re-lists and refuses what it would have refused at the prompt (R26); terminal seam honoured only under bats and N5 reworded; V2(b) requires the shell's pid; V2(c) records the parent, which the design no longer depends on.
 Disposition:
 
 ### Adversarial Spec Review (comparison/judge designs only)
