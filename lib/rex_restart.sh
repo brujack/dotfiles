@@ -746,7 +746,11 @@ _rr_notify() {
     source "${_root}/scripts/cadence-notify.sh" > /dev/null 2>&1 || exit 0
     _RHN_LOCAL_CFG="${_cfg}"
     _rhn_load_channel
-    [[ -n ${NTFY_URL:-} ]] || exit 0
+    if [[ -z ${NTFY_URL:-} ]]; then
+      # A channel with no URL is a half-configured one: say so; a wholly unconfigured one stays silent.
+      [[ -z ${NTFY_TOPIC:-}${NTFY_USER:-}${NTFY_PASSWORD:-} ]] || _rr_ntfy_note "NTFY_URL not set"
+      exit 0
+    fi
     if [[ -z ${NTFY_USER:-} || -z ${NTFY_PASSWORD:-} ]]; then
       _rr_ntfy_note "credentials missing"
       exit 0

@@ -1939,6 +1939,43 @@ WRAP
   command grep -qxF -- 'rex-restart: ntfy not delivered: curl failed (exit 22)' "${BATS_TEST_TMPDIR}/w.log"
 }
 
+@test "rex-restart verify: topic and credentials without NTFY_URL are logged as not delivered" {
+  NTFY_OMIT=NTFY_URL ntfy_cfg
+  run_worker
+  [ "${status}" -eq 0 ]
+  [ ! -e "${MOCK_CURL_ARGV}" ]
+  [ "$(command grep -c 'ntfy not delivered' "${BATS_TEST_TMPDIR}/w.log")" -eq 1 ]
+  command grep -qxF -- 'rex-restart: ntfy not delivered: NTFY_URL not set' "${BATS_TEST_TMPDIR}/w.log"
+}
+
+@test "rex-restart verify: a failing worker keeps its exit code when NTFY_URL is not set" {
+  NTFY_OMIT=NTFY_URL ntfy_cfg
+  export MOCK_RR_RESTART_EXIT=1
+  run_worker
+  [ "${status}" -eq 5 ]
+  command grep -qxF -- 'rex-restart: ntfy not delivered: NTFY_URL not set' "${BATS_TEST_TMPDIR}/w.log"
+}
+
+@test "rex-restart verify: no NTFY_* setting at all logs no note and sends nothing" {
+  printf '# nothing configured\n' > "${_REX_RESTART_LOCAL_CFG}"
+  run_worker
+  [ "${status}" -eq 0 ]
+  [ ! -e "${MOCK_CURL_ARGV}" ]
+  run ! command grep -qF -- 'ntfy not delivered' "${BATS_TEST_TMPDIR}/w.log"
+}
+
+@test "rex-restart verify: any one of topic, user or password without NTFY_URL is logged" {
+  local _name
+  for _name in NTFY_TOPIC NTFY_USER NTFY_PASSWORD; do
+    : > "${BATS_TEST_TMPDIR}/w.log"
+    printf '%s=x\n' "${_name}" > "${_REX_RESTART_LOCAL_CFG}"
+    run_worker
+    [ "${status}" -eq 0 ]
+    [ ! -e "${MOCK_CURL_ARGV}" ]
+    command grep -qxF -- 'rex-restart: ntfy not delivered: NTFY_URL not set' "${BATS_TEST_TMPDIR}/w.log"
+  done
+}
+
 @test "rex-restart verify: an unreadable ControlGroup while active is missing and exits 5" {
   printf 'ActiveState=active\nResult=success\nNRestarts=0\nMainPID=5252\n' > "${BATS_TEST_TMPDIR}/show.after"
   run_worker
