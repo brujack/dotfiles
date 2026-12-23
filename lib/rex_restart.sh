@@ -38,6 +38,7 @@ _rex_server_stale() {
 
 # The warning text for a stale Rex server, shared by the install step and -t doctor.
 _rex_server_stale_warning() {
-  printf '%s
-' "rex: the running Rex server is an old build (dpkg replaced its binary and a user service keeps running the old one until restarted); run rex-restart from a terminal: it waits until every Claude pane is idle, then restarts rex.service, which keeps Rex's sessions and resumes Claude. dotfiles never restarts it for you"
+  printf '%s\n' "rex: the running Rex server is an old build (dpkg replaced its binary and a user service keeps running the old one until restarted); run rex-restart from a terminal: it waits until every Claude pane is idle, then restarts rex.service, which keeps Rex's sessions and resumes Claude. dotfiles never restarts it for you"
 }
+
+[[ "${BASH_SOURCE[0]}" != "${0}" ]] && return 0

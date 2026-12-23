@@ -1533,7 +1533,7 @@ _doctor_check_perf_paranoid() {
 
 # Warns when Rex's user server runs a binary dpkg has since replaced. Gated like
 # _install_ubuntu_rex (Linux, HAS_DEVTOOLS) and silent unless rex is installed.
-# _rex_server_stale lives in lib/linux_ubuntu.sh; skip if it is not loaded.
+# _rex_server_stale lives in lib/rex_restart.sh; skip if it is not loaded.
 # Never restarts anything. Seam (bats only): _REX_BIN.
 _doctor_check_rex_server() {
   local _rex
