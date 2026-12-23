@@ -269,7 +269,7 @@ cp config/local.sh.example config/local.sh
 
 `config/local.sh` is git-ignored and sourced after `detect_env` runs. The `HAS_*` vars, `PROFILE`, and OS vars are all available to override.
 
-### Repo sessions (tmux, Warp)
+### Repo sessions (tmux or Rex, Warp)
 
 Each repo under active work has a tmux session running `claude --remote-control` on
 `claude` or `workstation`, listed per host in `config/repo-sessions.sh`.
@@ -279,6 +279,15 @@ Each repo under active work has a tmux session running `claude --remote-control`
 - On a listed Linux host, `setup_user` installs the `repo-sessions.service` user unit and
   enables linger, so the sessions are recreated detached after a reboot. `-t doctor` reports
   linger, the unit and any missing session.
+- `REPO_SESSION_BACKEND` in `config/repo-sessions.sh` picks `tmux` or `rex` per host (both
+  hosts are `tmux` until the cutover). On a `rex` host `repo-session --detached` creates a Rex
+  session instead, and interactive use exits 4: attach through Rex.app. `setup_user` links
+  `config/rex/init.lua` (trusted resume of `claude --remote-control` under
+  `~/git-repos/personal`) into `~/.config/rex/`; on a Mac it links `clients.lua` (the
+  `repo_sessions` action) and applies the Rex.app look from `config/rex/app-settings`
+  with `defaults write` (left vertical tabs, dark, the green-on-black theme). `-t doctor`
+  reports drift in both. A restart of `rex.service` ends every pane's in-flight work, so
+  `repo-session` never starts tmux inside it.
 - Each Mac has a Warp launch config (`.warp/launch_configurations/studio.yaml`,
   `laptop.yaml`, `reception.yaml`) with one tab per session. `studio.yaml` also keeps the
   Studio's update tabs and its local working tabs (`ansible-local`, `ratna`,
@@ -296,7 +305,8 @@ Each repo under active work has a tmux session running `claude --remote-control`
   refuses an unknown key. A host-key rotation needs that file (and, for claude or
   workstation, the `.ssh/config` `Match` lines) updated.
 
-Design: `docs/superpowers/specs/2026-11-19-repo-session-management-design.md`.
+Design: `docs/superpowers/specs/2026-11-19-repo-session-management-design.md`; Rex backend:
+`docs/superpowers/specs/2026-12-22-rex-session-backend-design.md`.
 
 ### ssh keys
 
