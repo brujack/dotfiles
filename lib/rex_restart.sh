@@ -231,8 +231,14 @@ _rr_inventory_read() {
 # (kind agent, tmux, stopped or job). RR_REFUSALS_HARD are refused with or without --force,
 # RR_REFUSALS_FORCE only without it. RR_UNAFFECTED lists Claudes outside rex.service.
 RR_BLK_LABEL=() RR_BLK_ID=() RR_BLK_KIND=() RR_BLK_FGNAME=() RR_BLK_FGPID=()
-RR_BLK_STATE=() RR_BLK_RESUME=() RR_BLK_STRAYS=() RR_BLK_NOTE=()
+RR_BLK_STATE=() RR_BLK_RESUME=() RR_BLK_STRAYS=() RR_BLK_NOTE=() RR_BLK_STATUS=()
 RR_REFUSALS_HARD=() RR_REFUSALS_FORCE=() RR_UNAFFECTED=()
+
+# The jq definitions shared by the classifier and the worker's idle test; $p is the
+# foreground claude's pid (--argjson p). `mine`: the record's owner is that claude or it
+# carries no usable owner (absent, null, no numeric pid). `owned`: its owner is that claude.
+# shellcheck disable=SC2016 # a jq program: $o and $p are jq variables, not shell
+RR_JQ_MINE='def mine: (.owner // null) as $o | if ($o | type) == "object" then (if ($o.pid | type) == "number" then $o.pid == $p else true end) elif ($o | type) == "number" then $o == $p else true end; def owned: (.owner // null) as $o | if ($o | type) == "object" then ($o.pid | type) == "number" and $o.pid == $p elif ($o | type) == "number" then $o == $p else false end;'
 
 # _rr_clean <text>: prints <text> with every C0 control (0x00-0x1F), DEL, and C1 control
 # (raw bytes 0x80-0x9F, and U+0080-U+009F as UTF-8) replaced by "?", so a label, comm or
@@ -331,8 +337,7 @@ _rr_classify_block() {
     # usable owner (absent, null, no numeric pid) counts: any blocked one refuses (R5); the
     # shown state is the last such record's. Each value is its own jq call, so an empty
     # field can never shift the others.
-    # shellcheck disable=SC2016 # a jq program: $o and $p are jq variables, not shell
-    _jqmine='def mine: (.owner // null) as $o | if ($o | type) == "object" then (if ($o.pid | type) == "number" then $o.pid == $p else true end) elif ($o | type) == "number" then $o == $p else true end;'
+    _jqmine="${RR_JQ_MINE}"
     jq -e --argjson p "${_fgpid}" "${_jqmine}"' any(.records[]?; mine and .state == "blocked")' <<< "${_status}" > /dev/null 2>&1
     case $? in
       0) _blocked=1 ;;
@@ -377,6 +382,7 @@ _rr_classify_block() {
   RR_BLK_RESUME+=("${_resume}")
   RR_BLK_STRAYS+=("${_strays}")
   RR_BLK_NOTE+=("${_note}")
+  RR_BLK_STATUS+=("${_status}")
 }
 
 # _rr_classify: classify every terminal block of the inventory read by _rr_inventory_read
@@ -388,7 +394,7 @@ _rr_classify() {
   _cg="$(_rr_bin "${_CGROUP_ROOT:-}" /sys/fs/cgroup)"
   _proc="$(_rr_bin "${_REX_PROC_ROOT:-}" /proc)"
   RR_BLK_LABEL=() RR_BLK_ID=() RR_BLK_KIND=() RR_BLK_FGNAME=() RR_BLK_FGPID=()
-  RR_BLK_STATE=() RR_BLK_RESUME=() RR_BLK_STRAYS=() RR_BLK_NOTE=()
+  RR_BLK_STATE=() RR_BLK_RESUME=() RR_BLK_STRAYS=() RR_BLK_NOTE=() RR_BLK_STATUS=()
   RR_REFUSALS_HARD=() RR_REFUSALS_FORCE=() RR_UNAFFECTED=()
   _show="$("${_sc}" --user show rex.service -p ControlGroup 2> /dev/null)" || return 1
   _grp="${_show#ControlGroup=}"
@@ -452,6 +458,178 @@ _rr_refusals() {
   return "${_rc}"
 }
 
+# The detached worker (R10-R15, R23, R26) ---------------------------------------------
+# It uses only its own flags (--run --poll --timeout --verify --log [--force] [--dry-run]);
+# it never reads REX_RESTART_* and never calls _rr_settings. Seams (honoured only under
+# bats): _REX_RESTART_LOCK, _FLOCK_BIN, _REX_RESTART_SLEEP (seconds, may be fractional,
+# replaces --poll as the sleep between polls), plus the front end's.
+
+# Names the panes the last poll found busy ("<label> / <block id>", comma separated).
+RR_BUSY_PANES=""
+# The pid of the sleep between polls, so a cancel can end it.
+RR_SLEEP_PID=""
+
+# _rr_now: prints the epoch seconds.
+_rr_now() {
+  printf '%(%s)T' -1
+}
+
+# _rr_pane_busy <index>: rc 0 when pane <index> of the last classification is busy (R11,
+# R12), else 1. Anything that cannot be read counts as busy.
+_rr_pane_busy() {
+  local _i="$1" _skind _spid _scomm
+  [[ ${RR_BLK_NOTE[_i]} == *unreadable* ]] && return 0
+  while read -r _skind _spid _scomm; do
+    [[ ${_skind} == job ]] && return 0
+  done <<< "${RR_BLK_STRAYS[_i]}"
+  [[ ${RR_BLK_KIND[_i]} == claude ]] || return 1
+  # Idle: at least one record owned by the foreground claude, and every record that is its
+  # own or ownerless is done, idle or error. Exit 0 idle, 1 busy, anything else an error,
+  # which is busy too.
+  if jq -e --argjson p "${RR_BLK_FGPID[_i]}" "${RR_JQ_MINE}"' any(.records[]?; owned) and all(.records[]?; (mine | not) or (.state | IN("done", "idle", "error")))' <<< "${RR_BLK_STATUS[_i]}" > /dev/null 2>&1; then
+    return 1
+  fi
+  return 0
+}
+
+# _rr_poll_once <first>: re-list sessions and blocks, apply the refusals again (R26) and
+# find the busy panes. rc 0 no pane busy, 1 some busy (RR_BUSY_PANES), 4 refused (message
+# printed). <first> = 1 is the check before the wait: it prints the R4 notices a forced run
+# lets through, and an unreadable inventory refuses; later polls treat that as busy.
+_rr_poll_once() {
+  local _i _sep=""
+  RR_BUSY_PANES=""
+  if ! _rr_inventory_read || ! _rr_classify; then
+    if [[ $1 -eq 1 ]]; then
+      printf 'rex-restart: cannot list Rex sessions; restarted nothing\n' >&2
+      return 4
+    fi
+    RR_BUSY_PANES="cannot list Rex sessions"
+    return 1
+  fi
+  if [[ $1 -eq 1 ]]; then
+    _rr_refusals || return 4
+  else
+    _rr_refusals 2> /dev/null || {
+      _rr_refusals
+      return 4
+    }
+  fi
+  for _i in "${!RR_BLK_ID[@]}"; do
+    if _rr_pane_busy "${_i}"; then
+      RR_BUSY_PANES+="${_sep}$(_rr_clean "${RR_BLK_LABEL[_i]}") / $(_rr_clean "${RR_BLK_ID[_i]}")"
+      _sep=", "
+    fi
+  done
+  [[ -z ${RR_BUSY_PANES} ]]
+}
+
+# _rr_cancel: the INT/TERM trap (R14); never restarts.
+_rr_cancel() {
+  [[ -z ${RR_SLEEP_PID} ]] || kill "${RR_SLEEP_PID}" 2> /dev/null
+  printf 'rex-restart: cancelled; restarted nothing\n' >&2
+  exit 130
+}
+
+# _rr_not_stale_exit: the exit status when rex.service no longer runs a deleted binary.
+_rr_not_stale_exit() {
+  if _rr_service_active; then
+    printf 'rex-restart: rex.service already runs the installed build; nothing to do\n'
+    return 0
+  fi
+  printf 'rex-restart: rex.service is not running; nothing to restart\n' >&2
+  return 4
+}
+
+# _rr_worker_run: the wait loop and the one restart; the lock on fd 8 is held by the caller.
+_rr_worker_run() {
+  local _start _idle=0 _first=1 _rc _sc _sleep
+  _sc="$(_rr_bin "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
+  _sleep="$(_rr_seam "${_REX_RESTART_SLEEP:-}" "${RR_POLL}")"
+  _rex_server_stale || {
+    _rr_not_stale_exit
+    return $?
+  }
+  trap _rr_cancel INT TERM
+  _start="$(_rr_now)"
+  while :; do
+    # fd 8 is closed for the children of a poll: the lock outlives none of them.
+    _rr_poll_once "${_first}" 8>&-
+    _rc=$?
+    _first=0
+    case ${_rc} in
+      4) return 4 ;;
+      0) _idle=$((_idle + 1)) ;;
+      *) _idle=0 ;;
+    esac
+    if [[ ${_idle} -ge 2 ]]; then
+      # R13: one more read of every pane and of the binary before the restart.
+      _rr_poll_once 0 8>&-
+      _rc=$?
+      _rex_server_stale || {
+        _rr_not_stale_exit
+        return $?
+      }
+      case ${_rc} in
+        4) return 4 ;;
+        0) break ;;
+      esac
+      _idle=0
+    fi
+    if [[ ${_rc} -ne 0 ]] && (($(_rr_now) - _start >= RR_TIMEOUT)); then
+      printf 'rex-restart: still busy after %ss: %s; restarted nothing\n' "${RR_TIMEOUT}" "${RR_BUSY_PANES}" >&2
+      return 3
+    fi
+    sleep "${_sleep}" 8>&- &
+    RR_SLEEP_PID=$!
+    wait "${RR_SLEEP_PID}"
+    RR_SLEEP_PID=""
+  done
+  trap - INT TERM
+  if [[ ${RR_DRYRUN} -eq 1 ]]; then
+    printf 'rex-restart: dry run: would restart rex.service now\n'
+    return 0
+  fi
+  "${_sc}" --user restart rex.service 8>&- || return 5
+  # Task 7 adds the verify window, the report and ntfy after this point; until then a
+  # restart that the unit accepted is the end of the run.
+  return 0
+}
+
+# rex_restart_worker: the detached run; the exit status is the spec's Design 7 table.
+rex_restart_worker() {
+  local _proc _line _inside=0 _lock _flock _rc
+  if [[ -z ${RR_RUN} || -z ${RR_POLL} || -z ${RR_TIMEOUT} || -z ${RR_VERIFY} || -z ${RR_LOG} ]]; then
+    _rr_usage
+    return 2
+  fi
+  # R10: a worker in rex.service's own cgroup would be killed by the restart it makes. An
+  # unreadable cgroup file counts as inside: refusing is the safe answer.
+  _proc="$(_rr_bin "${_REX_PROC_ROOT:-}" /proc)"
+  if [[ -r ${_proc}/self/cgroup ]]; then
+    while IFS= read -r _line; do
+      [[ ${_line} == "0::"*"/rex.service/"* || ${_line} == "0::"*"/rex.service" ]] && _inside=1
+    done < "${_proc}/self/cgroup"
+  else
+    _inside=1
+  fi
+  if [[ ${_inside} -eq 1 ]]; then
+    printf 'rex-restart: worker is inside rex.service; restarted nothing\n' >&2
+    return 4
+  fi
+  # R23: one run at a time, for the whole run, on fd 8.
+  _lock="$(_rr_seam "${_REX_RESTART_LOCK:-}" "${XDG_RUNTIME_DIR:-}/rex-restart.lock")"
+  _flock="$(_rr_bin "${_FLOCK_BIN:-}" flock)"
+  if ! { exec 8> "${_lock}"; } 2> /dev/null || ! "${_flock}" -n 8 2> /dev/null; then
+    printf 'rex-restart: another run holds the lock; restarted nothing\n' >&2
+    return 4
+  fi
+  _rr_worker_run
+  _rc=$?
+  exec 8>&-
+  return "${_rc}"
+}
+
 # rex_restart_main "$@": the front end; the exit status is the spec's Design 7 table.
 rex_restart_main() {
   local _rc _unit
@@ -461,8 +639,10 @@ rex_restart_main() {
     _rr_usage
     return 2
   fi
-  # The detached run (Task 6 implements it): accepted and a no-op until then.
-  [[ ${RR_WORKER} -eq 1 ]] && return 0
+  if [[ ${RR_WORKER} -eq 1 ]]; then
+    rex_restart_worker
+    return $?
+  fi
   _rr_settings || {
     _rr_usage
     return 2

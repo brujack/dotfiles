@@ -41,6 +41,15 @@ setup() {
   ln -s '/usr/bin/rex (deleted)' "${_REX_PROC_ROOT}/4242/exe"
   export MOCK_REX_LS_FILE="${BATS_TEST_TMPDIR}/ls.json"
   printf '{"sessions": []}\n' > "${MOCK_REX_LS_FILE}"
+
+  # The detached worker: a cgroup outside rex.service, the lock under XDG_RUNTIME_DIR, the
+  # real flock, and a short sleep between polls (the flag is whole seconds).
+  mkdir -p "${_REX_PROC_ROOT}/self"
+  printf '0::/user.slice/user-1000.slice/user@1000.service/app.slice/rex-restart-t.service\n' > "${_REX_PROC_ROOT}/self/cgroup"
+  export _REX_RESTART_LOCK="${BATS_TEST_TMPDIR}/run/rex-restart.lock"
+  export _FLOCK_BIN
+  _FLOCK_BIN="$(command -v flock)"
+  export _REX_RESTART_SLEEP=0.1
 }
 
 # A recording systemd-run stub: one argv word per line in MOCK_SDRUN_ARGV; exits
@@ -871,10 +880,12 @@ TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","abc-123"]}]
   [ ! -e "${MOCK_SDRUN_ARGV}" ]
 }
 
-@test "rex-restart detach: the worker flag is accepted and returns 0 without prompting" {
-  run "${SCRIPT}" --worker --run 20261223T120000 --poll 5 --timeout 60 --verify 60 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null
-  [ "${status}" -eq 0 ]
+@test "rex-restart worker: a missing required flag is a usage error and prompts for nothing" {
+  run "${SCRIPT}" --worker --run 20261223T120000 --poll 5 --timeout 60 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == "usage: rex-restart "* ]]
   [ ! -e "${MOCK_SDRUN_ARGV}" ]
+  [ ! -s "${MOCK_REX_LOG}" ]
 }
 
 @test "rex-restart detach: a relative --log is made absolute against the working directory" {
@@ -949,4 +960,282 @@ STUB
   PATH="${PATH}:/opt/with space/bin" run_rr_ans y
   [ "${status}" -eq 0 ]
   command grep -qxF -- "PATH=${PATH}:/opt/with space/bin" "${MOCK_SDRUN_ARGV}"
+}
+
+# --- the detached worker (R10 R11 R12 R13 R14 R15 R23 R26) -----------------------------
+
+# run_worker [extra args]: the worker as the detached unit starts it; stdin is /dev/null.
+run_worker() {
+  run "${SCRIPT}" --worker --run t --poll 1 --timeout "${WTIMEOUT:-4}" --verify 1 --log "${BATS_TEST_TMPDIR}/w.log" "$@" < /dev/null
+}
+
+restart_calls() {
+  command grep -- ' restart rex.service' "${MOCK_CALLS_FILE}" | wc -l
+}
+
+# status_seq <uuid> <n> <json>: the program_status the n-th call returns (the highest n
+# repeats once the calls run past it).
+status_seq() {
+  printf '%s\n' "$3" > "${MOCK_REX_DIR}/call/block:$1/program_status.$2.json"
+}
+
+@test "rex-restart worker: inside rex.service it refuses and calls neither rex nor systemctl" {
+  printf '0::/user.slice/app.slice/rex.service/terminal-abc\n' > "${_REX_PROC_ROOT}/self/cgroup"
+  run_worker
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: worker is inside rex.service; restarted nothing" ]
+  [ ! -s "${MOCK_REX_LOG}" ]
+  [ ! -s "${MOCK_CALLS_FILE}" ]
+}
+
+@test "rex-restart worker: an unreadable own cgroup refuses the same way" {
+  rm -f "${_REX_PROC_ROOT}/self/cgroup"
+  run_worker
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: worker is inside rex.service; restarted nothing" ]
+  [ ! -s "${MOCK_CALLS_FILE}" ]
+}
+
+@test "rex-restart worker: a held lock exits 4 with the lock message and restarts nothing" {
+  ( exec 8> "${_REX_RESTART_LOCK}"; "${_FLOCK_BIN}" -n 8 && sleep 30 ) 3>&- &
+  local _holder=$!
+  sleep 0.5
+  run_worker
+  kill "${_holder}" 2> /dev/null
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: another run holds the lock; restarted nothing" ]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: an unset flock seam fails closed under bats" {
+  unset _FLOCK_BIN
+  run_worker
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: another run holds the lock; restarted nothing" ]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: a server already on the installed build exits 0 with nothing to do" {
+  ln -sfn /usr/bin/rex "${_REX_PROC_ROOT}/4242/exe"
+  run_worker
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "rex-restart: rex.service already runs the installed build; nothing to do" ]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: an inactive rex.service is refused with exit 4" {
+  set_show inactive 0
+  run_worker
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: rex.service is not running; nothing to restart" ]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: an empty inventory restarts exactly once" {
+  run_worker
+  [ "${status}" -eq 0 ]
+  [ "$(restart_calls)" -eq 1 ]
+  command grep -qxF -- '--user restart rex.service' "${MOCK_CALLS_FILE}"
+}
+
+@test "rex-restart worker: it reads no REX_RESTART_ variable" {
+  REX_RESTART_POLL=abc REX_RESTART_TIMEOUT=abc REX_RESTART_VERIFY=abc run_worker
+  [ "${status}" -eq 0 ]
+  [ "$(restart_calls)" -eq 1 ]
+}
+
+@test "rex-restart worker: an unlistable inventory refuses with exit 4" {
+  export MOCK_REX_LS_EXIT=1
+  run_worker
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: cannot list Rex sessions; restarted nothing" ]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: a pane with no program_status record is busy until the timeout" {
+  add_pane u1 100 101 claude '{"records":[]}' "${TRUSTED}"
+  WTIMEOUT=1 run_worker
+  [ "${status}" -eq 3 ]
+  [ "${output}" = "rex-restart: still busy after 1s: dotfiles / block:u1; restarted nothing" ]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: a record owned by another pid is busy" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":{"pid":55}}]}' "${TRUSTED}"
+  WTIMEOUT=1 run_worker
+  [ "${status}" -eq 3 ]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: an ownerless working record beside an idle owned one is busy" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101},{"state":"working"}]}' "${TRUSTED}"
+  WTIMEOUT=1 run_worker
+  [ "${status}" -eq 3 ]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: only ownerless records are busy, never idle" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done"}]}' "${TRUSTED}"
+  WTIMEOUT=1 run_worker
+  [ "${status}" -eq 3 ]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: working then done from the owner is busy, whatever order" {
+  add_pane u1 100 101 claude '{"records":[{"state":"working","owner":{"pid":101}},{"state":"done","owner":{"pid":101}}]}' "${TRUSTED}"
+  WTIMEOUT=1 run_worker
+  [ "${status}" -eq 3 ]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: done and done from the owner is idle and restarts once" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":{"pid":101}},{"state":"done","owner":101}]}' "${TRUSTED}"
+  run_worker
+  [ "${status}" -eq 0 ]
+  [ "$(restart_calls)" -eq 1 ]
+}
+
+@test "rex-restart worker: idle, done and error all count as idle" {
+  add_pane u1 100 101 claude '{"records":[{"state":"idle","owner":101},{"state":"done","owner":101},{"state":"error","owner":101}]}' "${TRUSTED}"
+  run_worker
+  [ "${status}" -eq 0 ]
+  [ "$(restart_calls)" -eq 1 ]
+}
+
+@test "rex-restart worker: a record of another pid does not make an idle pane busy" {
+  add_pane u1 100 101 claude '{"records":[{"state":"working","owner":{"pid":55}},{"state":"done","owner":{"pid":101}}]}' "${TRUSTED}"
+  run_worker
+  [ "${status}" -eq 0 ]
+  [ "$(restart_calls)" -eq 1 ]
+}
+
+@test "rex-restart worker: working then done restarts once after two idle polls" {
+  add_pane u1 100 101 claude '{"records":[]}' "${TRUSTED}"
+  status_seq u1 1 '{"records":[{"state":"working","owner":{"pid":101}}]}'
+  status_seq u1 2 '{"records":[{"state":"done","owner":{"pid":101}}]}'
+  WTIMEOUT=10 run_worker
+  [ "${status}" -eq 0 ]
+  [ "$(restart_calls)" -eq 1 ]
+  # poll 1 busy, polls 2 and 3 idle, then the final re-read
+  [ "$(cat "${MOCK_REX_DIR}/.count/block:u1.program_status")" -eq 4 ]
+}
+
+@test "rex-restart worker: busy on the final re-check resumes polling and restarts once idle again" {
+  add_pane u1 100 101 claude '{"records":[]}' "${TRUSTED}"
+  status_seq u1 1 '{"records":[{"state":"done","owner":101}]}'
+  status_seq u1 2 '{"records":[{"state":"done","owner":101}]}'
+  status_seq u1 3 '{"records":[{"state":"working","owner":101}]}'
+  status_seq u1 4 '{"records":[{"state":"done","owner":101}]}'
+  WTIMEOUT=10 run_worker
+  [ "${status}" -eq 0 ]
+  [ "$(restart_calls)" -eq 1 ]
+  [ "$(cat "${MOCK_REX_DIR}/.count/block:u1.program_status")" -eq 6 ]
+}
+
+@test "rex-restart worker: a binary that is current at the final re-check exits 0 without restarting" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  local _w="${BATS_TEST_TMPDIR}/rex-wrap"
+  cat > "${_w}" << STUB
+#!/usr/bin/env bash
+"${REPO_ROOT}/tests/mocks/rex" "\$@"
+rc=\$?
+n=\$(cat "${MOCK_REX_DIR}/.count/block:u1.program_status" 2> /dev/null || printf 0)
+[[ \${n} -ge 3 ]] && ln -sfn /usr/bin/rex "${_REX_PROC_ROOT}/4242/exe"
+exit \${rc}
+STUB
+  chmod +x "${_w}"
+  export _REX_BIN="${_w}"
+  run_worker
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "rex-restart: rex.service already runs the installed build; nothing to do" ]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: a background job in the pane's cgroup is busy" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  add_proc 300 1 300 S sleep "$(TERM_CG u1)"
+  WTIMEOUT=1 run_worker
+  [ "${status}" -eq 3 ]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: a shell pane with a job is busy and a bare shell is idle" {
+  add_pane u1 100 100 zsh
+  add_proc 300 1 300 S sleep "$(TERM_CG u1)"
+  WTIMEOUT=1 run_worker
+  [ "${status}" -eq 3 ]
+  [ "$(restart_calls)" -eq 0 ]
+  rm -f "${_CGROUP_ROOT}$(TERM_CG u1)/cgroup.procs"
+  printf '100\n' > "${_CGROUP_ROOT}$(TERM_CG u1)/cgroup.procs"
+  run_worker
+  [ "${status}" -eq 0 ]
+  [ "$(restart_calls)" -eq 1 ]
+}
+
+@test "rex-restart worker: an unreadable cgroup.procs is busy" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  rm -f "${_CGROUP_ROOT}$(TERM_CG u1)/cgroup.procs"
+  WTIMEOUT=1 run_worker
+  [ "${status}" -eq 3 ]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: a Claude pane first seen without a resume record is refused with exit 4" {
+  add_pane u1 100 101 claude '{"records":[{"state":"working","owner":101}]}' "${TRUSTED}"
+  cp "${MOCK_REX_DIR}/blocks/session:s1.json" "${MOCK_REX_DIR}/blocks/session:s1.1.json"
+  add_pane u2 200 201 claude '{"records":[{"state":"working","owner":201}]}'
+  cp "${MOCK_REX_DIR}/blocks/session:s1.json" "${MOCK_REX_DIR}/blocks/session:s1.2.json"
+  WTIMEOUT=10 run_worker
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"rex-restart: dotfiles / block:u2: no trusted resume record; it would need a manual claude --resume"* ]]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: a blocked Claude is refused at the start with exit 4" {
+  add_pane u1 100 101 claude '{"records":[{"state":"blocked","msg":"ok?","owner":101}]}' "${TRUSTED}"
+  run_worker
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"rex-restart: dotfiles / block:u1: Claude is waiting on you (ok?); answer it first"* ]]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: --force lets a pane without a resume record through" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}'
+  run_worker
+  [ "${status}" -eq 4 ]
+  run_worker --force
+  [ "${status}" -eq 0 ]
+  [ "$(restart_calls)" -eq 1 ]
+}
+
+@test "rex-restart worker: --dry-run reports the restart point and never restarts" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  run_worker --dry-run
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"rex-restart: dry run: would restart rex.service now" ]]
+  [ "$(restart_calls)" -eq 0 ]
+}
+
+@test "rex-restart worker: SIGINT and SIGTERM during the wait cancel with exit 130 and never restart" {
+  add_pane u1 100 101 claude '{"records":[{"state":"working","owner":101}]}' "${TRUSTED}"
+  local _sig
+  for _sig in TERM INT; do
+    # a background job starts with SIGINT ignored, which a trap cannot undo
+    env --default-signal=INT "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 1 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
+    local _pid=$!
+    sleep 0.7
+    kill "-${_sig}" "${_pid}"
+    local _rc=0
+    wait "${_pid}" || _rc=$?
+    [ "${_rc}" -eq 130 ]
+    [ "$(cat "${BATS_TEST_TMPDIR}/w.out")" = "rex-restart: cancelled; restarted nothing" ]
+    [ "$(restart_calls)" -eq 0 ]
+  done
+}
+
+@test "rex-restart worker: a restart that systemctl rejects exits 5 after one attempt" {
+  export MOCK_RR_RESTART_EXIT=1
+  run_worker
+  [ "${status}" -eq 5 ]
+  [ "$(restart_calls)" -eq 1 ]
 }

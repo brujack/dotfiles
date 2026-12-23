@@ -1,6 +1,26 @@
 #!/usr/bin/env bash
 # Recording stub for rex (reached through _REX_BIN). Inert by default: logs and exits 0.
 [[ -n "${MOCK_REX_LOG:-}" ]] && printf '%s\n' "$*" >> "${MOCK_REX_LOG}"
+# _serve_seq <counter file> <fixture stem>: prints <stem>.<n>.json for the n-th call (n from
+# the counter file), else the highest numbered <stem>.*.json, else <stem>.json.
+_serve_seq() {
+  local _cfile="$1" _stem="$2" _n _last
+  mkdir -p "${_cfile%/*}"
+  _n=$(($(cat "${_cfile}" 2> /dev/null || printf 0) + 1))
+  printf '%s\n' "${_n}" > "${_cfile}"
+  if [[ -r "${_stem}.${_n}.json" ]]; then
+    cat "${_stem}.${_n}.json"
+    return 0
+  fi
+  # Highest numeric n, not the lexically last name (n=10 beats n=9).
+  _last="$(printf '%s\n' "${_stem}".*.json | sort -V | tail -n 1)"
+  [[ -e "${_last}" ]] || _last=""
+  if [[ -n "${_last}" ]]; then
+    cat "${_last}"
+  else
+    cat "${_stem}.json" 2> /dev/null
+  fi
+}
 # Global flags precede the subcommand.
 while [[ "${1:-}" == --* ]]; do shift; done
 case "${1:-}" in
@@ -43,30 +63,15 @@ case "${1:-}" in
     [[ -n "${MOCK_REX_DIR:-}" ]] || exit 0
     case "${2:-}" in
       ls)
-        [[ "${3:-}" == -s ]] && cat "${MOCK_REX_DIR}/blocks/${4:-}.json" 2> /dev/null
+        # blocks/<sid>.<n>.json serves the n-th listing, the highest n after that.
+        [[ "${3:-}" == -s ]] && _serve_seq "${MOCK_REX_DIR}/.count/ls.${4:-}" "${MOCK_REX_DIR}/blocks/${4:-}"
         exit 0
         ;;
       call)
         if [[ "${3:-}" == -b ]]; then
           _blk="${4:-}"
           _method="${5:-}"
-          _cdir="${MOCK_REX_DIR}/call/${_blk}"
-          mkdir -p "${MOCK_REX_DIR}/.count"
-          _cfile="${MOCK_REX_DIR}/.count/${_blk}.${_method}"
-          _n=$(($(cat "${_cfile}" 2> /dev/null || printf 0) + 1))
-          printf '%s\n' "${_n}" > "${_cfile}"
-          if [[ -r "${_cdir}/${_method}.${_n}.json" ]]; then
-            cat "${_cdir}/${_method}.${_n}.json"
-          else
-            # Highest numeric n, not the lexically last name (n=10 beats n=9).
-            _last="$(printf '%s\n' "${_cdir}/${_method}".*.json | sort -V | tail -n 1)"
-            [[ -e "${_last}" ]] || _last=""
-            if [[ -n "${_last}" ]]; then
-              cat "${_last}"
-            else
-              cat "${_cdir}/${_method}.json" 2> /dev/null
-            fi
-          fi
+          _serve_seq "${MOCK_REX_DIR}/.count/${_blk}.${_method}" "${MOCK_REX_DIR}/call/${_blk}/${_method}"
         fi
         exit 0
         ;;
