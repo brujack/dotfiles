@@ -396,12 +396,23 @@ TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","abc-123"]}]
   [[ "${output}" == *"no trusted resume record"* ]]
 }
 
-@test "rex-restart classify --force waives the missing resume record" {
+@test "rex-restart classify --force still prints the missing resume record but does not refuse" {
   add_pane u1 100 101 claude '{"records":[{"state":"idle","owner":{"pid":101}}]}'
   run_rr --force
   [ "${status}" -eq 0 ]
   [[ "${output}" == *"dotfiles / block:u1: claude, claude, state idle, resume none"* ]]
-  [[ "${output}" != *"no trusted resume record"* ]]
+  [[ "${output}" == *"rex-restart: dotfiles / block:u1: no trusted resume record; it would need a manual claude --resume"* ]]
+}
+
+@test "rex-restart classify prints both the R4 and R5 messages for a blocked pane without a resume record" {
+  add_pane u1 100 101 claude '{"records":[{"state":"blocked","msg":"ok?","owner":101}]}'
+  run_rr
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"no trusted resume record"* ]]
+  [[ "${output}" == *"Claude is waiting on you (ok?); answer it first"* ]]
+  run_rr --force
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"no trusted resume record"* ]]
 }
 
 @test "rex-restart classify accepts a trusted resume record and prints the row" {
@@ -428,11 +439,29 @@ TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","abc-123"]}]
   [[ "${output}" != *"waiting on you"* ]]
 }
 
-@test "rex-restart classify judges a Claude by its latest record, not an earlier blocked one" {
+@test "rex-restart classify refuses on any blocked record of the foreground claude, not only the latest" {
   add_pane u1 100 101 claude '{"records":[{"state":"blocked","msg":"x","owner":{"pid":101}},{"state":"working","owner":{"pid":101}}]}' "${TRUSTED}"
   run_rr
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"Claude is waiting on you (x); answer it first"* ]]
+}
+
+@test "rex-restart classify refuses on a blocked record that carries no owner" {
+  add_pane u1 100 101 claude '{"records":[{"state":"blocked","msg":"anon"}]}' "${TRUSTED}"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"Claude is waiting on you (anon); answer it first"* ]]
+}
+
+@test "rex-restart classify reads a bare-number owner" {
+  add_pane u1 100 101 claude '{"records":[{"state":"blocked","msg":"bare","owner":101}]}' "${TRUSTED}"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"(bare); answer it first"* ]]
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  run_rr
   [ "${status}" -eq 0 ]
-  [[ "${output}" == *"state working"* ]]
+  [[ "${output}" == *"state done"* ]]
 }
 
 @test "rex-restart classify lists a vim pane as will not come back and ignores its children" {
@@ -486,7 +515,7 @@ TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","abc-123"]}]
 }
 
 @test "rex-restart classify prints the connected clients that will disconnect" {
-  printf '{"clients":[{"connection_state":"connected","info":{"kind":"app","name":"n1","label":"studio"}},{"connection_state":"disconnected","info":{"name":"gone"}},{"connection_state":"connected","info":{"name":"reception"}}]}\n' > "${MOCK_REX_DIR}/clients.json"
+  printf '{"clients":[{"connection_state":"connected","info":{"kind":"app","name":"n1","label":"studio"}},{"connection_state":"disconnected","info":{"name":"gone"}},{"connection_state":"connected","info":{"name":"reception"}},{"connection_state":"connected","info":{"kind":"cli","name":"rex"}}]}\n' > "${MOCK_REX_DIR}/clients.json"
   run_rr
   [ "${status}" -eq 0 ]
   [[ "${output}" == *"2 clients will disconnect: studio, reception"* ]]
@@ -551,9 +580,9 @@ TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","abc-123"]}]
   [[ "${output}" == *"waiting on: nohup-job (361)"* ]]
 }
 
-@test "rex-restart stray detection never reads the parent" {
-  # A job whose parent is the foreground claude is still a stray when its group is not the
-  # foreground group and it is not a descendant by ppid within the foreground set.
+@test "rex-restart stray reparented job is a stray without its parent being used" {
+  # The job's ppid (999) is in no cgroup and matches no foreground process; it is outside
+  # the foreground group, so it is a stray whatever its parent is.
   add_pane u1 100 101 claude '{"records":[{"state":"done","owner":{"pid":101}}]}' "${TRUSTED}"
   add_proc 170 999 170 S setsid-job "$(TERM_CG u1)"
   run_rr
@@ -604,6 +633,7 @@ TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","abc-123"]}]
   run_rr
   [ "${status}" -eq 0 ]
   [[ "${output}" != *"(999)"* ]]
+  [[ "${output}" != *"unreadable"* ]]
 }
 
 @test "rex-restart tmux claude outside rex.service prints unaffected" {
@@ -613,4 +643,45 @@ TRUSTED='{"records":[{"trusted":true,"command":["claude","--resume","abc-123"]}]
   [ "${status}" -eq 0 ]
   [[ "${output}" == *"claude (500) outside rex.service: unaffected"* ]]
   [[ "${output}" != *"claude (101) outside"* ]]
+}
+
+@test "rex-restart stray comms with spaces survive in the waiting-on and stopped messages" {
+  add_pane u3 300 300 zsh
+  add_proc 380 1 380 S 'Web Content' "$(TERM_CG u3)"
+  run_rr
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"waiting on: Web Content (380)"* ]]
+  add_proc 381 1 381 T 'my vim' "$(TERM_CG u3)"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"rex-restart: dotfiles / block:u3: my vim (381) is stopped; resume or end it first"* ]]
+}
+
+@test "rex-restart classify replaces terminal control bytes in every printed field" {
+  printf '{"sessions": [{"session_id": "session:s1", "label": "bad\\u001b[2Jlabel"}]}\n' > "${BATS_TEST_TMPDIR}/ls0.json"
+  add_pane u1 100 101 claude '{"records":[{"state":"blocked","msg":"a\u0007b\u0085c","owner":101}]}'
+  cp "${BATS_TEST_TMPDIR}/ls0.json" "${MOCK_REX_LS_FILE}"
+  printf '{"clients":[{"connection_state":"connected","info":{"name":"n\\u001b[31mx"}}]}\n' > "${MOCK_REX_DIR}/clients.json"
+  add_proc 390 1 390 S $'esc\e[2Jcomm' "$(TERM_CG u1)"
+  printf 'esc\033[2Jcomm\n' > "${_REX_PROC_ROOT}/390/comm"
+  run_rr --force
+  [ "${status}" -eq 4 ]
+  [[ "${output}" == *"bad?[2Jlabel / block:u1"* ]]
+  [[ "${output}" == *"(a?b?c)"* ]]
+  [[ "${output}" == *"n?[31mx"* ]]
+  [[ "${output}" == *"esc?[2Jcomm"* ]]
+  [[ "${output}" != *$'\e'* ]]
+  [[ "${output}" != *$'\a'* ]]
+  [[ "${output}" != *$'\xc2\x85'* ]]
+}
+
+@test "rex-restart classify replaces raw C1 bytes and DEL" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  printf 'a\x7fb\x9bc\n' > "${_REX_PROC_ROOT}/100/comm"
+  add_proc 391 1 391 S x "$(TERM_CG u1)"
+  printf 'p\x7fq\x9br\n' > "${_REX_PROC_ROOT}/391/comm"
+  run_rr
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"waiting on: p?q?r (391)"* ]]
+  [[ "${output}" != *$'\x7f'* ]]
 }

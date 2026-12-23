@@ -155,6 +155,18 @@ RR_BLK_LABEL=() RR_BLK_ID=() RR_BLK_KIND=() RR_BLK_FGNAME=() RR_BLK_FGPID=()
 RR_BLK_STATE=() RR_BLK_RESUME=() RR_BLK_STRAYS=() RR_BLK_NOTE=()
 RR_REFUSALS_HARD=() RR_REFUSALS_FORCE=() RR_UNAFFECTED=()
 
+# _rr_clean <text>: prints <text> with every C0 control (0x00-0x1F), DEL, and C1 control
+# (raw bytes 0x80-0x9F, and U+0080-U+009F as UTF-8) replaced by "?", so a label, comm or
+# message from Rex or /proc cannot drive the operator's terminal. Bytewise (C locale): a
+# raw 0x80-0x9F byte inside a multibyte character is replaced too, which garbles such text
+# but never lets a control byte through.
+_rr_clean() {
+  local LC_ALL=C _t="$1"
+  _t="${_t//$'\302'[$'\200'-$'\237']/?}"
+  _t="${_t//[$'\001'-$'\037'$'\177'-$'\237']/?}"
+  printf '%s' "${_t}"
+}
+
 # _rr_stat_fields <pid>: prints "<state> <ppid> <pgrp> <tpgid>" from <proc>/<pid>/stat
 # (fields 3, 4, 5, 8); rc 1 when the file is unreadable or malformed. The comm field may
 # hold spaces and parentheses, so everything up to the last ") " is dropped first.
@@ -176,8 +188,8 @@ _rr_comm() {
   printf '%s\n' "${_comm}"
 }
 
-# _rr_block_strays <cgroup.procs> <shell pid> <tpgid>: prints one "<kind> <comm> <pid>"
-# line per stray. The foreground is every process whose group is <tpgid> plus every
+# _rr_block_strays <cgroup.procs> <shell pid> <tpgid>: prints one "<kind> <pid> <comm>"
+# line per stray (the comm last, since it may hold spaces; it is cleaned of control bytes). The foreground is every process whose group is <tpgid> plus every
 # descendant of one (by ppid, within the cgroup); the shell is neither. A process's own
 # parent is otherwise never used, because a nohup job and a daemon reparent to the user
 # manager. rc 1 when cgroup.procs cannot be read.
@@ -214,19 +226,22 @@ _rr_block_strays() {
       tmux | "tmux: "*) _kind=tmux ;;
       *) if [[ ${_st[${_pid}]} == T ]]; then _kind=stopped; else _kind=job; fi ;;
     esac
-    printf '%s %s %s\n' "${_kind}" "${_comm}" "${_pid}"
+    printf '%s %s %s\n' "${_kind}" "${_pid}" "$(_rr_clean "${_comm}")"
   done
 }
 
 # _rr_classify_block <label> <block id> <rex> <cgroup root> <control group>: appends one
 # entry to the RR_BLK_* arrays and any refusals. rc 1 when rex or /proc cannot answer.
 _rr_classify_block() {
-  local _label="$1" _blk="$2" _rex="$3" _cg="$4" _grp="$5"
-  local _pjson _shell _fgpid _fgname _kind _pstate="-" _pmsg="" _status _resume=""
+  local _label _blk="$2" _rex="$3" _cg="$4" _grp="$5" _bid
+  local _blocked _pjson _shell _fgpid _fgname _kind _pstate="-" _pmsg="" _status _resume=""
   local _sline _tpgid _strays="" _note="" _tok _procs _line _skind _scomm _spid
+  _label="$(_rr_clean "$1")"
+  _bid="$(_rr_clean "${_blk}")"
   _pjson="$("${_rex}" --autostart=false block call -b "${_blk}" process)" || return 1
   jq -e '(.child.pid|type=="number") and (.foreground.pid|type=="number") and ((.foreground.name|type=="string") and (.foreground.name|length>0))' <<< "${_pjson}" > /dev/null 2>&1 || return 1
   IFS=$'\t' read -r _shell _fgpid _fgname < <(jq -r '[.child.pid, .foreground.pid, .foreground.name] | @tsv' <<< "${_pjson}")
+  _fgname="$(_rr_clean "${_fgname}")"
   case ${_fgname} in
     claude) _kind=claude ;;
     bash | zsh | sh | fish) _kind=shell ;;
@@ -234,15 +249,20 @@ _rr_classify_block() {
   esac
   if [[ ${_kind} == claude ]]; then
     _status="$("${_rex}" --autostart=false block call -b "${_blk}" program_status)" || return 1
-    IFS=$'\t' read -r _pstate _pmsg < <(jq -r --argjson p "${_fgpid}" '[.records[]? | select((.owner | if type=="object" then .pid else . end) == $p)] | last | if . == null then "-\t" else [(.state // "-"), (.msg // "")] | @tsv end' <<< "${_status}") || return 1
+    # Every record owned by the foreground claude (owner {pid} or a bare pid) or carrying no
+    # owner counts: any blocked one refuses (R5); the shown state is the last such record's.
+    IFS=$'\t' read -r _pstate _blocked _pmsg < <(jq -r --argjson p "${_fgpid}" '[.records[]? | select(((.owner // null) | if . == null then true elif type=="object" then .pid == $p else . == $p end))] as $r | [($r | last | .state // "-"), (if any($r[]; .state == "blocked") then "1" else "0" end), ([$r[] | select(.state == "blocked")] | first | .msg // "")] | @tsv' <<< "${_status}") || return 1
     [[ -n ${_pstate} ]] || return 1
+    _pstate="$(_rr_clean "${_pstate}")"
+    _pmsg="$(_rr_clean "${_pmsg}")"
     _resume="$("${_rex}" --autostart=false block call -b "${_blk}" program_resume_records)" || return 1
     _resume="$(jq -er '[.records[]? | select(.trusted == true and (.command | type=="array") and ((.command | map(tostring) | join(" ")) | startswith("claude --resume ")))] | first | if . == null then "" else (.command | map(tostring) | join(" ")) end' <<< "${_resume}")" || return 1
-    if [[ -z ${_resume} && ${RR_FORCE} -eq 0 ]]; then
-      RR_REFUSALS_FORCE+=("rex-restart: ${_label} / ${_blk}: no trusted resume record; it would need a manual claude --resume")
+    _resume="$(_rr_clean "${_resume}")"
+    if [[ -z ${_resume} ]]; then
+      RR_REFUSALS_FORCE+=("rex-restart: ${_label} / ${_bid}: no trusted resume record; it would need a manual claude --resume")
     fi
-    if [[ ${_pstate} == blocked ]]; then
-      RR_REFUSALS_HARD+=("rex-restart: ${_label} / ${_blk}: Claude is waiting on you (${_pmsg}); answer it first")
+    if [[ ${_blocked} == 1 ]]; then
+      RR_REFUSALS_HARD+=("rex-restart: ${_label} / ${_bid}: Claude is waiting on you (${_pmsg}); answer it first")
     fi
   fi
   _sline="$(_rr_stat_fields "${_shell}")" || return 1
@@ -254,16 +274,16 @@ _rr_classify_block() {
   else
     _note="cgroup.procs unreadable; waited on as busy"
   fi
-  while read -r _skind _scomm _spid; do
+  while read -r _skind _spid _scomm; do
     [[ -n ${_skind} ]] || continue
     case ${_skind} in
-      agent) RR_REFUSALS_HARD+=("rex-restart: ${_label} / ${_blk}: ${_scomm} (${_spid}) runs inside rex.service; every shell using it would lose it; start it outside Rex first") ;;
-      tmux) RR_REFUSALS_HARD+=("rex-restart: ${_label} / ${_blk}: a tmux server runs inside rex.service; its sessions would die") ;;
-      stopped) RR_REFUSALS_HARD+=("rex-restart: ${_label} / ${_blk}: ${_scomm} (${_spid}) is stopped; resume or end it first") ;;
+      agent) RR_REFUSALS_HARD+=("rex-restart: ${_label} / ${_bid}: ${_scomm} (${_spid}) runs inside rex.service; every shell using it would lose it; start it outside Rex first") ;;
+      tmux) RR_REFUSALS_HARD+=("rex-restart: ${_label} / ${_bid}: a tmux server runs inside rex.service; its sessions would die") ;;
+      stopped) RR_REFUSALS_HARD+=("rex-restart: ${_label} / ${_bid}: ${_scomm} (${_spid}) is stopped; resume or end it first") ;;
     esac
   done <<< "${_strays}"
   RR_BLK_LABEL+=("${_label}")
-  RR_BLK_ID+=("${_blk}")
+  RR_BLK_ID+=("${_bid}")
   RR_BLK_KIND+=("${_kind}")
   RR_BLK_FGNAME+=("${_fgname}")
   RR_BLK_FGPID+=("${_fgpid}")
@@ -318,23 +338,28 @@ _rr_print_inventory() {
     esac
     [[ -z ${RR_BLK_NOTE[_i]} ]] || _row+=", ${RR_BLK_NOTE[_i]}"
     printf '%s\n' "${_row}"
-    while read -r _skind _scomm _spid; do
+    while read -r _skind _spid _scomm; do
       [[ ${_skind} == job ]] && printf '  waiting on: %s (%s)\n' "${_scomm}" "${_spid}"
     done <<< "${RR_BLK_STRAYS[_i]}"
   done
   for _i in "${RR_UNAFFECTED[@]}"; do
     printf 'claude (%s) outside rex.service: unaffected\n' "${_i}"
   done
-  _n="$(jq -r '[.clients[] | select(.connection_state == "connected")] | length' <<< "${_clients}")" || return 1
-  _names="$(jq -r '[.clients[] | select(.connection_state == "connected") | (.info.label // .info.name // "?")] | join(", ")' <<< "${_clients}")" || return 1
+  _n="$(jq -r '[.clients[] | select(.connection_state == "connected" and (.info.kind // "") != "cli")] | length' <<< "${_clients}")" || return 1
+  _names="$(jq -r '[.clients[] | select(.connection_state == "connected" and (.info.kind // "") != "cli") | (.info.label // .info.name // "?")] | join(", ")' <<< "${_clients}")" || return 1
+  _names="$(_rr_clean "${_names}")"
   printf '%s clients will disconnect: %s\n' "${_n}" "${_names}"
 }
 
-# _rr_refusals: prints every refusal to stderr; rc 4 when any applies (the R4 refusals
-# only without --force), else 0.
+# _rr_refusals: prints every refusal and R4 notice to stderr; rc 4 when any applies, the R4
+# ones (no trusted resume record) only without --force, else 0.
 _rr_refusals() {
   local _m _rc=0
-  for _m in "${RR_REFUSALS_FORCE[@]}" "${RR_REFUSALS_HARD[@]}"; do
+  for _m in "${RR_REFUSALS_FORCE[@]}"; do
+    printf '%s\n' "${_m}" >&2
+    [[ ${RR_FORCE} -eq 0 ]] && _rc=4
+  done
+  for _m in "${RR_REFUSALS_HARD[@]}"; do
     printf '%s\n' "${_m}" >&2
     _rc=4
   done
