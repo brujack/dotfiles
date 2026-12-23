@@ -7626,9 +7626,8 @@ _rex_seed_existing() {
   _rex_server_running 4242 "/usr/bin/rex (deleted)"
   run --separate-stderr _install_ubuntu_rex
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"systemctl --user restart rex.service"* ]]
-  [[ "$stderr" == *"in-flight work in each Claude is lost"* ]]
-  [[ "$stderr" == *"systemctl --user restart rex.service"* ]]
+  [[ "$stderr" == *"run rex-restart from a terminal"* ]]
+  [[ "$stderr" == *"dotfiles never restarts it for you"* ]]
   refute_grep 'restart' "${MOCK_CALLS_FILE}"
   grep -qxF 'systemctl --user show rex.service -p ActiveState -p MainPID' "${MOCK_CALLS_FILE}"
 }
@@ -7663,12 +7662,12 @@ _rex_seed_existing() {
   [ "$status" -eq 1 ]
 }
 
-@test "rex: _rex_server_stale_warning names the restart command and that it ends open sessions" {
+@test "rex: stale warning names rex-restart as the remedy, not a bare systemctl restart" {
   run _rex_server_stale_warning
   [ "$status" -eq 0 ]
-  [[ "$output" == *"systemctl --user restart rex.service"* ]]
-  [[ "$output" == *"in-flight work in each Claude is lost"* ]]
-  [[ "$output" == *"systemctl --user restart rex.service"* ]]
+  [[ "$output" == *"run rex-restart from a terminal"* ]]
+  [[ "$output" == *"dotfiles never restarts it for you"* ]]
+  ! command grep -q 'systemctl --user restart rex.service when every Claude is idle' <<< "${output}"
 }
 
 # ── _doctor_check_rex_server ─────────────────────────────────────────────────
@@ -7687,9 +7686,8 @@ _rex_doctor_env() {
   run _doctor_check_rex_server
   [ "$status" -eq 0 ]
   [[ "$output" == *"[WARN]"* ]]
-  [[ "$output" == *"systemctl --user restart rex.service"* ]]
-  [[ "$output" == *"in-flight work in each Claude is lost"* ]]
-  [[ "$output" == *"systemctl --user restart rex.service"* ]]
+  [[ "$output" == *"run rex-restart from a terminal"* ]]
+  [[ "$output" == *"dotfiles never restarts it for you"* ]]
   [[ "$output" == *"rex: the running"* ]]
   [[ "$output" != *"rex: rex:"* ]]
   refute_grep 'restart' "${MOCK_CALLS_FILE}"

@@ -339,6 +339,26 @@ repo must not satisfy a missing one.
 - **N4.** No rollback or automatic retry after a restart.
 - **N5.** The front end never starts a worker without a `y` typed on a terminal; its terminal seam is honoured only when `BATS_TEST_TMPDIR` is non-empty. A direct `--worker` call is a test and recovery entry point, not an access control, and is refused only inside rex.service.
 
+## Amendments
+
+- R27 -> On Linux, `.config/.zshrc.d/5_general.zsh` probes `<systemd-run> --user --scope --quiet --collect -- true` (stderr discarded), with `<systemd-run>` from `${_OVERRIDE_SYSTEMD_RUN_BIN:-systemd-run}`; when that binary is executable and the probe exits 0 it runs its keychain call as `<systemd-run> --user --scope --quiet --collect -- <keychain> --eval …` with keychain's stderr and exit status passed through as before, otherwise it makes the plain keychain call; the macOS branch is unchanged. — systemd-run --scope returns the child's exit status, so falling back on a non-zero exit re-ran keychain after its own failure (a second passphrase round) and hid its errors.
+- R3 -> When `rex --autostart=false ls --json`, any `block ls` or `block call ... process` call or `client ls --json` exits non-zero or prints output of the wrong shape, or `rex.service`'s `ControlGroup` or a pane shell's `/proc/<pid>/stat` cannot be read, `rex-restart` prints `rex-restart: cannot list Rex sessions; restarted nothing`, never calls `systemctl restart`, and exits 4; the `ls` output's shape is a JSON object with a `sessions` key whose value is null or an array of objects. — the front end reads every one of these before asking; any of them failing leaves the inventory unknown, and an unknown inventory is refused rather than shown.
+- R7 -> The inventory prints `<n> clients will disconnect: <names>` from `rex --autostart=false client ls --json`, counting only clients whose `connection_state` is `connected` and whose `info.kind` is not `cli`, each named by `info.label`, else `info.name`. — measured on claude 2026-12-23: the list includes the `client ls` call's own `cli` connection, which a restart does not disconnect from anything the operator uses.
+- R11 -> A Claude pane is idle only when it has at least one `program_status` record whose owner is the pane's foreground `claude` (owner given as `{pid}` or a bare pid), and every record whose owner is that `claude`, or that carries no owner, has state `done`, `idle` or `error`; anything else, or no such record, makes it busy; records owned by another pid are not consulted. — the gate-V2 measurement saw two records from one owner in one call, so "the latest record" has no measured order; judging every record fails closed.
+- R9 -> On confirmation the front end runs `systemd-run --user --unit=rex-restart-<run id> --collect --quiet -E PATH=<its PATH>` with the worker command `--worker --run <run id> --poll <s> --timeout <s> --verify <s> --log <path>`, each value resolved by the front end from its flags and environment and the log path made absolute against its working directory, passing `--force` and `--dry-run` through; it prints `rex-restart: started rex-restart-<run id>; result goes to ntfy and <log path>; cancel with systemctl --user stop rex-restart-<run id>` and exits 0; when the log directory cannot be created or `systemd-run` exits non-zero it prints `rex-restart: could not start the detached run; restarted nothing` and exits 6. — a relative log path resolved in the unit's own working directory, not the operator's; and a front end that cannot create the log directory would start a worker with nowhere to write.
+- R10 -> The worker exits 4 with `rex-restart: worker is inside rex.service; restarted nothing`, calling neither `rex` nor `systemctl`, when the `0::` line of `${_PROC_ROOT:-/proc}/self/cgroup` contains `/rex.service/` or that file cannot be read; before waiting it re-runs the R2, R3 (without the client listing, which only the front end's inventory prints), R4, R5 and R24 checks itself, and on a later poll a session or block listing that fails makes the poll busy rather than refusing. — a later listing failure is unknown state, and unknown is busy (Design §3); the client list changes no decision in the worker.
+- R13 -> The worker polls every `${REX_RESTART_POLL:-5}` seconds; after two consecutive polls with no busy pane it re-reads every pane and the main process's binary once more; when `rex.service` is not active it reports `rex-restart: rex.service is not running; nothing to restart` and exits 4, when the binary is no longer deleted it exits 0 with `rex-restart: rex.service already runs the installed build; nothing to do`, and otherwise it calls `systemctl --user restart rex.service` exactly once only if that pass finds no busy pane, else it resumes polling. — R2's split between not running and already current holds at the restart point too.
+- R26 -> Each worker poll re-lists sessions and blocks; a Claude pane first seen after the worker's first poll that R4 or R5 would refuse, or a stray process first seen after it that R24 would refuse, on any pane, makes the worker report that message and exit 4 without calling `systemctl restart`; a pane present at the first poll that later has a `blocked` record is busy, not refused. — a known Claude asking for permission mid-turn is the normal case and must keep the run waiting, while a new tmux server or stopped process would still die unseen.
+- R26 -> Each worker poll re-lists sessions and blocks; on every poll the R4 refusal applies to every Claude pane and the R24 refusal to every stray process, and a Claude pane first seen after the worker's first poll that R5 would refuse makes the worker report the R5 message and exit 4; a pane present at the first poll that later has a `blocked` record is busy, not refused; none of these refusals calls `systemctl restart`. — only the blocked refusal must be lifted for a known pane (a Claude asking for permission mid-turn is normal); a stray that turns stopped or a pane that loses its resume record mid-wait must still be refused, or the restart kills it unseen.
+- R17 -> On verify failure, or when `systemctl --user restart` exits non-zero, or when the worker is stopped after the restart, the worker exits 5, printing `missing: <what>` per missing piece, for each missing Claude pane the shell-quoted command `cd -- <cwd> && claude --resume <uuid>` (without the `cd` part when its cwd is unknown, and `missing: <label> / <block>: resume uuid not valid` instead when the uuid is not a uuid), and, when `ActiveState` is `failed`, `systemctl --user reset-failed rex.service rex.socket && systemctl --user start rex.socket`. — the printed commands are pasted into a shell and their parts come from Rex, so each is quoted; a stop during verify must still report the restart that already happened.
+- R18 -> The worker writes every line it prints to `${XDG_STATE_HOME:-~/.local/state}/rex-restart/<run id>.log` and posts its final result line, with the exit code, to `${NTFY_URL}/${NTFY_TOPIC}` with credentials on stdin via `curl -K -`, refusing a credential that contains a newline; when `NTFY_URL` is unset but any of `NTFY_TOPIC`, `NTFY_USER` or `NTFY_PASSWORD` is set it posts nothing and logs `rex-restart: ntfy not delivered: NTFY_URL not set`; with none of the four set it posts nothing and logs nothing. — V4 found workstation's config with a topic and credentials but no URL, and the result was dropped without a trace while the front end said it would go to ntfy.
+- adds R28: Immediately before its one `systemctl --user restart rex.service`, the worker reads `systemctl --user show rex.service -p NeedDaemonReload`; unless that prints exactly `NeedDaemonReload=no` it runs `systemctl --user daemon-reload` and logs `rex-restart: unit file changed on disk; ran daemon-reload`; when the reload exits non-zero it logs `rex-restart: systemctl --user daemon-reload exited <n>; restarted nothing` and exits 4 without restarting. With `--dry-run` it neither reads nor reloads. — A live run on workstation after the 3642 to 3726 upgrade restarted under the old unit definition: `NeedDaemonReload=yes` stayed set after the restart.
+- R5 -> For each block whose foreground program is `claude` and whose `program_status` holds, at inventory, a `blocked` record owned by that foreground `claude` (owner given as `{pid}` or a bare pid equal to its pid) or carrying no usable owner, `rex-restart` prints `rex-restart: <session label> / <block id>: Claude is waiting on you (<msg>); answer it first` and exits 4 before asking, with or without `--force`; a `blocked` record owned by another pid does not refuse. — operator decision 2026-12-23 ("Keep owner filter"): the same owner rule as R11, so a record left by a Claude that has exited cannot hold the restart off forever.
+- R10 -> The worker exits 4 with `rex-restart: worker is inside rex.service; restarted nothing`, calling neither `rex` nor `systemctl`, when the `0::` line of `/proc/self/cgroup` (the `/proc` root replaced by `_REX_PROC_ROOT` only when `BATS_TEST_TMPDIR` is non-empty) contains `/rex.service/` or ends in `/rex.service`, or that file cannot be read; before waiting it re-runs the R2, R3 (without the client listing, which only the front end's inventory prints), R4, R5 and R24 checks itself, and on a later poll a session or block listing that fails makes the poll busy rather than refusing. — a process in rex.service's own cgroup (no sub-cgroup, so no trailing slash) is also killed by the restart, so it is refused too; the seam is named per tool and honoured only under bats, so production always reads the real /proc.
+- R16 -> After the restart the worker polls `rex` only while `systemctl --user show rex.service -p ActiveState` reads `active`, and exits 0 within the verify window only when every session id is listed again, every recorded Claude pane that had a trusted resume record has a `claude` process in that block's terminal cgroup whose argv holds `--resume <that pane's uuid>`, and the main process does not run a deleted binary; a pane let through by `--force` is not checked and is logged as `manual resume: cd -- <cwd> && claude --name <session label> --remote-control`, with cwd and label shell-quoted and without the `cd` part when the cwd is unknown. — the line is pasted into a shell and its parts come from Rex, so it is quoted and uses `cd --` exactly as the R17 amendment does for the resume command.
+- R21 -> Each R item that changes behaviour has a bats test that fails against master, with `rex` reached only through `_REX_BIN` and `tests/mocks/rex`, `systemctl`, `systemd-run` and `curl` only through seams, `/proc` only through `_REX_PROC_ROOT`, `/sys/fs/cgroup` only through `_CGROUP_ROOT`, and the terminal check through a seam; R20, a sentence in an ADR, is checked by the plan's acceptance `grep`, not by bats. — `tests/scripts/docs_inert_premise.bats` pins that no test reads a tracked `.md` outside `tests/`, the premise that lets pre-push skip the suite on a docs-only push, so a bats test of the ADR text would break it; the `/proc` seam is named per tool.
+- R12 -> Any pane counts as busy while its terminal cgroup (`${_CGROUP_ROOT:-/sys/fs/cgroup}<ControlGroup of rex.service>/terminal-<block uuid>/cgroup.procs`, where `<block uuid>` is the block id without its `block:` prefix) lists a process that is neither the pane's shell nor in its foreground (the terminal's foreground process group, from field 8 of `/proc/<shell>/stat`, and every descendant of that group), and whose comm is not `ssh-agent`, `gpg-agent`, `tmux` or `tmux: …`, or while that `cgroup.procs` cannot be read; the process's parent is not consulted. — Rex names a block `block:<uuid>` and its terminal cgroup `terminal-<uuid>` (gate V3 evidence and the V4 live run); messages keep printing the full block id.
+
 ## Multi-Lens Review
 
 Reviewed at commit: `5bb9e930` (round 1)
@@ -405,6 +425,32 @@ Report: [round1.md](2026-12-22-rex-safe-restart-design.external-review/round1.md
 Stopped: reviewer recommended stopping in round 1
 
 ## Gate results
+
+### V4 (2026-12-23, workstation, rex upgraded 1.1.0~alpha.3642 to 1.1.0~alpha.3726, branch feat/rex-safe-restart at 29bb5261, run from a `git archive` in `/tmp/rr-v4`)
+
+Pass, after one finding.
+
+- First attempt, before the upgrade: the server ran the installed build, so the front end
+  printed `rex-restart: rex.service already runs the installed build; nothing to do` and
+  exited 0 (R2), never reaching the wait. With the operator's OK, `rex` was upgraded to
+  3726, which left `/proc/<MainPID>/exe` as `/usr/bin/rex (deleted)` with the service active.
+- Run: a throwaway session `v4-busy` with `repo-session`'s create shape, its Claude told to
+  run `sleep 60` with `run_in_background` and wait for it. At 25 s its `program_status` was
+  `["working","working"]`. `printf 'y\n' | script -qec "bin/rex-restart --dry-run" /dev/null`:
+  the inventory listed the pane (`state working`, trusted resume command), the stray
+  `claude (7090) outside rex.service: unaffected` and `0 clients will disconnect`; after `y`
+  the front end started `rex-restart-20261223T151912` and exited 0.
+- Worker log: `1s: waiting on v4-busy / block:…`, `48s: nothing busy`,
+  `dry run: would restart rex.service now`, `result: … (exit 0)`. The unit ended
+  `Result=success`, `ExecMainStatus=0`, 55 s wall clock. The pane ended `["done"]`.
+- ntfy: reading the topic back (`json?poll=1&since=15m`) shows the message
+  `rex-restart: result: dry run: would restart rex.service now (exit 0)`.
+- **Finding.** The first run (20261223T151655) delivered nothing: workstation's
+  `config/local.sh` sets `NTFY_TOPIC`, `NTFY_USER` and `NTFY_PASSWORD` but no `NTFY_URL`, and
+  `_rr_notify` exits 0 without a log note when `NTFY_URL` is empty, although the front end
+  had printed "result goes to ntfy". The passing run used a temporary copy of the config
+  with `NTFY_URL` added, deleted afterwards. The silent skip is fixed on this branch: see
+  the R18 amendment.
 
 ### V3 (2026-12-23, workstation, rex 1.1.0~alpha.3642, systemd user manager)
 
@@ -474,3 +520,28 @@ one background subagent (`run_in_background: true`) that runs `sleep 45`, and an
 reply. `program_status` (owner the foreground `claude`, 2289669) read `working` from 3 s
 through 61 s and `done` at 67 s with msg `background subagent finished sleep 45, replied
 done`. A background subagent keeps the pane `working`, as a background shell does.
+
+## Spec alignment (2026-12-23)
+
+- spec: docs/superpowers/specs/2026-12-22-rex-safe-restart-design.md
+- anchor: 5f6b9a4b86a1987fb114361757a9e7442b5d316b
+- in scope: R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11, R12, R13, R14, R15, R16, R17, R18, R19, R20, R21, R22, R23, R24, R25, R26, R27, R28
+- out of scope: none
+
+### Findings
+
+| ID | Reviewer | Verdict | Reason | Amendment |
+| --- | --- | --- | --- | --- |
+
+### Reviewed
+
+- none
+
+### Verifications
+
+- V1: Pass (2026-12-23, workstation): background subagent kept program_status working 3-61 s, done at 67 s; spec Gate results V1.
+- V2: (a)-(d) pass (2026-12-23, workstation); (e) ids identical across two rex.service restarts, resume blocked until ai-config R12 shipped (ai-config#425), then a throwaway restart resumed the same --resume uuid; spec Gate results V2 and V2(e).
+- V3: Pass (2026-12-23, workstation): transient unit and scope both printed 0:: paths under app.slice outside rex.service, scope output shown in the pane; spec Gate results V3.
+- V4: Pass after one finding (2026-12-23, workstation, branch at 29bb5261): dry run logged v4-busy busy, reached the dry-run line at 48 s, exit 0, ntfy message read back; missing-NTFY_URL silent skip fixed per the R18 amendment; spec Gate results V4.
+- V5: no evidence recorded
+- V6: no evidence recorded

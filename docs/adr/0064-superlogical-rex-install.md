@@ -99,6 +99,13 @@ at `-1`. The keyring package's `postinst` turns the dotfiles keyring at
 the `REX_GPG_FPR` check now runs at each `-t developer` run rather than holding continuously.
 See `docs/superpowers/specs/2026-12-22-rex-apt-keyring-dependency-design.md`.
 
+## Amendment (2026-12-23)
+
+The only restart dotfiles performs is `rex-restart`, run by the operator: it confirms at a
+terminal and waits for idle before restarting `rex.service`. `setup_user` links it into
+`~/.local/bin` on a listed Linux host beside `repo-session`. Setup, update and doctor still
+never restart `rex.service`. See `docs/superpowers/specs/2026-12-22-rex-safe-restart-design.md`.
+
 ## Related
 
 - Spec: `docs/superpowers/specs/2026-11-28-rex-install-design.md`

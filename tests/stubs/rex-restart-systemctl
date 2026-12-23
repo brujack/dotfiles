@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Stub for systemctl (reached through _REX_SYSTEMCTL_BIN) in the rex-restart tests.
+# Every call is appended to MOCK_CALLS_FILE. Knobs:
+#   MOCK_RR_SHOW         file of KEY=VALUE lines served for `show rex.service -p ...`
+#   MOCK_RR_SHOW_AFTER   file served instead once a `restart` call was recorded
+#   MOCK_RR_UNITS        text printed for `list-units 'rex-restart-*' ...`
+#   MOCK_RR_RESTART_EXIT exit status of `restart rex.service` (default 0)
+#   MOCK_RR_SHOW_SLOW    "<n>:<s>" the n-th post-restart `show` sleeps <s> seconds first
+#   MOCK_RR_RESTART_SLEEP seconds `restart rex.service` takes before it exits
+#   MOCK_RR_NEED_RELOAD  value served for `show rex.service -p NeedDaemonReload` (default "no";
+#                        set but empty serves `NeedDaemonReload=`; "__fail__" exits 1, no output)
+#   MOCK_RR_RELOAD_EXIT  exit status of `daemon-reload` (default 0)
+[[ -n "${MOCK_CALLS_FILE:-}" ]] && printf '%s\n' "$*" >> "${MOCK_CALLS_FILE}"
+[[ "${1:-}" == --user ]] && shift
+case "${1:-}" in
+  show)
+    shift
+    # `-p NeedDaemonReload` alone is served from its own knob, never from the show file.
+    if [[ "$*" == *"-p NeedDaemonReload"* ]]; then
+      [[ "${MOCK_RR_NEED_RELOAD-no}" == __fail__ ]] && exit 1
+      printf 'NeedDaemonReload=%s\n' "${MOCK_RR_NEED_RELOAD-no}"
+      exit 0
+    fi
+    file="${MOCK_RR_SHOW:-}"
+    if [[ -n "${MOCK_RR_SHOW_AFTER:-}" && -n "${MOCK_CALLS_FILE:-}" ]] &&
+      grep -q -- ' restart rex.service' "${MOCK_CALLS_FILE}" 2> /dev/null; then
+      file="${MOCK_RR_SHOW_AFTER}"
+    fi
+    # MOCK_RR_SHOW_SLOW="<n>:<seconds>": the n-th `show` served after the restart sleeps first.
+    if [[ "${file}" == "${MOCK_RR_SHOW_AFTER:-}" && -n "${MOCK_RR_SHOW_SLOW:-}" && -n "${MOCK_CALLS_FILE:-}" ]]; then
+      _n=$(($(cat "${MOCK_CALLS_FILE}.showcount" 2> /dev/null || printf 0) + 1))
+      printf '%s\n' "${_n}" > "${MOCK_CALLS_FILE}.showcount"
+      [[ "${_n}" == "${MOCK_RR_SHOW_SLOW%%:*}" ]] && sleep "${MOCK_RR_SHOW_SLOW#*:}"
+    fi
+    [[ -n "${file}" && -r "${file}" ]] || exit 1
+    # Serve only the requested properties, like systemctl does.
+    props=()
+    while [[ $# -gt 0 ]]; do
+      if [[ "$1" == -p ]]; then
+        IFS=, read -r -a _more <<< "$2"
+        props+=("${_more[@]}")
+      fi
+      shift
+    done
+    while IFS= read -r line; do
+      for p in "${props[@]}"; do
+        [[ "${line%%=*}" == "${p}" ]] && printf '%s\n' "${line}"
+      done
+    done < "${file}"
+    exit 0
+    ;;
+  list-units)
+    [[ -n "${MOCK_RR_UNITS:-}" ]] && printf '%s\n' "${MOCK_RR_UNITS}"
+    exit 0
+    ;;
+  daemon-reload)
+    exit "${MOCK_RR_RELOAD_EXIT:-0}"
+    ;;
+  restart)
+    [[ -n "${MOCK_RR_RESTART_SLEEP:-}" ]] && sleep "${MOCK_RR_RESTART_SLEEP}"
+    exit "${MOCK_RR_RESTART_EXIT:-0}"
+    ;;
+esac
+exit 0
