@@ -60,3 +60,6 @@ lib/.refresh-pins.*
 
 # Per-machine ssh-crypto-audit target list (the .example file is tracked)
 config/ssh-audit-targets
+
+# Added by ggshield
+.cache_ggshield
