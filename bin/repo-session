@@ -18,7 +18,7 @@ source "${_self%/*}/../lib/claude_live.sh" || {
 BACKEND=tmux
 HOST=""
 ENTRY=""
-# 1 while this process holds the flock on fd 9 (R5).
+# 1 while this process holds the flock on fd 8 (R5).
 LOCK_HELD=0
 
 usage() {
@@ -39,8 +39,11 @@ valid_dir() {
   [[ -d "${PERSONAL_ROOT}/${dir}" ]] || return 1
 }
 
-# lock_take: open fd 9 on the lock file and flock it. Exit-worthy failures return 7.
-# Children run with 9>&- so a long-lived tmux server never inherits the lock.
+# The lock lives on fd 8, never 9: scripts/bash-tracer.sh (BASH_ENV under make bash-coverage)
+# owns fd 9 as BASH_XTRACEFD, and a lock on 9 steals the trace fd. A redirection cannot
+# expand a variable as its fd number, so the literal 8 appears at every use.
+# lock_take: open fd 8 on the lock file and flock it. Exit-worthy failures return 7.
+# Children run with 8>&- so a long-lived tmux server never inherits the lock.
 lock_take() {
   local path="${_REPO_SESSION_LOCK:-}" rc
   if [[ -z "${path}" ]]; then
@@ -50,26 +53,26 @@ lock_take() {
       return 7
     fi
   fi
-  if ! { exec 9> "${path}"; } 2> /dev/null; then
+  if ! { exec 8> "${path}"; } 2> /dev/null; then
     printf 'repo-session: cannot open the lock file %s\n' "${path}" >&2
     return 7
   fi
-  "${_FLOCK_BIN:-flock}" -w "${REPO_SESSION_LOCK_WAIT:-120}" -E 7 9
+  "${_FLOCK_BIN:-flock}" -w "${REPO_SESSION_LOCK_WAIT:-120}" -E 7 8
   rc=$?
   if [[ "${rc}" -eq 7 ]]; then
     printf 'repo-session: another repo-session run holds the lock on %s; rerun shortly\n' "${HOST}" >&2
-    exec 9>&-
+    exec 8>&-
     return 7
   elif [[ "${rc}" -ne 0 ]]; then
     printf 'repo-session: cannot take the lock (flock exit %s)\n' "${rc}" >&2
-    exec 9>&-
+    exec 8>&-
     return 7
   fi
   LOCK_HELD=1
 }
 
 lock_release() {
-  exec 9>&-
+  exec 8>&-
   LOCK_HELD=0
 }
 
@@ -95,13 +98,13 @@ run_tmux_detached() {
   if [[ -n "$(claude_live_pids "${name}" "${PERSONAL_ROOT}/${dir}")" ]]; then
     return 0
   fi
-  "${tmux_bin}" has-session -t "=${name}" 2> /dev/null 9>&- && return 0
+  "${tmux_bin}" has-session -t "=${name}" 2> /dev/null 8>&- && return 0
   if in_rex_service; then
     refuse_tmux_in_rex_service
     return 1
   fi
   # -A kept: R1 is this same command plus -d, and the check above makes attach a race only.
-  "${tmux_bin}" new-session -d -A -s "${name}" -c "${PERSONAL_ROOT}/${dir}" "${pane_cmd}" 9>&- || return 1
+  "${tmux_bin}" new-session -d -A -s "${name}" -c "${PERSONAL_ROOT}/${dir}" "${pane_cmd}" 8>&- || return 1
 }
 
 # run_rex_detached <name> <dir>: live check, then list, then create and wait.
@@ -112,7 +115,7 @@ run_rex_detached() {
   if [[ -n "$(claude_live_pids "${name}" "${PERSONAL_ROOT}/${dir}")" ]]; then
     return 0
   fi
-  if ! listing="$("${rex_bin}" --autostart=false ls --json 9>&-)" ||
+  if ! listing="$("${rex_bin}" --autostart=false ls --json 8>&-)" ||
     ! jq -e 'type=="object" and has("sessions") and ((.sessions|type)=="array" or .sessions==null) and all(.sessions[]?; type=="object")' <<< "${listing}" > /dev/null 2>&1; then
     printf 'repo-session: cannot list Rex sessions on %s; created nothing\n' "${HOST}" >&2
     return 6
@@ -132,7 +135,7 @@ run_rex_detached() {
   esac
   # shellcheck disable=SC2016 # the inner zsh, not this shell, expands $(basename "$PWD")
   claude_cmd='claude --name "$(basename "$PWD")" --remote-control; exec zsh'
-  "${rex_bin}" --autostart=false new "${name}" -c "${PERSONAL_ROOT}/${dir}" --json -- zsh -ic "${claude_cmd}" 9>&- > /dev/null || return 1
+  "${rex_bin}" --autostart=false new "${name}" -c "${PERSONAL_ROOT}/${dir}" --json -- zsh -ic "${claude_cmd}" 8>&- > /dev/null || return 1
   printf 'repo-session: waiting for %s to start\n' "${name}"
   # The wait is validated as a whole number in main, so this arithmetic is safe.
   tries=$((${REPO_SESSION_LIVE_WAIT:-30} * 5))
@@ -151,12 +154,12 @@ run_rex_detached() {
 # detached under the lock, release it, then attach.
 run_tmux_interactive() {
   local name="$1" dir="$2" tmux_bin="$3" pane_cmd="$4" live pid cgroup rc
-  if ! "${tmux_bin}" has-session -t "=${name}" 2> /dev/null 9>&-; then
+  if ! "${tmux_bin}" has-session -t "=${name}" 2> /dev/null 8>&-; then
     lock_take || return $?
     # Another run may have created the session while we waited for the lock.
-    if "${tmux_bin}" has-session -t "=${name}" 2> /dev/null 9>&-; then
+    if "${tmux_bin}" has-session -t "=${name}" 2> /dev/null 8>&-; then
       lock_release
-      "${tmux_bin}" new-session -A -s "${name}" -c "${PERSONAL_ROOT}/${dir}" "${pane_cmd}" 9>&- || return 1
+      "${tmux_bin}" new-session -A -s "${name}" -c "${PERSONAL_ROOT}/${dir}" "${pane_cmd}" 8>&- || return 1
       return 0
     fi
     live="$(claude_live_pids "${name}" "${PERSONAL_ROOT}/${dir}" | head -n 1)"
@@ -172,12 +175,12 @@ run_tmux_interactive() {
       refuse_tmux_in_rex_service
       return 1
     fi
-    "${tmux_bin}" new-session -d -A -s "${name}" -c "${PERSONAL_ROOT}/${dir}" "${pane_cmd}" 9>&-
+    "${tmux_bin}" new-session -d -A -s "${name}" -c "${PERSONAL_ROOT}/${dir}" "${pane_cmd}" 8>&-
     rc=$?
     lock_release
     [[ "${rc}" -eq 0 ]] || return 1
   fi
-  "${tmux_bin}" new-session -A -s "${name}" -c "${PERSONAL_ROOT}/${dir}" "${pane_cmd}" 9>&- || return 1
+  "${tmux_bin}" new-session -A -s "${name}" -c "${PERSONAL_ROOT}/${dir}" "${pane_cmd}" 8>&- || return 1
 }
 
 # run_one <detached 0|1> <dir>: strips trailing slashes, validates, then starts or attaches.

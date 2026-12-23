@@ -394,9 +394,9 @@ tmux_calls() { wc -l < "${TMUX_LOG}" | tr -d ' '; }
 @test "lock is taken with the spec flock arguments" {
   run "${SCRIPT}" --detached dotfiles < /dev/null
   [ "${status}" -eq 0 ]
-  [ "$(cat "${FLOCK_LOG}")" = "-w 120 -E 7 9" ]
+  [ "$(cat "${FLOCK_LOG}")" = "-w 120 -E 7 8" ]
   REPO_SESSION_LOCK_WAIT=5 run "${SCRIPT}" --detached dotfiles < /dev/null
-  [ "$(tail -n 1 "${FLOCK_LOG}")" = "-w 5 -E 7 9" ]
+  [ "$(tail -n 1 "${FLOCK_LOG}")" = "-w 5 -E 7 8" ]
 }
 
 @test "--all takes the lock once around the whole loop" {
@@ -447,20 +447,20 @@ tmux_calls() { wc -l < "${TMUX_LOG}" | tr -d ' '; }
   [ "$(tmux_calls)" -eq 0 ]
 }
 
-# A tmux stub that records, per call, whether the child inherited fd 9 and, on the
-# attach call (new-session without -d), whether the PARENT shell still holds fd 9.
+# A tmux stub that records, per call, whether the child inherited fd 8 and, on the
+# attach call (new-session without -d), whether the PARENT shell still holds fd 8.
 make_fd_stub() {
   cat > "${BATS_TEST_TMPDIR}/tmux-fd-stub" <<STUB
 #!/usr/bin/env bash
-if [[ -e /dev/fd/9 ]]; then printf 'child-fd9 %s\n' "\$1" >> "${BATS_TEST_TMPDIR}/fd9.log"; fi
+if [[ -e /dev/fd/8 ]]; then printf 'child-fd8 %s\n' "\$1" >> "${BATS_TEST_TMPDIR}/fd8.log"; fi
 if [[ "\$1" == new-session && " \$* " != *" -d "* ]]; then
   if [[ -d /proc/\$PPID/fd ]]; then
-    [[ -e /proc/\$PPID/fd/9 ]] && printf 'parent-fd9 attach\n' >> "${BATS_TEST_TMPDIR}/fd9.log"
+    [[ -e /proc/\$PPID/fd/8 ]] && printf 'parent-fd8 attach\n' >> "${BATS_TEST_TMPDIR}/fd8.log"
   elif command -v lsof > /dev/null 2>&1; then
     # macOS lsof exits 0 with no output for a closed fd, so probe by output.
-    [[ -n "\$(lsof -a -p "\$PPID" -d 9 2> /dev/null)" ]] && printf 'parent-fd9 attach\n' >> "${BATS_TEST_TMPDIR}/fd9.log"
+    [[ -n "\$(lsof -a -p "\$PPID" -d 8 2> /dev/null)" ]] && printf 'parent-fd8 attach\n' >> "${BATS_TEST_TMPDIR}/fd8.log"
   else
-    printf 'parent-fd9 no-probe\n' >> "${BATS_TEST_TMPDIR}/fd9.log"
+    printf 'parent-fd8 no-probe\n' >> "${BATS_TEST_TMPDIR}/fd8.log"
   fi
 fi
 printf '%s\n' "\$*" >> "${TMUX_LOG}"
@@ -468,32 +468,32 @@ case "\$1" in has-session) exit 1 ;; esac
 exit 0
 STUB
   chmod +x "${BATS_TEST_TMPDIR}/tmux-fd-stub"
-  : > "${BATS_TEST_TMPDIR}/fd9.log"
+  : > "${BATS_TEST_TMPDIR}/fd8.log"
   export _TMUX_BIN="${BATS_TEST_TMPDIR}/tmux-fd-stub"
 }
 
-@test "interactive: tmux children do not inherit fd 9 and the parent closes it before attach" {
+@test "interactive: tmux children do not inherit fd 8 and the parent closes it before attach" {
   make_fd_stub
   run "${SCRIPT}" dotfiles < /dev/null
   [ "${status}" -eq 0 ]
   [ "$(tmux_calls)" -eq 4 ]
-  [ ! -s "${BATS_TEST_TMPDIR}/fd9.log" ]
+  [ ! -s "${BATS_TEST_TMPDIR}/fd8.log" ]
 }
 
-@test "--detached: tmux children do not inherit fd 9" {
+@test "--detached: tmux children do not inherit fd 8" {
   make_fd_stub
   run "${SCRIPT}" --detached dotfiles < /dev/null
   [ "${status}" -eq 0 ]
   [ "$(tmux_calls)" -eq 2 ]
-  [ ! -s "${BATS_TEST_TMPDIR}/fd9.log" ]
+  [ ! -s "${BATS_TEST_TMPDIR}/fd8.log" ]
 }
 
-@test "--detached --all: tmux children do not inherit fd 9" {
+@test "--detached --all: tmux children do not inherit fd 8" {
   make_fd_stub
   run "${SCRIPT}" --detached --all < /dev/null
   [ "${status}" -eq 0 ]
   [ "$(tmux_calls)" -eq 6 ]
-  [ ! -s "${BATS_TEST_TMPDIR}/fd9.log" ]
+  [ ! -s "${BATS_TEST_TMPDIR}/fd8.log" ]
 }
 
 @test "single dir with an absent list exits 3 before the lock and tmux" {
@@ -728,26 +728,26 @@ NEW_ARGV_TAIL='-c PERSONAL/dotfiles --json -- zsh -ic claude --name "$(basename 
   [ ! -s "${FLOCK_LOG}" ]
 }
 
-# A rex stub that records whether each call inherited fd 9, then behaves like the mock.
+# A rex stub that records whether each call inherited fd 8, then behaves like the mock.
 make_rex_fd_stub() {
   cat > "${BATS_TEST_TMPDIR}/rex-fd-stub" <<STUB
 #!/usr/bin/env bash
-if [[ -e /dev/fd/9 ]]; then printf 'child-fd9 %s\n' "\$2" >> "${BATS_TEST_TMPDIR}/fd9.log"; fi
+if [[ -e /dev/fd/8 ]]; then printf 'child-fd8 %s\n' "\$2" >> "${BATS_TEST_TMPDIR}/fd8.log"; fi
 exec "${REPO_ROOT}/tests/mocks/rex" "\$@"
 STUB
   chmod +x "${BATS_TEST_TMPDIR}/rex-fd-stub"
-  : > "${BATS_TEST_TMPDIR}/fd9.log"
+  : > "${BATS_TEST_TMPDIR}/fd8.log"
   export _REX_BIN="${BATS_TEST_TMPDIR}/rex-fd-stub"
 }
 
-@test "rex: ls and new children do not inherit fd 9" {
+@test "rex: ls and new children do not inherit fd 8" {
   make_rex_fd_stub
   rex_host
   make_live_template dotfiles 4242
   run "${SCRIPT}" --detached dotfiles < /dev/null
   [ "${status}" -eq 0 ]
   [ "$(rex_calls)" -eq 2 ]
-  [ ! -s "${BATS_TEST_TMPDIR}/fd9.log" ]
+  [ ! -s "${BATS_TEST_TMPDIR}/fd8.log" ]
 }
 
 @test "rex: a label that only contains or starts with the repo name does not block creation" {
@@ -780,7 +780,7 @@ STUB
 @test "rex: the lock is still held while waiting for the new session" {
   rex_host
   make_live_template dotfiles 4242
-  export MOCK_REX_NEW_LIVE_DELAY=0.5 MOCK_REX_FD9_LOG="${BATS_TEST_TMPDIR}/rex-fd9.log"
+  export MOCK_REX_NEW_LIVE_DELAY=0.5 MOCK_REX_FD9_LOG="${BATS_TEST_TMPDIR}/rex-fd8.log"
   REPO_SESSION_LIVE_WAIT=2 run "${SCRIPT}" --detached dotfiles < /dev/null
   [ "${status}" -eq 0 ]
   [ "$(cat "${MOCK_REX_FD9_LOG}")" = "held" ]

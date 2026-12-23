@@ -12,20 +12,20 @@ case "${1:-}" in
   new)
     if [[ -n "${MOCK_REX_NEW_MAKES_LIVE:-}" && -n "${_PROC_ROOT:-}" && -n "${MOCK_REX_NEW_LIVE_DELAY:-}" ]]; then
       # Return at once; a detached child makes the repo live later. It records whether the
-      # parent (repo-session) still holds fd 9 (the lock) at that moment.
+      # parent (repo-session) still holds fd 8 (the lock) at that moment.
       _parent="${PPID}"
       (
         sleep "${MOCK_REX_NEW_LIVE_DELAY}"
         if [[ -d "/proc/${_parent}/fd" ]]; then
-          if [[ -e "/proc/${_parent}/fd/9" ]]; then _held=held; else _held=released; fi
+          if [[ -e "/proc/${_parent}/fd/8" ]]; then _held=held; else _held=released; fi
         elif command -v lsof > /dev/null 2>&1; then
-          if [[ -n "$(lsof -a -p "${_parent}" -d 9 2> /dev/null)" ]]; then _held=held; else _held=released; fi
+          if [[ -n "$(lsof -a -p "${_parent}" -d 8 2> /dev/null)" ]]; then _held=held; else _held=released; fi
         else
           _held=unknown
         fi
         [[ -z "${MOCK_REX_FD9_LOG:-}" ]] || printf '%s\n' "${_held}" >> "${MOCK_REX_FD9_LOG}"
         cp -R "${MOCK_REX_NEW_MAKES_LIVE}/." "${_PROC_ROOT}/" 2> /dev/null
-      ) < /dev/null > /dev/null 2>&1 9>&- &
+      ) < /dev/null > /dev/null 2>&1 8>&- &
     elif [[ -n "${MOCK_REX_NEW_MAKES_LIVE:-}" && -n "${_PROC_ROOT:-}" ]]; then
       cp -R "${MOCK_REX_NEW_MAKES_LIVE}/." "${_PROC_ROOT}/"
     fi
