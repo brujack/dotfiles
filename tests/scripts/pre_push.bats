@@ -29,6 +29,9 @@ GHEOF
   # hook run's PATH, except where a test needs gitleaks absent; HOME is a fixture above,
   # so the pinned real binary is out of reach.
   ln -s "${REPO_ROOT}/tests/helpers/gitleaks-fake" "${MAKE_MOCK_DIR}/gitleaks" || return 1
+  # The scan asks the remote what it holds. This git answers for the fixtures' GitHub URL
+  # from the tracking refs and is the real git for everything else, so nothing reaches GitHub.
+  ln -s "${REPO_ROOT}/tests/helpers/git-fake" "${MAKE_MOCK_DIR}/git" || return 1
   # Canonical (symlink-resolved) so the hook's make -C argument equals the mock's pwd -P (/var is a symlink on macOS).
   TMPDIR="$(_canon "${BATS_TEST_TMPDIR}/tmp")"
   export TMPDIR
@@ -135,12 +138,12 @@ _run_pre_push() {
 # --- fixtures for the secret scan, which runs before everything below it (ADR-0104) ---
 
 # _scan_origin [<sha>] -- gives REPO_DIR an origin whose URL is the one _pg_run passes, so
-# the scan trusts it when the remote sha is all zeros or unknown. No tracking ref exists
+# the scan can ask it (git-fake answers) when the remote sha is all zeros or unknown. No tracking ref exists
 # unless <sha> is given, so the hook's own root-commit fallback stays in play. With <sha>,
 # origin already holds that commit: the scan has nothing new to read, which lets a test
 # damage its objects and still reach the code under test.
 _scan_origin() {
-  _pg_fx remote add origin https://example.invalid/r.git
+  _pg_fx remote add origin https://github.com/fixture/r.git
   [[ -z "${1:-}" ]] || _pg_fx update-ref refs/remotes/origin/held "${1}"
 }
 
@@ -1787,7 +1790,7 @@ _run_pre_push_wired() {
   printf "%b" "${_stdin}" | bash -c "
     export PATH='${MAKE_MOCK_DIR}:${CLEAN_PATH}'
     unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
-    cd '${REPO_DIR}' && bash '${PG_HOOK}' origin https://example.invalid/r.git
+    cd '${REPO_DIR}' && bash '${PG_HOOK}' origin https://github.com/fixture/r.git
   "
 }
 
@@ -1930,7 +1933,7 @@ _run_pre_push_wired() {
   _assert_make_ran
   command grep -qF "refs/heads/master ${local_sha} refs/heads/master ${base_sha}" "${BATS_TEST_TMPDIR}/pcg.args"
   # The stub writes ref text, a --- separator, then the second argument (the remote URL).
-  [ "$(sed -n '/^---$/{n;p;q;}' "${BATS_TEST_TMPDIR}/pcg.args")" = "https://example.invalid/r.git" ]
+  [ "$(sed -n '/^---$/{n;p;q;}' "${BATS_TEST_TMPDIR}/pcg.args")" = "https://github.com/fixture/r.git" ]
 }
 
 @test "wiring: two ref lines are both drained from _pcg_refs" {
@@ -1969,7 +1972,7 @@ _run_pre_push_wired() {
     return 1
   fi
   hash="$(sed -n '/^# >>> push-gates wiring$/,/^# <<< push-gates wiring$/p' "${REPO_ROOT}/scripts/pre-push" | sha256sum | cut -d' ' -f1)"
-  if [[ "${hash}" != "af792af1bcfd10e3df2345eab908afed915d57448ac15677651da0f76ddf9987" ]]; then
+  if [[ "${hash}" != "58707a4e1495381277662a3bb06cb5a0eca6a79911c7b2d580b54d03530626bb" ]]; then
     printf 'push-gates block differs from ai-config docs/templates/pre-push-gates (sha256 %s)\n' "${hash}" >&2
     return 1
   fi
@@ -1986,6 +1989,16 @@ _run_pre_push_wired() {
     return 1
   fi
   # Not an exact 0755: a checkout under umask 002 (claude, workstation) is 0775.
+  [ -x "${fake}" ]
+}
+
+@test "wiring: git-fake matches the sha256 pinned to ai-config docs/templates/git-fake" {
+  local hash fake="${REPO_ROOT}/tests/helpers/git-fake"
+  hash="$(sha256sum < "${fake}" | cut -d' ' -f1)"
+  if [[ "${hash}" != "e514889d65bbdd02f7e6ba133f07ee27bb3dd47694e92d8b440f8c5c8687ba6b" ]]; then
+    printf 'git-fake differs from ai-config docs/templates/git-fake (sha256 %s)\n' "${hash}" >&2
+    return 1
+  fi
   [ -x "${fake}" ]
 }
 
@@ -2007,7 +2020,7 @@ _scan_push() {
     unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
     cd "${REPO_DIR}" || exit 99
     export PATH="${1}"
-    printf '%b' "${2}" | bash "${PG_HOOK}" origin https://example.invalid/r.git
+    printf '%b' "${2}" | bash "${PG_HOOK}" origin https://github.com/fixture/r.git
   )
 }
 
@@ -2028,12 +2041,38 @@ _scan_push() {
   [ -f "${FETCH_LOG}" ]
 }
 
+@test "wiring: after set-url with no fetch the scan reads what the new remote lacks" {
+  local old="${BATS_TEST_TMPDIR}/old.git" new="${BATS_TEST_TMPDIR}/new.git"
+  base_sha=$(_commit_file "README.md" "v1" "docs: v1")
+  local_sha=$(_commit_file "README.md" "v2" "docs: v2")
+  _git_clean "init --quiet --bare '${old}'"
+  _git_clean "init --quiet --bare '${new}'"
+  _pg_fx remote add origin "${old}"
+  _pg_fx update-ref refs/remotes/origin/main "${base_sha}"
+  _pg_fx remote set-url origin "${new}"
+  _write_make_mock 0
+  run _run_pre_push_at "${REPO_DIR}" "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${ZERO_SHA}\n" "" "origin '${new}'"
+  # The tracking ref describes the old remote. The new one holds nothing, so both commits
+  # are read; trusting the tracking ref would read one and still say clean.
+  [[ "$output" == *"pre-push: secret scan: refs/heads/feat/x: 2 commits clean"* ]]
+}
+
+@test "wiring: a new branch blocks when the remote cannot be asked" {
+  local_sha=$(_commit_file "README.md" "v1" "docs: v1")
+  _pg_fx remote add origin "${BATS_TEST_TMPDIR}/gone.git"
+  _write_make_mock 0
+  run _run_pre_push_at "${REPO_DIR}" "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${ZERO_SHA}\n" "" "origin '${BATS_TEST_TMPDIR}/gone.git'"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cannot tell which commits origin already holds"* ]]
+  [[ "$output" != *"commits clean"* ]]
+}
+
 # --- push-gates placement (ADR-0099 2A, R16). The block runs on EVERY push, so each
 # path that can end the hook early is pinned: moving the block below an exit leaves the
 # feature-push case green and turns one of these red. ---
 
 _pg_run() { # <stdin> -- hook run with the push URL as argument 2, as git passes it
-  _run_pre_push_at "${REPO_DIR}" "${1}" "" "origin https://example.invalid/r.git"
+  _run_pre_push_at "${REPO_DIR}" "${1}" "" "origin https://github.com/fixture/r.git"
 }
 
 # The recorder writes `gates` to ORDER_LOG; this make writes `make`, so the file's line
@@ -2053,7 +2092,7 @@ MK
   _write_ordering_make_mock
   run _pg_run "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${base_sha}\n"
   [ "$status" -eq 0 ]
-  command grep -qxF "url=https://example.invalid/r.git" "${GATES_LOG}"
+  command grep -qxF "url=https://github.com/fixture/r.git" "${GATES_LOG}"
   command grep -qxF "sha=${FAKE_MASTER_SHA}" "${GATES_LOG}"
   command grep -qxF "refs=refs/heads/feat/x ${local_sha} refs/heads/feat/x ${base_sha}" "${GATES_LOG}"
   [ "$(cat "${ORDER_LOG}")" = "$(printf 'gates\nmake')" ]
@@ -2115,7 +2154,7 @@ _pg_fx() { # git against the fixture repo with the inherited GIT_* variables str
 # _pg_origin_fixture <default-branch tip sha> -- origin whose only URL is the hook's URL
 # arg, refs/remotes/origin/HEAD at <tip>. Callers add refs/remotes/origin/<b> themselves.
 _pg_origin_fixture() {
-  _pg_fx remote add origin https://example.invalid/r.git
+  _pg_fx remote add origin https://github.com/fixture/r.git
   _pg_fx update-ref refs/remotes/origin/trunk "${1}"
   _pg_fx symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
 }

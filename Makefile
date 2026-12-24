@@ -143,7 +143,7 @@ help:
 
 # Byte-for-byte copies from ai-config whose sha256 a test pins, so an info-level finding
 # cannot be suppressed inline. Linted at --severity=warning instead, like the bats files.
-PINNED_COPY_FILES := tests/helpers/gitleaks-fake
+PINNED_COPY_FILES := tests/helpers/gitleaks-fake tests/helpers/git-fake
 
 # shellcheck is single-threaded, so both passes fan the file list out through
 # xargs with 4 files per process and JOBS workers (measured on claude: 27.4s to 3.5s and 28.6s to

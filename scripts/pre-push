@@ -135,7 +135,8 @@ _pg_exempt() { # <remote name> <url> <refs text>; 0 when the push goes to origin
 # ADR-0104: scan the commits a push adds, and their messages, with gitleaks before the push
 # gates load from GitHub. On a push to master or main the push-content gate above has already
 # fetched, and a failed fetch there ends the hook before this scan; that push is still blocked.
-# It runs on every push, docs-only included, with no network call and no skip switch.
+# It runs on every push, docs-only included, with no skip switch. It asks the remote what
+# it holds: tracking refs describe the old repository after a set-url with no fetch.
 readonly _PG_GITLEAKS_VERSION=8.30.1
 readonly -a _PG_SCAN_STREAM=(--no-color --text --no-textconv --no-ext-diff --root --src-prefix=a/ --dst-prefix=b/ --diff-merges=remerge)
 _pg_scan_env() { # run a command under the scan's one git environment (R7): repository-location and config-injection variables cleared, user and system config off, replace refs off, colour off
@@ -169,19 +170,50 @@ _pg_scan_label() { # <remote name>; prints a plain name as it is, else "the remo
   fi
 }
 # shellcheck disable=SC2310,SC2311,SC2312 # every status here is the answer and is tested explicitly; set -e being off inside the function is intended
-_pg_scan_args() { # <remote name> <url> <local sha> <remote sha>; fills the caller's _pg_scan_range with the rev-list arguments and sets _pg_scan_trusted (the remote's refs are excluded) and _pg_scan_based (the remote sha is), or prints why no range can be trusted and returns 1
-  _pg_scan_range=("${3}" --not)
-  _pg_scan_trusted=0
+_pg_scan_ask() { # <remote name> <url>; asks the remote for its branches and sets the caller's _pg_scan_head (its default branch's commit, or nothing), _pg_scan_held (the commits it holds that are here too) and _pg_scan_why (empty when the answer can be used, else why not)
+  local out sha name type IFS=' '
+  local -a shas=()
+  _pg_scan_head=""
+  _pg_scan_held=()
+  _pg_scan_why="$(_pg_scan_label "${1}")'s URL does not match the push URL"
+  _pg_remote_is "${1}" "${2}" || return 0
+  _pg_scan_why="cannot read what ${1} holds"
+  out="$(_pg_git ls-remote -- "${1}" HEAD 'refs/heads/*' < /dev/null)" || return 0
+  while IFS=$'\t' read -r sha name; do
+    [[ -n "${sha}" ]] || continue
+    [[ "${name}" != HEAD ]] || _pg_scan_head="${sha}"
+    [[ " ${shas[*]-} " == *" ${sha} "* ]] || shas+=("${sha}")
+  done <<< "${out}"
+  # The default branch moves whenever anyone merges. Without its commit a new branch would be
+  # scanned from an older one, so get the objects; this changes no ref and no FETCH_HEAD.
+  if [[ -n "${_pg_scan_head}" ]] && ! _pg_scan_env git cat-file -e "${_pg_scan_head}^{commit}" 2> /dev/null; then
+    _pg_git fetch --quiet --no-tags --no-write-fetch-head --no-recurse-submodules --no-auto-maintenance -- "${1}" "${_pg_scan_head}" < /dev/null > /dev/null || return 0
+  fi
+  if [[ "${#shas[@]}" -gt 0 ]]; then
+    out="$(printf '%s\n' "${shas[@]}" | _pg_scan_env git cat-file --batch-check='%(objectname) %(objecttype)' 2> /dev/null)" || return 0
+    while read -r sha type; do
+      [[ "${type}" != commit ]] || _pg_scan_held+=("${sha}")
+    done <<< "${out}"
+    [[ "${#_pg_scan_held[@]}" -gt 0 ]] || return 0
+  fi
+  _pg_scan_why=""
+}
+# shellcheck disable=SC2310,SC2311,SC2312 # every status here is the answer and is tested explicitly; set -e being off inside the function is intended
+_pg_scan_args() { # <remote name> <local sha> <remote sha>; fills the caller's _pg_scan_range with the rev-list arguments from _pg_scan_held and sets _pg_scan_based (the remote sha is excluded), or prints why no range can be trusted and returns 1
+  local sha
+  _pg_scan_range=("${2}" --not)
   _pg_scan_based=0
-  if [[ "${4}" =~ ^[0-9a-f]{40}$ && ! "${4}" =~ ^0{40}$ ]] && _pg_scan_env git cat-file -e "${4}^{commit}" 2> /dev/null; then
-    _pg_scan_range+=("${4}")
+  if [[ "${3}" =~ ^[0-9a-f]{40}$ && ! "${3}" =~ ^0{40}$ ]] && _pg_scan_env git cat-file -e "${3}^{commit}" 2> /dev/null; then
+    _pg_scan_range+=("${3}")
     _pg_scan_based=1
   fi
-  if _pg_remote_is "${1}" "${2}"; then
-    _pg_scan_range+=("--remotes=${1}")
-    _pg_scan_trusted=1
+  if [[ -z "${_pg_scan_why}" ]]; then
+    for sha in ${_pg_scan_held[@]+"${_pg_scan_held[@]}"}; do
+      [[ "${sha}" == "${3}" ]] || _pg_scan_range+=("${sha}")
+    done
+    return 0
   fi
-  [[ "${_pg_scan_based}" -eq 1 || "${_pg_scan_trusted}" -eq 1 ]] && return 0
+  [[ "${_pg_scan_based}" -ne 1 ]] || return 0
   if [[ "${1}" =~ ^[A-Za-z0-9._-]+$ ]]; then
     printf 'pre-push: secret scan: cannot tell which commits %s already holds; run git fetch %s and push again; push blocked\n' "${1}" "${1}" >&2
   else
@@ -190,19 +222,19 @@ _pg_scan_args() { # <remote name> <url> <local sha> <remote sha>; fills the call
   return 1
 }
 # shellcheck disable=SC2310,SC2311,SC2312 # every status here is the answer and is tested explicitly; set -e being off inside the function is intended
-_pg_scan_config() { # <temp dir> <remote name> <trusted 0|1>; sets the caller's _pg_scan_cfg to the config file and _pg_scan_cfg_default to 1 when it is the default rule set; a default config is announced once, when it is first written
-  local ref="refs/remotes/${2}/HEAD" why=""
-  if [[ "${3}" -ne 1 ]]; then
-    why="$(_pg_scan_label "${2}")'s URL does not match the push URL"
-  elif ! _pg_scan_env git rev-parse --verify -q "${ref}^{commit}" > /dev/null 2>&1; then
-    why="no ${2}/HEAD; git remote set-head ${2} --auto restores it"
-  elif ! _pg_scan_env git cat-file -e "${ref}:.gitleaks.toml" 2> /dev/null; then
-    why="${2}/HEAD has no .gitleaks.toml"
+_pg_scan_config() { # <temp dir> <remote name>; reads .gitleaks.toml from _pg_scan_head and sets the caller's _pg_scan_cfg to the config file and _pg_scan_cfg_default to 1 when it is the default rule set; a default config is announced once, when it is first written
+  local why="${_pg_scan_why}"
+  if [[ -n "${why}" ]]; then
+    :
+  elif [[ -z "${_pg_scan_head}" ]]; then
+    why="${2} has no default branch"
+  elif ! _pg_scan_env git cat-file -e "${_pg_scan_head}:.gitleaks.toml" 2> /dev/null; then
+    why="${2}'s default branch has no .gitleaks.toml"
   fi
   if [[ -z "${why}" ]]; then
     _pg_scan_cfg="${1}/config.trusted"
     _pg_scan_cfg_default=0
-    if [[ ! -e "${_pg_scan_cfg}" ]] && ! _pg_scan_env git show "${ref}:.gitleaks.toml" > "${_pg_scan_cfg}" 2> /dev/null; then
+    if [[ ! -e "${_pg_scan_cfg}" ]] && ! _pg_scan_env git show "${_pg_scan_head}:.gitleaks.toml" > "${_pg_scan_cfg}" 2> /dev/null; then
       rm -f "${_pg_scan_cfg}"
       return 1
     fi
@@ -288,13 +320,13 @@ _pg_scan_classify() { # <gitleaks output file> <expected count> <gitleaks exit s
   fi
 }
 # shellcheck disable=SC2310,SC2311,SC2312 # every status here is the answer and is tested explicitly; set -e being off inside the function is intended
-_pg_scan_base() { # <remote name> <local sha> <remote sha> <remote sha excluded 0|1>; prints the 12-character commit a rewrite should start from, or nothing
+_pg_scan_base() { # <local sha> <remote sha> <remote sha excluded 0|1>; prints the 12-character commit a rewrite should start from, or nothing
   local base
-  if [[ "${4}" -eq 1 ]] && _pg_scan_env git merge-base --is-ancestor "${3}" "${2}" 2> /dev/null; then
-    printf '%s\n' "${3:0:12}"
+  if [[ "${3}" -eq 1 ]] && _pg_scan_env git merge-base --is-ancestor "${2}" "${1}" 2> /dev/null; then
+    printf '%s\n' "${2:0:12}"
     return 0
   fi
-  base="$(_pg_scan_env git merge-base "${2}" "refs/remotes/${1}/HEAD" 2> /dev/null)" || return 0
+  base="$(_pg_scan_env git merge-base "${1}" "${_pg_scan_head}" 2> /dev/null)" || return 0
   printf '%s\n' "${base:0:12}"
 }
 # shellcheck disable=SC2311 # _pg_scan_label only prints, so there is no failure for set -e to catch
@@ -408,14 +440,14 @@ _pg_scan_messages() { # <temp dir> <gitleaks> <config> <ref> <local sha> <range 
 _pg_scan_ref() { # <remote name> <url> <temp dir> <gitleaks> <ref> <local sha> <remote sha> <index>; 0 when the ref's new commits scan clean and provably were scanned
   local sha12="${6:0:12}" count expected gitdir out st=0 base kind merge
   local -a _pg_scan_range=()
-  local _pg_scan_trusted=0 _pg_scan_based=0 _pg_scan_cfg="" _pg_scan_cfg_default=0
+  local _pg_scan_based=0 _pg_scan_cfg="" _pg_scan_cfg_default=0
   # rev-list counts no commits for a tag on a blob or tree, which would read as nothing to scan.
   # An object that is absent is left to the range check below.
   if _pg_scan_env git cat-file -e "${6}" 2> /dev/null && ! _pg_scan_env git cat-file -e "${6}^{commit}" 2> /dev/null; then
     printf 'pre-push: secret scan: %s does not point at a commit, so it cannot be scanned; push blocked\n' "${5}" >&2
     return 1
   fi
-  _pg_scan_args "${1}" "${2}" "${6}" "${7}" || return 1
+  _pg_scan_args "${1}" "${6}" "${7}" || return 1
   count="$(_pg_scan_env git rev-list --count "${_pg_scan_range[@]}" 2> /dev/null)" || count=""
   if [[ ! "${count}" =~ ^[0-9]+$ ]]; then
     printf 'pre-push: secret scan: cannot resolve the commits to scan for %s; push blocked\n' "${sha12}" >&2
@@ -432,7 +464,7 @@ _pg_scan_ref() { # <remote name> <url> <temp dir> <gitleaks> <ref> <local sha> <
     printf 'pre-push: secret scan: %s merges three or more branches, which the scan cannot read; push of %s blocked. Merge the branches one at a time.\n' "${merge:0:12}" "${5}" >&2
     return 1
   fi
-  if ! _pg_scan_config "${3}" "${1}" "${_pg_scan_trusted}"; then
+  if ! _pg_scan_config "${3}" "${1}"; then
     _pg_scan_failed_msg "${sha12}" "${5}" 1
     return 1
   fi
@@ -457,7 +489,7 @@ _pg_scan_ref() { # <remote name> <url> <temp dir> <gitleaks> <ref> <local sha> <
       ;;
     leaks)
       cat "${out}" >&2
-      base="$(_pg_scan_base "${1}" "${6}" "${7}" "${_pg_scan_based}")"
+      base="$(_pg_scan_base "${6}" "${7}" "${_pg_scan_based}")"
       _pg_scan_leaks_msg "${1}" "${5}" "${sha12}" "${base}" "${_pg_scan_cfg_default}"
       ;;
     *)
@@ -472,6 +504,8 @@ _pg_secret_scan() { # <remote name> <url> <refs text>; 0 when every pushed ref's
   (
     local tmp lref lsha rsha found bin i blocked=0
     local -a lrefs=() lshas=() rshas=()
+    local _pg_scan_head="" _pg_scan_why=""
+    local -a _pg_scan_held=()
     tmp="$(mktemp -d)" || {
       printf 'pre-push: secret scan: cannot create a temp directory; push blocked\n' >&2
       exit 1
@@ -501,6 +535,7 @@ _pg_secret_scan() { # <remote name> <url> <refs text>; 0 when every pushed ref's
       printf 'pre-push: secret scan: cannot prepare the temp directory; push blocked\n' >&2
       exit 1
     fi
+    _pg_scan_ask "${1}" "${2}"
     for i in "${!lshas[@]}"; do
       _pg_scan_ref "${1}" "${2}" "${tmp}" "${bin}" "${lrefs[i]}" "${lshas[i]}" "${rshas[i]}" "${i}" || blocked=1
     done
