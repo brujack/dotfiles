@@ -1,7 +1,7 @@
 # `ssh-crypto-audit --algs`: print the negotiated algorithm names
 
 - **Date:** 2026-12-23
-- **Status:** Draft
+- **Status:** Retired 2026-12-23, before implementation (operator decision). See "Why this was retired".
 - **Related:** spec `2026-12-11-pq-ssh-dotfiles-design.md` (R1 amendment of 2026-12-12 backlogged this option), ADR-0103 in ai-config (evidence is the algorithm a real handshake negotiated).
 
 ## Problem
@@ -89,3 +89,41 @@ unknown host key, classical, forged (names `-`), routed (`via=` first), route fa
 - **N1.** No change to `audit_parse` or to any verdict rule.
 - **N2.** No ssh connection beyond those the audit makes today.
 - **N3.** No log files kept after the run.
+
+## Why this was retired
+
+The Problem section left out that every row already prints the server version, including rows
+whose connection did not complete. All three review lenses raised this, so it was measured.
+
+Measured 2026-12-23 from `claude` (OpenSSH 10.2p1 client), over the 15 targets of its local
+list that are not `refused` targets, with the audit's own route, ssh and parse functions:
+
+| Targets | Server version | Negotiated key exchange |
+| ------- | -------------- | ----------------------- |
+| 13 fleet hosts | OpenSSH 10.0 to 10.5 | `mlkem768x25519-sha256` |
+| 1 fleet host | OpenSSH 9.2p1 | `sntrup761x25519-sha512` |
+| github.com | not an OpenSSH version string | `mlkem768x25519-sha256` |
+
+- `kex_alg`: the version predicted the key exchange on every fleet host, so the field changes no
+  upgrade decision.
+- `offered_hostkeys`: no target runs OpenSSH 10.6, so none can offer an ML-DSA host key yet.
+- `hostkey_alg` and `userkey_type`: no decision reads them.
+
+Ten of the fleet hosts have host keys this client does not hold, so their readings are
+unauthenticated: good enough for triage, not evidence of a post-quantum link.
+
+Reopen this if a server's version stops predicting its key exchange, or when the first host runs
+OpenSSH 10.6 and the ML-DSA rollout needs `offered_hostkeys`.
+
+## Multi-Lens Review
+
+Reviewed at commit: `1d4d6346`
+
+- **Goal-fit:** marginal; the version column mostly answers the upgrade question, and two of the
+  four fields have no consumer.
+- **Ergonomics:** R8's evidence rule is wrong beside `FAIL`, rows reach 268 characters, and R7
+  has no planned test.
+- **Risk:** the same R8 contradiction, the same weak premise, and `userkey_type` can be false
+  beside `USERKEY=PASS`. No way found to change a verdict, an exit code or a `--tsv` field.
+
+Disposition (operator, 2026-12-23): "drop --algs spec".
