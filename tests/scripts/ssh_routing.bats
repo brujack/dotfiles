@@ -28,7 +28,8 @@ downloads RSA SHA256:RHtLMTp+WDJ+wyqqklSLLFy+U7Qal9nGCKGv2WLvOME
 plex-2 RSA SHA256:NtwWjTwANiiAfCVy5WawhoOo7K5P9C2CeuX61c5ut1k
 common-1 RSA SHA256:dzUV5HdL4GlpmhoQciV0cJB2AXU2Xokel/JgaPrZrk0
 prox-1 RSA SHA256:BmW6aeay80ltE4WvW4/bwwXCXNx83fpcZBcQWwJ/zmg
-prox-2 RSA SHA256:vuNiDWPlT/UBh3CYJfRDEIXD7KXipB7visvplwfLddA"
+prox-2 RSA SHA256:vuNiDWPlT/UBh3CYJfRDEIXD7KXipB7visvplwfLddA
+truenas RSA SHA256:n3iMIOKArwlNdne2YyBhQY2i6p8mXi7ktOMuw1JtFRI"
 # Hand-typed: every name clients use for each infrastructure server.
 INFRA_NAMES="nut nut.home.conecrazy.ca 192.168.51.25
 bastion bastion.home.conecrazy.ca 192.168.41.4 home-secure.conecrazy.ca
@@ -39,7 +40,8 @@ downloads downloads.home.conecrazy.ca 192.168.51.20
 plex-2 plex-2.home.conecrazy.ca 192.168.51.42
 common-1 common-1.home.conecrazy.ca 192.168.51.43
 prox-1 prox-1.home.conecrazy.ca 192.168.51.21
-prox-2 prox-2.home.conecrazy.ca 192.168.51.24"
+prox-2 prox-2.home.conecrazy.ca 192.168.51.24
+truenas truenas.home.conecrazy.ca 192.168.51.5"
 # Hand-typed: the retired RSA-3072, ED25519 and ECDSA host keys, by first name.
 # Four VMs cloned from one image shared one set.
 SHARED_RETIRED="3QQrIatFCiwrwy3txiFTL6bhL+a9Dg7IVUdzuSbnSRs zwXIK9in9+lVZyCPjmyV78kwFYnOPk0QMQ3nWwuEz+A m+CsesXxMbX6nOMSaLDXDmdqc4iU+/GlXiHX0F+FE3I"
@@ -49,6 +51,7 @@ bind-master F2lOEE8PghMeu3G7VG4J00FCODEr1yG/3EWfCdrYScY Jxd9HBm71hgv6gmmKRZY/RRt
 common-1 bGojt7IjZPtZ8zpcbGHA0yLYt4SO1PRXu23DkNMbisY C9sH1igqP9/qIMFw/ERa7J9vewIqLqMujBucVZdahdU WZE80nkvehSN6WN9PYaqpMv7NbqtkaquxOXZMFbOqio
 prox-1 vj/a+QJn2jGXd1G11DL8D1/SxbMxkdT3vB7APxamOLU Ak5KsuR6RTPyEGMCGVZH6xrXf9y0GDmL4g4cCIvfOQ4 oWyX7AH5tKVh6WBRE5gk1nnE7Ra/0rinkhvV1qfyTLE
 prox-2 hBnBNIyPx6JZsHxc0OHNmxwqAl2lFr4vywjELZfHgNQ R0EoLTESaIFStb+d8Czx7xiZcT8k0+6nD//qocC9F6o L35tTz8kt7PEGadEgetbj2cXcdx2Tuvr+mE6u8nbQF0
+truenas z+JzZd3sGMlscJKD+vfsVdQSD0Y+XXbfkU8mwdd2SD8 BVXXPBiNxtUqEY2fUgU+rXLH9v00hZY4xeWf/LR1ji0 Xsfr5WhF5H+lDPwL24K4zt2NYbWztqRXrqQ1JZgTVtc
 bind-slave ${SHARED_RETIRED}
 docker-server ${SHARED_RETIRED}
 downloads ${SHARED_RETIRED}
@@ -348,8 +351,8 @@ fleet_ids() {
   command grep -v '^@' "${file}" > "${BATS_TEST_TMPDIR}/trusted"
   run ssh-keygen -lf "${BATS_TEST_TMPDIR}/trusted"
   [ "${status}" -eq 0 ]
-  [ "${#lines[@]}" -eq 18 ]
-  [ "$(printf '%s\n' "${output}" | awk '$4 == "(RSA)" && $1 == 4096' | wc -l)" -eq 17 ]
+  [ "${#lines[@]}" -eq 19 ]
+  [ "$(printf '%s\n' "${output}" | awk '$4 == "(RSA)" && $1 == 4096' | wc -l)" -eq 18 ]
   # GitHub's key is GitHub's to size: 3072 bits.
   [ "$(printf '%s\n' "${output}" | awk '$4 == "(RSA)" && $1 == 3072 { print $3 }')" = "github.com" ]
   [ "$(printf '%s\n' "${output}" | awk '{ split($3, n, ","); gsub(/[()]/, "", $4); print n[1], $4, $2 }' | LC_ALL=C sort)" = "$(printf '%s\n' "${FLEET_KEYS}" | LC_ALL=C sort)" ]
@@ -400,8 +403,8 @@ fleet_ids() {
     done
   done < <(awk '!/^[#@]/ && NF { print $1 }' "${fleet}")
   # claude, workstation, studio, studio-1, laptop, laptop-1, ratna, ratna-1, cruncher,
-  # [cruncher]:2222, and the ten infrastructure servers
-  [ "${n}" -eq 20 ]
+  # [cruncher]:2222, and the eleven infrastructure servers
+  [ "${n}" -eq 21 ]
 }
 
 # known_bodies <plain|revoked> <name>: the key bodies ssh-keygen -F finds for a name.
@@ -434,8 +437,8 @@ fingerprints() {
       done
     done
   done <<< "${INFRA_NAMES}"
-  # 31 names on two platforms
-  [ "${n}" -eq 62 ]
+  # 34 names on two platforms
+  [ "${n}" -eq 68 ]
 }
 
 @test "known_hosts_fleet: every client name revokes exactly its server's three retired keys" {
@@ -448,14 +451,14 @@ fingerprints() {
       n=$((n + 1))
     done
   done <<< "${INFRA_NAMES}"
-  [ "${n}" -eq 31 ]
+  [ "${n}" -eq 34 ]
 }
 
 @test "known_hosts_fleet: no revoked key is also trusted for any name" {
   local file="${REPO_ROOT}/.ssh/known_hosts_fleet"
-  # 3 shared by the four cloned VMs, and 3 each for nut, bastion, bind-master, common-1, prox-1
-  # and prox-2
-  [ "$(command grep -c '^@revoked ' "${file}")" -eq 21 ]
+  # 3 shared by the four cloned VMs, and 3 each for nut, bastion, bind-master, common-1, prox-1,
+  # prox-2 and truenas
+  [ "$(command grep -c '^@revoked ' "${file}")" -eq 24 ]
   run awk '/^#/ || !NF { next } $1 == "@revoked" { revoked[$4] = 1; next } { trusted[$3] = $1 }
     END { for (k in revoked) if (k in trusted) print trusted[k] }' "${file}"
   [ "${status}" -eq 0 ]
