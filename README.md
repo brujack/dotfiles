@@ -438,6 +438,7 @@ dotfiles/
 ├── .zshenv                   # Every zsh: CLAUDE_CODE_PLUGIN_DIRS (progress mod), soft nofile raised to the hard limit; non-interactive: Homebrew python3 first on macOS; sources ~/.zshenv.local
 ├── .vimrc                    # Vim config with 50+ plugins
 ├── .tmux.conf                # Tmux config (Dracula theme, tpm, C-a prefix)
+├── .gemrc                    # RubyGems config: no documentation for installed gems
 ├── .gitconfig_mac            # Git config for macOS
 ├── .gitconfig_linux          # Git config for Linux
 ├── .gitconfig_windows        # Git config for Windows

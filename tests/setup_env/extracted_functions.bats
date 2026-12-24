@@ -44,6 +44,7 @@ _make_fake_dotfiles() {
   touch "${FAKE_DOTFILES_SRC}/.gitconfig_linux_gitlab"
   touch "${FAKE_DOTFILES_SRC}/.vimrc"
   touch "${FAKE_DOTFILES_SRC}/.tmux.conf"
+  touch "${FAKE_DOTFILES_SRC}/.gemrc"
   touch "${FAKE_DOTFILES_SRC}/scripts"
   touch "${FAKE_DOTFILES_SRC}/bruce.zsh-theme"
   touch "${FAKE_DOTFILES_SRC}/profile.ps1"
@@ -233,6 +234,26 @@ _make_fake_dotfiles() {
   run setup_dotfile_symlinks
   [ "$status" -eq 0 ]
   [[ -L "${FAKE_HOME}/.vimrc" ]]
+}
+
+@test "setup_dotfile_symlinks links .gemrc on both platforms" {
+  _make_fake_dotfiles
+  local _os
+  for _os in MACOS LINUX; do
+    unset MACOS LINUX
+    export "${_os}=1"
+    rm -f "${FAKE_HOME}/.gemrc"
+    run setup_dotfile_symlinks
+    [ "$status" -eq 0 ]
+    [ "$(readlink "${FAKE_HOME}/.gemrc")" = "${FAKE_DOTFILES_SRC}/.gemrc" ]
+  done
+}
+
+@test ".gemrc turns documentation off for gem install and gem update" {
+  local _gemrc="${BATS_TEST_DIRNAME}/../../.gemrc"
+  # The "gem" key covers every gem command that takes the option, so install and update alike.
+  grep -qxF 'gem: --no-document' "${_gemrc}"
+  [ "$(grep -cvE '^(#|$)' "${_gemrc}")" -eq 1 ]
 }
 
 @test "setup_dotfile_symlinks links .zshrc" {

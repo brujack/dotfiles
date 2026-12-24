@@ -38,6 +38,10 @@ actions:
     target: "{{ user.home_dir }}/.tmux.conf"
 
   - action: file.link
+    source: "{{ user.home_dir }}/git-repos/personal/dotfiles/.gemrc"
+    target: "{{ user.home_dir }}/.gemrc"
+
+  - action: file.link
     source: "{{ user.home_dir }}/git-repos/personal/dotfiles/scripts"
     target: "{{ user.home_dir }}/scripts"
 

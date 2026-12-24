@@ -908,6 +908,7 @@ _doctor_check_symlinks() {
     "~/.zshenv         ${HOME}/.zshenv"
     "~/.vimrc          ${HOME}/.vimrc"
     "~/.tmux.conf      ${HOME}/.tmux.conf"
+    "~/.gemrc          ${HOME}/.gemrc"
     "~/.ssh/config     ${HOME}/.ssh/config"
     "~/.ssh/known_hosts_fleet  ${HOME}/.ssh/known_hosts_fleet"
     "~/.config/starship.toml  ${HOME}/.config/starship.toml"
@@ -2520,6 +2521,7 @@ setup_dotfile_symlinks() {
   safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.gitignore_global" "${HOME}/.gitignore_global"
   safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.vimrc" "${HOME}/.vimrc"
   safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.tmux.conf" "${HOME}/.tmux.conf"
+  safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.gemrc" "${HOME}/.gemrc"
   safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/scripts" "${HOME}/scripts"
 
   if [[ -n ${MACOS} ]] || [[ -n ${LINUX} ]]; then
