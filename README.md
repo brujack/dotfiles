@@ -321,6 +321,11 @@ Each repo under active work has a tmux session running `claude --remote-control`
   without the pin can pick a revoked key that the server still serves, and is refused.
   On native Windows, `setup_windows.ps1 -setup` refreshes `known_hosts_fleet` but never an
   existing `~/.ssh/config`, so replace that file by hand to get the pin.
+- On the work Macs (reception, office, home-1) `ssh bind-master` and `ssh bind-slave` reach the
+  work site's servers; everywhere else those names mean the home servers, whose full names
+  are never rerouted. If ssh reports `no matching key exchange method found`, the server is too
+  old for the post-quantum key exchange: until it is upgraded, add
+  `-o KexAlgorithms=+curve25519-sha256` to that one command.
 
 Design: `docs/superpowers/specs/2026-11-19-repo-session-management-design.md`; Rex backend:
 `docs/superpowers/specs/2026-12-22-rex-session-backend-design.md`.

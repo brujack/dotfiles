@@ -81,6 +81,16 @@ STUBEOF
 printf '%s\n' "${FAKE_UNAME:-Linux}"
 STUBEOF
   chmod +x "${BATS_TEST_TMPDIR}/bin/uname"
+
+  # hostname stub: names the machine FAKE_HOSTNAME, a home machine by default, so the
+  # work-Mac block below never depends on where the suite runs. Only -s gives the short
+  # name, as on a Mac whose hostname is a dotted name.
+  cat > "${BATS_TEST_TMPDIR}/bin/hostname" << 'STUBEOF'
+#!/bin/sh
+[ "$1" = -s ] || { printf '%s.example.lan\n' "${FAKE_HOSTNAME:-claude}"; exit 0; }
+printf '%s\n' "${FAKE_HOSTNAME:-claude}"
+STUBEOF
+  chmod +x "${BATS_TEST_TMPDIR}/bin/hostname"
   export PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
 }
 
@@ -405,6 +415,49 @@ fleet_ids() {
   # claude, workstation, studio, studio-1, laptop, laptop-1, ratna, ratna-1, cruncher,
   # [cruncher]:2222, and the eleven infrastructure servers
   [ "${n}" -eq 21 ]
+}
+
+@test "work Macs: bind-master and bind-slave reach the work servers as bruce, under their own host-key names" {
+  local mac pair name ip
+  # ssh -G prints the local account when no User is set, so read the config's own line.
+  for name in bind-master bind-slave; do
+    [ "$(awk -v h="${name}" '/^(Host|Match) / { on = ($1 == "Match" && $3 == h) } on && $1 == "User" { print $2 }' "${CONFIG}")" = bruce ] || { printf 'no User bruce: %s\n' "${name}"; return 1; }
+  done
+  for mac in reception reception-1 office office-1 home-1; do
+    for pair in "bind-master 192.168.10.5" "bind-slave 192.168.10.6"; do
+      read -r name ip <<< "${pair}"
+      export FAKE_HOSTNAME="${mac}"
+      [ "$(fleet_ids Darwin "${name}")" = "fleet_rsa id_rsa home " ] || { printf 'identities: %s on %s\n' "${name}" "${mac}"; return 1; }
+      resolve Darwin "${name}"
+      [[ "${output}" == *$'\nhostname '"${ip}"$'\n'* ]] || { printf 'address: %s on %s\n' "${name}" "${mac}"; return 1; }
+      [[ "${output}" == *$'\nhostkeyalias work-'"${name}"$'\n'* ]]
+      [[ "${output}" == *$'\nuser bruce\n'* ]]
+      [[ "${output}" == *$'\nidentitiesonly yes\n'* ]]
+      # No trusted or revoked key of a home server is listed under this name.
+      run ssh-keygen -F "work-${name}" -f "${REPO_ROOT}/.ssh/known_hosts_fleet"
+      [ "${status}" -ne 0 ]
+    done
+  done
+}
+
+@test "only the work Macs route bind-master and bind-slave, and never the home servers' full names" {
+  local machine name
+  for machine in claude workstation studio studio-1 laptop laptop-1 ratna ratna-1 cruncher home home-10 myoffice office-2 reception-2; do
+    export FAKE_HOSTNAME="${machine}"
+    for name in bind-master bind-slave; do
+      resolve Darwin "${name}"
+      [ "${status}" -eq 0 ]
+      [[ "${output}" == *$'\nhostname '"${name}"$'\n'* ]] || { printf 'rerouted: %s on %s\n' "${name}" "${machine}"; return 1; }
+      [[ "${output}" != *$'\nhostkeyalias '* ]]
+    done
+  done
+  export FAKE_HOSTNAME=reception
+  for name in bind-master.home.conecrazy.ca bind-slave.home.conecrazy.ca 192.168.51.40 192.168.51.41 nut; do
+    resolve Darwin "${name}"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *$'\nhostname '"${name}"$'\n'* ]] || { printf 'rerouted: %s\n' "${name}"; return 1; }
+    [[ "${output}" != *$'\nhostkeyalias '* ]]
+  done
 }
 
 # known_bodies <plain|revoked> <name>: the key bodies ssh-keygen -F finds for a name.
