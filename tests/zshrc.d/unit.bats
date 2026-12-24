@@ -1374,16 +1374,30 @@ teardown() {
   _kc_genkey "${_d}" fleet_rsa
   _kc_genkey "${_d}" gitlab
   _kc_genkey "${_d}" github
-  # id_rsa (fleet_rsa exists) and gitlab (always) go; github stays because
-  # github_rsa does not exist.
-  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/id_rsa" "${_d}/ssh/gitlab" "${_d}/ssh/github" 2> /dev/null
-  [ "$(SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L | wc -l | tr -d ' ')" = "3" ]
+  _kc_genkey "${_d}" home
+  # id_rsa and home (fleet_rsa exists) and gitlab (always) go; github stays
+  # because github_rsa does not exist.
+  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/id_rsa" "${_d}/ssh/gitlab" "${_d}/ssh/github" "${_d}/ssh/home" 2> /dev/null
+  [ "$(SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L | wc -l | tr -d ' ')" = "4" ]
   _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
   [ "$(printf '%s\n' "$output" | tail -1 | tr -d ' ')" = "1" ]
   SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L > "${_d}/remaining"
   [ "$(command grep -c ' gitlab$' "${_d}/remaining")" = "0" ]
   [ "$(command grep -c ' id_rsa$' "${_d}/remaining")" = "0" ]
+  [ "$(command grep -c ' home$' "${_d}/remaining")" = "0" ]
   command grep -q ' github$' "${_d}/remaining"
+}
+
+@test "5_general.zsh keychain keeps a loaded home key when there is no fleet key" {
+  local _d="${BATS_TEST_TMPDIR}/kc"
+  mkdir -p "${_d}"
+  _kc_agent_start "${_d}"
+  _kc_stub "${_d}"
+  _kc_genkey "${_d}" home
+  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/home" 2> /dev/null
+  _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
+  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L > "${_d}/remaining"
+  command grep -q ' home$' "${_d}/remaining"
 }
 
 @test "5_general.zsh keychain never removes a key it just loaded" {
