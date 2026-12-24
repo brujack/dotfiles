@@ -11,7 +11,8 @@ setup_file() {
     skip "rex-restart is Linux-only (systemd user services)"
   fi
   # A worker timeout that stops working fails by name instead of hanging the suite.
-  export BATS_TEST_TIMEOUT=30
+  # Twice what wait_until below allows, so a condition that never comes fails first.
+  export BATS_TEST_TIMEOUT=60
 }
 
 setup() {
@@ -68,6 +69,37 @@ setup() {
   export MOCK_CURL_ARGV="${BATS_TEST_TMPDIR}/curl.argv" MOCK_CURL_STDIN="${BATS_TEST_TMPDIR}/curl.stdin"
   export _REX_RESTART_CURL="${BATS_TEST_TMPDIR}/curl"
   make_curl_stub
+}
+
+# wait_until <command...>: run the command every 0.1 s until it succeeds; rc 1 after about 20 s.
+# A signal test waits for evidence that the worker reached the state it signals. A fixed delay
+# instead fails when a loaded machine has not started the worker yet.
+wait_until() {
+  local _i
+  for _i in $(seq 1 200); do
+    "$@" && return 0
+    sleep 0.1
+  done
+  printf 'timed out waiting for: %s\n' "$*" >&2
+  return 1
+}
+
+# line_count_ge <file> <n>: the file has at least n lines.
+line_count_ge() { [[ -e $1 && "$(wc -l < "$1")" -ge $2 ]]; }
+
+# number_ge <file> <n>: the number the file holds is at least n.
+number_ge() { [[ "$(cat "$1" 2> /dev/null || printf 0)" -ge $2 ]]; }
+
+# gated_stub <path> <real command>: write a stub that touches <path>.ready, waits for <path>.go
+# (about 20 s at most), then runs the real command. The test signals the worker in between.
+gated_stub() {
+  cat > "$1" << STUB
+#!/usr/bin/env bash
+touch "$1.ready"
+for _i in \$(seq 1 200); do [[ -e "$1.go" ]] && break; sleep 0.1; done
+exec "$2" "\$@"
+STUB
+  chmod +x "$1"
 }
 
 # A recording curl stub: one argv word per line in MOCK_CURL_ARGV, stdin in MOCK_CURL_STDIN;
@@ -1178,9 +1210,9 @@ status_seq() {
 }
 
 @test "rex-restart worker: a held lock exits 4 with the lock message and restarts nothing" {
-  ( exec 8> "${_REX_RESTART_LOCK}"; "${_FLOCK_BIN}" -n 8 && sleep 30 ) 3>&- &
+  ( exec 8> "${_REX_RESTART_LOCK}"; "${_FLOCK_BIN}" -n 8 && touch "${BATS_TEST_TMPDIR}/held" && exec sleep 50 ) 3>&- &
   local _holder=$!
-  sleep 0.5
+  wait_until test -e "${BATS_TEST_TMPDIR}/held"
   run_worker
   kill "${_holder}" 2> /dev/null
   [ "${status}" -eq 4 ]
@@ -1473,12 +1505,17 @@ reload_calls() {
 
 @test "rex-restart worker: SIGINT and SIGTERM during the wait cancel with exit 130 and never restart" {
   add_pane u1 100 101 claude '{"records":[{"state":"working","owner":101}]}' "${TRUSTED}"
+  # bash can drop a SIGINT sent to it alone while it runs a $(...), so the signal goes out once
+  # the worker has started its sleep between polls: there it sits in a plain wait.
+  sleep_probe
+  export _REX_RESTART_SLEEP=20
   local _sig
   for _sig in TERM INT; do
+    rm -f "${BATS_TEST_TMPDIR}/sleep-called"
     # a background job starts with SIGINT ignored, which a trap cannot undo
-    env --default-signal=INT "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 1 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
+    PATH="${SLEEP_PATH}" env --default-signal=INT "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 1 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
     local _pid=$!
-    sleep 0.7
+    wait_until test -s "${BATS_TEST_TMPDIR}/sleep-called"
     kill "-${_sig}" "${_pid}"
     local _rc=0
     wait "${_pid}" || _rc=$?
@@ -1573,17 +1610,13 @@ STUB
 
 @test "rex-restart worker: a SIGTERM during the first stale check cancels with exit 130" {
   local _w="${BATS_TEST_TMPDIR}/sc-slow"
-  cat > "${_w}" << STUB
-#!/usr/bin/env bash
-sleep 1
-exec "${REPO_ROOT}/tests/stubs/rex-restart-systemctl" "\$@"
-STUB
-  chmod +x "${_w}"
+  gated_stub "${_w}" "${REPO_ROOT}/tests/stubs/rex-restart-systemctl"
   export _REX_SYSTEMCTL_BIN="${_w}"
   "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 1 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
   local _pid=$!
-  sleep 0.3
+  wait_until test -e "${_w}.ready"
   kill -TERM "${_pid}"
+  touch "${_w}.go"
   local _rc=0
   wait "${_pid}" || _rc=$?
   [ "${_rc}" -eq 130 ]
@@ -1628,15 +1661,17 @@ STUB
   chmod +x "${_sc}"
   export _REX_SYSTEMCTL_BIN="${_sc}"
   sleep_probe
-  PATH="${SLEEP_PATH}" "${SCRIPT}" --worker --run t --poll 1 --timeout 3 --verify 1 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > /dev/null 2>&1 3>&- &
+  PATH="${SLEEP_PATH}" "${SCRIPT}" --worker --run t --poll 1 --timeout 40 --verify 1 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > /dev/null 2>&1 3>&- &
   local _pid=$! _i _held=0 _link
-  for _i in $(seq 1 40); do
+  # Until the lock was seen 20 times and the worker has slept: about 20 s at most.
+  for _i in $(seq 1 400); do
     _link="$(readlink "/proc/${_pid}/fd/8" 2> /dev/null || true)"
     [[ ${_link} == "${_REX_RESTART_LOCK}" ]] && _held=$((_held + 1))
     [[ -z ${_link} || ${_link} == "${_REX_RESTART_LOCK}" ]] || { kill "${_pid}"; false; }
+    [[ ${_held} -lt 20 || ! -s "${BATS_TEST_TMPDIR}/sleep-called" ]] || break
     sleep 0.05
   done
-  kill "${_pid}" 2> /dev/null || true # the worker may already have ended on a loaded box
+  kill "${_pid}" 2> /dev/null || true
   wait "${_pid}" 2> /dev/null || true
   [ "${_held}" -gt 0 ]
   [ ! -e "${_kids}" ]
@@ -1746,17 +1781,13 @@ STUB
 
 @test "rex-restart worker: a SIGTERM while the flock runs cancels with exit 130" {
   local _fl="${BATS_TEST_TMPDIR}/flock-slow"
-  cat > "${_fl}" << STUB
-#!/usr/bin/env bash
-sleep 1
-exec "$(command -v flock)" "\$@"
-STUB
-  chmod +x "${_fl}"
+  gated_stub "${_fl}" "$(command -v flock)"
   export _FLOCK_BIN="${_fl}"
   "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 1 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
   local _pid=$!
-  sleep 0.3
+  wait_until test -e "${_fl}.ready"
   kill -TERM "${_pid}"
+  touch "${_fl}.go"
   local _rc=0
   wait "${_pid}" || _rc=$?
   [ "${_rc}" -eq 130 ]
@@ -2047,13 +2078,10 @@ UUID_BAD='abc-123;touch x'
 @test "rex-restart verify: a stop after the restart exits 5 with the restarted result and posts once" {
   ntfy_cfg
   set_show_after failed
-  env --default-signal=INT "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 20 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
-  local _pid=$! _i _rc=0
-  for _i in $(seq 1 100); do
-    command grep -q -- ' restart rex.service' "${MOCK_CALLS_FILE}" && break
-    sleep 0.1
-  done
-  sleep 0.3
+  export MOCK_RR_SHOW_SLOW=0:0 # counts the post-restart show calls and slows none
+  env --default-signal=INT "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 40 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
+  local _pid=$! _rc=0
+  wait_until number_ge "${MOCK_CALLS_FILE}.showcount" 1
   kill -TERM "${_pid}"
   wait "${_pid}" || _rc=$?
   [ "${_rc}" -eq 5 ]
@@ -2066,7 +2094,7 @@ UUID_BAD='abc-123;touch x'
   add_pane u1 100 101 claude '{"records":[{"state":"working","owner":101}]}' "${TRUSTED_ABC}"
   setsid "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 1 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
   local _pid=$! _rc=0
-  sleep 0.8
+  wait_until command grep -qs -- 'waiting on' "${BATS_TEST_TMPDIR}/w.log"
   kill -TERM -- "-$(ps -o pgid= -p "${_pid}" | tr -d ' ')"
   wait "${_pid}" || _rc=$?
   [ "${_rc}" -eq 130 ]
@@ -2214,23 +2242,16 @@ WRAP
 
 U1=0a1b2c3d-0000-4000-8000-000000000001
 
-# wait_restart_call: until the systemctl stub has logged the restart call (about 10 s at most).
-wait_restart_call() {
-  local _i
-  for _i in $(seq 1 100); do
-    command grep -q -- ' restart rex.service' "${MOCK_CALLS_FILE}" && return 0
-    sleep 0.1
-  done
-  return 1
-}
+# wait_restart_call: until the systemctl stub has logged the restart call.
+wait_restart_call() { wait_until command grep -q -- ' restart rex.service' "${MOCK_CALLS_FILE}"; }
 
 @test "rex-restart verify: a stop during verify reports the missing pane and its resume command" {
   add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
   rm -f "${_REX_PROC_ROOT}/101/cmdline"
-  env --default-signal=INT "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 20 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
+  export MOCK_RR_SHOW_SLOW=0:0 # counts the post-restart show calls and slows none
+  env --default-signal=INT "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 40 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
   local _pid=$! _rc=0
-  wait_restart_call
-  sleep 0.5
+  wait_until number_ge "${MOCK_CALLS_FILE}.showcount" 1
   kill -TERM "${_pid}"
   wait "${_pid}" || _rc=$?
   [ "${_rc}" -eq 5 ]
@@ -2242,11 +2263,10 @@ wait_restart_call() {
 @test "rex-restart verify: a stop during the restart call exits 5, reports every pane missing and posts once" {
   ntfy_cfg
   add_pane u1 100 101 claude "${DONE1}" "${TRUSTED_ABC}"
-  export MOCK_RR_RESTART_SLEEP=2
+  export MOCK_RR_RESTART_SLEEP=30 # the group stop ends it
   setsid "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 20 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
   local _pid=$! _rc=0
   wait_restart_call
-  sleep 0.3
   kill -TERM -- "-$(ps -o pgid= -p "${_pid}" | tr -d ' ')"
   wait "${_pid}" || _rc=$?
   [ "${_rc}" -eq 5 ]
@@ -2258,18 +2278,20 @@ wait_restart_call() {
 }
 
 @test "rex-restart verify: a stop ends the pending verify sleep at once" {
-  export _REX_RESTART_SLEEP=3
+  sleep_probe
+  export _REX_RESTART_SLEEP=4
   set_show_after failed
-  env --default-signal=INT "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 20 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
+  PATH="${SLEEP_PATH}" env --default-signal=INT "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 40 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
   local _pid=$! _rc=0 _t0 _t1
-  wait_restart_call
-  sleep 0.5
+  # The first sleep is between the two idle polls, the second is verify's.
+  wait_until line_count_ge "${BATS_TEST_TMPDIR}/sleep-called" 2
+  command grep -q -- ' restart rex.service' "${MOCK_CALLS_FILE}"
   _t0="${EPOCHREALTIME}"
   kill -TERM "${_pid}"
   wait "${_pid}" || _rc=$?
   _t1="${EPOCHREALTIME}"
   [ "${_rc}" -eq 5 ]
-  awk -v a="${_t0}" -v b="${_t1}" 'BEGIN { exit !(b - a < 1.5) }'
+  awk -v a="${_t0}" -v b="${_t1}" 'BEGIN { exit !(b - a < 3) }'
 }
 
 @test "rex-restart verify: the worker waits for a slow tee, so the log ends with the result line" {
@@ -2327,15 +2349,11 @@ wait_restart_call() {
 # stop_in_pass2 <slow show call>: run the worker with the n-th post-restart `show` slow, then
 # signal its whole process group while that call (the second verify pass) runs. Sets _rc.
 stop_in_pass2() {
-  export MOCK_RR_SHOW_SLOW="$1:3"
-  setsid "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 20 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
-  local _pid=$! _i
+  export MOCK_RR_SHOW_SLOW="$1:30" # the group stop ends it
+  setsid "${SCRIPT}" --worker --run t --poll 1 --timeout 30 --verify 40 --log "${BATS_TEST_TMPDIR}/w.log" < /dev/null > "${BATS_TEST_TMPDIR}/w.out" 2>&1 3>&- &
+  local _pid=$!
   _rc=0
-  for _i in $(seq 1 100); do
-    [[ "$(cat "${MOCK_CALLS_FILE}.showcount" 2> /dev/null || printf 0)" -ge "$1" ]] && break
-    sleep 0.1
-  done
-  sleep 0.2
+  wait_until number_ge "${MOCK_CALLS_FILE}.showcount" "$1"
   kill -TERM -- "-$(ps -o pgid= -p "${_pid}" | tr -d ' ')"
   wait "${_pid}" || _rc=$?
 }
