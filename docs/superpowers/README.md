@@ -230,6 +230,7 @@ Master status index for all specs and implementation plans in this directory.
 | 2026-12-22 | rex-safe-restart | [spec](specs/2026-12-22-rex-safe-restart-design.md), [plan](plans/2026-12-23-rex-safe-restart.md) | Done — merged as dotfiles#567 (fc3cb26b) 2026-12-23. `bin/rex-restart` + `lib/rex_restart.sh`: confirm at a terminal, detached worker waits for every Claude pane idle, one restart (daemon-reload first when the unit changed), verify and report to log and ntfy; keychain in a systemd scope; V1-V4 pass, V5/V6 post-merge. |
 | 2026-12-22 | rex-session-backend | [spec](specs/2026-12-22-rex-session-backend-design.md), [plan](plans/2026-12-22-rex-session-backend-pr1.md) | PR1 Done (dotfiles#566); flip, cutover and PR2 (retire tmux) pending |
 | 2026-12-22 | rex-apt-keyring-dependency | [spec](specs/2026-12-22-rex-apt-keyring-dependency-design.md), [plan](plans/2026-12-22-rex-apt-keyring-dependency.md) | Done (dotfiles#565) |
+| 2026-12-23 | ssh-audit-algs | [spec](specs/2026-12-23-ssh-audit-algs-design.md) | Pending — `ssh-crypto-audit --algs` prints the negotiated algorithm names |
 
 ---
 
