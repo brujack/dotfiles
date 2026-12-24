@@ -1592,7 +1592,7 @@ EOF
   mkdir -p "${TMPDIR_TEST}/.ssh" "${TMPDIR_TEST}/.config"
   # Create a real file for each expected link target, then symlink it
   local _links=(
-    ".zshrc" ".zprofile" ".zshenv" ".vimrc" ".tmux.conf" ".gitconfig"
+    ".zshrc" ".zprofile" ".zshenv" ".vimrc" ".tmux.conf" ".gemrc" ".gitconfig"
   )
   local _f
   for _f in "${_links[@]}"; do
@@ -1631,7 +1631,7 @@ EOF
   export MACOS=1
   unset LINUX
   mkdir -p "${TMPDIR_TEST}/.ssh" "${TMPDIR_TEST}/.config"
-  local _links=(".zshrc" ".zprofile" ".vimrc" ".tmux.conf" ".gitconfig") _f
+  local _links=(".zshrc" ".zprofile" ".vimrc" ".tmux.conf" ".gemrc" ".gitconfig") _f
   for _f in "${_links[@]}"; do
     touch "${TMPDIR_TEST}/src_${_f}"
     ln -s "${TMPDIR_TEST}/src_${_f}" "${TMPDIR_TEST}/${_f}"
@@ -1658,7 +1658,7 @@ EOF
   export MACOS=1
   unset LINUX
   mkdir -p "${TMPDIR_TEST}/.ssh" "${TMPDIR_TEST}/.config"
-  local _links=(".zshrc" ".zprofile" ".zshenv" ".vimrc" ".tmux.conf" ".gitconfig") _f
+  local _links=(".zshrc" ".zprofile" ".zshenv" ".vimrc" ".tmux.conf" ".gemrc" ".gitconfig") _f
   for _f in "${_links[@]}"; do
     touch "${TMPDIR_TEST}/src_${_f}"
     ln -s "${TMPDIR_TEST}/src_${_f}" "${TMPDIR_TEST}/${_f}"
@@ -1672,6 +1672,12 @@ EOF
   run _doctor_check_symlinks
   [[ "$output" == *"[FAIL]"*"~/.ssh/known_hosts_fleet: symlink missing"* ]]
   [[ "$output" != *"~/.ssh/config: "* ]]
+}
+
+@test "_doctor_check_symlinks reports a missing ~/.gemrc" {
+  export HOME="${TMPDIR_TEST}"
+  run _doctor_check_symlinks
+  [[ "$output" == *"[FAIL]"*"~/.gemrc: symlink missing"* ]]
 }
 
 @test "_doctor_check_symlinks fails when symlink is broken" {
