@@ -314,6 +314,11 @@ Each repo under active work has a tmux session running `claude --remote-control`
   pulls from GitHub before it links the file. If it does, compare the key with the `ssh_keys` at
   <https://api.github.com/meta> before changing anything. If GitHub rotates the key, update both
   `.ssh/known_hosts_fleet` and `powershell/bootstrap.ps1`.
+- `ssh` accepts only the RSA host keys of the infrastructure servers, from `.ssh/known_hosts_fleet`.
+  Its `@revoked` lines are their retired keys, which `ssh` refuses even where
+  `~/.ssh/known_hosts` still trusts them. To retire a key, add the new trusted line, the
+  `@revoked` line and the `HostKeyAlgorithms` pin in `.ssh/config` in one commit: a client
+  without the pin can pick a revoked key that the server still serves, and is refused.
 
 Design: `docs/superpowers/specs/2026-11-19-repo-session-management-design.md`; Rex backend:
 `docs/superpowers/specs/2026-12-22-rex-session-backend-design.md`.
