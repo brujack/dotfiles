@@ -48,6 +48,7 @@ fixture() {
     '  [ ${#lines[@]} -eq 2 ] && [ -n c ]' \
     "  [ \"\$a\" = 'x]' ] && [ -n c ]" \
     "  [ \"\$a\" = '\"' ] && [ -n \"\$b\" ]" \
+    "  [ \"\$a\" = '\\' ] && [ -n c ]" \
     '  [[ $# -gt 0 ]] && [ ${#a} -gt 0 ]' \
     '  [[ $a == [xy]z ]] && [[ -n c ]]' \
     '  [[ "$a" =~ ^[[:digit:]]+$ ]] && [[ -n $b ]]' \
@@ -101,6 +102,10 @@ fixture() {
   run bash "${SCANNER}" "${BATS_TEST_TMPDIR}/open.bats" "${BATS_TEST_TMPDIR}/next.bats"
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"next.bats:1: "* ]]
+  printf '  [ -n a ] && [ -n b ] \\\n' > "${BATS_TEST_TMPDIR}/open.bats"
+  run bash "${SCANNER}" "${BATS_TEST_TMPDIR}/open.bats"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"open.bats:1: "* ]]
 }
 
 @test "conditions, actions, handled failures and one [[ A && B ]] are accepted" {

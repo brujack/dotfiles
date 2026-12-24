@@ -35,7 +35,6 @@ function joined(s,    n, i, part) {
   for (i = 1; i <= n; i++) {
     gsub(/[ \t]+/, "", part[i])
     sub(/^(do|then|else|\{)/, "", part[i])
-    sub(/\}$/, "", part[i])
     if (part[i] ~ /^!*T(&&!*T)+$/) return 1
   }
   return 0
