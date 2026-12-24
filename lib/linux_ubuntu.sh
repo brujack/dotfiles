@@ -2685,7 +2685,7 @@ _install_ubuntu_tfenv() {
 _install_ubuntu_misc() {
   # rc 1 when yq, opentofu or the nala install failed; each is
   # named in a warning and the rest are still attempted. dotnet, tflint, tfsec,
-  # tfenv and nala autoremove are advisory.
+  # session-manager-plugin, tfenv and nala autoremove are advisory.
   local _misc_rc=0
   if [[ -n ${HAS_DEVTOOLS} ]]; then
     printf "Installing yq\\n"

@@ -184,6 +184,9 @@ TFSEC_SHA256_ARM64="7b872b0e8f398abebc21ab78f6c0535029ff649f0d18f0f3454a01bece30
 # anchored skip-check version regex from this same value (^<ver>$). Bumped by hand: AWS publishes
 # no checksum, so before pinning a new one check each .deb against the .deb.sig beside it with the
 # key 7959637124CE093AD501D47A2C4D4AFF6F6757EE from the plugin's "verify the signature" page.
+# The build ships with post-quantum TLS off: whatever runs `aws ssm start-session` must export
+# GODEBUG=tlsmlkem=1, or its tunnel to AWS is classical (handshakes recorded 2026-12-24). Record
+# one again at a bump.
 SESSION_MANAGER_PLUGIN_VER="1.2.936.0"
 SESSION_MANAGER_PLUGIN_SHA256_AMD64="f042771a760edf8397c05bcd163179b60016ef2c374cab8df3d9da91e5da6200"
 SESSION_MANAGER_PLUGIN_SHA256_ARM64="487b4480f4f15855f2fe92c83688e727adabd8eba13b89b7e919318cb3c6ca35"
