@@ -1,4 +1,4 @@
-# Linked to ~/.gemrc. No ri or rdoc pages for installed gems: nobody read them, and on the Studio
+# Linked to ~/.gemrc. No ri or rdoc pages for installed gems: on the Studio
 # they grew to about 14 million files that Backblaze listed on every scan (2026-12-24). For one
 # gem's docs, run `gem rdoc <gem>`.
 gem: --no-document
