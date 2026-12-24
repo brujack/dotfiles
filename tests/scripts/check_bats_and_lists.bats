@@ -34,7 +34,24 @@ fixture() {
     '  [ -n a ] && [ -n b ]   # both are set' \
     '  [ -n a ] && [ -n b ];' \
     '  { [ -n a ] && [ -n b ]; }' \
-    $'\t[ -n a ] && [ -n b ]'; do
+    $'\t[ -n a ] && [ -n b ]' \
+    '  [ -n a ]&&[ -n b ]' \
+    '  [ -n a ] && [ -n b ]; true' \
+    '  true; [ -n a ] && [ -n b ]' \
+    '  for i in 1 2; do [ "$i" -eq 2 ] && [ 1 -eq 1 ]; done' \
+    '  if true; then [ -n a ] && [ -n b ]; else [ -n c ]; fi' \
+    '  if true; then true; else [ -n a ] && [ -n b ]; fi' \
+    '  [ "a\"]" = b ] && [ -n c ]' \
+    '  [ "$a" = \" ] && [ -n "$b" ]' \
+    '  [ "${a[0]}" = b ] && [ -n c ]' \
+    '  [ ${a[0]} = b ] && [ -n c ]' \
+    '  [ ${#lines[@]} -eq 2 ] && [ -n c ]' \
+    "  [ \"\$a\" = 'x]' ] && [ -n c ]" \
+    "  [ \"\$a\" = '\"' ] && [ -n \"\$b\" ]" \
+    '  [[ $# -gt 0 ]] && [ ${#a} -gt 0 ]' \
+    '  [[ $a == [xy]z ]] && [[ -n c ]]' \
+    '  [[ "$a" =~ ^[[:digit:]]+$ ]] && [[ -n $b ]]' \
+    '  [[ a == a && b == b ]] && [ -n c ]'; do
     fixture "${line}"
     run bash "${SCANNER}" "${FIX}"
     [ "${status}" -eq 1 ] || { printf 'accepted: %s\n' "${line}"; return 1; }
@@ -52,6 +69,38 @@ fixture() {
   run bash "${SCANNER}" "${FIX}"
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"${FIX}:3: "* ]]
+  fixture '  [ -n a ] \' '    && [ -n b ]'
+  run bash "${SCANNER}" "${FIX}"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"${FIX}:3: "* ]]
+  fixture '  [ -n a ] && # why' '    [ -n b ]'
+  run bash "${SCANNER}" "${FIX}"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"${FIX}:3: "* ]]
+}
+
+@test "a finished list or a comment never hides or moves the next finding" {
+  fixture '  [ -n a ] &&' '    touch x' '  [ -n b ] && [ -n c ]'
+  run bash "${SCANNER}" "${FIX}"
+  [ "${status}" -eq 1 ]
+  [ "$(printf '%s\n' "${output}" | command grep -c '\.bats:')" -eq 1 ]
+  [[ "${output}" == *"${FIX}:5: [ -n b ] && [ -n c ]"* ]]
+  fixture '  # chain with &&' '  [ -n b ] && [ -n c ]'
+  run bash "${SCANNER}" "${FIX}"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"${FIX}:4: "* ]]
+}
+
+@test "a list left open at the end of a file does not join the next file" {
+  printf '  [ -n a ] &&\n' > "${BATS_TEST_TMPDIR}/open.bats"
+  printf '  [ -n b ]\n' > "${BATS_TEST_TMPDIR}/next.bats"
+  run bash "${SCANNER}" "${BATS_TEST_TMPDIR}/open.bats" "${BATS_TEST_TMPDIR}/next.bats"
+  [ "${status}" -eq 0 ]
+  printf '  [ -n a ] && [ -n b ] &&\n' > "${BATS_TEST_TMPDIR}/open.bats"
+  printf '  [ -n c ] && [ -n d ]\n' > "${BATS_TEST_TMPDIR}/next.bats"
+  run bash "${SCANNER}" "${BATS_TEST_TMPDIR}/open.bats" "${BATS_TEST_TMPDIR}/next.bats"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"next.bats:1: "* ]]
 }
 
 @test "conditions, actions, handled failures and one [[ A && B ]] are accepted" {
@@ -64,6 +113,12 @@ fixture() {
     '  [ -n a ] && [ -n b ] || return 1' \
     '  [ -n a ] && [ -n b ] && touch x' \
     '  [ -n a ] && touch x' \
+    '  [ -n a ] && grep -q x f' \
+    '  _both() { [ -n a ] && [ -n b ]; }' \
+    '  if [ -n a ] && [ -n b ]' \
+    '  echo "[ -n a ] && [ -n b ]"' \
+    '  true # [ -n a ] && [ -n b ]' \
+    '  [ -n a ] || [ -n b ]' \
     '  # [ -n a ] && [ -n b ]' \
     "  run bash -c '[ -n a ] && [ -n b ]'" \
     '  [[ "${output}" == *"[ -n a ] && [ -n b ]"* ]]' \
@@ -90,6 +145,13 @@ fixture() {
   run bash "${SCANNER}" "${FIX}" "${BATS_TEST_TMPDIR}/absent.bats"
   [ "${status}" -eq 2 ]
   [[ "${output}" == *'absent.bats'* ]]
+  run bash "${SCANNER}" "${BATS_TEST_TMPDIR}"
+  [ "${status}" -eq 2 ]
+  [ "$(id -u)" -eq 0 ] && skip "root reads every file"
+  chmod 000 "${FIX}"
+  run bash "${SCANNER}" "${FIX}"
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"cannot read ${FIX}"* ]]
 }
 
 @test "the repo's own bats files are clean, and the count is not zero" {
@@ -109,4 +171,16 @@ fixture() {
   run make --no-print-directory lint "BATS_AND_SCANNER=${stub}" SHELLCHECK= ZSH_FILES=.zshenv SHELL_FILES=scripts/pre-push
   [ "${status}" -ne 0 ]
   [[ "${output}" =~ scanner\ ran\ with\ [1-9][0-9]+\ files ]]
+}
+
+@test "with every other tool present, REQUIRE_TOOLS=1 fails lint for each absent scanner alone" {
+  cd "${REPO_ROOT}" || return 1
+  local var
+  for var in BATS_AND_SCANNER LIB_TRAP_SCANNER; do
+    run env REQUIRE_TOOLS=1 make --no-print-directory lint "${var}=${BATS_TEST_TMPDIR}/absent.sh" SHELLCHECK=1 SHELL_FILES=scripts/pre-push BATS_FILES=tests/makefile_scope.bats ZSH_FILES=.zshenv
+    [ "${status}" -ne 0 ] || { printf 'passed without %s\n%s\n' "${var}" "${output}"; return 1; }
+    [[ "${output}" == *'absent.sh missing and REQUIRE_TOOLS=1'* ]]
+  done
+  run env REQUIRE_TOOLS=1 make --no-print-directory lint SHELLCHECK=1 SHELL_FILES=scripts/pre-push BATS_FILES=tests/makefile_scope.bats ZSH_FILES=.zshenv
+  [ "${status}" -eq 0 ]
 }
