@@ -546,3 +546,19 @@ done`. A background subagent keeps the pane `working`, as a background shell doe
 - V4: Pass after one finding (2026-12-23, workstation, branch at 29bb5261): dry run logged v4-busy busy, reached the dry-run line at 48 s, exit 0, ntfy message read back; missing-NTFY_URL silent skip fixed per the R18 amendment; spec Gate results V4.
 - V5: no evidence recorded
 - V6: no evidence recorded
+
+## Measurement: dropped SIGINT (2026-12-24)
+
+Evidence for the R14 amendment. bash 5.3.9 on `claude`; a script with `trap 'exit 130' INT TERM`
+runs one command in a loop for 2 s and gets one signal at a random moment within its first
+100 ms. "Lost" means that the loop ran to its end. 600 runs per cell, 20 at a time on 16 CPUs.
+
+| Command in the loop | SIGINT to the group | SIGINT to the shell alone | SIGTERM, either way |
+| ------------------- | ------------------- | ------------------------- | ------------------- |
+| `x=$(:)`            | 135                 | 128                       | 0                   |
+| `x=$(/bin/true)`    | 82                  | 79                        | 0                   |
+| `x=$(sleep 0.05)`   | 0                   | 2                         | 0                   |
+| `/bin/true`         | 0                   | 0                         | 0                   |
+
+A terminal's Ctrl-C is the group case. A trap that only sets a flag loses the signal too: 20 of 400
+with `x=$(:)`.
