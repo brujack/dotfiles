@@ -217,7 +217,8 @@ _lua_has_line() { command grep -qxE -e "$2" "${REPO_ROOT}/config/rex/$1"; }
   local _b _c
   _b="$(command grep -n '^rex\.bind(' "${REPO_ROOT}/config/rex/init.lua" | tail -n 1 | cut -d: -f1)"
   _c="$(command grep -n '^local ok, err = pcall(require, "clients")$' "${REPO_ROOT}/config/rex/init.lua" | cut -d: -f1)"
-  [ -n "${_b}" ] && [ -n "${_c}" ]
+  [ -n "${_b}" ]
+  [ -n "${_c}" ]
   [ "${_c}" -gt "${_b}" ]
 }
 

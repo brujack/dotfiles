@@ -38,13 +38,15 @@ setup() {
   cat > "${_SYSTEMCTL_BIN}" << EOF
 #!/bin/sh
 printf 'systemctl %s\n' "\$*" >> "${CALLS}"
-[ "\$1" = "is-enabled" ] && [ -f "${STUB_DIR}/enabled.\$2" ]
+[ "\$1" = "is-enabled" ] || exit 1
+[ -f "${STUB_DIR}/enabled.\$2" ]
 EOF
   # launchctl: print succeeds when ${STUB_DIR}/launchd exists.
   cat > "${_SSHD_LAUNCHCTL_BIN}" << EOF
 #!/bin/sh
 printf 'launchctl %s\n' "\$*" >> "${CALLS}"
-[ "\$1" = "print" ] && [ -f "${STUB_DIR}/launchd" ]
+[ "\$1" = "print" ] || exit 1
+[ -f "${STUB_DIR}/launchd" ]
 EOF
   chmod +x "${_SYSTEMCTL_BIN}" "${_SSHD_LAUNCHCTL_BIN}"
   unset MACOS LINUX

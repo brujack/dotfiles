@@ -558,7 +558,7 @@ Every bats invocation, `make` or a direct `bats tests/x.bats`, runs under a thro
 make test          # lint + Python tests + all BATS tests (parallel; override with JOBS=N, force serial with HAVE_PARALLEL=)
 make test-unit     # unit + profiles tests only (faster)
 make test-python   # the Python helper suites only (tests/test_*.py)
-make lint          # syntax + shellcheck only (shellcheck runs JOBS parallel workers)
+make lint          # syntax, shellcheck (JOBS parallel workers), lib EXIT-trap and bats joined-check scans
 make bash-coverage # measure bash line coverage (PS4 xtrace, parallel under JOBS); CI gates at 91%
 make install-hooks # install pre-commit hook (runs lint + ggshield before each commit)
 make sync-requirements-ci  # render the five requirements-ci*.txt files from uv.lock's groups
@@ -592,7 +592,7 @@ for that reason.
 
 Run `make install-hooks` once per checkout. The hook runs before every `git commit`:
 
-1. `make lint` — syntax check + shellcheck; blocks the commit on failure
+1. `make lint` — syntax check, shellcheck and two scans; blocks the commit on failure
 2. `ggshield secret scan pre-commit` — scans staged changes for secrets before they leave the machine; requires [GitGuardian CLI](https://docs.gitguardian.com/ggshield-docs/getting-started) (`brew install gitguardian/tap/ggshield` + `ggshield auth login`); skipped with a loud `SECRET SCAN DID NOT RUN` warning if not installed or if the credential is bad (scan exit 3); a found secret, an unreachable GitGuardian (exit 4) or any other scan failure blocks the commit
 
 This is the last line of defence before code reaches the remote. The CI `secret-scan` job (gitleaks) is a backstop, not a substitute.

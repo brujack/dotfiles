@@ -3399,8 +3399,12 @@ _HC_CONFFILE='[-o][Dpkg::Options::=--force-confdef][-o][Dpkg::Options::=--force-
   _d="$(_hc_pos "$output" "MARK packer=${PACKER_VER}-*")"
   _e="$(_hc_pos "$output" "hashicorp: installing vagrant ${VAGRANT_VER}")"
   _f="$(_hc_pos "$output" "MARK vagrant=${VAGRANT_VER}-*")"
-  [ "${_a}" -ge 0 ] && [ "${_a}" -lt "${_b}" ] && [ "${_b}" -lt "${_c}" ]
-  [ "${_c}" -lt "${_d}" ] && [ "${_d}" -lt "${_e}" ] && [ "${_e}" -lt "${_f}" ]
+  [ "${_a}" -ge 0 ]
+  [ "${_a}" -lt "${_b}" ]
+  [ "${_b}" -lt "${_c}" ]
+  [ "${_c}" -lt "${_d}" ]
+  [ "${_d}" -lt "${_e}" ]
+  [ "${_e}" -lt "${_f}" ]
 }
 
 @test "_install_ubuntu_hashicorp: the source line is arch, keyring and codename from dpkg and lsb_release, and lives outside /etc/apt" {

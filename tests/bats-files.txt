@@ -10,6 +10,7 @@ tests/scripts/auto_merge_merge.bats
 tests/scripts/bash_tracer.bats
 tests/scripts/bats_shard.bats
 tests/scripts/cadence_notify.bats
+tests/scripts/check_bats_and_lists.bats
 tests/scripts/check_bats_manifest.bats
 tests/scripts/check_lib_exit_traps.bats
 tests/scripts/check_requirements_install.bats

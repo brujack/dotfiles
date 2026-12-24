@@ -632,7 +632,9 @@ _assert_rex_failed_clean() {
   _cs="$(grep -n '^codesign --verify --strict -R=anchor apple generic and certificate leaf\[subject.OU\] = "AG92C3PT77" .*/Rex.dmg$' "${REX_CALLS}" | head -1 | cut -d: -f1)"
   _sp="$(grep -n '^spctl -a -t open --context context:primary-signature .*/Rex.dmg$' "${REX_CALLS}" | head -1 | cut -d: -f1)"
   _at="$(grep -n '^diskutil image attach ' "${REX_CALLS}" | head -1 | cut -d: -f1)"
-  [ -n "${_cs}" ] && [ -n "${_sp}" ] && [ -n "${_at}" ]
+  [ -n "${_cs}" ]
+  [ -n "${_sp}" ]
+  [ -n "${_at}" ]
   [ "${_cs}" -lt "${_sp}" ]
   [ "${_sp}" -lt "${_at}" ]
 }
