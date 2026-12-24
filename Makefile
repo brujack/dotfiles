@@ -33,6 +33,7 @@ PYTHON3 := $(shell command -v python3 2>/dev/null)
 # A make variable, not a literal, so a test can name a missing path and reach
 # the skip and refusal branches without touching the tracked file.
 LIB_TRAP_SCANNER := scripts/check-lib-exit-traps.sh
+BATS_AND_SCANNER := scripts/check-bats-and-lists.sh
 
 # Every tool guard below skips rather than fails, so a machine without the tool
 # can still commit the change that installs it. CI provides each tool (an
@@ -132,7 +133,7 @@ help:
 	@printf "  make test              Run all BATS tests\n"
 	@printf "  make test-prereqs      Run the non-bats half of make test (lint, lock and requirements drift, python, CLAUDE.md budget)\n"
 	@printf "  make test-unit         Run unit tests only\n"
-	@printf "  make lint              bash -n + ShellCheck over SHELL_FILES, zsh -n over ZSH_FILES, lib EXIT-trap ratchet\n"
+	@printf "  make lint              bash -n + ShellCheck over SHELL_FILES, zsh -n over ZSH_FILES, lib EXIT-trap ratchet, bats joined-check scan\n"
 	@printf "  make bash-coverage     Measure bash line coverage via PS4 xtrace tracer\n"
 	@printf "  make install-hooks     Install pre-commit and pre-push hooks (run once per checkout)\n"
 	@printf "  make sync-requirements-ci  Render the five CI requirements files from uv.lock\n"
@@ -195,6 +196,14 @@ lint:
 	  failed=1; \
 	else \
 	  printf "%s missing, skipping (restore it: git checkout %s)\n" "$(LIB_TRAP_SCANNER)" "$(LIB_TRAP_SCANNER)"; \
+	fi; \
+	if [ -f "$(BATS_AND_SCANNER)" ]; then \
+	  bash "$(BATS_AND_SCANNER)" $(BATS_FILES) || failed=1; \
+	elif [ "$${REQUIRE_TOOLS:-}" = 1 ]; then \
+	  printf "%s missing and REQUIRE_TOOLS=1: refusing to skip the bats joined-check scan (a tracked file; restore it: git checkout %s)\n" "$(BATS_AND_SCANNER)" "$(BATS_AND_SCANNER)"; \
+	  failed=1; \
+	else \
+	  printf "%s missing, skipping (restore it: git checkout %s)\n" "$(BATS_AND_SCANNER)" "$(BATS_AND_SCANNER)"; \
 	fi; \
 	exit $$failed
 

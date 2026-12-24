@@ -260,7 +260,8 @@ EOF
   local _with="${output}" _with_status="${status}"
   run zsh -c "export _OVERRIDE_RBENV_BINARY='/nonexistent/rbenv'; ${_snippet}"
   rm -rf "${_tmp_dir}"
-  [ "${_with_status}" -eq 0 ] && [ "$status" -eq 0 ]
+  [ "${_with_status}" -eq 0 ]
+  [ "$status" -eq 0 ]
   [ "${_with}" = "1" ]      # the binary IS reachable when present — proves the branch runs
   [ "$output" = "unset" ]   # the guard assertion: absent binary -> no init call
 }
@@ -289,7 +290,8 @@ EOF
   local _with="${output}" _with_status="${status}"
   run zsh -c "unset HAS_DEVTOOLS; ${_snippet}"
   rm -rf "${_tmp_dir}"
-  [ "${_with_status}" -eq 0 ] && [ "$status" -eq 0 ]
+  [ "${_with_status}" -eq 0 ]
+  [ "$status" -eq 0 ]
   [ "${_with}" = "1" ]      # the mock IS reachable — this is what blocks the dedupe
   [ "$output" = "unset" ]   # the guard assertion
 }
