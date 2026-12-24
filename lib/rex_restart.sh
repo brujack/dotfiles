@@ -596,7 +596,9 @@ _rr_cancel_verify() {
   exit 5
 }
 
-# _rr_cancel: the INT/TERM trap (R14); never restarts.
+# _rr_cancel: the INT/TERM trap (R14); never restarts. TERM (`systemctl --user stop`) is the
+# reliable cancel: bash 5.3 can drop a SIGINT that arrives while it runs a $(...), whether the
+# signal went to the shell alone or to its whole process group.
 _rr_cancel() {
   [[ -z ${RR_SLEEP_PID} ]] || kill "${RR_SLEEP_PID}" 2> /dev/null
   printf 'rex-restart: cancelled; restarted nothing\n' >&2
