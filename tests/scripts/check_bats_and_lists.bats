@@ -95,6 +95,13 @@ fixture() {
   [[ "${output}" == *"${FIX}:4: "* ]]
 }
 
+@test "a blank line ends a statement that a backslash continued" {
+  fixture '  [ -n a ] && [ -n b ] \' '' '  touch x'
+  run bash "${SCANNER}" "${FIX}"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"${FIX}:3: "* ]]
+}
+
 @test "a list left open at the end of a file does not join the next file" {
   printf '  [ -n a ] &&\n' > "${BATS_TEST_TMPDIR}/open.bats"
   printf '  [ -n b ]\n' > "${BATS_TEST_TMPDIR}/next.bats"

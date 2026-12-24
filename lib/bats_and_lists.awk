@@ -43,7 +43,7 @@ function finish() {
     printf "%s:%d: %s\n", file, start, text
     bad++
   }
-  code = ""; text = ""; open_and = 0
+  code = ""; text = ""
 }
 
 FNR == 1 { finish(); file = FILENAME }
