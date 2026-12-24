@@ -259,6 +259,8 @@ fleet_ids() {
   # claude and workstation come only from Match lines, studio only from Host.
   [ "$(config_literals | command grep -cxE 'claude|workstation|studio')" -eq 3 ]
   for lit in $(config_literals) github.com example.org; do
+    # lab's host key is read through AWS into its own file; its own test covers it.
+    [[ "${lit}" == lab ]] && continue
     for plat in Darwin Linux; do
       resolve "${plat}" "${lit}"
       [ "${status}" -eq 0 ]
@@ -268,6 +270,42 @@ fleet_ids() {
     done
   done
   [ "${n}" -gt 0 ]
+}
+
+@test "lab goes through the AWS proxy script, trusts only its own host-key file and offers only fleet_rsa" {
+  local plat nl=$'\n' line
+  for plat in Darwin Linux; do
+    resolve "${plat}" lab
+    [ "${status}" -eq 0 ]
+    for line in 'user bruce' 'hostkeyalias lab' 'stricthostkeychecking true' 'updatehostkeys false' \
+      'identitiesonly yes' 'serveraliveinterval 60' 'controlmaster auto' 'controlpersist 3600' \
+      'proxycommand python3 ~/git-repos/personal/terraform_ansible/aws-terraform/lab/bin/ssh_proxy.py %p'; do
+      [[ "${output}" == *"${nl}${line}${nl}"* ]] || { printf 'missing: %s\n%s\n' "${line}" "${output}"; return 1; }
+    done
+    [[ "${output}" =~ ${nl}userknownhostsfile\ [^${nl}\ ]*/\.ssh/known_hosts_lab${nl} ]]
+    [ "$(command grep -c '^identityfile ' <<< "${output}")" -eq 1 ]
+    [[ "${output}" =~ ${nl}identityfile\ [^${nl}\ ]*/\.ssh/fleet_rsa${nl} ]]
+    # ~/.ssh is 0700, so no other user can reach the shared connection's socket.
+    [[ "${output}" =~ ${nl}controlpath\ [^${nl}\ ]*/\.ssh/control-[0-9a-f]+${nl} ]]
+  done
+}
+
+@test "lab negotiates only post-quantum key exchanges" {
+  resolve Linux lab
+  [ "${status}" -eq 0 ]
+  local kex
+  kex="$(sed -n 's/^kexalgorithms //p' <<< "${output}")"
+  [ -n "${kex}" ]
+  [ -z "$(tr ',' '\n' <<< "${kex}" | command grep -vE '^(mlkem768|sntrup761)')" ]
+}
+
+@test "no KexAlgorithms line names an algorithm, because an older ssh then refuses the whole file" {
+  # OpenSSH 9.6 (Ubuntu 24.04) exits 255 for every host on an unknown name, even inside a Host
+  # block that does not match. A removal list is not checked.
+  local lines
+  lines="$(command grep -iE '^[[:space:]]*KexAlgorithms' "${CONFIG}")"
+  [ -n "${lines}" ]
+  [ -z "$(command grep -ivE '^[[:space:]]*KexAlgorithms -' <<< "${lines}")" ]
 }
 
 @test "updatehostkeys is off for every host, so no client learns a host key outside known_hosts_fleet" {

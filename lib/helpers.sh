@@ -984,10 +984,10 @@ _doctor_check_dev_tools() {
   # silently probe from wherever doctor happened to be invoked, letting a
   # project-local version file (e.g. .terraform-version) steer the result,
   # which is exactly the property this arm exists to prevent. An unreadable
-  # HOME fails the OTHER direction: `cd` returns 1 for every tool, and five
+  # HOME fails the OTHER direction: `cd` returns 1 for every tool, and six
   # healthy installs would report "does not run (rc 1)" and send the
   # operator to reinstall them. Neither is a per-tool problem, so this is
-  # one WARN for the whole arm rather than five misleading verdicts.
+  # one WARN for the whole arm rather than six misleading verdicts.
   #
   # `-d` alone only stats the path -- it says nothing about whether IT is
   # traversable, only that it exists and is a directory. A HOME lacking its
@@ -1019,13 +1019,14 @@ _doctor_check_dev_tools() {
   _timeout_bin="$(_doctor_resolve_timeout)"
 
   local _tool _bin _args _rc
-  for _tool in pwsh tflint zig terraform tfsec; do
+  for _tool in pwsh tflint zig terraform tfsec session-manager-plugin; do
     case "${_tool}" in
       pwsh) _args="-NoProfile -Command exit" ;;
       tflint) _args="--version" ;;
       zig) _args="version" ;;
       terraform) _args="version" ;;
       tfsec) _args="--version" ;;
+      session-manager-plugin) _args="--version" ;;
     esac
 
     _bin="$(command -v "${_tool}" 2>/dev/null)"

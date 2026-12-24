@@ -180,6 +180,13 @@ TFLINT_SHA256_DARWIN_ARM64="2496e9cb3d24992d553b45e7c87a0fdc9449ca975233876247a9
 TFSEC_VER="1.28.14"
 TFSEC_SHA256_AMD64="a32d0799bbefababaa4fcd814da9f4d251cd932789590b99d1d5fcb89ace6f68"
 TFSEC_SHA256_ARM64="7b872b0e8f398abebc21ab78f6c0535029ff649f0d18f0f3454a01bece3006a2"
+# read by lib/linux_ubuntu.sh:_install_ubuntu_session_manager_plugin, which also builds the
+# anchored skip-check version regex from this same value (^<ver>$). Bumped by hand: AWS publishes
+# no checksum, so before pinning a new one check each .deb against the .deb.sig beside it with the
+# key 7959637124CE093AD501D47A2C4D4AFF6F6757EE from the plugin's "verify the signature" page.
+SESSION_MANAGER_PLUGIN_VER="1.2.936.0"
+SESSION_MANAGER_PLUGIN_SHA256_AMD64="f042771a760edf8397c05bcd163179b60016ef2c374cab8df3d9da91e5da6200"
+SESSION_MANAGER_PLUGIN_SHA256_ARM64="487b4480f4f15855f2fe92c83688e727adabd8eba13b89b7e919318cb3c6ca35"
 # read by lib/linux_ubuntu.sh:_install_ubuntu_tfenv, tests/setup_env/unit.bats semver check --
 # but only seeds the FIRST install: _install_ubuntu_tfenv gates `tfenv install`/`tfenv use`
 # on `[[ ! -f "${_root}/version" ]]`, so on an already-provisioned box a bump here is a

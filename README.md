@@ -326,6 +326,11 @@ Each repo under active work has a tmux session running `claude --remote-control`
   are never rerouted. If ssh reports `no matching key exchange method found`, the server is too
   old for the post-quantum key exchange: until it is upgraded, add
   `-o KexAlgorithms=+curve25519-sha256` to that one command.
+- On claude and workstation `ssh lab` reaches the AWS lab server, when one is running, through an
+  AWS Session Manager tunnel. The proxy script and the server live in `terraform_ansible`
+  (`aws-terraform/lab`); this repo supplies the `Host lab` entry and the pinned
+  `session-manager-plugin` (`setup_env.sh -t developer`). One connection is shared and stays open
+  for an hour after its last use; `ssh -O exit lab` closes it.
 
 Design: `docs/superpowers/specs/2026-11-19-repo-session-management-design.md`; Rex backend:
 `docs/superpowers/specs/2026-12-22-rex-session-backend-design.md`.

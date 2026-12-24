@@ -2387,7 +2387,9 @@ _install_ubuntu_gui_tools() {
 #
 # Kinds: raw (the download is the binary), zip (member named <name> at the
 # archive root), tarxz and targz (whole archive extracted, then the file named
-# <name> found at any depth; siblings such as uvx are never installed).
+# <name> found at any depth; siblings such as uvx are never installed), and deb
+# (the same, from a package that is unpacked but never installed, so none of its
+# scripts run as root and dpkg does not know about it).
 # The target directory is created as the invoking user before the writability
 # test, so a user-owned directory (e.g. ~/.local/bin) never needs sudo; for an
 # existing /usr/local/bin the mkdir -p is a no-op.
@@ -2464,6 +2466,20 @@ _install_pinned_release_binary() {
       _extracted="$(find "${_tmp}" -type f -name "${_name}" | head -1)"
       if [[ -z "${_extracted}" ]]; then
         log_error "${_name} not found in the extracted archive"
+        rm -rf "${_tmp}"
+        return 1
+      fi
+      ;;
+    deb)
+      # Into its own directory: dpkg-deb -x sets the target's mode from the package.
+      if ! dpkg-deb -x "${_artifact}" "${_tmp}/deb"; then
+        log_error "${_name} deb extraction failed"
+        rm -rf "${_tmp}"
+        return 1
+      fi
+      _extracted="$(find "${_tmp}/deb" -type f -name "${_name}" | head -1)"
+      if [[ -z "${_extracted}" ]]; then
+        log_error "${_name} not found in the extracted package"
         rm -rf "${_tmp}"
         return 1
       fi
@@ -2565,6 +2581,23 @@ _install_ubuntu_tfsec() {
   _install_pinned_release_binary tfsec "${TFSEC_VER}" \
     "${_TFSEC_URL:-https://github.com/aquasecurity/tfsec/releases/download/v${TFSEC_VER}/tfsec-linux-${_LINUX_ARCH}}" \
     "${_sha}" raw "^v${TFSEC_VER//./\\.}$"
+}
+
+# The AWS CLI runs this plugin for `aws ssm start-session`, which `ssh lab` depends on.
+_install_ubuntu_session_manager_plugin() {
+  [[ -n ${HAS_AWS} ]] || return 0
+  local _sha _dir
+  case "${_LINUX_ARCH}" in
+    amd64) _sha="${SESSION_MANAGER_PLUGIN_SHA256_AMD64}"; _dir="ubuntu_64bit" ;;
+    arm64) _sha="${SESSION_MANAGER_PLUGIN_SHA256_ARM64}"; _dir="ubuntu_arm64" ;;
+    *)
+      log_warn "no pinned session-manager-plugin sha256 for ${_LINUX_ARCH}; skipping"
+      return 0
+      ;;
+  esac
+  _install_pinned_release_binary session-manager-plugin "${SESSION_MANAGER_PLUGIN_VER}" \
+    "https://s3.amazonaws.com/session-manager-downloads/plugin/${SESSION_MANAGER_PLUGIN_VER}/${_dir}/session-manager-plugin.deb" \
+    "${_sha}" deb "^${SESSION_MANAGER_PLUGIN_VER//./\\.}$"
 }
 
 # terraform on the Mac and on `workstation` comes from tfenv, not a static
@@ -2709,13 +2742,14 @@ _install_ubuntu_misc() {
     fi
   fi
 
-  # The shellcheck, tflint, tfsec and tfenv installs self-gate on HAS_DEVTOOLS; the uv install is gated by this caller. All are advisory.
+  # The shellcheck, tflint, tfsec and tfenv installs self-gate on HAS_DEVTOOLS and session-manager-plugin on HAS_AWS; the uv install is gated by this caller. All are advisory.
   _install_ubuntu_shellcheck || log_warn "shellcheck install failed; skipping"
   if [[ -n ${HAS_DEVTOOLS} ]]; then
     _install_ubuntu_uv_pinned || log_warn "pinned uv install failed; skipping"
   fi
   _install_ubuntu_tflint || log_warn "tflint install failed; skipping"
   _install_ubuntu_tfsec || log_warn "tfsec install failed; skipping"
+  _install_ubuntu_session_manager_plugin || log_warn "session-manager-plugin install failed; skipping"
   # _install_ubuntu_tfenv always returns 0 (every failure warns internally
   # and returns 0, unlike tflint/tfsec's helper), so this `||` cannot fire
   # today. Kept for parity with the two lines above and as a guard if that

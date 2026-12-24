@@ -5085,6 +5085,7 @@ _gui_env() {
   # tflint/tfsec's real curl+sha256sum path.
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
+  _install_ubuntu_session_manager_plugin() { :; }
   _install_ubuntu_tfenv() { :; }
   run _install_ubuntu_misc
   [ "$status" -eq 0 ]
@@ -5131,6 +5132,7 @@ _gui_env() {
   export HAS_DEVTOOLS=1
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
+  _install_ubuntu_session_manager_plugin() { :; }
   _install_ubuntu_tfenv() { :; }
   run _install_ubuntu_misc
   [ "$status" -eq 0 ]
@@ -5151,6 +5153,7 @@ _gui_env() {
   export _FORCE_OPENTOFU_INSTALL=1
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
+  _install_ubuntu_session_manager_plugin() { :; }
   _install_ubuntu_tfenv() { :; }
   # nala install failure is now fatal for misc; keep this test about dotnet only.
   check_and_install_nala() { return 0; }
@@ -5168,6 +5171,7 @@ _gui_env() {
   export _FORCE_OPENTOFU_INSTALL=1
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
+  _install_ubuntu_session_manager_plugin() { :; }
   _install_ubuntu_tfenv() { :; }
   run _install_ubuntu_misc
   [ "$status" -eq 0 ]
@@ -5190,6 +5194,7 @@ _gui_env() {
   export _FORCE_OPENTOFU_INSTALL=1
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
+  _install_ubuntu_session_manager_plugin() { :; }
   _install_ubuntu_tfenv() { :; }
   run _install_ubuntu_misc
   [ "$status" -eq 0 ]
@@ -5205,6 +5210,7 @@ _gui_env() {
   export _FORCE_OPENTOFU_INSTALL=1
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
+  _install_ubuntu_session_manager_plugin() { :; }
   _install_ubuntu_tfenv() { :; }
   run _install_ubuntu_misc
   [ "$status" -eq 0 ]
@@ -5219,6 +5225,7 @@ _gui_env() {
   # regardless of whether the host actually has tofu.
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
+  _install_ubuntu_session_manager_plugin() { :; }
   _install_ubuntu_tfenv() { :; }
   local _tofudir="${BATS_TEST_TMPDIR}/tofubin"
   mkdir -p "${_tofudir}"
@@ -5240,6 +5247,7 @@ _misc_env() {
   _install_ubuntu_shellcheck() { :; }
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
+  _install_ubuntu_session_manager_plugin() { :; }
   _install_ubuntu_tfenv() { :; }
   export MOCK_WGET_FILE="${BATS_TEST_TMPDIR}/fetched-body"
   printf 'body' > "${MOCK_WGET_FILE}"
