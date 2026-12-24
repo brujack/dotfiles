@@ -290,7 +290,7 @@ if [[ -o interactive ]]; then
     eval "${_keychain_out}"
 
     # legacy:replacement pairs; an empty replacement means "always remove".
-    for _keychain_pair in github:github_rsa id_rsa:fleet_rsa gitlab:; do
+    for _keychain_pair in github:github_rsa id_rsa:fleet_rsa home:fleet_rsa gitlab:; do
       _keychain_legacy="${_keychain_pair%%:*}"
       _keychain_new="${_keychain_pair#*:}"
       [[ -z ${_keychain_new} || -f ${_keychain_ssh_dir}/${_keychain_new} ]] || continue
