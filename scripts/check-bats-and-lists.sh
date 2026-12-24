@@ -9,29 +9,32 @@
 # code for it. The rule does not ask where the line sits, because one added line below turns a
 # working check into a dead one: write two lines, or one `[[ A && B ]]`.
 #
-# Refused: a statement made only of [ ] and [[ ]] joined by &&, over several lines too.
-# Accepted: conditions (if, while, until), lists with a ||, a one-line function body, and any
-# list that holds another command. That last one can hide a dead check as well
-# (`[ A ] && grep -q x f`): this scan does not judge it, because `[ A ] && touch x` is fine.
-# Quoted text and comments are not read. Inside a string that spans lines, its inner lines are
-# read as code; the lines where it opens and closes are read only up to the open quote.
+# Refused: a line, with its continuation lines, that is nothing but [ ] and [[ ]] joined by &&,
+# with or without { } around it. Heredoc bodies and the inner lines of a multi-line string are
+# read as code too, so a stub script written there follows the same rule.
+#
+# This is a line scan, not a shell parser. It judges no line that holds anything more: several
+# statements, a condition, a ||, a redirection, or another command. Some of those hide a dead
+# check as well (`[ A ] && grep -q x f`, `[ A ] && [ B ]; true`), and it stays silent on them.
 #
 # Exit 0 clean, 1 findings, 2 no files or an unreadable file (never a pass).
 
+_BATS_AND_LISTS_AWK="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/bats_and_lists.awk"
+
 _bats_and_lists_main() {
-  local _file _awk
-  _awk="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/bats_and_lists.awk"
+  local _file
   if [[ $# -eq 0 ]]; then
     printf 'check-bats-and-lists: no files given -- refusing to report a pass over nothing\n' >&2
     return 2
   fi
-  for _file in "${_awk}" "$@"; do
+  for _file in "${_BATS_AND_LISTS_AWK}" "$@"; do
     [[ -f ${_file} && -r ${_file} ]] || {
       printf 'check-bats-and-lists: cannot read %s\n' "${_file}" >&2
       return 2
     }
   done
-  awk -f "${_awk}" "$@" || return 1
+  # C locale: macOS awk stops on a byte that is not valid UTF-8.
+  LC_ALL=C awk -f "${_BATS_AND_LISTS_AWK}" "$@" || return 1
   printf 'check-bats-and-lists: OK (%s files)\n' "$#"
 }
 

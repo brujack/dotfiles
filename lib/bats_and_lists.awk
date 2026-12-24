@@ -26,18 +26,16 @@ function strip(s,    i, n, c, out, quote) {
   return out
 }
 
-# joined(s): 1 when a statement of the stripped line s is only [ ] and [[ ]] joined by &&.
-function joined(s,    n, i, part) {
+# joined(s): 1 when the stripped statement s is nothing but [ ] and [[ ]] joined by &&, with or
+# without { } around it.
+function joined(s) {
   gsub(/\[:[a-z]+:\]/, "c", s)
-  while (match(s, /\[\[[ \t]([^]]|\][^]])*[ \t]\]\]/)) s = substr(s, 1, RSTART - 1) "T" substr(s, RSTART + RLENGTH)
+  while (match(s, /\[\[[ \t]([^]]|\][^]])*\]?[ \t]\]\]/)) s = substr(s, 1, RSTART - 1) "T" substr(s, RSTART + RLENGTH)
   while (match(s, /\[[ \t][^]]*[ \t]\]/)) s = substr(s, 1, RSTART - 1) "T" substr(s, RSTART + RLENGTH)
-  n = split(s, part, ";")
-  for (i = 1; i <= n; i++) {
-    gsub(/[ \t]+/, "", part[i])
-    sub(/^(do|then|else|\{)/, "", part[i])
-    if (part[i] ~ /^!*T(&&!*T)+$/) return 1
-  }
-  return 0
+  gsub(/[ \t]+/, "", s)
+  sub(/^\{/, "", s)
+  sub(/;?\}?$/, "", s)
+  return s ~ /^!*T(&&!*T)+$/
 }
 
 function finish() {
@@ -45,7 +43,7 @@ function finish() {
     printf "%s:%d: %s\n", file, start, text
     bad++
   }
-  code = ""; text = ""
+  code = ""; text = ""; open_and = 0
 }
 
 FNR == 1 { finish(); file = FILENAME }
@@ -54,11 +52,14 @@ FNR == 1 { finish(); file = FILENAME }
   # Most lines hold no && and continue nothing.
   if (code == "" && $0 !~ /&&/ && $0 !~ /\\$/) next
   line = strip($0)
+  # After a trailing && the shell skips blank lines and comments, so the list goes on.
+  if (open_and && line ~ /^[ \t]*$/) next
   if (code == "") start = FNR
   shown = $0
   sub(/^[ \t]+/, "", shown)
   text = text (text == "" ? "" : " ") shown
-  more = (line ~ /\\$/ || line ~ /&&[ \t]*$/)
+  open_and = (line ~ /&&[ \t]*$/)
+  more = (open_and || line ~ /\\$/)
   sub(/\\$/, "", line)
   code = code " " line
   if (!more) finish()

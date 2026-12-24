@@ -3,6 +3,8 @@
 
 setup() {
   unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+  # The make tests below set their own; CI exports REQUIRE_TOOLS=1 for the whole job.
+  unset MAKEFLAGS MFLAGS MAKELEVEL JOBS REQUIRE_TOOLS
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   SCANNER="${REPO_ROOT}/scripts/check-bats-and-lists.sh"
   FIX="${BATS_TEST_TMPDIR}/fix.bats"
@@ -22,7 +24,7 @@ fixture() {
   [ "${status}" -eq 1 ]
 }
 
-@test "every spelling of a joined check is refused, with its line and a remedy" {
+@test "a line that is only joined checks is refused, with its line and a remedy" {
   local line
   for line in \
     '  [ 1 -eq 1 ] && [ 1 -eq 1 ]' \
@@ -36,11 +38,6 @@ fixture() {
     '  { [ -n a ] && [ -n b ]; }' \
     $'\t[ -n a ] && [ -n b ]' \
     '  [ -n a ]&&[ -n b ]' \
-    '  [ -n a ] && [ -n b ]; true' \
-    '  true; [ -n a ] && [ -n b ]' \
-    '  for i in 1 2; do [ "$i" -eq 2 ] && [ 1 -eq 1 ]; done' \
-    '  if true; then [ -n a ] && [ -n b ]; else [ -n c ]; fi' \
-    '  if true; then true; else [ -n a ] && [ -n b ]; fi' \
     '  [ "a\"]" = b ] && [ -n c ]' \
     '  [ "$a" = \" ] && [ -n "$b" ]' \
     '  [ "${a[0]}" = b ] && [ -n c ]' \
@@ -51,6 +48,8 @@ fixture() {
     "  [ \"\$a\" = '\\' ] && [ -n c ]" \
     '  [[ $# -gt 0 ]] && [ ${#a} -gt 0 ]' \
     '  [[ $a == [xy]z ]] && [[ -n c ]]' \
+    '  [[ $a == *[0-9] ]] && [[ -n c ]]' \
+    '  [ -n c ] && [[ $a != *[!0-9] ]]' \
     '  [[ "$a" =~ ^[[:digit:]]+$ ]] && [[ -n $b ]]' \
     '  [[ a == a && b == b ]] && [ -n c ]'; do
     fixture "${line}"
@@ -71,6 +70,10 @@ fixture() {
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"${FIX}:3: "* ]]
   fixture '  [ -n a ] \' '    && [ -n b ]'
+  run bash "${SCANNER}" "${FIX}"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"${FIX}:3: "* ]]
+  fixture '  [ -n a ] &&' '    # why' '' '    [ -n b ]'
   run bash "${SCANNER}" "${FIX}"
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"${FIX}:3: "* ]]
@@ -108,7 +111,7 @@ fixture() {
   [[ "${output}" == *"open.bats:1: "* ]]
 }
 
-@test "conditions, actions, handled failures and one [[ A && B ]] are accepted" {
+@test "a line that holds anything more, or one [[ A && B ]], is accepted" {
   local line
   for line in \
     '  [[ a == a && b == b ]]' \
@@ -120,6 +123,12 @@ fixture() {
     '  [ -n a ] && touch x' \
     '  [ -n a ] && grep -q x f' \
     '  _both() { [ -n a ] && [ -n b ]; }' \
+    '  _both() { local x="$1"; [ -n "$x" ] && [ -f "$x" ]; }' \
+    '  { [ -n a ] && [ -n b ]; } || return 1' \
+    '  { [ -n a ] && [ -n b ]; } && touch x' \
+    '  while read -r l; [ -n a ] && [ -n b ]; do :; done' \
+    '  [ -n a ] && [ -n b ]; true' \
+    '  for i in 1 2; do [ "$i" -eq 2 ] && [ 1 -eq 1 ]; done' \
     '  if [ -n a ] && [ -n b ]' \
     '  echo "[ -n a ] && [ -n b ]"' \
     '  true # [ -n a ] && [ -n b ]' \
@@ -132,6 +141,19 @@ fixture() {
     run bash "${SCANNER}" "${FIX}"
     [ "${status}" -eq 0 ] || { printf 'refused: %s\n%s\n' "${line}" "${output}"; return 1; }
   done
+}
+
+@test "a || on a continuation line handles the failure" {
+  fixture '  [ -n a ] && [ -n b ] \' '    || return 1'
+  run bash "${SCANNER}" "${FIX}"
+  [ "${status}" -eq 0 ]
+}
+
+@test "a line with a byte that is not UTF-8 is still read" {
+  printf '  [ "$a" = "\377" ] && [ -n b ]\n' > "${FIX}"
+  run bash "${SCANNER}" "${FIX}"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *'fix.bats:1: '* ]]
 }
 
 @test "every offending line of every file is reported" {
@@ -179,6 +201,7 @@ fixture() {
 }
 
 @test "with every other tool present, REQUIRE_TOOLS=1 fails lint for each absent scanner alone" {
+  command -v shellcheck > /dev/null || skip "shellcheck is not installed"
   cd "${REPO_ROOT}" || return 1
   local var
   for var in BATS_AND_SCANNER LIB_TRAP_SCANNER; do
