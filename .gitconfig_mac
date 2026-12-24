@@ -16,7 +16,6 @@
 	ci = commit
 	co = checkout
 	cob = checkout -b
-	com = !git checkout $1 && git fetch && git pull origin main :
 	dl = branch -d
 	fe = fetch
 	fl = log -u

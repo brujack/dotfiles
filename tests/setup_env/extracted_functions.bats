@@ -371,25 +371,25 @@ _make_fake_dotfiles() {
   [[ -L "${FAKE_HOME}/.config/.zshrc.d" ]]
 }
 
-@test "setup_dotfile_symlinks links rex green-on-black theme, creating its parent dir" {
+@test "install_rex_config links rex green-on-black theme, creating its parent dir" {
   _make_fake_dotfiles
   export MACOS=1
   unset LINUX
   [[ ! -e "${FAKE_HOME}/.config/rex" ]]
-  run setup_dotfile_symlinks
+  run install_rex_config
   [ "$status" -eq 0 ]
   [[ -L "${FAKE_HOME}/.config/rex/themes/green-on-black" ]]
   [ "$(readlink "${FAKE_HOME}/.config/rex/themes/green-on-black")" = \
     "${FAKE_DOTFILES_SRC}/.config/rex/themes/green-on-black" ]
 }
 
-@test "setup_dotfile_symlinks backs up an existing regular rex theme file" {
+@test "install_rex_config backs up an existing regular rex theme file" {
   _make_fake_dotfiles
   export MACOS=1
   unset LINUX
   mkdir -p "${FAKE_HOME}/.config/rex/themes"
   printf 'local\n' > "${FAKE_HOME}/.config/rex/themes/green-on-black"
-  run setup_dotfile_symlinks
+  run install_rex_config
   [ "$status" -eq 0 ]
   [[ -L "${FAKE_HOME}/.config/rex/themes/green-on-black" ]]
   [ "$(cat "${FAKE_HOME}/.config/rex/themes/green-on-black.bak")" = "local" ]

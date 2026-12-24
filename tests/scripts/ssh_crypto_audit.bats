@@ -620,6 +620,8 @@ if IFS= read -r -t 0.2 _leak; then
   : > "${MOCK_ARGV_FILE}.stdin-leak"
 fi
 [ -n "${MOCK_SLEEP:-}" ] && sleep "${MOCK_SLEEP}"
+# MOCK_HOLD=<path>: the connection stays open until that file exists (about 20 s at most).
+[ -n "${MOCK_HOLD:-}" ] && for _ in $(seq 1 200); do [ -e "${MOCK_HOLD}" ] && break; sleep 0.1; done
 log=""
 kexarg=""
 prev=""
@@ -916,15 +918,18 @@ _one_target() {
 @test "runner HUP leaves no temp directory" {
   _runner_setup
   _one_target 'h1 192.0.2.1 22 bruce fleet kex'
-  export MOCK_SLEEP=1
+  # The connection is held open until the signal is sent: with a fixed 1 s connection a loaded
+  # runner signalled an audit that had already finished.
+  export MOCK_HOLD="${BATS_TEST_TMPDIR}/release"
   _SSH_BIN="${_SSH_BIN}" _PING_BIN="${_PING_BIN}" _AUDIT_UNAME=Linux \
     "${AUDIT}" --targets "${TARGETS}" > /dev/null 2>&1 < /dev/null &
   local pid=$! n=0
-  while [ "${n}" -lt 50 ] && ! command grep -q -- '-vvv' "${MOCK_ARGV_FILE}"; do
+  while [ "${n}" -lt 150 ] && ! command grep -q -- '-vvv' "${MOCK_ARGV_FILE}"; do
     sleep 0.1
     n=$((n + 1))
   done
   pkill -HUP -P "${pid}"
+  touch "${MOCK_HOLD}"
   local rc=0
   wait "${pid}" || rc=$?
   [ "${rc}" -eq 129 ]

@@ -2160,35 +2160,9 @@ _install_ubuntu_albert() {
   return 0
 }
 
-# Rc 0 when the user rex.service is active and its main process runs a binary dpkg
-# has since replaced (its /proc/<pid>/exe link reads "... (deleted)"); 1 otherwise,
-# including when there is no server, no user manager or an unreadable link. Never
-# restarts anything. Seams (honoured only under bats): _REX_SYSTEMCTL_BIN, _REX_PROC_ROOT.
-# Read by _install_ubuntu_rex and the -t doctor Rex check.
-_rex_server_stale() {
-  local _sc _proc _show _line _state="" _pid="" _exe
-  _sc="$(_bats_seam "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
-  _proc="$(_bats_seam "${_REX_PROC_ROOT:-}" /proc)"
-  _show="$("${_sc}" --user show rex.service -p ActiveState -p MainPID 2> /dev/null)" || return 1
-  while IFS= read -r _line; do
-    case ${_line} in
-      ActiveState=*) _state="${_line#ActiveState=}" ;;
-      MainPID=*) _pid="${_line#MainPID=}" ;;
-    esac
-  done <<< "${_show}"
-  [[ ${_state} == active ]] || return 1
-  [[ ${_pid} =~ ^[0-9]+$ ]] && ((_pid > 0)) || return 1
-  _exe="$(readlink "${_proc}/${_pid}/exe" 2> /dev/null)" || return 1
-  [[ ${_exe} == *" (deleted)" ]]
-}
-
-# The warning text for a stale Rex server, shared by the install step and -t doctor.
-_rex_server_stale_warning() {
-  printf '%s\n' "rex: the running Rex server is an old build (dpkg replaced its binary and a user service keeps running the old one until restarted); run: systemctl --user restart rex.service. That restart ends open Rex sessions, so dotfiles never does it for you"
-}
-
 # Superlogical's Rex server from its apt repo. Ubuntu's universe `rex` is an unrelated
 # Perl tool, so an apt pin (Superlogical's origin at 1001 for rex, every other `rex` at -1,
+# `rex-archive-keyring` from Superlogical's origin at 500 because rex 1.1.0 depends on it,
 # then every other package from Superlogical's origin at -1; first specific-form match wins, so the
 # order of the two `Package: rex` stanzas is load-bearing) keeps the right package selected. The key is
 # fetched live and accepted only when its primary fingerprint is REX_GPG_FPR; nothing
@@ -2251,12 +2225,15 @@ _install_ubuntu_rex() {
     log_warn "rex: cannot determine architecture; pin and source not written"
     return 1
   fi
-  # apt uses the first matching specific-form record (`Package: <name>`): only the two
-  # `Package: rex` stanzas are order-sensitive. `Package: *` is general-form, applied
-  # to packages no specific record matched, and keeps every other package Superlogical's
-  # repo offers from being installed. Each file is staged to .new and renamed, so a
-  # failed write never leaves an empty pin or source.
-  if ! { printf 'Package: rex\nPin: origin pkgs.superlogical.com\nPin-Priority: 1001\n\nPackage: rex\nPin: release *\nPin-Priority: -1\n\nPackage: *\nPin: origin pkgs.superlogical.com\nPin-Priority: -1\n' \
+  # Four stanzas: rex at 1001, every other rex at -1, rex-archive-keyring at 500, then
+  # everything else from Superlogical's origin at -1. apt uses the first matching
+  # specific-form record (`Package: <name>`): only the two `Package: rex` stanzas are
+  # order-sensitive. `Package: rex-archive-keyring` is specific-form too, so it beats the
+  # general `Package: *` for that one package only.
+  # `Package: *` is general-form, applied to packages no specific record matched, and
+  # keeps every other package Superlogical's repo offers from being installed. Each file
+  # is staged to .new and renamed, so a failed write never leaves an empty pin or source.
+  if ! { printf 'Package: rex\nPin: origin pkgs.superlogical.com\nPin-Priority: 1001\n\nPackage: rex\nPin: release *\nPin-Priority: -1\n\nPackage: rex-archive-keyring\nPin: origin pkgs.superlogical.com\nPin-Priority: 500\n\nPackage: *\nPin: origin pkgs.superlogical.com\nPin-Priority: -1\n' \
     | sudo tee "${_pin}.new" > /dev/null && sudo mv -f "${_pin}.new" "${_pin}"; }; then
     sudo rm -f "${_pin}.new"
     log_warn "rex: could not write ${_pin}"
@@ -2410,7 +2387,9 @@ _install_ubuntu_gui_tools() {
 #
 # Kinds: raw (the download is the binary), zip (member named <name> at the
 # archive root), tarxz and targz (whole archive extracted, then the file named
-# <name> found at any depth; siblings such as uvx are never installed).
+# <name> found at any depth; siblings such as uvx are never installed), and deb
+# (the same, from a package that is unpacked but never installed, so none of its
+# scripts run as root and dpkg does not know about it).
 # The target directory is created as the invoking user before the writability
 # test, so a user-owned directory (e.g. ~/.local/bin) never needs sudo; for an
 # existing /usr/local/bin the mkdir -p is a no-op.
@@ -2487,6 +2466,20 @@ _install_pinned_release_binary() {
       _extracted="$(find "${_tmp}" -type f -name "${_name}" | head -1)"
       if [[ -z "${_extracted}" ]]; then
         log_error "${_name} not found in the extracted archive"
+        rm -rf "${_tmp}"
+        return 1
+      fi
+      ;;
+    deb)
+      # Into its own directory: dpkg-deb -x sets the target's mode from the package.
+      if ! dpkg-deb -x "${_artifact}" "${_tmp}/deb"; then
+        log_error "${_name} deb extraction failed"
+        rm -rf "${_tmp}"
+        return 1
+      fi
+      _extracted="$(find "${_tmp}/deb" -type f -name "${_name}" | head -1)"
+      if [[ -z "${_extracted}" ]]; then
+        log_error "${_name} not found in the extracted package"
         rm -rf "${_tmp}"
         return 1
       fi
@@ -2590,6 +2583,23 @@ _install_ubuntu_tfsec() {
     "${_sha}" raw "^v${TFSEC_VER//./\\.}$"
 }
 
+# The AWS CLI runs this plugin for `aws ssm start-session`, which `ssh lab` depends on.
+_install_ubuntu_session_manager_plugin() {
+  [[ -n ${HAS_AWS} ]] || return 0
+  local _sha _dir
+  case "${_LINUX_ARCH}" in
+    amd64) _sha="${SESSION_MANAGER_PLUGIN_SHA256_AMD64}"; _dir="ubuntu_64bit" ;;
+    arm64) _sha="${SESSION_MANAGER_PLUGIN_SHA256_ARM64}"; _dir="ubuntu_arm64" ;;
+    *)
+      log_warn "no pinned session-manager-plugin sha256 for ${_LINUX_ARCH}; skipping"
+      return 0
+      ;;
+  esac
+  _install_pinned_release_binary session-manager-plugin "${SESSION_MANAGER_PLUGIN_VER}" \
+    "https://s3.amazonaws.com/session-manager-downloads/plugin/${SESSION_MANAGER_PLUGIN_VER}/${_dir}/session-manager-plugin.deb" \
+    "${_sha}" deb "^${SESSION_MANAGER_PLUGIN_VER//./\\.}$"
+}
+
 # terraform on the Mac and on `workstation` comes from tfenv, not a static
 # binary: /usr/local/bin/terraform is a symlink into ~/.tfenv/bin, and
 # run_update already `git pull`s ~/.tfenv. _install_pinned_release_binary is
@@ -2675,7 +2685,7 @@ _install_ubuntu_tfenv() {
 _install_ubuntu_misc() {
   # rc 1 when yq, opentofu or the nala install failed; each is
   # named in a warning and the rest are still attempted. dotnet, tflint, tfsec,
-  # tfenv and nala autoremove are advisory.
+  # session-manager-plugin, tfenv and nala autoremove are advisory.
   local _misc_rc=0
   if [[ -n ${HAS_DEVTOOLS} ]]; then
     printf "Installing yq\\n"
@@ -2732,13 +2742,14 @@ _install_ubuntu_misc() {
     fi
   fi
 
-  # The shellcheck, tflint, tfsec and tfenv installs self-gate on HAS_DEVTOOLS; the uv install is gated by this caller. All are advisory.
+  # The shellcheck, tflint, tfsec and tfenv installs self-gate on HAS_DEVTOOLS and session-manager-plugin on HAS_AWS; the uv install is gated by this caller. All are advisory.
   _install_ubuntu_shellcheck || log_warn "shellcheck install failed; skipping"
   if [[ -n ${HAS_DEVTOOLS} ]]; then
     _install_ubuntu_uv_pinned || log_warn "pinned uv install failed; skipping"
   fi
   _install_ubuntu_tflint || log_warn "tflint install failed; skipping"
   _install_ubuntu_tfsec || log_warn "tfsec install failed; skipping"
+  _install_ubuntu_session_manager_plugin || log_warn "session-manager-plugin install failed; skipping"
   # _install_ubuntu_tfenv always returns 0 (every failure warns internally
   # and returns 0, unlike tflint/tfsec's helper), so this `||` cannot fire
   # today. Kept for parity with the two lines above and as a guard if that

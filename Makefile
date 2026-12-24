@@ -33,6 +33,7 @@ PYTHON3 := $(shell command -v python3 2>/dev/null)
 # A make variable, not a literal, so a test can name a missing path and reach
 # the skip and refusal branches without touching the tracked file.
 LIB_TRAP_SCANNER := scripts/check-lib-exit-traps.sh
+BATS_AND_SCANNER := scripts/check-bats-and-lists.sh
 
 # Every tool guard below skips rather than fails, so a machine without the tool
 # can still commit the change that installs it. CI provides each tool (an
@@ -132,7 +133,7 @@ help:
 	@printf "  make test              Run all BATS tests\n"
 	@printf "  make test-prereqs      Run the non-bats half of make test (lint, lock and requirements drift, python, CLAUDE.md budget)\n"
 	@printf "  make test-unit         Run unit tests only\n"
-	@printf "  make lint              bash -n + ShellCheck over SHELL_FILES, zsh -n over ZSH_FILES, lib EXIT-trap ratchet\n"
+	@printf "  make lint              bash -n + ShellCheck over SHELL_FILES, zsh -n over ZSH_FILES, lib EXIT-trap ratchet, bats joined-check scan\n"
 	@printf "  make bash-coverage     Measure bash line coverage via PS4 xtrace tracer\n"
 	@printf "  make install-hooks     Install pre-commit and pre-push hooks (run once per checkout)\n"
 	@printf "  make sync-requirements-ci  Render the five CI requirements files from uv.lock\n"
@@ -140,6 +141,10 @@ help:
 	@printf "  make check-requirements-install Install the consumed renderings on the required Python (network)\n"
 	@printf "  make install-pinned-uv Install the pinned uv under ~/.local/share/dotfiles/pinned (no HAS_DEVTOOLS gate)\n"
 	@printf "  make help              Show this help\n"
+
+# Byte-for-byte copies from ai-config whose sha256 a test pins, so an info-level finding
+# cannot be suppressed inline. Linted at --severity=warning instead, like the bats files.
+PINNED_COPY_FILES := tests/helpers/gitleaks-fake tests/helpers/git-fake
 
 # shellcheck is single-threaded, so both passes fan the file list out through
 # xargs with 4 files per process and JOBS workers (measured on claude: 27.4s to 3.5s and 28.6s to
@@ -169,10 +174,10 @@ lint:
 	done; \
 	if [ -n "$(SHELLCHECK)" ]; then \
 	  if [ -n "$(SHELL_FILES)" ]; then \
-	    printf '%s\n' $(SHELL_FILES) | xargs -n 4 -P $(JOBS) shellcheck && printf "shellcheck OK\n" || { printf "shellcheck FAIL\n"; failed=1; }; \
+	    printf '%s\n' $(filter-out $(PINNED_COPY_FILES),$(SHELL_FILES)) | xargs -n 4 -P $(JOBS) shellcheck && printf "shellcheck OK\n" || { printf "shellcheck FAIL\n"; failed=1; }; \
 	  fi; \
 	  if [ -n "$(BATS_FILES)" ]; then \
-	    printf '%s\n' $(BATS_FILES) | xargs -n 4 -P $(JOBS) shellcheck --severity=warning && printf "shellcheck bats OK\n" || { printf "shellcheck bats FAIL\n"; failed=1; }; \
+	    printf '%s\n' $(BATS_FILES) $(filter $(PINNED_COPY_FILES),$(SHELL_FILES)) | xargs -n 4 -P $(JOBS) shellcheck --severity=warning && printf "shellcheck bats OK\n" || { printf "shellcheck bats FAIL\n"; failed=1; }; \
 	  fi; \
 	elif [ "$${REQUIRE_TOOLS:-}" = 1 ]; then \
 	  printf "shellcheck not found and REQUIRE_TOOLS=1: refusing to skip shellcheck (CI installs the pinned shellcheck before lint; check that step)\n"; \
@@ -191,6 +196,14 @@ lint:
 	  failed=1; \
 	else \
 	  printf "%s missing, skipping (restore it: git checkout %s)\n" "$(LIB_TRAP_SCANNER)" "$(LIB_TRAP_SCANNER)"; \
+	fi; \
+	if [ -f "$(BATS_AND_SCANNER)" ]; then \
+	  bash "$(BATS_AND_SCANNER)" $(BATS_FILES) || failed=1; \
+	elif [ "$${REQUIRE_TOOLS:-}" = 1 ]; then \
+	  printf "%s missing and REQUIRE_TOOLS=1: refusing to skip the bats joined-check scan (a tracked file; restore it: git checkout %s)\n" "$(BATS_AND_SCANNER)" "$(BATS_AND_SCANNER)"; \
+	  failed=1; \
+	else \
+	  printf "%s missing, skipping (restore it: git checkout %s)\n" "$(BATS_AND_SCANNER)" "$(BATS_AND_SCANNER)"; \
 	fi; \
 	exit $$failed
 

@@ -269,7 +269,7 @@ cp config/local.sh.example config/local.sh
 
 `config/local.sh` is git-ignored and sourced after `detect_env` runs. The `HAS_*` vars, `PROFILE`, and OS vars are all available to override.
 
-### Repo sessions (tmux, Warp)
+### Repo sessions (tmux or Rex, Warp)
 
 Each repo under active work has a tmux session running `claude --remote-control` on
 `claude` or `workstation`, listed per host in `config/repo-sessions.sh`.
@@ -279,6 +279,18 @@ Each repo under active work has a tmux session running `claude --remote-control`
 - On a listed Linux host, `setup_user` installs the `repo-sessions.service` user unit and
   enables linger, so the sessions are recreated detached after a reboot. `-t doctor` reports
   linger, the unit and any missing session.
+- `REPO_SESSION_BACKEND` in `config/repo-sessions.sh` picks `tmux` or `rex` per host (both
+  hosts are `tmux` until the cutover). On a `rex` host `repo-session --detached` creates a Rex
+  session instead, and interactive use exits 4: attach through Rex.app. `setup_user` links
+  `config/rex/init.lua` (trusted resume of `claude --remote-control` under
+  `~/git-repos/personal`) into `~/.config/rex/`; on a Mac it links `clients.lua` (the
+  `repo_sessions` action) and applies the Rex.app look from `config/rex/app-settings`
+  with `defaults write` (left vertical tabs, dark, the green-on-black theme). `-t doctor`
+  reports drift in both. A restart of `rex.service` ends every pane's in-flight work, so
+  `repo-session` never starts tmux inside it.
+- `rex-restart` (linked into `~/.local/bin` on a listed Linux host) is the one sanctioned way
+  to restart `rex.service`: the operator runs it, it confirms at a terminal and waits for
+  idle. Setup, update and doctor never restart.
 - Each Mac has a Warp launch config (`.warp/launch_configurations/studio.yaml`,
   `laptop.yaml`, `reception.yaml`) with one tab per session. `studio.yaml` also keeps the
   Studio's update tabs and its local working tabs (`ansible-local`, `ratna`,
@@ -295,8 +307,33 @@ Each repo under active work has a tmux session running `claude --remote-control`
   which `setup_user` links on every machine: run it after pulling on a Mac, or `ssh claude`
   refuses an unknown key. A host-key rotation needs that file (and, for claude or
   workstation, the `.ssh/config` `Match` lines) updated.
+- `ssh` and git to github.com accept only GitHub's RSA host key, which also ships in
+  `.ssh/known_hosts_fleet`. If a pull or push fails with `Host key for github.com has changed`,
+  check that `~/.ssh/known_hosts_fleet` exists. If it does not, link it by hand from the
+  checkout (`ln -s "$PWD/.ssh/known_hosts_fleet" ~/.ssh/known_hosts_fleet`), because `setup_user`
+  pulls from GitHub before it links the file. If it does, compare the key with the `ssh_keys` at
+  <https://api.github.com/meta> before changing anything. If GitHub rotates the key, update both
+  `.ssh/known_hosts_fleet` and `powershell/bootstrap.ps1`.
+- `ssh` accepts only the RSA host keys of the infrastructure servers, from `.ssh/known_hosts_fleet`.
+  Its `@revoked` lines are their retired keys, which `ssh` refuses even where
+  `~/.ssh/known_hosts` still trusts them. To retire a key, add the new trusted line, the
+  `@revoked` line and the `HostKeyAlgorithms` pin in `.ssh/config` in one commit: a client
+  without the pin can pick a revoked key that the server still serves, and is refused.
+  On native Windows, `setup_windows.ps1 -setup` refreshes `known_hosts_fleet` but never an
+  existing `~/.ssh/config`, so replace that file by hand to get the pin.
+- On the work Macs (reception, office, home-1) `ssh bind-master` and `ssh bind-slave` reach the
+  work site's servers; everywhere else those names mean the home servers, whose full names
+  are never rerouted. If ssh reports `no matching key exchange method found`, the server is too
+  old for the post-quantum key exchange: until it is upgraded, add
+  `-o KexAlgorithms=+curve25519-sha256` to that one command.
+- On claude and workstation `ssh lab` reaches the AWS lab server, when one is running, through an
+  AWS Session Manager tunnel. The proxy script and the server live in `terraform_ansible`
+  (`aws-terraform/lab`); this repo supplies the `Host lab` entry and the pinned
+  `session-manager-plugin` (`setup_env.sh -t developer`). One connection is shared and stays open
+  for an hour after its last use; `ssh -O exit lab` closes it.
 
-Design: `docs/superpowers/specs/2026-11-19-repo-session-management-design.md`.
+Design: `docs/superpowers/specs/2026-11-19-repo-session-management-design.md`; Rex backend:
+`docs/superpowers/specs/2026-12-22-rex-session-backend-design.md`.
 
 ### ssh keys
 
@@ -308,7 +345,7 @@ Design: `docs/superpowers/specs/2026-11-19-repo-session-management-design.md`.
 
 On the `wsl2_workstation` profile (cruncher's WSL distribution), `setup_user` also writes `/etc/ssh/sshd_config.d/20-dotfiles-cruncher.conf` (`PasswordAuthentication no`, `KbdInteractiveAuthentication no`) wherever sshd is enabled; it skips with `ssh: sshd is not enabled; not writing the WSL drop-in` otherwise and logs `unchanged` when the file already matches. It runs `sshd -t` on the result and restores the previous drop-in on failure, then reloads sshd (`lib/ssh_wsl.sh`, `run_wsl_sshd_dropin`). Windows sshd on the same host listens on 2222 (see `powershell/README.md`).
 
-Interactive shells load keys through `keychain` in one call: `github_rsa` and `fleet_rsa` first, falling back to the legacy `github` and `id_rsa` while a new key is absent. A Linux host without `HAS_DEVTOOLS` loads only the fleet key. Once a replacement exists, the matching legacy key (and `gitlab`) is unloaded from the agent, so the old identity stops authenticating. `.ssh/config` sets `IdentitiesOnly yes` with the new key listed first for `github.com` and the LAN and `*-home` hosts, and ends with `Host *` / `KexAlgorithms -curve25519-sha256*,ecdh-*,diffie-hellman-*`, a removal list that drops the classical key exchanges and keeps the post-quantum ones.
+Interactive shells load keys through `keychain` in one call: `github_rsa` and `fleet_rsa` first, falling back to the legacy `github` and `id_rsa` while a new key is absent. A Linux host without `HAS_DEVTOOLS` loads only the fleet key. ssh offers agent keys before key files, so once a replacement exists the matching legacy keys are unloaded from the agent: `github` for `github_rsa`, `id_rsa` and `home` for `fleet_rsa`, and `gitlab` always. `.ssh/config` sets `IdentitiesOnly yes` with the new key listed first for `github.com` and the LAN and `*-home` hosts, and ends with `Host *` / `KexAlgorithms -curve25519-sha256*,ecdh-*,diffie-hellman-*`, a removal list that drops the classical key exchanges and keeps the post-quantum ones.
 
 Native Windows has its own pair, `%USERPROFILE%\.ssh\github_rsa` and `fleet_rsa`, registered as `keys/ssh/<computername>-win.{github,fleet}.pub`. `bootstrap.ps1` and `setup_windows.ps1 -setup` (step `Initialize-SshUserKey`) create, check and print them, and never write under `keys/ssh`; commit the printed `.pub` lines from WSL. See [powershell/README.md](powershell/README.md).
 
@@ -506,7 +543,7 @@ Then restart Claude Code. Run this after every `brew upgrade node` on Linux.
 
 ## Branch Workflow
 
-All changes go on feature branches. The pre-push hook runs `make test` locally before the push reaches GitHub. It **fails closed** ([ADR-0017](docs/adr/0017-pre-push-trigger-fail-closed.md)): the suite runs unless every changed path is provably inert, so most pushes run it. Inert means a `.md` outside the root `tests/`, or the root `LICENSE`, that is a regular file whose content does not start with `#!` ([ADR-0038](docs/adr/0038-master-guard-default-deny.md)). A push to `master` is judged by ai-config's shared push-content gate, which the hook loads from GitHub and which refuses the push when it cannot load ([ADR-0038](docs/adr/0038-master-guard-default-deny.md), superseded by ai-config ADR-0091). Every push also runs ai-config's push gates (the maintainability check and the migration-classifier verdict), loaded from ai-config's GitHub master; they need `gh auth` and jscpd 5.4.1, and they refuse the push when they cannot load, except when every pushed ref is a branch deletion or a docs-only branch (ai-config ADR-0099). Before running the suite it refuses a push whose refs are not at the checkout's `HEAD` ([ADR-0049](docs/adr/0049-pre-push-refuses-a-push-not-at-the-tested-tree.md)), and when the working tree has uncommitted or untracked changes it tests the pushed commit in a locked temporary clean checkout instead of the dirty tree ([ADR-0051](docs/adr/0051-pre-push-tests-a-dirty-tree-in-a-clean-checkout.md)). It runs bats at `--jobs $(JOBS)` when GNU `parallel` is present (`JOBS` defaults to 24, [ADR-0035](docs/adr/0035-parallel-bats-under-a-validated-jobs-knob.md)) and serially with a notice otherwise — roughly a minute on a many-core box against roughly twelve serial, so if a push still takes ten minutes, check whether GNU `parallel` is installed. `git push --no-verify` skips the suite and both ai-config gates, so it is the operator's last resort (the emergency route in CLAUDE.md), never a way to save the suite's minute. GitHub Actions CI runs `test` (an ubuntu gate over three traced `test-shard` legs that also scores bash coverage, [ADR-0054](docs/adr/0054-single-linux-gate-sharded-coverage.md)), `lint-macos`, `test-macos` (an ubuntu gate over three `test-macos-shard` legs, [ADR-0053](docs/adr/0053-shard-test-macos-by-cpu-seconds.md)), `powershell`, `powershell-windows` (windows-2025), and `secret-scan` on PRs only, and auto-merges a non-draft PR when every required check passes, retrying only GitHub's transient `base branch policy prohibits the merge` refusal (`scripts/auto-merge-merge.sh`, read from the base commit).
+All changes go on feature branches. The pre-push hook runs `make test` locally before the push reaches GitHub. It **fails closed** ([ADR-0017](docs/adr/0017-pre-push-trigger-fail-closed.md)): the suite runs unless every changed path is provably inert, so most pushes run it. Inert means a `.md` outside the root `tests/`, or the root `LICENSE`, that is a regular file whose content does not start with `#!` ([ADR-0038](docs/adr/0038-master-guard-default-deny.md)). Every push except a branch deletion, docs-only pushes included, is scanned by gitleaks for secrets in the commits the remote does not have yet, their messages and the message of any pushed tag. It is refused when it adds a merge of three or more branches, whose own changes the scan cannot read (merge one branch at a time), and on a machine without gitleaks 8.30.1, which `setup_env.sh` installs (ai-config ADR-0104). A push to `master` is judged by ai-config's shared push-content gate, which the hook loads from GitHub and which refuses the push when it cannot load ([ADR-0038](docs/adr/0038-master-guard-default-deny.md), superseded by ai-config ADR-0091). Every push also runs ai-config's push gates (the maintainability check and the migration-classifier verdict), loaded from ai-config's GitHub master; they need `gh auth` and jscpd 5.4.1, and they refuse the push when they cannot load, except when every pushed ref is a branch deletion or a docs-only branch (ai-config ADR-0099). Before running the suite it refuses a push whose refs are not at the checkout's `HEAD` ([ADR-0049](docs/adr/0049-pre-push-refuses-a-push-not-at-the-tested-tree.md)), and when the working tree has uncommitted or untracked changes it tests the pushed commit in a locked temporary clean checkout instead of the dirty tree ([ADR-0051](docs/adr/0051-pre-push-tests-a-dirty-tree-in-a-clean-checkout.md)). It runs bats at `--jobs $(JOBS)` when GNU `parallel` is present (`JOBS` defaults to 24, [ADR-0035](docs/adr/0035-parallel-bats-under-a-validated-jobs-knob.md)) and serially with a notice otherwise — roughly a minute on a many-core box against roughly twelve serial, so if a push still takes ten minutes, check whether GNU `parallel` is installed. `git push --no-verify` skips the suite, the secret scan and both ai-config gates, so it is the operator's last resort (the emergency route in CLAUDE.md), never a way to save the suite's minute. GitHub Actions CI runs `test` (an ubuntu gate over three traced `test-shard` legs that also scores bash coverage, [ADR-0054](docs/adr/0054-single-linux-gate-sharded-coverage.md)), `lint-macos`, `test-macos` (an ubuntu gate over three `test-macos-shard` legs, [ADR-0053](docs/adr/0053-shard-test-macos-by-cpu-seconds.md)), `powershell`, `powershell-windows` (windows-2025), and `secret-scan` on PRs only, and auto-merges a non-draft PR when every required check passes, retrying only GitHub's transient `base branch policy prohibits the merge` refusal (`scripts/auto-merge-merge.sh`, read from the base commit).
 
 ```bash
 git checkout -b my-feature
@@ -526,7 +563,7 @@ Every bats invocation, `make` or a direct `bats tests/x.bats`, runs under a thro
 make test          # lint + Python tests + all BATS tests (parallel; override with JOBS=N, force serial with HAVE_PARALLEL=)
 make test-unit     # unit + profiles tests only (faster)
 make test-python   # the Python helper suites only (tests/test_*.py)
-make lint          # syntax + shellcheck only (shellcheck runs JOBS parallel workers)
+make lint          # syntax, shellcheck (JOBS parallel workers), lib EXIT-trap and bats joined-check scans
 make bash-coverage # measure bash line coverage (PS4 xtrace, parallel under JOBS); CI gates at 91%
 make install-hooks # install pre-commit hook (runs lint + ggshield before each commit)
 make sync-requirements-ci  # render the five requirements-ci*.txt files from uv.lock's groups
@@ -560,7 +597,7 @@ for that reason.
 
 Run `make install-hooks` once per checkout. The hook runs before every `git commit`:
 
-1. `make lint` — syntax check + shellcheck; blocks the commit on failure
+1. `make lint` — syntax check, shellcheck and two scans; blocks the commit on failure
 2. `ggshield secret scan pre-commit` — scans staged changes for secrets before they leave the machine; requires [GitGuardian CLI](https://docs.gitguardian.com/ggshield-docs/getting-started) (`brew install gitguardian/tap/ggshield` + `ggshield auth login`); skipped with a loud `SECRET SCAN DID NOT RUN` warning if not installed or if the credential is bad (scan exit 3); a found secret, an unreachable GitGuardian (exit 4) or any other scan failure blocks the commit
 
 This is the last line of defence before code reaches the remote. The CI `secret-scan` job (gitleaks) is a backstop, not a substitute.

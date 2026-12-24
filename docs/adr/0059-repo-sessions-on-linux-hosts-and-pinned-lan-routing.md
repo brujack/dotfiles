@@ -61,6 +61,19 @@ Alternatives considered (spec, Approaches and External Review):
   unknown and backlogged (spec N7).
 - `bin/` is outside the bash-coverage instrumented set (backlogged).
 
+## Amendment (2026-12-22)
+
+`repo-session` gains a per-host Rex backend. `config/repo-sessions.sh` now carries
+`REPO_SESSION_BACKEND`, keyed by `hostname -s`, and PR1 ships both `claude` and
+`workstation` on `tmux`; the operator flips one host per commit. On both backends a repo
+with a live Claude (found by `--name` or working directory under `/proc`) gets nothing
+created, so no checkout ever has two Claudes. `repo-sessions.service` now runs
+`repo-session --detached --all --boot`, which creates nothing on a Rex host because Rex
+restores its own sessions and resumes Claude. Rex config (`config/rex/init.lua`,
+`clients.lua`) and the client Macs' Rex.app preferences are managed by dotfiles. The tmux
+half of this ADR is retired in PR2 by a new ADR (spec R13). Spec:
+[rex-session-backend](../superpowers/specs/2026-12-22-rex-session-backend-design.md).
+
 ## Related
 
 - Spec: [repo-session-management](../superpowers/specs/2026-11-19-repo-session-management-design.md)

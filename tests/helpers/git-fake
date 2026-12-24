@@ -1,0 +1,50 @@
+#!/usr/bin/env -S bash -p
+# Test double for git (ADR-0104). The push secret scan asks the remote what it holds, and
+# fixtures name a GitHub URL that nothing serves. For `git ls-remote <remote> ...` where the
+# remote's URL starts with https://github.com/, this answers from the repository's own refs/remotes/<remote>/*,
+# as a remote that was fetched a moment ago would. Every other call runs the real git, so a
+# fixture with a local remote gets a real answer.
+# -p: a test may set BASH_ENV, which would otherwise run in every git call.
+# Outside bats, and where a gate has cleared the environment, it is only the real git.
+
+# _real_git: print the first git on PATH that is not this file.
+_real_git() {
+  local candidate
+  while IFS= read -r candidate; do
+    [[ "${candidate}" -ef "${BASH_SOURCE[0]}" ]] || {
+      printf '%s\n' "${candidate}"
+      return 0
+    }
+  done < <(type -ap git)
+  return 1
+}
+
+# _asked_remote <git arguments>: print the remote an ls-remote call names.
+_asked_remote() {
+  while [[ "${1-}" == -* ]]; do
+    [[ "${1}" != -c && "${1}" != -C ]] || shift
+    shift
+  done
+  [[ "${1-}" == ls-remote ]] || return 1
+  shift
+  while [[ "${1-}" == -* ]]; do shift; done
+  printf '%s\n' "${1-}"
+}
+
+_main() {
+  local real remote head
+  real="$(_real_git)" || {
+    printf 'git-fake: no real git on PATH\n' >&2
+    return 127
+  }
+  if [[ -z "${BATS_TEST_TMPDIR:-}" ]] || ! remote="$(_asked_remote "$@")" || [[ "$("${real}" remote get-url "${remote}" 2> /dev/null)" != https://github.com/* ]]; then
+    exec "${real}" "$@"
+  fi
+  if head="$("${real}" rev-parse --verify -q "refs/remotes/${remote}/HEAD")"; then
+    printf '%s\tHEAD\n' "${head}"
+  fi
+  "${real}" for-each-ref --format="%(objectname)%09%(refname)" "refs/remotes/${remote}" \
+    | awk -v prefix="refs/remotes/${remote}/" '$2 != prefix "HEAD" { print $1 "\trefs/heads/" substr($2, length(prefix) + 1) }'
+}
+
+_main "$@"

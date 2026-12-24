@@ -52,7 +52,7 @@ BeforeAll {
   $script:realGetAcl = $script:BootstrapGetAcl
   $script:realGetSigner = $script:BootstrapGetSigner
   $script:realChocoSha = $script:BootstrapChocolateySha256
-  $script:hostLine = 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
+  $script:hostLine = 'github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk='
 }
 
 Describe "Invoke-Bootstrap" {
@@ -279,6 +279,14 @@ Describe "Invoke-Bootstrap" {
     ($bytes | Where-Object { $_ -gt 127 }) | Should -BeNullOrEmpty
     $bytes -contains 0 | Should -BeFalse
     @([IO.File]::ReadAllLines($path) | Where-Object { $_ -eq $script:hostLine }) | Should -HaveCount 1
+  }
+
+  It "pins the same GitHub host key as .ssh/known_hosts_fleet, of the type .ssh/config accepts" {
+    $sshRoot = Join-Path (Split-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -Parent) '.ssh'
+    $fleet = @([IO.File]::ReadAllLines((Join-Path $sshRoot 'known_hosts_fleet')) | Where-Object { $_ -like 'github.com *' })
+    $fleet | Should -HaveCount 1
+    $script:GitHubHostKeyLine | Should -BeExactly $fleet[0]
+    $script:GitHubHostKeyLine | Should -Match '^github\.com ssh-rsa '
   }
 
   It "keeps other known_hosts lines and appends after them" {

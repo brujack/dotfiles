@@ -176,8 +176,8 @@ STUB
 
 @test "_doctor_check_dev_tools never fails even when every tool is absent" {
   export LINUX=1 HAS_DEVTOOLS=1
-  # No stubs at all -- pwsh, tflint, zig, terraform and tfsec are all
-  # unresolvable.
+  # No stubs at all -- pwsh, tflint, zig, terraform, tfsec and
+  # session-manager-plugin are all unresolvable.
 
   # NOT `run`: bats' `run` captures output via a command substitution
   # subshell, so an update to _DOCTOR_FAILED/_DOCTOR_WARN made inside the
@@ -201,10 +201,10 @@ STUB
   [[ "$(cat "${_outfile}")" != *"[FAIL]"* ]]
   local _warn_count
   _warn_count="$(grep -c '\[WARN\]' "${_outfile}")"
-  [ "${_warn_count}" -eq 5 ]
+  [ "${_warn_count}" -eq 6 ]
 }
 
-# ── HOME unusable: refuse the whole arm, not five misleading per-tool
+# ── HOME unusable: refuse the whole arm, not six misleading per-tool
 # verdicts ───────────────────────────────────────────────────────────────
 
 @test "_doctor_check_dev_tools warns once for the whole arm when HOME is unset, rather than probing from the caller's cwd" {
@@ -410,6 +410,7 @@ STUB
   _write_stub "tflint" 'printf "tflint %s\n" "$*" >> "${MOCK_CALLS_FILE}"; exit 0'
   _write_stub "terraform" 'printf "terraform %s\n" "$*" >> "${MOCK_CALLS_FILE}"; exit 0'
   _write_stub "tfsec" 'printf "tfsec %s\n" "$*" >> "${MOCK_CALLS_FILE}"; exit 0'
+  _write_stub "session-manager-plugin" 'printf "session-manager-plugin %s\n" "$*" >> "${MOCK_CALLS_FILE}"; exit 0'
 
   PATH="${_BIN_DIR}" run _doctor_check_dev_tools
   [ "$status" -eq 0 ]
@@ -418,6 +419,7 @@ STUB
   grep -qF 'tflint --version' "${MOCK_CALLS_FILE}"
   grep -qF 'terraform version' "${MOCK_CALLS_FILE}"
   grep -qF 'tfsec --version' "${MOCK_CALLS_FILE}"
+  grep -qxF 'session-manager-plugin --version' "${MOCK_CALLS_FILE}"
 }
 
 # ── T6: wiring order is pinned against the source, not just presence

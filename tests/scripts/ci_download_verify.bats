@@ -65,7 +65,9 @@ _verified() {
   local v d
   v="$(command grep -n 'scripts/verify-ms-deb.sh' "${WF}" | cut -d: -f1)"
   d="$(command grep -n 'dpkg -i packages-microsoft-prod.deb' "${WF}" | cut -d: -f1)"
-  [ -n "${v}" ] && [ -n "${d}" ] && [ "${v}" -lt "${d}" ]
+  [ -n "${v}" ]
+  [ -n "${d}" ]
+  [ "${v}" -lt "${d}" ]
 }
 
 @test "_verified classifies a fixture: same step, order, step and job boundaries" {
