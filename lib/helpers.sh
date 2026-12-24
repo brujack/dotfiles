@@ -265,7 +265,7 @@ resolve_uv() {
     done
   fi
   if [[ -z "${_uv}" ]]; then
-    log_error "uv not found — run 'setup_env.sh -t brew_install' first"
+    log_error "uv not found — run 'brew install uv' (Homebrew or linuxbrew), or set UV_BIN"
     return 1
   fi
   printf "%s\n" "${_uv}"
@@ -857,6 +857,7 @@ run_doctor() {
   _doctor_check_kernel_keys
   _doctor_check_perf_paranoid
   _doctor_check_rex_server
+  _doctor_check_rex_config
   _doctor_check_pyenv_shims
   _doctor_check_plugin_node_paths
   _doctor_check_renovate_cadence
@@ -908,6 +909,7 @@ _doctor_check_symlinks() {
     "~/.vimrc          ${HOME}/.vimrc"
     "~/.tmux.conf      ${HOME}/.tmux.conf"
     "~/.ssh/config     ${HOME}/.ssh/config"
+    "~/.ssh/known_hosts_fleet  ${HOME}/.ssh/known_hosts_fleet"
     "~/.config/starship.toml  ${HOME}/.config/starship.toml"
     "~/.config/.zshrc.d       ${HOME}/.config/.zshrc.d"
     "~/.gitconfig      ${HOME}/.gitconfig"
@@ -982,10 +984,10 @@ _doctor_check_dev_tools() {
   # silently probe from wherever doctor happened to be invoked, letting a
   # project-local version file (e.g. .terraform-version) steer the result,
   # which is exactly the property this arm exists to prevent. An unreadable
-  # HOME fails the OTHER direction: `cd` returns 1 for every tool, and five
+  # HOME fails the OTHER direction: `cd` returns 1 for every tool, and six
   # healthy installs would report "does not run (rc 1)" and send the
   # operator to reinstall them. Neither is a per-tool problem, so this is
-  # one WARN for the whole arm rather than five misleading verdicts.
+  # one WARN for the whole arm rather than six misleading verdicts.
   #
   # `-d` alone only stats the path -- it says nothing about whether IT is
   # traversable, only that it exists and is a directory. A HOME lacking its
@@ -1017,13 +1019,14 @@ _doctor_check_dev_tools() {
   _timeout_bin="$(_doctor_resolve_timeout)"
 
   local _tool _bin _args _rc
-  for _tool in pwsh tflint zig terraform tfsec; do
+  for _tool in pwsh tflint zig terraform tfsec session-manager-plugin; do
     case "${_tool}" in
       pwsh) _args="-NoProfile -Command exit" ;;
       tflint) _args="--version" ;;
       zig) _args="version" ;;
       terraform) _args="version" ;;
       tfsec) _args="--version" ;;
+      session-manager-plugin) _args="--version" ;;
     esac
 
     _bin="$(command -v "${_tool}" 2>/dev/null)"
@@ -1531,7 +1534,7 @@ _doctor_check_perf_paranoid() {
 
 # Warns when Rex's user server runs a binary dpkg has since replaced. Gated like
 # _install_ubuntu_rex (Linux, HAS_DEVTOOLS) and silent unless rex is installed.
-# _rex_server_stale lives in lib/linux_ubuntu.sh; skip if it is not loaded.
+# _rex_server_stale lives in lib/rex_restart.sh; skip if it is not loaded.
 # Never restarts anything. Seam (bats only): _REX_BIN.
 _doctor_check_rex_server() {
   local _rex
@@ -1542,7 +1545,9 @@ _doctor_check_rex_server() {
 
   printf "\nrex server:\n"
   if _rex_server_stale; then
-    doctor_warn "rex" "$(_rex_server_stale_warning)"
+    local _w
+    _w="$(_rex_server_stale_warning)"
+    doctor_warn "rex" "${_w#rex: }"
   else
     doctor_pass "rex server runs the installed binary"
   fi
@@ -2563,9 +2568,7 @@ setup_dotfile_symlinks() {
   mkdir -p "${HOME}"/.config
   safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.config/ccstatusline" "${HOME}/.config/ccstatusline"
 
-  # Only the theme is managed; the rest of ~/.config/rex (init.lua) stays local.
-  mkdir -p "${HOME}/.config/rex/themes"
-  safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.config/rex/themes/green-on-black" "${HOME}/.config/rex/themes/green-on-black"
+  # ~/.config/rex (theme, init.lua, clients.lua) is linked by install_rex_config.
 
   safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.zprofile" "${HOME}/.zprofile"
 

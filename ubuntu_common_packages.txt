@@ -11,6 +11,7 @@ dnsutils
 flex
 fonts-powerline
 gcc
+gdb
 git
 glances
 gnupg
@@ -67,6 +68,7 @@ thermald
 tk-dev
 tmux
 traceroute
+tshark
 unattended-upgrades
 unrar
 unzip

@@ -617,6 +617,7 @@ run_setup_user() {
   install_renovate_held_agent || log_warn "renovate cadence agent not installed — see above"
   install_ledger_drift_agent || log_warn "ledger drift cadence agent not installed — see above"
   install_repo_sessions || log_warn "repo sessions not installed — see above"
+  install_rex_config || log_warn "rex config not installed — see above"
   # A no-op when ~/.pyenv/versions does not exist yet (install_pyenv_rehash_hook's
   # own guard), which is true here on a fresh host -- setup_user runs before pyenv
   # creates versions/. Called anyway so it is a no-op the FIRST time and installs
@@ -1265,7 +1266,7 @@ run_update() {
       # and npm; it is not a reason to lose the run record.
       local _uv
       if ! _uv="$(resolve_uv)"; then
-        _update_skip "pip" "uv not installed — run 'setup_env.sh -t brew_install'"
+        _update_skip "pip" "uv not installed — run 'brew install uv'"
       else
       # Snapshot the venv BEFORE syncing. uv sync prunes and downgrades, and
       # the pre-sync state is not reproducible from the lock — uv pip install

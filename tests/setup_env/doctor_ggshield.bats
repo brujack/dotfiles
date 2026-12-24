@@ -201,7 +201,8 @@ run_arm() {
   _b="$(printf '%s\n' "${_o}" | grep -n 'Git hooks:' | head -1 | cut -d: -f1)"
   _c="$(printf '%s\n' "${_o}" | grep -n 'ggshield:' | head -1 | cut -d: -f1)"
   _d="$(printf '%s\n' "${_o}" | grep -n 'Versions:' | head -1 | cut -d: -f1)"
-  [ -n "${_a}" ] && [ -n "${_d}" ]
+  [ -n "${_a}" ]
+  [ -n "${_d}" ]
   [ "${_a}" -lt "${_b}" ]
   [ "${_b}" -lt "${_c}" ]
   [ "${_c}" -lt "${_d}" ]

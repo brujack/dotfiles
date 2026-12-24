@@ -484,9 +484,9 @@ _stub_bats_present() {
 
 # ── _install_macos_rex ───────────────────────────────────────────────────────
 # One harness: every stub appends its argv to REX_CALLS. The codesign stub accepts
-# ONLY an argv holding the exact designated requirement; hdiutil creates
+# ONLY an argv holding the exact designated requirement; diskutil creates
 # <mountpoint>/Rex.app on attach; ditto copies a directory. No real codesign, spctl,
-# hdiutil, ditto, download or sudo is reached (every seam points at a stub).
+# diskutil, plutil, ditto, download or sudo is reached (every seam points at a stub).
 
 _REX_REQ='anchor apple generic and certificate leaf[subject.OU] = "AG92C3PT77" and identifier "com.superlogical.rex"'
 
@@ -502,6 +502,7 @@ _rex_stub() {
 _rex_mac_env() {
   export REX_CALLS="${BATS_TEST_TMPDIR}/rex-calls" REX_STUBS="${BATS_TEST_TMPDIR}/rex-stubs"
   export REX_STUB_REQ="-R=${_REX_REQ}"
+  export REX_STUB_DMG_REQ='anchor apple generic and certificate leaf[subject.OU] = "AG92C3PT77"'
   export _REX_APPS_DIR="${BATS_TEST_TMPDIR}/Applications"
   export _REX_TMP_ROOT="${BATS_TEST_TMPDIR}/rex-tmp"
   mkdir -p "${_REX_APPS_DIR}" "${_REX_TMP_ROOT}" "${REX_STUBS}"
@@ -509,50 +510,86 @@ _rex_mac_env() {
   : >> "${MOCK_CALLS_FILE}"
   _rex_stub curl 'out=""; prev=""; for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
 [ -n "${REX_STUB_CURL_FAIL:-}" ] && exit 22
-printf dmg > "$out"'
-  _rex_stub hdiutil 'case "$1" in attach)
+printf dmg > "$out"
+[ -n "${REX_STUB_MKDIR_BLOCK:-}" ] && printf x > "$(dirname "$out")/mnt"
+exit 0'
+  # diskutil: attach needs an existing mountpoint (rc 64 like macOS 13) and leaves a .mounted marker;
+  # info <path> is rc 0 only while <path>/.mounted exists; info -plist <path> echoes PATH=<path> for plutil.
+  # REX_STUB_EJECT_FAIL: first = only the first eject fails, all = every eject fails.
+  _rex_stub diskutil 'case "$1 $2" in
+"image attach")
+  prev=""; for a in "$@"; do [ "$prev" = "-mountPoint" ] && mnt="$a"; prev="$a"; done
+  [ -d "$mnt" ] || exit 64
   [ -n "${REX_STUB_ATTACH_FAIL:-}" ] && exit 1
-  prev=""; for a in "$@"; do [ "$prev" = "-mountpoint" ] && mnt="$a"; prev="$a"; done
   printf "%s" "$mnt" > "${REX_CALLS}.mnt"
-  [ -n "${REX_STUB_EMPTY_IMAGE:-}" ] && { mkdir -p "$mnt"; exit 0; }
-  mkdir -p "$mnt/Rex.app/Contents"; printf x > "$mnt/Rex.app/Contents/Info" ;;
-detach)
-  # REX_STUB_DETACH_FAIL: all = every detach fails, plain = only one without -force fails
-  [ "${REX_STUB_DETACH_FAIL:-}" = all ] && exit 1
-  if [ "${REX_STUB_DETACH_FAIL:-}" = plain ]; then [ "$2" = "-force" ] || exit 1; fi
-  for a in "$@"; do last="$a"; done
-  rm -rf "$last" ;;
+  : > "$mnt/.mounted"
+  [ -n "${REX_STUB_EMPTY_IMAGE:-}" ] && exit 0
+  mkdir -p "$mnt/Rex.app/Contents"; printf x > "$mnt/Rex.app/Contents/Info"; exit 0 ;;
+esac
+case "$1" in
+info)
+  if [ "$2" = "-plist" ]; then printf "PATH=%s\n" "$3"; exit 0; fi
+  [ -n "${REX_STUB_INFO_UNMOUNTED:-}" ] && exit 1
+  [ -e "$2/.mounted" ] || exit 1; exit 0 ;;
+eject)
+  c="${REX_CALLS}.eject"; n=$(( $(cat "$c" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$c"
+  [ "${REX_STUB_EJECT_FAIL:-}" = all ] && exit 1
+  [ "${REX_STUB_EJECT_FAIL:-}" = first ] && [ "$n" -eq 1 ] && exit 1
+  mnt="$(cat "${REX_CALLS}.mnt")"; rm -rf "$mnt/.mounted" "$mnt/Rex.app"; exit 0 ;;
 esac
 exit 0'
+  # plutil -extract <key> raw -: answers from the PATH=<x> line diskutil -plist printed
+  _rex_stub plutil 'in="$(cat)"
+case "$in" in
+PATH=/dev/*) [ "$2" = BusProtocol ] || exit 1; printf "%s\n" "${REX_STUB_BUS-Disk Image}" ;;
+PATH=*) [ "$2" = ParentWholeDisk ] || exit 1; printf "%s\n" "${REX_STUB_DISK-disk9}" ;;
+*) exit 1 ;;
+esac'
   # reject-call knobs: REX_STUB_CODESIGN_REJECT_CALL / REX_STUB_SPCTL_REJECT_CALL = 1-based call number
-  _rex_stub codesign 'c="${REX_CALLS}.codesign"; n=$(( $(cat "$c" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$c"
+  # dmg calls (last argv ends .dmg) are checked against REX_STUB_DMG_REQ and never counted, so the
+  # REJECT_CALL counters number the app calls only; REX_STUB_DMG_* knobs fail the dmg calls.
+  _rex_stub codesign 'last=""; for a in "$@"; do last="$a"; done
+if [ "${last%.dmg}" != "$last" ]; then
+  [ -n "${REX_STUB_DMG_CODESIGN_FAIL:-}" ] && exit 1
+  found=1; for a in "$@"; do [ "$a" = "-R=${REX_STUB_DMG_REQ}" ] && found=0; done
+  [ "$found" -eq 0 ] || exit 1
+  exit 0
+fi
+c="${REX_CALLS}.codesign"; n=$(( $(cat "$c" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$c"
 found=1; for a in "$@"; do [ "$a" = "$REX_STUB_REQ" ] && found=0; done
 [ "$found" -eq 0 ] || exit 1
 [ "${REX_STUB_CODESIGN_REJECT_CALL:-0}" = "$n" ] && exit 1
 exit 0'
-  _rex_stub spctl 'c="${REX_CALLS}.spctl"; n=$(( $(cat "$c" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$c"
+  _rex_stub spctl 'last=""; for a in "$@"; do last="$a"; done
+if [ "${last%.dmg}" != "$last" ]; then
+  [ -n "${REX_STUB_DMG_SPCTL_FAIL:-}" ] && exit 1
+  [ "$1 $2 $3 $4 $5" = "-a -t open --context context:primary-signature" ] || exit 1
+  exit 0
+fi
+c="${REX_CALLS}.spctl"; n=$(( $(cat "$c" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$c"
 [ "$1 $2 $3" = "-a -t exec" ] || exit 1
 [ "${REX_STUB_SPCTL_REJECT_CALL:-0}" = "$n" ] && exit 1
 exit 0'
+  _rex_stub sw_vers 'printf "%s\n" "${REX_STUB_OS-27.2.1}"'
   _rex_stub ditto 'src="$1"; dst="$2"
 [ -e "$dst/stale" ] && echo STALE_PRESENT >> "${REX_CALLS}"
 mkdir -p "$dst"; cp -R "$src/." "$dst/"
 [ -n "${REX_STUB_DITTO_FAIL:-}" ] && exit 1
 [ -n "${REX_STUB_DITTO_CONCURRENT:-}" ] && mkdir -p "$(dirname "$dst")/Rex.app"
 exit 0'
-  export _REX_CURL_BIN="${REX_STUBS}/curl" _REX_HDIUTIL_BIN="${REX_STUBS}/hdiutil"
+  export _REX_CURL_BIN="${REX_STUBS}/curl" _REX_DISKUTIL_BIN="${REX_STUBS}/diskutil" _REX_PLUTIL_BIN="${REX_STUBS}/plutil"
   export _REX_CODESIGN_BIN="${REX_STUBS}/codesign" _REX_SPCTL_BIN="${REX_STUBS}/spctl"
-  export _REX_DITTO_BIN="${REX_STUBS}/ditto"
+  export _REX_DITTO_BIN="${REX_STUBS}/ditto" _REX_SW_VERS_BIN="${REX_STUBS}/sw_vers"
   export _REX_DMG_URL="https://rex-dmg.invalid/latest.dmg"
 }
 
-# A failed install leaves no Rex.app, no staging copy and no temp dir, and detached.
+# A failed install leaves no Rex.app, no staging copy and no temp dir, and unmounted.
 _assert_rex_failed_clean() {
   [ "$status" -eq 1 ]
   [ ! -e "${_REX_APPS_DIR}/Rex.app" ]
   [ ! -e "${_REX_APPS_DIR}/.Rex.app.dotfiles-staging" ]
   [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
-  grep -q '^hdiutil detach ' "${REX_CALLS}"
+  grep -q '^diskutil info ' "${REX_CALLS}"
 }
 
 @test "_install_macos_rex: Rex.app present - rc 0, nothing called, bundle untouched" {
@@ -575,14 +612,115 @@ _assert_rex_failed_clean() {
   [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
   grep -q '^curl .*--connect-timeout 30 --max-time 900 .*https://rex-dmg.invalid/latest.dmg$' "${REX_CALLS}"
   grep -q '^curl --proto =https --proto-redir =https ' "${REX_CALLS}"
-  [ "$(grep '^hdiutil detach ' "${REX_CALLS}" | awk '{print $NF}')" = "$(cat "${REX_CALLS}.mnt")" ]
-  grep -q '^hdiutil attach -readonly -nobrowse -noautoopen -mountpoint ' "${REX_CALLS}"
-  grep -q '^hdiutil detach ' "${REX_CALLS}"
-  [ "$(grep -c '^codesign ' "${REX_CALLS}")" -eq 2 ]
-  [ "$(grep -c '^spctl ' "${REX_CALLS}")" -eq 2 ]
-  grep '^codesign ' "${REX_CALLS}" | sed -n 1p | grep -q '/mnt/Rex.app$'
-  grep '^codesign ' "${REX_CALLS}" | sed -n 2p | grep -q '/Applications/.Rex.app.dotfiles-staging$'
-  grep '^spctl ' "${REX_CALLS}" | sed -n 2p | grep -q '^spctl -a -t exec .*/Applications/.Rex.app.dotfiles-staging$'
+  local _mnt
+  _mnt="$(cat "${REX_CALLS}.mnt")"
+  grep -qx "diskutil image attach -readOnly -nobrowse -mountPoint ${_mnt} .*/Rex.dmg" "${REX_CALLS}"
+  grep -qx 'diskutil eject /dev/disk9' "${REX_CALLS}"
+  run ! grep -q 'unmountDisk' "${REX_CALLS}"
+  [ "$(grep -c '^codesign ' "${REX_CALLS}")" -eq 3 ]
+  [ "$(grep -c '^spctl ' "${REX_CALLS}")" -eq 3 ]
+  grep '^codesign ' "${REX_CALLS}" | sed -n 2p | grep -q '/mnt/Rex.app$'
+  grep '^codesign ' "${REX_CALLS}" | sed -n 3p | grep -q '/Applications/.Rex.app.dotfiles-staging$'
+  grep '^spctl ' "${REX_CALLS}" | sed -n 3p | grep -q '^spctl -a -t exec .*/Applications/.Rex.app.dotfiles-staging$'
+}
+
+@test "_install_macos_rex: success path verifies the dmg with codesign then spctl before diskutil image attach" {
+  _rex_mac_env
+  run _install_macos_rex
+  [ "$status" -eq 0 ]
+  local _cs _sp _at
+  _cs="$(grep -n '^codesign --verify --strict -R=anchor apple generic and certificate leaf\[subject.OU\] = "AG92C3PT77" .*/Rex.dmg$' "${REX_CALLS}" | head -1 | cut -d: -f1)"
+  _sp="$(grep -n '^spctl -a -t open --context context:primary-signature .*/Rex.dmg$' "${REX_CALLS}" | head -1 | cut -d: -f1)"
+  _at="$(grep -n '^diskutil image attach ' "${REX_CALLS}" | head -1 | cut -d: -f1)"
+  [ -n "${_cs}" ]
+  [ -n "${_sp}" ]
+  [ -n "${_at}" ]
+  [ "${_cs}" -lt "${_sp}" ]
+  [ "${_sp}" -lt "${_at}" ]
+}
+
+@test "_install_macos_rex: dmg codesign fails - exact warning, no spctl, no attach, rc 1" {
+  _rex_mac_env
+  export REX_STUB_DMG_CODESIGN_FAIL=1
+  run _install_macos_rex
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"rex: code signature check failed for the disk image; nothing installed"* ]]
+  grep -q '^codesign --verify --strict -R=anchor apple generic and certificate leaf\[subject.OU\] = "AG92C3PT77" .*/Rex.dmg$' "${REX_CALLS}"
+  run ! grep -q '^spctl ' "${REX_CALLS}"
+  run ! grep -q '^diskutil image attach ' "${REX_CALLS}"
+  [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
+}
+
+@test "_install_macos_rex: dmg spctl fails - exact warning, dmg codesign ran, no attach, rc 1" {
+  _rex_mac_env
+  export REX_STUB_DMG_SPCTL_FAIL=1
+  run _install_macos_rex
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"rex: notarization check (spctl) failed for the disk image; nothing installed"* ]]
+  grep -q '^codesign .*/Rex.dmg$' "${REX_CALLS}"
+  grep -q '^spctl .*/Rex.dmg$' "${REX_CALLS}"
+  run ! grep -q '^diskutil image attach ' "${REX_CALLS}"
+  [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
+}
+
+@test "_install_macos_rex: macOS below 15 - info line, rc 0, no download" {
+  _rex_mac_env
+  export REX_STUB_OS=13.7.8
+  run _install_macos_rex
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[INFO]"*"rex: Rex needs macOS 15.0 or later and this Mac runs 13.7.8; not installed"* ]]
+  run ! grep -q '^curl ' "${REX_CALLS}"
+  run ! grep -qv '^sw_vers ' "${REX_CALLS}"
+  [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
+}
+
+@test "_install_macos_rex: macOS 14.7.1 - info line, rc 0, no download" {
+  _rex_mac_env
+  export REX_STUB_OS=14.7.1
+  run _install_macos_rex
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[INFO]"*"rex: Rex needs macOS 15.0 or later and this Mac runs 14.7.1; not installed"* ]]
+  run ! grep -q '^curl ' "${REX_CALLS}"
+}
+
+@test "_install_macos_rex: macOS 15.0, 15 and 015.1 meet the floor - rc 0, downloads" {
+  local _v
+  for _v in 15.0 15 015.1; do
+    _rex_mac_env
+    : > "${REX_CALLS}"
+    rm -rf "${_REX_APPS_DIR}/Rex.app"
+    export REX_STUB_OS="${_v}"
+    run _install_macos_rex
+    [ "$status" -eq 0 ] || { echo "version ${_v}: rc ${status}"; return 1; }
+    grep -q '^curl ' "${REX_CALLS}" || { echo "version ${_v}: no download"; return 1; }
+  done
+}
+
+@test "_install_macos_rex: empty macOS version - unreadable warning with empty quotes, rc 1, no download" {
+  _rex_mac_env
+  export REX_STUB_OS=
+  run _install_macos_rex
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"[WARN]"*"rex: could not read the macOS version (''); nothing installed"* ]]
+  run ! grep -q '^curl ' "${REX_CALLS}"
+}
+
+@test "_install_macos_rex: unreadable macOS version - warning, rc 1, no download" {
+  _rex_mac_env
+  export REX_STUB_OS=garbage
+  run _install_macos_rex
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"[WARN]"*"rex: could not read the macOS version ('garbage'); nothing installed"* ]]
+  run ! grep -q '^curl ' "${REX_CALLS}"
+}
+
+@test "_install_macos_rex: guard - Rex.app present on macOS 13.7.8, rc 0, sw_vers never read" {
+  _rex_mac_env
+  export REX_STUB_OS=13.7.8
+  mkdir -p "${_REX_APPS_DIR}/Rex.app"
+  run _install_macos_rex
+  [ "$status" -eq 0 ]
+  run ! grep -q '^sw_vers ' "${REX_CALLS}"
 }
 
 @test "_install_macos_rex: a failed move of the staged copy fails clean and named" {
@@ -593,13 +731,14 @@ _assert_rex_failed_clean() {
   [[ "$output" == *"could not move the staged copy"* ]]
 }
 
-@test "_install_macos_rex: a temp dir failure returns 1, names it and calls nothing" {
+@test "_install_macos_rex: a temp dir failure returns 1, names it and calls nothing but sw_vers" {
   _rex_mac_env
   export _REX_TMP_ROOT="${BATS_TEST_TMPDIR}/no-such-rex-tmp"
   run _install_macos_rex
   [ "$status" -eq 1 ]
   [[ "$output" == *"rex: could not create a temp dir under ${_REX_TMP_ROOT}"* ]]
-  [ ! -s "${REX_CALLS}" ]
+  # the macOS version read precedes these checks; nothing else may be called
+  run ! grep -qv '^sw_vers ' "${REX_CALLS}"
 }
 
 @test "_install_macos_rex: a dangling Rex.app symlink counts as present - rc 0, nothing called" {
@@ -616,7 +755,7 @@ _assert_rex_failed_clean() {
   run _install_macos_rex
   _assert_rex_failed_clean
   grep -q '^codesign ' "${REX_CALLS}"
-  [[ "$output" == *"rex: code signature check failed for the disk image"* ]]
+  [[ "$output" == *"rex: code signature check failed for the disk image's Rex.app; nothing installed"* ]]
   run ! grep -q '^ditto ' "${REX_CALLS}"
 }
 
@@ -632,7 +771,7 @@ _assert_rex_failed_clean() {
   export REX_STUB_SPCTL_REJECT_CALL=1
   run _install_macos_rex
   _assert_rex_failed_clean
-  [[ "$output" == *"rex: notarization check (spctl) failed for the disk image"* ]]
+  [[ "$output" == *"rex: notarization check (spctl) failed for the disk image's Rex.app; nothing installed"* ]]
   grep -q '^spctl ' "${REX_CALLS}"
   run ! grep -q '^ditto ' "${REX_CALLS}"
 }
@@ -644,7 +783,7 @@ _assert_rex_failed_clean() {
   _assert_rex_failed_clean
   [[ "$output" == *"rex: code signature check failed for the staged copy"* ]]
   grep -q '^ditto ' "${REX_CALLS}"
-  [ "$(grep -c '^codesign ' "${REX_CALLS}")" -eq 2 ]
+  [ "$(grep -c '^codesign ' "${REX_CALLS}")" -eq 3 ]
 }
 
 @test "_install_macos_rex: staged copy fails spctl re-verify - staging removed, no Rex.app" {
@@ -653,7 +792,7 @@ _assert_rex_failed_clean() {
   run _install_macos_rex
   _assert_rex_failed_clean
   [[ "$output" == *"rex: notarization check (spctl) failed for the staged copy"* ]]
-  [ "$(grep -c '^spctl ' "${REX_CALLS}")" -eq 2 ]
+  [ "$(grep -c '^spctl ' "${REX_CALLS}")" -eq 3 ]
 }
 
 @test "_install_macos_rex: download failure fails clean and named" {
@@ -688,36 +827,92 @@ _assert_rex_failed_clean() {
   _assert_rex_failed_clean
 }
 
-@test "_install_macos_rex: a plain detach failure is retried with -force, then the temp dir is removed" {
+@test "_install_macos_rex: mkdir of the mountpoint fails - named warning, no attach, rc 1, foreign file at the mountpoint left alone" {
   _rex_mac_env
-  export REX_STUB_DETACH_FAIL=plain
+  export REX_STUB_MKDIR_BLOCK=1
+  run _install_macos_rex
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"[WARN]"*"rex: could not create the mount point ${_REX_TMP_ROOT}/rex-app."*"/mnt; nothing installed"* ]]
+  # the blocking file is not ours to delete: rmdir refuses it, so the dir stays with a warning
+  [[ "$output" == *"rex: could not remove ${_REX_TMP_ROOT}/rex-app."* ]]
+  run ! grep -q '^diskutil image attach ' "${REX_CALLS}"
+  run ! grep -qE '^(diskutil eject|diskutil unmountDisk) ' "${REX_CALLS}"
+  local _f
+  for _f in "${_REX_TMP_ROOT}"/rex-app.*/mnt; do [ -f "${_f}" ]; done
+}
+
+@test "_install_macos_rex: info reports nothing mounted but the mountpoint holds a file - file survives, warns, dir kept" {
+  _rex_mac_env
+  export REX_STUB_INFO_UNMOUNTED=1
   run _install_macos_rex
   [ "$status" -eq 0 ]
-  grep -q '^hdiutil detach -force ' "${REX_CALLS}"
+  [[ "$output" == *"[WARN]"*"rex: could not remove ${_REX_TMP_ROOT}/rex-app."*"; left it in place"* ]]
+  [ -f "$(cat "${REX_CALLS}.mnt")/Rex.app/Contents/Info" ]
+  [ -d "$(dirname "$(cat "${REX_CALLS}.mnt")")" ]
+  run ! grep -qE '^diskutil (eject|unmountDisk) ' "${REX_CALLS}"
+}
+
+@test "_install_macos_rex: attach fails - info checked, no eject, temp dir removed" {
+  _rex_mac_env
+  export REX_STUB_ATTACH_FAIL=1
+  run _install_macos_rex
+  [ "$status" -eq 1 ]
+  grep -qE '^diskutil info [^ ]+/mnt$' "${REX_CALLS}"
+  run ! grep -qE '^diskutil (eject|unmountDisk) ' "${REX_CALLS}"
+  run ! grep -q '^plutil ' "${REX_CALLS}"
+  [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
+}
+
+@test "_install_macos_rex: a busy eject is retried after unmountDisk force, in that order" {
+  _rex_mac_env
+  export REX_STUB_EJECT_FAIL=first
+  run _install_macos_rex
+  [ "$status" -eq 0 ]
+  local _calls
+  _calls="$(grep -E '^diskutil (eject|unmountDisk) ' "${REX_CALLS}")"
+  [ "${_calls}" = "diskutil eject /dev/disk9
+diskutil unmountDisk force /dev/disk9
+diskutil eject /dev/disk9" ]
   [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
   [ ! -e "${_REX_APPS_DIR}/.Rex.app.dotfiles-staging" ]
 }
 
-@test "_install_macos_rex: a mount that survives -force is never removed through; warns naming it, rc unchanged" {
+@test "_install_macos_rex: a mount that survives eject and force is never removed through; warns naming the device, rc unchanged" {
   _rex_mac_env
-  export REX_STUB_DETACH_FAIL=all
+  export REX_STUB_EJECT_FAIL=all
   run _install_macos_rex
   [ "$status" -eq 0 ]
   [ -f "${_REX_APPS_DIR}/Rex.app/Contents/Info" ]
-  grep -q '^hdiutil detach -force ' "${REX_CALLS}"
-  [[ "$output" == *"[WARN]"*"could not detach the disk image at $(cat "${REX_CALLS}.mnt")"* ]]
+  [[ "$output" == *"[WARN]"*"rex: could not detach the disk image /dev/disk9; left it and ${_REX_TMP_ROOT}/rex-app."*" in place (run: diskutil unmountDisk force /dev/disk9 && diskutil eject /dev/disk9)"* ]]
   [ -f "$(cat "${REX_CALLS}.mnt")/Rex.app/Contents/Info" ]
   [ ! -e "${_REX_APPS_DIR}/.Rex.app.dotfiles-staging" ]
 }
 
 @test "_install_macos_rex: a failing step with a stuck mount keeps rc 1, removes staging, leaves the mount" {
   _rex_mac_env
-  export REX_STUB_DETACH_FAIL=all REX_STUB_CODESIGN_REJECT_CALL=2
+  export REX_STUB_EJECT_FAIL=all REX_STUB_CODESIGN_REJECT_CALL=2
   run _install_macos_rex
   [ "$status" -eq 1 ]
   [ ! -e "${_REX_APPS_DIR}/Rex.app" ]
   [ ! -e "${_REX_APPS_DIR}/.Rex.app.dotfiles-staging" ]
   [ -f "$(cat "${REX_CALLS}.mnt")/Rex.app/Contents/Info" ]
+}
+
+@test "_install_macos_rex: a mount whose disk cannot be identified gets no eject, a named warning, and is kept" {
+  local _case
+  for _case in "REX_STUB_BUS=PCI-Express" "REX_STUB_DISK=" "REX_STUB_DISK=disk9s1"; do
+    _rex_mac_env
+    : > "${REX_CALLS}"
+    rm -rf "${_REX_TMP_ROOT:?}"/* "${_REX_APPS_DIR}/Rex.app"
+    rm -f "${REX_CALLS}".*
+    export "${_case%%=*}=${_case#*=}"
+    run _install_macos_rex
+    unset REX_STUB_BUS REX_STUB_DISK
+    [ "$status" -eq 0 ] || { echo "${_case}: rc ${status}"; return 1; }
+    [[ "$output" == *"[WARN]"*"rex: ${_REX_TMP_ROOT}/rex-app."*"/mnt is still mounted and is not a disk image this run can identify; left it and ${_REX_TMP_ROOT}/rex-app."*" in place"* ]] || { echo "${_case}: no warning: ${output}"; return 1; }
+    if grep -qE '^diskutil (eject|unmountDisk) ' "${REX_CALLS}"; then echo "${_case}: eject ran"; return 1; fi
+    [ -n "$(ls -A "${_REX_TMP_ROOT}")" ] || { echo "${_case}: temp dir removed"; return 1; }
+  done
 }
 
 @test "_install_macos_rex: a leftover staging dir is removed before ditto (BSD ditto merges)" {
@@ -742,7 +937,7 @@ _assert_rex_failed_clean() {
   [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
 }
 
-@test "_install_macos_rex: non-writable Applications dir - warns with the reason, rc 1, no sudo, nothing called" {
+@test "_install_macos_rex: non-writable Applications dir - warns with the reason, rc 1, no sudo, nothing called but sw_vers" {
   _rex_mac_env
   chmod 555 "${_REX_APPS_DIR}"
   run _install_macos_rex
@@ -750,16 +945,18 @@ _assert_rex_failed_clean() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"[WARN]"*"not writable"* ]]
   run ! grep -q '^sudo' "${MOCK_CALLS_FILE}"
-  [ ! -s "${REX_CALLS}" ]
+  # the macOS version read precedes these checks; nothing else may be called
+  run ! grep -qv '^sw_vers ' "${REX_CALLS}"
 }
 
-@test "_install_macos_rex: missing Applications dir - warns, rc 1, nothing called" {
+@test "_install_macos_rex: missing Applications dir - warns, rc 1, nothing called but sw_vers" {
   _rex_mac_env
   rmdir "${_REX_APPS_DIR}"
   run _install_macos_rex
   [ "$status" -eq 1 ]
   [[ "$output" == *"[WARN]"*"not writable"* ]]
-  [ ! -s "${REX_CALLS}" ]
+  # the macOS version read precedes these checks; nothing else may be called
+  run ! grep -qv '^sw_vers ' "${REX_CALLS}"
 }
 
 _rex_casks_fixture() {

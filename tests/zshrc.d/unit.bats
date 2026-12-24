@@ -14,6 +14,9 @@ setup() {
   export ZDOTDIR="${HOME}"
   # Keychain tests must never reach the operator's real agent.
   unset SSH_AUTH_SOCK SSH_AGENT_PID
+  # R27: the Linux keychain call goes through systemd-run; never reach the real
+  # one. Tests that exercise the scope path override this per test.
+  export _OVERRIDE_SYSTEMD_RUN_BIN=/nonexistent/systemd-run
   export _OVERRIDE_RBENV_BINARY=/nonexistent/rbenv
   # Note: load_mocks() is NOT called here — prepending tests/mocks/ to the outer
   # PATH corrupts PATH for zsh subprocesses. Mocks are injected per-test inside
@@ -257,7 +260,8 @@ EOF
   local _with="${output}" _with_status="${status}"
   run zsh -c "export _OVERRIDE_RBENV_BINARY='/nonexistent/rbenv'; ${_snippet}"
   rm -rf "${_tmp_dir}"
-  [ "${_with_status}" -eq 0 ] && [ "$status" -eq 0 ]
+  [ "${_with_status}" -eq 0 ]
+  [ "$status" -eq 0 ]
   [ "${_with}" = "1" ]      # the binary IS reachable when present — proves the branch runs
   [ "$output" = "unset" ]   # the guard assertion: absent binary -> no init call
 }
@@ -286,7 +290,8 @@ EOF
   local _with="${output}" _with_status="${status}"
   run zsh -c "unset HAS_DEVTOOLS; ${_snippet}"
   rm -rf "${_tmp_dir}"
-  [ "${_with_status}" -eq 0 ] && [ "$status" -eq 0 ]
+  [ "${_with_status}" -eq 0 ]
+  [ "$status" -eq 0 ]
   [ "${_with}" = "1" ]      # the mock IS reachable — this is what blocks the dedupe
   [ "$output" = "unset" ]   # the guard assertion
 }
@@ -1120,6 +1125,112 @@ EOF
   [ "${_calls}" = "--eval --ignore-missing id_rsa" ]
 }
 
+# ── 5_general.zsh keychain scope (rex-restart R27) ───────────────────────────
+#
+# On Linux keychain's ssh-agent must not live in the first Rex pane's cgroup,
+# or a rex.service restart kills it. These tests drive systemd-run only through
+# _OVERRIDE_SYSTEMD_RUN_BIN and keychain through _OVERRIDE_KEYCHAIN_BIN.
+
+_scope_stubs() { # <dir> <systemd-run mode: run|fail>
+  cat > "${1}/mock_keychain" << EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "${1}/kc_calls"
+printf 'export SSH_AUTH_SOCK=/x;\n'
+EOF
+  if [[ "${2}" == "run" ]]; then
+    cat > "${1}/mock_sysrun" << EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "${1}/sr_calls"
+while [[ "\${1}" != "--" ]]; do shift; done
+shift
+exec "\$@"
+EOF
+  else
+    cat > "${1}/mock_sysrun" << EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "${1}/sr_calls"
+exit 1
+EOF
+  fi
+  if [[ "${3:-}" == "kcfail" ]]; then
+    cat > "${1}/mock_keychain" << EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "${1}/kc_calls"
+printf 'export SSH_AUTH_SOCK=/x; false;\n'
+printf 'keychain-stub-error\n' >&2
+exit 1
+EOF
+  fi
+  chmod +x "${1}/mock_keychain" "${1}/mock_sysrun"
+  : > "${1}/kc_calls"
+  : > "${1}/sr_calls"
+}
+
+_scope_run() { # <dir> <sysrun path> [OS setup]
+  run zsh -f -i -c "
+    unset MACOS LINUX LAPTOP STUDIO RECEPTION OFFICE HOMES WORKSTATION CRUNCHER RATNA
+    unset -m 'HAS_*'
+    ${3:-export LINUX=1; export UBUNTU=1; export NOBLE=1}
+    export _OVERRIDE_KEYCHAIN_BIN='${1}/mock_keychain'
+    export _OVERRIDE_SYSTEMD_RUN_BIN='${2}'
+    export _OVERRIDE_HOMEBREW_PREFIX_ARM='${1}'
+    source '${ZSHRC_D}/5_general.zsh'
+    printf 'SOCK=%s\n' \"\${SSH_AUTH_SOCK:-unset}\"
+  " < /dev/null
+}
+
+@test "5_general.zsh keychain runs in its own systemd scope on Linux" {
+  local _d="${BATS_TEST_TMPDIR}/scope_a"
+  mkdir -p "${_d}"
+  _scope_stubs "${_d}" run
+  _scope_run "${_d}" "${_d}/mock_sysrun"
+  [ "$(cat "${_d}/sr_calls")" = "--user --scope --quiet --collect -- true
+--user --scope --quiet --collect -- ${_d}/mock_keychain --eval --ignore-missing id_rsa" ]
+  [ "$(wc -l < "${_d}/kc_calls" | tr -d ' ')" = "1" ]
+  [ "$(printf '%s\n' "$output" | tail -1)" = "SOCK=/x" ]
+}
+
+@test "5_general.zsh keychain scope falls back to a direct call when systemd-run is absent" {
+  local _d="${BATS_TEST_TMPDIR}/scope_b"
+  mkdir -p "${_d}"
+  _scope_stubs "${_d}" run
+  _scope_run "${_d}" "/nonexistent/systemd-run"
+  [ "$(wc -l < "${_d}/sr_calls" | tr -d ' ')" = "0" ]
+  [ "$(cat "${_d}/kc_calls")" = "--eval --ignore-missing id_rsa" ]
+  [ "$(printf '%s\n' "$output" | tail -1)" = "SOCK=/x" ]
+}
+
+@test "5_general.zsh keychain scope falls back to a direct call when the systemd-run probe fails" {
+  local _d="${BATS_TEST_TMPDIR}/scope_c"
+  mkdir -p "${_d}"
+  _scope_stubs "${_d}" fail
+  _scope_run "${_d}" "${_d}/mock_sysrun"
+  [ "$(cat "${_d}/sr_calls")" = "--user --scope --quiet --collect -- true" ]
+  [ "$(cat "${_d}/kc_calls")" = "--eval --ignore-missing id_rsa" ]
+  [ "$(printf '%s\n' "$output" | tail -1)" = "SOCK=/x" ]
+}
+
+@test "5_general.zsh keychain scope runs keychain once and passes its stderr through when keychain fails" {
+  local _d="${BATS_TEST_TMPDIR}/scope_e"
+  mkdir -p "${_d}"
+  _scope_stubs "${_d}" run kcfail
+  _scope_run "${_d}" "${_d}/mock_sysrun"
+  [ "$(wc -l < "${_d}/kc_calls" | tr -d ' ')" = "1" ]
+  [ "$(wc -l < "${_d}/sr_calls" | tr -d ' ')" = "2" ]
+  [[ "${output}" == *"keychain-stub-error"* ]]
+  [ "$(printf '%s\n' "$output" | tail -1)" = "SOCK=/x" ]
+}
+
+@test "5_general.zsh keychain scope is never used on macOS" {
+  local _d="${BATS_TEST_TMPDIR}/scope_d"
+  mkdir -p "${_d}"
+  _scope_stubs "${_d}" run
+  _scope_run "${_d}" "${_d}/mock_sysrun" "export MACOS=1"
+  [ "$(wc -l < "${_d}/sr_calls" | tr -d ' ')" = "0" ]
+  [ "$(cat "${_d}/kc_calls")" = "--eval --ignore-missing github id_rsa" ]
+  [ "$(printf '%s\n' "$output" | tail -1)" = "SOCK=/x" ]
+}
+
 # Regression pin for the home-1 (mac_mini) arm's `--eval any home` typo:
 # keychain has no `any` flag, so it was reading "any" as a key name, and no
 # such key exists. Dropped so every mac profile -- home-1 included -- loads
@@ -1265,16 +1376,46 @@ teardown() {
   _kc_genkey "${_d}" fleet_rsa
   _kc_genkey "${_d}" gitlab
   _kc_genkey "${_d}" github
-  # id_rsa (fleet_rsa exists) and gitlab (always) go; github stays because
-  # github_rsa does not exist.
-  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/id_rsa" "${_d}/ssh/gitlab" "${_d}/ssh/github" 2> /dev/null
-  [ "$(SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L | wc -l | tr -d ' ')" = "3" ]
+  _kc_genkey "${_d}" home
+  # id_rsa and home (fleet_rsa exists) and gitlab (always) go; github stays
+  # because github_rsa does not exist.
+  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/id_rsa" "${_d}/ssh/gitlab" "${_d}/ssh/github" "${_d}/ssh/home" 2> /dev/null
+  [ "$(SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L | wc -l | tr -d ' ')" = "4" ]
   _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
   [ "$(printf '%s\n' "$output" | tail -1 | tr -d ' ')" = "1" ]
   SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L > "${_d}/remaining"
   [ "$(command grep -c ' gitlab$' "${_d}/remaining")" = "0" ]
   [ "$(command grep -c ' id_rsa$' "${_d}/remaining")" = "0" ]
+  [ "$(command grep -c ' home$' "${_d}/remaining")" = "0" ]
   command grep -q ' github$' "${_d}/remaining"
+}
+
+@test "5_general.zsh keychain keeps a loaded home key when there is no fleet key" {
+  local _d="${BATS_TEST_TMPDIR}/kc"
+  mkdir -p "${_d}"
+  _kc_agent_start "${_d}"
+  _kc_stub "${_d}"
+  # id_rsa is there, as on any host without a fleet key: only fleet_rsa replaces home.
+  _kc_genkey "${_d}" id_rsa
+  _kc_genkey "${_d}" home
+  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/home" 2> /dev/null
+  _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
+  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L > "${_d}/remaining"
+  command grep -q ' home$' "${_d}/remaining"
+}
+
+@test "5_general.zsh keychain removes a loaded legacy github key once github_rsa exists" {
+  local _d="${BATS_TEST_TMPDIR}/kc"
+  mkdir -p "${_d}"
+  _kc_agent_start "${_d}"
+  _kc_stub "${_d}"
+  _kc_genkey "${_d}" github
+  _kc_genkey "${_d}" github_rsa
+  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/github" "${_d}/ssh/github_rsa" 2> /dev/null
+  _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
+  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L > "${_d}/remaining"
+  [ "$(command grep -c ' github$' "${_d}/remaining")" = "0" ]
+  command grep -q ' github_rsa$' "${_d}/remaining"
 }
 
 @test "5_general.zsh keychain never removes a key it just loaded" {

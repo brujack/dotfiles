@@ -180,6 +180,16 @@ TFLINT_SHA256_DARWIN_ARM64="2496e9cb3d24992d553b45e7c87a0fdc9449ca975233876247a9
 TFSEC_VER="1.28.14"
 TFSEC_SHA256_AMD64="a32d0799bbefababaa4fcd814da9f4d251cd932789590b99d1d5fcb89ace6f68"
 TFSEC_SHA256_ARM64="7b872b0e8f398abebc21ab78f6c0535029ff649f0d18f0f3454a01bece3006a2"
+# read by lib/linux_ubuntu.sh:_install_ubuntu_session_manager_plugin, which also builds the
+# anchored skip-check version regex from this same value (^<ver>$). Bumped by hand: AWS publishes
+# no checksum, so before pinning a new one check each .deb against the .deb.sig beside it with the
+# key 7959637124CE093AD501D47A2C4D4AFF6F6757EE from the plugin's "verify the signature" page.
+# The build ships with post-quantum TLS off: whatever runs `aws ssm start-session` must export
+# GODEBUG=tlsmlkem=1, or its tunnel to AWS is classical (handshakes recorded 2026-12-24). Record
+# one again at a bump.
+SESSION_MANAGER_PLUGIN_VER="1.2.936.0"
+SESSION_MANAGER_PLUGIN_SHA256_AMD64="f042771a760edf8397c05bcd163179b60016ef2c374cab8df3d9da91e5da6200"
+SESSION_MANAGER_PLUGIN_SHA256_ARM64="487b4480f4f15855f2fe92c83688e727adabd8eba13b89b7e919318cb3c6ca35"
 # read by lib/linux_ubuntu.sh:_install_ubuntu_tfenv, tests/setup_env/unit.bats semver check --
 # but only seeds the FIRST install: _install_ubuntu_tfenv gates `tfenv install`/`tfenv use`
 # on `[[ ! -f "${_root}/version" ]]`, so on an already-provisioned box a bump here is a
@@ -231,12 +241,15 @@ HASHICORP_GPG_FPR="D55C0D1AC78A8D8126CB631CFC9CA96ACA026560"
 
 # Superlogical Package Signing <hello@superlogical.com>, primary key (rsa4096, expires 2036-09-15).
 # The key is fetched from REX_KEY_URL at install time and accepted only when its primary
-# fingerprint is this one, so a re-signed or extended signing subkey is picked up by re-running
-# -t developer; no key file is committed. Ubuntu ships an unrelated `rex` (the Perl tool), so
-# the apt pin in _install_ubuntu_rex is what keeps this package selected.
+# fingerprint is this one; no key file is committed. The `rex-archive-keyring` package may
+# replace the key apt uses between `-t developer` runs, and the fingerprint is checked at each
+# `-t developer` run, when dotfiles rebuilds the keyring. Ubuntu ships an unrelated `rex`
+# (the Perl tool), so the apt pin in _install_ubuntu_rex is what keeps this package selected.
 # read by lib/linux_ubuntu.sh:_install_ubuntu_rex
 REX_GPG_FPR="E28636AC71905C6DDE40C1EDFAA6B80F641307A7"
 REX_KEY_URL="https://pkgs.superlogical.com/rex/keys/rex.asc"
+# Hosts that get config/rex/clients.lua (read by lib/rex_config.sh:install_rex_config).
+readonly REX_CLIENT_HOSTS="studio studio-1 laptop laptop-1 reception reception-1"
 
 # locations of directories
 # read by lib/macos.sh:install_macos_casks/install_macos_packages, lib/workflows.sh:run_brew_install, lib/helpers.sh:run_doctor

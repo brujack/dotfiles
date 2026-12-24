@@ -1601,6 +1601,8 @@ EOF
   done
   touch "${TMPDIR_TEST}/src_ssh_config"
   ln -s "${TMPDIR_TEST}/src_ssh_config" "${TMPDIR_TEST}/.ssh/config"
+  touch "${TMPDIR_TEST}/src_known_hosts_fleet"
+  ln -s "${TMPDIR_TEST}/src_known_hosts_fleet" "${TMPDIR_TEST}/.ssh/known_hosts_fleet"
   touch "${TMPDIR_TEST}/src_starship"
   ln -s "${TMPDIR_TEST}/src_starship" "${TMPDIR_TEST}/.config/starship.toml"
   mkdir -p "${TMPDIR_TEST}/src_zshrc_d"
@@ -1636,6 +1638,8 @@ EOF
   done
   touch "${TMPDIR_TEST}/src_ssh_config"
   ln -s "${TMPDIR_TEST}/src_ssh_config" "${TMPDIR_TEST}/.ssh/config"
+  touch "${TMPDIR_TEST}/src_known_hosts_fleet"
+  ln -s "${TMPDIR_TEST}/src_known_hosts_fleet" "${TMPDIR_TEST}/.ssh/known_hosts_fleet"
   touch "${TMPDIR_TEST}/src_starship"
   ln -s "${TMPDIR_TEST}/src_starship" "${TMPDIR_TEST}/.config/starship.toml"
   mkdir -p "${TMPDIR_TEST}/src_zshrc_d"
@@ -1644,6 +1648,30 @@ EOF
   [[ "$output" == *"~/.zshenv"* ]]
   [[ "$output" == *"FAIL"* ]]
   [[ "$output" != *"FAIL"*"~/.zshrc "* ]]
+}
+
+@test "_doctor_check_symlinks fails naming ~/.ssh/known_hosts_fleet when only it is missing" {
+  _DOCTOR_PASS=0
+  _DOCTOR_FAIL=0
+  _DOCTOR_FAILED=0
+  export HOME="${TMPDIR_TEST}"
+  export MACOS=1
+  unset LINUX
+  mkdir -p "${TMPDIR_TEST}/.ssh" "${TMPDIR_TEST}/.config"
+  local _links=(".zshrc" ".zprofile" ".zshenv" ".vimrc" ".tmux.conf" ".gitconfig") _f
+  for _f in "${_links[@]}"; do
+    touch "${TMPDIR_TEST}/src_${_f}"
+    ln -s "${TMPDIR_TEST}/src_${_f}" "${TMPDIR_TEST}/${_f}"
+  done
+  touch "${TMPDIR_TEST}/src_ssh_config"
+  ln -s "${TMPDIR_TEST}/src_ssh_config" "${TMPDIR_TEST}/.ssh/config"
+  touch "${TMPDIR_TEST}/src_starship"
+  ln -s "${TMPDIR_TEST}/src_starship" "${TMPDIR_TEST}/.config/starship.toml"
+  mkdir -p "${TMPDIR_TEST}/src_zshrc_d"
+  ln -s "${TMPDIR_TEST}/src_zshrc_d" "${TMPDIR_TEST}/.config/.zshrc.d"
+  run _doctor_check_symlinks
+  [[ "$output" == *"[FAIL]"*"~/.ssh/known_hosts_fleet: symlink missing"* ]]
+  [[ "$output" != *"~/.ssh/config: "* ]]
 }
 
 @test "_doctor_check_symlinks fails when symlink is broken" {
@@ -2691,7 +2719,7 @@ STUB
   _doctor_check_renovate_cadence()     { :; }
   _doctor_check_ledger_drift_cadence() { :; }
   run run_doctor
-  [[ "$output" == *"[WARN]"*"rex"*"systemctl --user restart rex.service"* ]]
+  [[ "$output" == *"[WARN]"*"rex"*"run rex-restart from a terminal"* ]]
 }
 
 # ── _update_record_start legacy-rsync ─────────────────────────────────────────
@@ -3693,13 +3721,15 @@ _tracked_lib_count() {
 # shell every marker exists before the test starts. Each function marker is
 # defined in exactly one lib; constants.sh defines no function, so GO_VER.
 @test "setup_env.sh sourced by a relative path defines a marker from every lib" {
-  local -a _markers=(constants.sh:GO_VER detect_env.sh:detect_env
+  local -a _markers=(claude_live.sh:claude_live_pids constants.sh:GO_VER detect_env.sh:detect_env
     developer.sh:clone_or_update_dotfiles fleet_host_name.sh:fleet_registry_name
     git_hooks.sh:install_git_hooks_all_repos
     git_sync.sh:sync_git_repos helpers.sh:log_info
     launch_agents.sh:install_renovate_held_agent legacy_rsync.sh:sync_legacy_dirs
     linux_shared.sh:install_git_linux linux_ubuntu.sh:install_ubuntu_packages
-    macos.sh:install_rosetta repo_sessions.sh:install_repo_sessions ssh_keys.sh:run_ssh_keys
+    macos.sh:install_rosetta repo_sessions.sh:install_repo_sessions rex_config.sh:install_rex_config
+    rex_restart.sh:_rex_server_stale
+    ssh_keys.sh:run_ssh_keys
     ssh_authorized_keys.sh:run_authorized_keys ssh_harden.sh:run_ssh_harden
     ssh_wsl.sh:run_wsl_sshd_dropin update_summary.sh:_update_summary
     workflows.sh:setup_claude_plugins)

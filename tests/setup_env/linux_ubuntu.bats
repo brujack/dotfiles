@@ -296,6 +296,32 @@ EOF
   [ "$(grep -c '^xargs ' "${MOCK_CALLS_FILE}")" -eq 1 ]
 }
 
+# math-proofs needs gdb on every Linux host to backtrace native crashes
+# (a lean4lean segfault on claude, 2026-12-21), and terraform_ansible reads
+# post-quantum handshake captures with tshark (ADR-0103). Both ride the common
+# list that every Ubuntu release installs, not a release list, nor the
+# workstation list, which cruncher (no HAS_SNAP) never reads.
+@test "_install_ubuntu_base_packages: gdb and tshark reach the install on 24.04 and 26.04" {
+  unset HAS_SNAP
+  cd "${REPO_ROOT}"
+  local _rel _pkg
+  for _rel in NOBLE RESOLUTE; do
+    unset NOBLE RESOLUTE
+    export "${_rel}=1"
+    : > "${MOCK_CALLS_FILE}"
+    run _install_ubuntu_base_packages
+    [ "$status" -eq 0 ]
+    # Positive control: the list really fed the mock, so a missing package is a real absence.
+    grep -qx 'xargs-stdin build-essential' "${MOCK_CALLS_FILE}"
+    for _pkg in gdb tshark; do
+      grep -qx "xargs-stdin ${_pkg}" "${MOCK_CALLS_FILE}" || {
+        printf '%s not installed under %s\n' "${_pkg}" "${_rel}" >&2
+        return 1
+      }
+    done
+  done
+}
+
 @test "_install_ubuntu_base_packages: failed hwe kernel install returns 2" {
   export NOBLE=1
   unset RESOLUTE HAS_SNAP
@@ -3373,8 +3399,12 @@ _HC_CONFFILE='[-o][Dpkg::Options::=--force-confdef][-o][Dpkg::Options::=--force-
   _d="$(_hc_pos "$output" "MARK packer=${PACKER_VER}-*")"
   _e="$(_hc_pos "$output" "hashicorp: installing vagrant ${VAGRANT_VER}")"
   _f="$(_hc_pos "$output" "MARK vagrant=${VAGRANT_VER}-*")"
-  [ "${_a}" -ge 0 ] && [ "${_a}" -lt "${_b}" ] && [ "${_b}" -lt "${_c}" ]
-  [ "${_c}" -lt "${_d}" ] && [ "${_d}" -lt "${_e}" ] && [ "${_e}" -lt "${_f}" ]
+  [ "${_a}" -ge 0 ]
+  [ "${_a}" -lt "${_b}" ]
+  [ "${_b}" -lt "${_c}" ]
+  [ "${_c}" -lt "${_d}" ]
+  [ "${_d}" -lt "${_e}" ]
+  [ "${_e}" -lt "${_f}" ]
 }
 
 @test "_install_ubuntu_hashicorp: the source line is arch, keyring and codename from dpkg and lsb_release, and lives outside /etc/apt" {
@@ -5055,6 +5085,7 @@ _gui_env() {
   # tflint/tfsec's real curl+sha256sum path.
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
+  _install_ubuntu_session_manager_plugin() { :; }
   _install_ubuntu_tfenv() { :; }
   run _install_ubuntu_misc
   [ "$status" -eq 0 ]
@@ -5101,6 +5132,7 @@ _gui_env() {
   export HAS_DEVTOOLS=1
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
+  _install_ubuntu_session_manager_plugin() { :; }
   _install_ubuntu_tfenv() { :; }
   run _install_ubuntu_misc
   [ "$status" -eq 0 ]
@@ -5121,6 +5153,7 @@ _gui_env() {
   export _FORCE_OPENTOFU_INSTALL=1
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
+  _install_ubuntu_session_manager_plugin() { :; }
   _install_ubuntu_tfenv() { :; }
   # nala install failure is now fatal for misc; keep this test about dotnet only.
   check_and_install_nala() { return 0; }
@@ -5138,6 +5171,7 @@ _gui_env() {
   export _FORCE_OPENTOFU_INSTALL=1
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
+  _install_ubuntu_session_manager_plugin() { :; }
   _install_ubuntu_tfenv() { :; }
   run _install_ubuntu_misc
   [ "$status" -eq 0 ]
@@ -5160,6 +5194,7 @@ _gui_env() {
   export _FORCE_OPENTOFU_INSTALL=1
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
+  _install_ubuntu_session_manager_plugin() { :; }
   _install_ubuntu_tfenv() { :; }
   run _install_ubuntu_misc
   [ "$status" -eq 0 ]
@@ -5175,6 +5210,7 @@ _gui_env() {
   export _FORCE_OPENTOFU_INSTALL=1
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
+  _install_ubuntu_session_manager_plugin() { :; }
   _install_ubuntu_tfenv() { :; }
   run _install_ubuntu_misc
   [ "$status" -eq 0 ]
@@ -5189,6 +5225,7 @@ _gui_env() {
   # regardless of whether the host actually has tofu.
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
+  _install_ubuntu_session_manager_plugin() { :; }
   _install_ubuntu_tfenv() { :; }
   local _tofudir="${BATS_TEST_TMPDIR}/tofubin"
   mkdir -p "${_tofudir}"
@@ -5210,6 +5247,7 @@ _misc_env() {
   _install_ubuntu_shellcheck() { :; }
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
+  _install_ubuntu_session_manager_plugin() { :; }
   _install_ubuntu_tfenv() { :; }
   export MOCK_WGET_FILE="${BATS_TEST_TMPDIR}/fetched-body"
   printf 'body' > "${MOCK_WGET_FILE}"
@@ -7491,11 +7529,11 @@ _rex_seed_existing() {
   [ -z "$(ls -A "${_REX_TMP_ROOT}")" ]
 }
 
-@test "rex: the pin file holds the priority stanza, the release block and the origin-wide -1 stanza in order, byte for byte" {
+@test "rex: the pin file holds the priority stanza, the release block, the rex-archive-keyring stanza and the origin-wide -1 stanza in order, byte for byte" {
   _rex_env
   run _install_ubuntu_rex
   [ "$status" -eq 0 ]
-  printf 'Package: rex\nPin: origin pkgs.superlogical.com\nPin-Priority: 1001\n\nPackage: rex\nPin: release *\nPin-Priority: -1\n\nPackage: *\nPin: origin pkgs.superlogical.com\nPin-Priority: -1\n' > "${BATS_TEST_TMPDIR}/pin.expect"
+  printf 'Package: rex\nPin: origin pkgs.superlogical.com\nPin-Priority: 1001\n\nPackage: rex\nPin: release *\nPin-Priority: -1\n\nPackage: rex-archive-keyring\nPin: origin pkgs.superlogical.com\nPin-Priority: 500\n\nPackage: *\nPin: origin pkgs.superlogical.com\nPin-Priority: -1\n' > "${BATS_TEST_TMPDIR}/pin.expect"
   cmp "${BATS_TEST_TMPDIR}/pin.expect" "${_APT_PREFERENCES_DIR}/rex"
 }
 
@@ -7604,8 +7642,8 @@ _rex_seed_existing() {
   _rex_server_running 4242 "/usr/bin/rex (deleted)"
   run --separate-stderr _install_ubuntu_rex
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"systemctl --user restart rex.service"* ]]
-  [[ "$stderr" == *"ends open Rex sessions"* ]]
+  [[ "$stderr" == *"run rex-restart from a terminal"* ]]
+  [[ "$stderr" == *"dotfiles never restarts it for you"* ]]
   refute_grep 'restart' "${MOCK_CALLS_FILE}"
   grep -qxF 'systemctl --user show rex.service -p ActiveState -p MainPID' "${MOCK_CALLS_FILE}"
 }
@@ -7640,11 +7678,12 @@ _rex_seed_existing() {
   [ "$status" -eq 1 ]
 }
 
-@test "rex: _rex_server_stale_warning names the restart command and that it ends open sessions" {
+@test "rex: stale warning names rex-restart as the remedy, not a bare systemctl restart" {
   run _rex_server_stale_warning
   [ "$status" -eq 0 ]
-  [[ "$output" == *"systemctl --user restart rex.service"* ]]
-  [[ "$output" == *"ends open Rex sessions"* ]]
+  [[ "$output" == *"run rex-restart from a terminal"* ]]
+  [[ "$output" == *"dotfiles never restarts it for you"* ]]
+  ! command grep -q 'systemctl --user restart rex.service when every Claude is idle' <<< "${output}"
 }
 
 # ── _doctor_check_rex_server ─────────────────────────────────────────────────
@@ -7663,8 +7702,10 @@ _rex_doctor_env() {
   run _doctor_check_rex_server
   [ "$status" -eq 0 ]
   [[ "$output" == *"[WARN]"* ]]
-  [[ "$output" == *"systemctl --user restart rex.service"* ]]
-  [[ "$output" == *"ends open Rex sessions"* ]]
+  [[ "$output" == *"run rex-restart from a terminal"* ]]
+  [[ "$output" == *"dotfiles never restarts it for you"* ]]
+  [[ "$output" == *"rex: the running"* ]]
+  [[ "$output" != *"rex: rex:"* ]]
   refute_grep 'restart' "${MOCK_CALLS_FILE}"
 }
 

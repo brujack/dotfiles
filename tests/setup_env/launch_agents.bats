@@ -93,7 +93,9 @@ EOF
        "${_RHN_AGENT_DIR}/com.brucejackson.renovate-held.plist")
   _b=$(sed -n 's|.*<key>Minute</key><integer>\([0-9]*\)</integer>.*|\1|p' \
        "${_RHN_AGENT_DIR}/com.brucejackson.ledger-drift.plist")
-  [ -n "${_a}" ] && [ -n "${_b}" ] && [ "${_a}" != "${_b}" ]
+  [ -n "${_a}" ]
+  [ -n "${_b}" ]
+  [ "${_a}" != "${_b}" ]
 }
 
 @test "each agent passes its own name and detector to the shared wrapper" {

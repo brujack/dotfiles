@@ -1353,11 +1353,12 @@ _words_missing_from() {
 # One row per guard: target, command-line override that makes the tool look
 # absent, the noun both messages name, and the remedy the refusal must give:
 # where CI actually gets the tool. The lint rows also clear SHELLCHECK so the
-# run is fast; the scanner row asserts its own message.
+# run is fast; each scanner row asserts its own message.
 _require_tools_cases() {
   printf '%s\n' \
     "lint|SHELLCHECK=|shellcheck not found|CI installs the pinned shellcheck before lint; check that step" \
     "lint|LIB_TRAP_SCANNER=${BATS_TEST_TMPDIR}/absent-scanner.sh|absent-scanner.sh missing|a tracked file; restore it" \
+    "lint|BATS_AND_SCANNER=${BATS_TEST_TMPDIR}/absent-and-scanner.sh|absent-and-scanner.sh missing|a tracked file; restore it" \
     "test-python|PYTHON3=|python3 not found|the CI runner image provides it; check the job's runs-on image" \
     "check-claude-md-budget|PYTHON3=|python3 not found|the CI runner image provides it; check the job's runs-on image"
 }
@@ -1382,7 +1383,7 @@ _require_tools_make() {
       || { printf '%s %s: skipped anyway\n%s\n' "${_target}" "${_override}" "$output"; return 1; }
     _n=$((_n + 1))
   done < <(_require_tools_cases)
-  [ "${_n}" -eq 4 ]
+  [ "${_n}" -eq 5 ]
 }
 
 @test "REQUIRE_TOOLS=1 refusal names where CI actually gets each tool" {
@@ -1399,7 +1400,7 @@ _require_tools_make() {
     fi
     _n=$((_n + 1))
   done < <(_require_tools_cases)
-  [ "${_n}" -eq 4 ]
+  [ "${_n}" -eq 5 ]
 }
 
 @test "every make test tool guard still skips, and passes, with REQUIRE_TOOLS unset, 0 or empty" {
@@ -1416,7 +1417,7 @@ _require_tools_make() {
       _n=$((_n + 1))
     done
   done < <(_require_tools_cases)
-  [ "${_n}" -eq 12 ]
+  [ "${_n}" -eq 15 ]
 }
 
 @test "REQUIRE_TOOLS=1 is inert when every tool is present" {
@@ -1481,6 +1482,22 @@ _clean_shell_files() {
     _list+="$(_lint_fixture "c${_i}.sh" 'printf "%s\n" "$1"') "
   done
   printf '%s' "${_list}"
+}
+
+# The fake is a byte-pinned copy from ai-config, so an info-level finding in it cannot be
+# suppressed inline; the recipe lints it at warning severity.
+@test "lint accepts the byte-pinned gitleaks-fake and still fails an info finding beside it" {
+  command -v shellcheck > /dev/null || skip "shellcheck absent"
+  local _clean _info _bats
+  _clean="$(_clean_shell_files)"
+  _info="$(_lint_fixture info.sh "echo '\$HOME'")"
+  _bats="$(_lint_fixture ok.bats 'printf "%s\n" ok')"
+  _lint_run "${_clean} tests/helpers/gitleaks-fake" "${_bats}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"shellcheck OK"* ]]
+  _lint_run "${_clean} tests/helpers/gitleaks-fake ${_info}" "${_bats}"
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *"shellcheck FAIL"* ]]
 }
 
 @test "lint shellcheck pass fails when a sixth-position file has a finding" {

@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Recording stub for rex (reached through _REX_BIN). Inert by default: logs and exits 0.
+[[ -n "${MOCK_REX_LOG:-}" ]] && printf '%s\n' "$*" >> "${MOCK_REX_LOG}"
+# Calls made after the restart (the systemctl stub logged one) also go to <log>.after, so a
+# test can assert that rex was never called while the unit was not active.
+if [[ -n "${MOCK_REX_LOG:-}" && -n "${MOCK_CALLS_FILE:-}" ]] &&
+  grep -q -- ' restart rex.service' "${MOCK_CALLS_FILE}" 2> /dev/null; then
+  printf '%s\n' "$*" >> "${MOCK_REX_LOG}.after"
+fi
+# _serve_seq <counter file> <fixture stem>: prints <stem>.<n>.json for the n-th call (n from
+# the counter file), else the highest numbered <stem>.*.json, else <stem>.json.
+_serve_seq() {
+  local _cfile="$1" _stem="$2" _n _last
+  mkdir -p "${_cfile%/*}"
+  _n=$(($(cat "${_cfile}" 2> /dev/null || printf 0) + 1))
+  printf '%s\n' "${_n}" > "${_cfile}"
+  if [[ -r "${_stem}.${_n}.json" ]]; then
+    cat "${_stem}.${_n}.json"
+    return 0
+  fi
+  # Highest numeric n, not the lexically last name (n=10 beats n=9).
+  _last="$(printf '%s\n' "${_stem}".*.json | sort -V | tail -n 1)"
+  [[ -e "${_last}" ]] || _last=""
+  if [[ -n "${_last}" ]]; then
+    cat "${_last}"
+  else
+    cat "${_stem}.json" 2> /dev/null
+  fi
+}
+# Global flags precede the subcommand.
+while [[ "${1:-}" == --* ]]; do shift; done
+case "${1:-}" in
+  ls)
+    # MOCK_REX_LS_PRINT_THEN_EXIT=1: print the fixture first, then exit MOCK_REX_LS_EXIT
+    # (a failing rex that still wrote valid output).
+    if [[ -n "${MOCK_REX_LS_EXIT:-}" && -z "${MOCK_REX_LS_PRINT_THEN_EXIT:-}" ]]; then exit "${MOCK_REX_LS_EXIT}"; fi
+    [[ -n "${MOCK_REX_LS_FILE:-}" ]] && cat "${MOCK_REX_LS_FILE}"
+    [[ -n "${MOCK_REX_LS_PRINT_THEN_EXIT:-}" ]] && exit "${MOCK_REX_LS_EXIT:-0}"
+    exit 0
+    ;;
+  new)
+    if [[ -n "${MOCK_REX_NEW_MAKES_LIVE:-}" && -n "${_PROC_ROOT:-}" && -n "${MOCK_REX_NEW_LIVE_DELAY:-}" ]]; then
+      # Return at once; a detached child makes the repo live later. It records whether the
+      # parent (repo-session) still holds fd 8 (the lock) at that moment.
+      _parent="${PPID}"
+      (
+        sleep "${MOCK_REX_NEW_LIVE_DELAY}"
+        if [[ -d "/proc/${_parent}/fd" ]]; then
+          if [[ -e "/proc/${_parent}/fd/8" ]]; then _held=held; else _held=released; fi
+        elif command -v lsof > /dev/null 2>&1; then
+          if [[ -n "$(lsof -a -p "${_parent}" -d 8 2> /dev/null)" ]]; then _held=held; else _held=released; fi
+        else
+          _held=unknown
+        fi
+        [[ -z "${MOCK_REX_FD9_LOG:-}" ]] || printf '%s\n' "${_held}" >> "${MOCK_REX_FD9_LOG}"
+        cp -R "${MOCK_REX_NEW_MAKES_LIVE}/." "${_PROC_ROOT}/" 2> /dev/null
+      ) < /dev/null > /dev/null 2>&1 8>&- &
+    elif [[ -n "${MOCK_REX_NEW_MAKES_LIVE:-}" && -n "${_PROC_ROOT:-}" ]]; then
+      cp -R "${MOCK_REX_NEW_MAKES_LIVE}/." "${_PROC_ROOT}/"
+    fi
+    printf '{"session_id":"session:mock"}\n'
+    exit "${MOCK_REX_NEW_EXIT:-0}"
+    ;;
+  block)
+    # Fixtures under MOCK_REX_DIR: blocks/<sid>.json for `block ls -s <sid>`;
+    # call/<blk>/<method>.<n>.json for the n-th `block call -b <blk> <method>`
+    # (n from a per-file counter in .count/, else the highest n present, else <method>.json).
+    if [[ -n "${MOCK_REX_BLOCK_EXIT:-}" ]]; then exit "${MOCK_REX_BLOCK_EXIT}"; fi
+    [[ -n "${MOCK_REX_DIR:-}" ]] || exit 0
+    case "${2:-}" in
+      ls)
+        # blocks/<sid>.<n>.json serves the n-th listing, the highest n after that.
+        [[ "${3:-}" == -s ]] && _serve_seq "${MOCK_REX_DIR}/.count/ls.${4:-}" "${MOCK_REX_DIR}/blocks/${4:-}"
+        exit 0
+        ;;
+      call)
+        if [[ "${3:-}" == -b ]]; then
+          _blk="${4:-}"
+          _method="${5:-}"
+          _serve_seq "${MOCK_REX_DIR}/.count/${_blk}.${_method}" "${MOCK_REX_DIR}/call/${_blk}/${_method}"
+        fi
+        exit 0
+        ;;
+    esac
+    ;;
+  client)
+    if [[ -n "${MOCK_REX_CLIENT_EXIT:-}" ]]; then exit "${MOCK_REX_CLIENT_EXIT}"; fi
+    [[ -n "${MOCK_REX_DIR:-}" ]] && cat "${MOCK_REX_DIR}/clients.json" 2> /dev/null
+    exit 0
+    ;;
+esac
+exit 0

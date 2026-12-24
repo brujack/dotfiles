@@ -4736,6 +4736,14 @@ _stub_cv_callees() {
     printf "pip section not recorded as skipped\n" >&2
     return 1
   fi
+  if [[ "${output}" != *"uv not installed — run 'brew install uv'"* ]]; then
+    printf "skip line lacks the real remedy\n" >&2
+    return 1
+  fi
+  if [[ "${output}" == *"brew_install"* ]]; then
+    printf "skip line names the nonexistent brew_install workflow\n" >&2
+    return 1
+  fi
   if grep -q "uv sync" "${MOCK_CALLS_FILE}"; then
     printf "attempted a sync despite uv being unresolvable\n" >&2
     return 1

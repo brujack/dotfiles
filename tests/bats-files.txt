@@ -1,3 +1,4 @@
+tests/gitconfig_aliases.bats
 tests/helpers_git_env.bats
 tests/helpers_http_listener.bats
 tests/helpers_load_mocks.bats
@@ -9,6 +10,7 @@ tests/scripts/auto_merge_merge.bats
 tests/scripts/bash_tracer.bats
 tests/scripts/bats_shard.bats
 tests/scripts/cadence_notify.bats
+tests/scripts/check_bats_and_lists.bats
 tests/scripts/check_bats_manifest.bats
 tests/scripts/check_lib_exit_traps.bats
 tests/scripts/check_requirements_install.bats
@@ -23,6 +25,7 @@ tests/scripts/ci_test_macos_log.bats
 tests/scripts/ci_test_macos_shard.bats
 tests/scripts/ci_test_shard.bats
 tests/scripts/ci_uv_pin.bats
+tests/scripts/claude_live.bats
 tests/scripts/commit_msg.bats
 tests/scripts/digest_pr.bats
 tests/scripts/digest_pr_workflow.bats
@@ -41,6 +44,7 @@ tests/scripts/pre_push.bats
 tests/scripts/refresh_sha256_pins.bats
 tests/scripts/refresh_uv_lock.bats
 tests/scripts/repo_session.bats
+tests/scripts/rex_restart.bats
 tests/scripts/root_writes.bats
 tests/scripts/ssh_crypto_audit.bats
 tests/scripts/ssh_key_registry.bats
@@ -106,6 +110,7 @@ tests/setup_env/release_asset_pins.bats
 tests/setup_env/release_binary.bats
 tests/setup_env/repo_sessions.bats
 tests/setup_env/requirements_ci.bats
+tests/setup_env/rex_config.bats
 tests/setup_env/run_or_exit.bats
 tests/setup_env/run_tmpdir_traps.bats
 tests/setup_env/sha256_helpers.bats

@@ -17,7 +17,45 @@ studio RSA SHA256:Gl18+CJvTvF0+cWwZwy7uHYyQff4pJZvaNnELveMoBQ
 laptop RSA SHA256:CsTEHnwcjn+xHj/iNbl/Ss2i5MeXjH7Xrzlslq0fxB0
 ratna RSA SHA256:+8yGFVrYr/47ypoL+B8YzHutzTw9MbhccGUQUfjkRps
 cruncher RSA SHA256:uhc7WFXck++R357MUzGhEbRe8fLEVumnTf81K5pLVaY
-[cruncher]:2222 RSA SHA256:I7r8QCDZ38E4cFwI8LViTmDOzzG2JNDopUs0+tv0GZA"
+[cruncher]:2222 RSA SHA256:I7r8QCDZ38E4cFwI8LViTmDOzzG2JNDopUs0+tv0GZA
+github.com RSA SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s
+nut RSA SHA256:kBmwBs9untTLIZt9jp1+3+EnZqg2eAyGg1qQN8nAOuQ
+bastion RSA SHA256:6b5Y7rdyD/eYBIBjB9RhLtIOJ5VL8Tl3PyT2us41im8
+bind-master RSA SHA256:FMXRjeKCeXmRnzJ1QS9AUa8PQ9TkjagcBkAyBuyYGKc
+bind-slave RSA SHA256:8kWnt/HKkIuZ9/w3L/Z5ruJu90rdpQkaAPUt9cFJ+I8
+docker-server RSA SHA256:iwOhZncxkwEUfR1hov0vuwi02GDaSFE6aQ5+aMiGzUQ
+downloads RSA SHA256:RHtLMTp+WDJ+wyqqklSLLFy+U7Qal9nGCKGv2WLvOME
+plex-2 RSA SHA256:NtwWjTwANiiAfCVy5WawhoOo7K5P9C2CeuX61c5ut1k
+common-1 RSA SHA256:dzUV5HdL4GlpmhoQciV0cJB2AXU2Xokel/JgaPrZrk0
+prox-1 RSA SHA256:BmW6aeay80ltE4WvW4/bwwXCXNx83fpcZBcQWwJ/zmg
+prox-2 RSA SHA256:vuNiDWPlT/UBh3CYJfRDEIXD7KXipB7visvplwfLddA
+truenas RSA SHA256:n3iMIOKArwlNdne2YyBhQY2i6p8mXi7ktOMuw1JtFRI"
+# Hand-typed: every name clients use for each infrastructure server.
+INFRA_NAMES="nut nut.home.conecrazy.ca 192.168.51.25
+bastion bastion.home.conecrazy.ca 192.168.41.4 home-secure.conecrazy.ca
+bind-master bind-master.home.conecrazy.ca 192.168.51.40
+bind-slave bind-slave.home.conecrazy.ca 192.168.51.41
+docker-server docker-server.home.conecrazy.ca 192.168.51.22
+downloads downloads.home.conecrazy.ca 192.168.51.20
+plex-2 plex-2.home.conecrazy.ca 192.168.51.42
+common-1 common-1.home.conecrazy.ca 192.168.51.43
+prox-1 prox-1.home.conecrazy.ca 192.168.51.21
+prox-2 prox-2.home.conecrazy.ca 192.168.51.24
+truenas truenas.home.conecrazy.ca 192.168.51.5"
+# Hand-typed: the retired RSA-3072, ED25519 and ECDSA host keys, by first name.
+# Four VMs cloned from one image shared one set.
+SHARED_RETIRED="3QQrIatFCiwrwy3txiFTL6bhL+a9Dg7IVUdzuSbnSRs zwXIK9in9+lVZyCPjmyV78kwFYnOPk0QMQ3nWwuEz+A m+CsesXxMbX6nOMSaLDXDmdqc4iU+/GlXiHX0F+FE3I"
+RETIRED_KEYS="nut ordh9jcj5FrlP70jDC2Eo3Mn3i9aYZEyfNDdv36v1Lg K+scwcnOMJMqT3ioPSAzC9ez+iTSI+2X1u/hd35MfTQ O0ir0LbA9KpgPUCsSTVKFbNPwkdEVVk9H0vwpYrWHOY
+bastion pLhf9hAwGWEQYgHIdYT7aXEI9nL9yR8J4z5gZgBDB3E a3JV9pxDnH5IDaGFlmThTrBoXqxG0HtT1pJAkqObfkI MW5/Ohb0Q8sk5b1fM8qfSQlU3uXsaZQSW2mcF15obHw
+bind-master F2lOEE8PghMeu3G7VG4J00FCODEr1yG/3EWfCdrYScY Jxd9HBm71hgv6gmmKRZY/RRtbG743OB3hXZIFYhgc0U FbSgIZr8F8D3WJSKuQMRMk0YA6GN1qvx6Sw5VlSJvTE
+common-1 bGojt7IjZPtZ8zpcbGHA0yLYt4SO1PRXu23DkNMbisY C9sH1igqP9/qIMFw/ERa7J9vewIqLqMujBucVZdahdU WZE80nkvehSN6WN9PYaqpMv7NbqtkaquxOXZMFbOqio
+prox-1 vj/a+QJn2jGXd1G11DL8D1/SxbMxkdT3vB7APxamOLU Ak5KsuR6RTPyEGMCGVZH6xrXf9y0GDmL4g4cCIvfOQ4 oWyX7AH5tKVh6WBRE5gk1nnE7Ra/0rinkhvV1qfyTLE
+prox-2 hBnBNIyPx6JZsHxc0OHNmxwqAl2lFr4vywjELZfHgNQ R0EoLTESaIFStb+d8Czx7xiZcT8k0+6nD//qocC9F6o L35tTz8kt7PEGadEgetbj2cXcdx2Tuvr+mE6u8nbQF0
+truenas z+JzZd3sGMlscJKD+vfsVdQSD0Y+XXbfkU8mwdd2SD8 BVXXPBiNxtUqEY2fUgU+rXLH9v00hZY4xeWf/LR1ji0 Xsfr5WhF5H+lDPwL24K4zt2NYbWztqRXrqQ1JZgTVtc
+bind-slave ${SHARED_RETIRED}
+docker-server ${SHARED_RETIRED}
+downloads ${SHARED_RETIRED}
+plex-2 ${SHARED_RETIRED}"
 
 setup() {
   unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
@@ -43,6 +81,16 @@ STUBEOF
 printf '%s\n' "${FAKE_UNAME:-Linux}"
 STUBEOF
   chmod +x "${BATS_TEST_TMPDIR}/bin/uname"
+
+  # hostname stub: names the machine FAKE_HOSTNAME, a home machine by default, so the
+  # work-Mac block below never depends on where the suite runs. Only -s gives the short
+  # name, as on a Mac whose hostname is a dotted name.
+  cat > "${BATS_TEST_TMPDIR}/bin/hostname" << 'STUBEOF'
+#!/bin/sh
+[ "$1" = -s ] || { printf '%s.example.lan\n' "${FAKE_HOSTNAME:-claude}"; exit 0; }
+printf '%s\n' "${FAKE_HOSTNAME:-claude}"
+STUBEOF
+  chmod +x "${BATS_TEST_TMPDIR}/bin/hostname"
   export PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
 }
 
@@ -211,6 +259,8 @@ fleet_ids() {
   # claude and workstation come only from Match lines, studio only from Host.
   [ "$(config_literals | command grep -cxE 'claude|workstation|studio')" -eq 3 ]
   for lit in $(config_literals) github.com example.org; do
+    # lab's host key is read through AWS into its own file; its own test covers it.
+    [[ "${lit}" == lab ]] && continue
     for plat in Darwin Linux; do
       resolve "${plat}" "${lit}"
       [ "${status}" -eq 0 ]
@@ -220,6 +270,42 @@ fleet_ids() {
     done
   done
   [ "${n}" -gt 0 ]
+}
+
+@test "lab goes through the AWS proxy script, trusts only its own host-key file and offers only fleet_rsa" {
+  local plat nl=$'\n' line
+  for plat in Darwin Linux; do
+    resolve "${plat}" lab
+    [ "${status}" -eq 0 ]
+    for line in 'user bruce' 'hostkeyalias lab' 'stricthostkeychecking true' 'updatehostkeys false' \
+      'identitiesonly yes' 'serveraliveinterval 60' 'controlmaster auto' 'controlpersist 3600' \
+      'proxycommand python3 ~/git-repos/personal/terraform_ansible/aws-terraform/lab/bin/ssh_proxy.py %p'; do
+      [[ "${output}" == *"${nl}${line}${nl}"* ]] || { printf 'missing: %s\n%s\n' "${line}" "${output}"; return 1; }
+    done
+    [[ "${output}" =~ ${nl}userknownhostsfile\ [^${nl}\ ]*/\.ssh/known_hosts_lab${nl} ]]
+    [ "$(command grep -c '^identityfile ' <<< "${output}")" -eq 1 ]
+    [[ "${output}" =~ ${nl}identityfile\ [^${nl}\ ]*/\.ssh/fleet_rsa${nl} ]]
+    # ~/.ssh is 0700, so no other user can reach the shared connection's socket.
+    [[ "${output}" =~ ${nl}controlpath\ [^${nl}\ ]*/\.ssh/control-[0-9a-f]+${nl} ]]
+  done
+}
+
+@test "lab negotiates only post-quantum key exchanges" {
+  resolve Linux lab
+  [ "${status}" -eq 0 ]
+  local kex
+  kex="$(sed -n 's/^kexalgorithms //p' <<< "${output}")"
+  [ -n "${kex}" ]
+  [ -z "$(tr ',' '\n' <<< "${kex}" | command grep -vE '^(mlkem768|sntrup761)')" ]
+}
+
+@test "no KexAlgorithms line names an algorithm, because an older ssh then refuses the whole file" {
+  # OpenSSH 9.6 (Ubuntu 24.04) exits 255 for every host on an unknown name, even inside a Host
+  # block that does not match. A removal list is not checked.
+  local lines
+  lines="$(command grep -iE '^[[:space:]]*KexAlgorithms' "${CONFIG}")"
+  [ -n "${lines}" ]
+  [ -z "$(command grep -ivE '^[[:space:]]*KexAlgorithms -' <<< "${lines}")" ]
 }
 
 @test "updatehostkeys is off for every host, so no client learns a host key outside known_hosts_fleet" {
@@ -244,7 +330,9 @@ fleet_ids() {
     full="${full}.home.conecrazy.ca"
     ssh-keygen -F "${full}" -f "${fleet}" > /dev/null || { printf 'not in known_hosts_fleet: %s\n' "${full}"; return 1; }
   done
-  for lit in $(config_literals) github.com example.org 192.168.51.17 192.168.51.12 192.168.51.20 \
+  ssh-keygen -F github.com -f "${fleet}" > /dev/null || { echo 'not in known_hosts_fleet: github.com'; return 1; }
+  for lit in $(config_literals) github.com example.org gitlab.com 192.168.51.17 192.168.51.12 192.168.51.99 \
+    ${INFRA_NAMES} \
     {claude,workstation,studio,studio-1,laptop,laptop-1,ratna,ratna-1,cruncher}.home.conecrazy.ca; do
     for plat in Darwin Linux; do
       resolve "${plat}" "${lit}"
@@ -304,13 +392,17 @@ fleet_ids() {
   done
 }
 
-@test "known_hosts_fleet: plain text, each host pinned to its own RSA-4096 fingerprint" {
+@test "known_hosts_fleet: plain text, each host pinned to its own RSA fingerprint, ours 4096-bit" {
   local file="${REPO_ROOT}/.ssh/known_hosts_fleet"
   run ! command grep -q '^|' "${file}"
-  run ssh-keygen -lf "${file}"
+  # The trusted lines only: @revoked lines have their own test below.
+  command grep -v '^@' "${file}" > "${BATS_TEST_TMPDIR}/trusted"
+  run ssh-keygen -lf "${BATS_TEST_TMPDIR}/trusted"
   [ "${status}" -eq 0 ]
-  [ "${#lines[@]}" -eq 7 ]
-  [ "$(printf '%s\n' "${output}" | awk '$4 == "(RSA)" && $1 == 4096' | wc -l)" -eq 7 ]
+  [ "${#lines[@]}" -eq 19 ]
+  [ "$(printf '%s\n' "${output}" | awk '$4 == "(RSA)" && $1 == 4096' | wc -l)" -eq 18 ]
+  # GitHub's key is GitHub's to size: 3072 bits.
+  [ "$(printf '%s\n' "${output}" | awk '$4 == "(RSA)" && $1 == 3072 { print $3 }')" = "github.com" ]
   [ "$(printf '%s\n' "${output}" | awk '{ split($3, n, ","); gsub(/[()]/, "", $4); print n[1], $4, $2 }' | LC_ALL=C sort)" = "$(printf '%s\n' "${FLEET_KEYS}" | LC_ALL=C sort)" ]
 }
 
@@ -357,10 +449,111 @@ fleet_ids() {
       [[ ",${names}," == *",${full},"* ]] || { printf 'no full name: %s\n' "${short}"; return 1; }
       n=$((n + 1))
     done
-  done < <(awk '!/^#/ && NF { print $1 }' "${fleet}")
+  done < <(awk '!/^[#@]/ && NF { print $1 }' "${fleet}")
   # claude, workstation, studio, studio-1, laptop, laptop-1, ratna, ratna-1, cruncher,
-  # [cruncher]:2222
-  [ "${n}" -eq 10 ]
+  # [cruncher]:2222, and the eleven infrastructure servers
+  [ "${n}" -eq 21 ]
+}
+
+@test "work Macs: bind-master and bind-slave reach the work servers as bruce, under their own host-key names" {
+  local mac pair name ip
+  # ssh -G prints the local account when no User is set, so read the config's own line.
+  for name in bind-master bind-slave; do
+    [ "$(awk -v h="${name}" '/^(Host|Match) / { on = ($1 == "Match" && $3 == h) } on && $1 == "User" { print $2 }' "${CONFIG}")" = bruce ] || { printf 'no User bruce: %s\n' "${name}"; return 1; }
+  done
+  for mac in reception reception-1 office office-1 home-1; do
+    for pair in "bind-master 192.168.10.5" "bind-slave 192.168.10.6"; do
+      read -r name ip <<< "${pair}"
+      export FAKE_HOSTNAME="${mac}"
+      [ "$(fleet_ids Darwin "${name}")" = "fleet_rsa id_rsa home " ] || { printf 'identities: %s on %s\n' "${name}" "${mac}"; return 1; }
+      resolve Darwin "${name}"
+      [[ "${output}" == *$'\nhostname '"${ip}"$'\n'* ]] || { printf 'address: %s on %s\n' "${name}" "${mac}"; return 1; }
+      [[ "${output}" == *$'\nhostkeyalias work-'"${name}"$'\n'* ]]
+      [[ "${output}" == *$'\nuser bruce\n'* ]]
+      [[ "${output}" == *$'\nidentitiesonly yes\n'* ]]
+      # No trusted or revoked key of a home server is listed under this name.
+      run ssh-keygen -F "work-${name}" -f "${REPO_ROOT}/.ssh/known_hosts_fleet"
+      [ "${status}" -ne 0 ]
+    done
+  done
+}
+
+@test "only the work Macs route bind-master and bind-slave, and never the home servers' full names" {
+  local machine name
+  for machine in claude workstation studio studio-1 laptop laptop-1 ratna ratna-1 cruncher home home-10 myoffice office-2 reception-2; do
+    export FAKE_HOSTNAME="${machine}"
+    for name in bind-master bind-slave; do
+      resolve Darwin "${name}"
+      [ "${status}" -eq 0 ]
+      [[ "${output}" == *$'\nhostname '"${name}"$'\n'* ]] || { printf 'rerouted: %s on %s\n' "${name}" "${machine}"; return 1; }
+      [[ "${output}" != *$'\nhostkeyalias '* ]]
+    done
+  done
+  export FAKE_HOSTNAME=reception
+  for name in bind-master.home.conecrazy.ca bind-slave.home.conecrazy.ca 192.168.51.40 192.168.51.41 nut; do
+    resolve Darwin "${name}"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *$'\nhostname '"${name}"$'\n'* ]] || { printf 'rerouted: %s\n' "${name}"; return 1; }
+    [[ "${output}" != *$'\nhostkeyalias '* ]]
+  done
+}
+
+# known_bodies <plain|revoked> <name>: the key bodies ssh-keygen -F finds for a name.
+known_bodies() {
+  ssh-keygen -F "$2" -f "${REPO_ROOT}/.ssh/known_hosts_fleet" \
+    | awk -v want="$1" '/^#/ { next } $1 == "@revoked" { if (want == "revoked") print $3, $4; next } want == "plain" { print $2, $3 }'
+}
+
+# fingerprints: reads "<type> <body>" lines, prints sorted fingerprints without the SHA256: prefix.
+fingerprints() {
+  local line
+  while IFS= read -r line; do
+    printf '%s\n' "${line}" | ssh-keygen -lf - | awk '{ sub(/^SHA256:/, "", $2); print $2 }'
+  done | LC_ALL=C sort
+}
+
+@test "infrastructure servers: every client name is pinned to RSA, finds its own key and offers fleet_rsa first" {
+  local names name plat want n=0
+  while read -r names; do
+    want="$(printf '%s\n' "${FLEET_KEYS}" | awk -v h="${names%% *}" '$1 == h { sub(/^SHA256:/, "", $3); print $3 }')"
+    [ -n "${want}" ]
+    for name in ${names}; do
+      [ "$(known_bodies plain "${name}" | fingerprints)" = "${want}" ] || { printf 'wrong or missing key: %s\n' "${name}"; return 1; }
+      for plat in Darwin Linux; do
+        [ "$(fleet_ids "${plat}" "${name}")" = "fleet_rsa id_rsa home " ] || { printf 'identities: %s (%s)\n' "${name}" "${plat}"; return 1; }
+        resolve "${plat}" "${name}"
+        [[ "${output}" == *$'\nidentitiesonly yes\n'* ]]
+        [[ "${output}" == *$'\nhostkeyalgorithms rsa-sha2-512,rsa-sha2-256\n'* ]] || { printf 'not pinned: %s (%s)\n' "${name}" "${plat}"; return 1; }
+        n=$((n + 1))
+      done
+    done
+  done <<< "${INFRA_NAMES}"
+  # 34 names on two platforms
+  [ "${n}" -eq 68 ]
+}
+
+@test "known_hosts_fleet: every client name revokes exactly its server's three retired keys" {
+  local names name want n=0
+  while read -r names; do
+    want="$(printf '%s\n' "${RETIRED_KEYS}" | awk -v h="${names%% *}" '$1 == h { for (i = 2; i <= NF; i++) print $i }' | LC_ALL=C sort)"
+    [ "$(printf '%s\n' "${want}" | wc -l)" -eq 3 ]
+    for name in ${names}; do
+      [ "$(known_bodies revoked "${name}" | fingerprints)" = "${want}" ] || { printf 'revoked set differs: %s\n' "${name}"; return 1; }
+      n=$((n + 1))
+    done
+  done <<< "${INFRA_NAMES}"
+  [ "${n}" -eq 34 ]
+}
+
+@test "known_hosts_fleet: no revoked key is also trusted for any name" {
+  local file="${REPO_ROOT}/.ssh/known_hosts_fleet"
+  # 3 shared by the four cloned VMs, and 3 each for nut, bastion, bind-master, common-1, prox-1,
+  # prox-2 and truenas
+  [ "$(command grep -c '^@revoked ' "${file}")" -eq 24 ]
+  run awk '/^#/ || !NF { next } $1 == "@revoked" { revoked[$4] = 1; next } { trusted[$3] = $1 }
+    END { for (k in revoked) if (k in trusted) print trusted[k] }' "${file}"
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
 }
 
 # The fleet hostnames other than claude and workstation (which route through the
