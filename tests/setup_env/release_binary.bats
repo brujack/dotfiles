@@ -649,6 +649,76 @@ EOF
   [ ! -e "${_RELEASE_BIN_DIR}/footool" ]
 }
 
+# Builds a real .deb shaped like AWS's (binary at usr/local/<pkg>/bin/, beside a unit file named
+# after it) and a curl shim serving it; sets _DEB_SHA and _DEB_SHIM.
+_build_deb_fixture() {
+  local _root="${BATS_TEST_TMPDIR}/deb-root" _deb="${BATS_TEST_TMPDIR}/footool.deb" _member="${1:-footool}"
+  mkdir -p "${_root}/DEBIAN" "${_root}/usr/local/footoolpkg/bin" "${_root}/lib/systemd/system"
+  printf 'Package: footool\nVersion: 9.9.9\nArchitecture: all\nMaintainer: t <t@example.invalid>\nDescription: t\n' > "${_root}/DEBIAN/control"
+  printf '#!/bin/sh\ntouch "%s/postinst-ran"\n' "${BATS_TEST_TMPDIR}" > "${_root}/DEBIAN/postinst"
+  chmod 0755 "${_root}/DEBIAN/postinst"
+  printf '#!/usr/bin/env bash\nprintf "9.9.9\\n"\n' > "${_root}/usr/local/footoolpkg/bin/${_member}"
+  printf '[Unit]\n' > "${_root}/lib/systemd/system/footool.service"
+  dpkg-deb --root-owner-group -b "${_root}" "${_deb}" > /dev/null
+  _serve_deb "${_deb}"
+}
+
+_serve_deb() {
+  _DEB_SHA="$(sha256sum "$1" | awk '{print $1}')"
+  _DEB_SHIM="${BATS_TEST_TMPDIR}/deb-curl-shim"
+  mkdir -p "${_DEB_SHIM}"
+  cat > "${_DEB_SHIM}/curl" << SHIM
+#!/usr/bin/env bash
+out=""
+while [[ \$# -gt 0 ]]; do
+  if [[ "\$1" == "-o" ]]; then out="\$2"; shift 2; continue; fi
+  shift
+done
+cp "$1" "\${out}"
+SHIM
+  chmod +x "${_DEB_SHIM}/curl"
+}
+
+@test "_install_pinned_release_binary: deb kind installs only the binary and runs no package script" {
+  command -v dpkg-deb > /dev/null || skip "dpkg-deb is not installed"
+  _build_deb_fixture
+  export _RELEASE_TMP_ROOT="${BATS_TEST_TMPDIR}/release-tmp"
+  mkdir -p "${_RELEASE_TMP_ROOT}"
+  PATH="${_DEB_SHIM}:${PATH}" run _install_pinned_release_binary footool 9.9.9 \
+    "https://example.invalid/footool.deb" "${_DEB_SHA}" deb '^9\.9\.9$'
+  [ "$status" -eq 0 ]
+  [ "$("${_RELEASE_BIN_DIR}/footool")" = "9.9.9" ]
+  [ "$(ls -A "${_RELEASE_BIN_DIR}")" = "footool" ]
+  [ ! -e "${BATS_TEST_TMPDIR}/postinst-ran" ]
+  [ -z "$(ls -A "${_RELEASE_TMP_ROOT}")" ]
+}
+
+@test "_install_pinned_release_binary: deb kind fails when the package holds no matching binary" {
+  command -v dpkg-deb > /dev/null || skip "dpkg-deb is not installed"
+  _build_deb_fixture othertool
+  export _RELEASE_TMP_ROOT="${BATS_TEST_TMPDIR}/release-tmp"
+  mkdir -p "${_RELEASE_TMP_ROOT}"
+  PATH="${_DEB_SHIM}:${PATH}" run _install_pinned_release_binary footool 9.9.9 \
+    "https://example.invalid/footool.deb" "${_DEB_SHA}" deb '^9\.9\.9$'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"footool not found in the extracted package"* ]]
+  [ -z "$(ls -A "${_RELEASE_BIN_DIR}")" ]
+  [ -z "$(ls -A "${_RELEASE_TMP_ROOT}")" ]
+}
+
+@test "_install_pinned_release_binary: deb kind fails closed when the download is not a package" {
+  printf 'plain text, not a package\n' > "${BATS_TEST_TMPDIR}/not.deb"
+  _serve_deb "${BATS_TEST_TMPDIR}/not.deb"
+  export _RELEASE_TMP_ROOT="${BATS_TEST_TMPDIR}/release-tmp"
+  mkdir -p "${_RELEASE_TMP_ROOT}"
+  PATH="${_DEB_SHIM}:${PATH}" run _install_pinned_release_binary footool 9.9.9 \
+    "https://example.invalid/not.deb" "${_DEB_SHA}" deb '^9\.9\.9$'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"footool deb extraction failed"* ]]
+  [ -z "$(ls -A "${_RELEASE_BIN_DIR}")" ]
+  [ -z "$(ls -A "${_RELEASE_TMP_ROOT}")" ]
+}
+
 @test "_install_pinned_release_binary: unknown kind returns 1" {
   local _payload="raw-payload-9.9.9"
   local _sha
@@ -932,5 +1002,44 @@ EOF2
   run _install_ubuntu_tfsec
   [ "$status" -eq 0 ]
   [[ "$output" == *"no pinned tfsec sha256 for riscv64; skipping"* ]]
+  [ ! -s "${MOCK_CALLS_FILE}" ]
+}
+
+# ── _install_ubuntu_session_manager_plugin ──────────────────────────────────
+
+@test "_install_ubuntu_session_manager_plugin: no-op without HAS_AWS, reaches the download with it" {
+  : > "${MOCK_CALLS_FILE}"
+  unset HAS_AWS
+  run _install_ubuntu_session_manager_plugin
+  [ "$status" -eq 0 ]
+  refute_grep 'curl' "${MOCK_CALLS_FILE}"
+  export HAS_AWS=1
+  _LINUX_ARCH=amd64
+  run _install_ubuntu_session_manager_plugin
+  [ "$status" -eq 1 ]
+  grep -q 'curl' "${MOCK_CALLS_FILE}"
+  [ ! -e "${_RELEASE_BIN_DIR}/session-manager-plugin" ]
+}
+
+@test "_install_ubuntu_session_manager_plugin: passes the fixed-version URL, sha, kind and version regex per arch" {
+  export HAS_AWS=1
+  _install_pinned_release_binary() { printf '%s\n' "$*" >> "${MOCK_CALLS_FILE}"; }
+  _LINUX_ARCH=amd64
+  run _install_ubuntu_session_manager_plugin
+  [ "$status" -eq 0 ]
+  grep -qxF 'session-manager-plugin 1.2.936.0 https://s3.amazonaws.com/session-manager-downloads/plugin/1.2.936.0/ubuntu_64bit/session-manager-plugin.deb f042771a760edf8397c05bcd163179b60016ef2c374cab8df3d9da91e5da6200 deb ^1\.2\.936\.0$' "${MOCK_CALLS_FILE}"
+  _LINUX_ARCH=arm64
+  run _install_ubuntu_session_manager_plugin
+  [ "$status" -eq 0 ]
+  grep -qxF 'session-manager-plugin 1.2.936.0 https://s3.amazonaws.com/session-manager-downloads/plugin/1.2.936.0/ubuntu_arm64/session-manager-plugin.deb 487b4480f4f15855f2fe92c83688e727adabd8eba13b89b7e919318cb3c6ca35 deb ^1\.2\.936\.0$' "${MOCK_CALLS_FILE}"
+}
+
+@test "_install_ubuntu_session_manager_plugin: unknown arch warns and skips without a download" {
+  export HAS_AWS=1
+  _LINUX_ARCH=riscv64
+  : > "${MOCK_CALLS_FILE}"
+  run _install_ubuntu_session_manager_plugin
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no pinned session-manager-plugin sha256 for riscv64; skipping"* ]]
   [ ! -s "${MOCK_CALLS_FILE}" ]
 }

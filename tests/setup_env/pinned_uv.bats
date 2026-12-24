@@ -299,6 +299,7 @@ _stub_misc_steps() {
   _install_ubuntu_shellcheck() { :; }
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
+  _install_ubuntu_session_manager_plugin() { :; }
   _install_ubuntu_tfenv() { :; }
   check_and_install_nala() { :; }
   sudo() { :; }

@@ -296,6 +296,7 @@ _release_shadows() {
   _install_ubuntu_uv_pinned() { return 0; }
   _install_ubuntu_tflint() { return 0; }
   _install_ubuntu_tfsec() { return 0; }
+  _install_ubuntu_session_manager_plugin() { return 0; }
   _install_ubuntu_tfenv() { return 0; }
   check_and_install_nala() { return 0; }
   BATS_TEST_TMPDIR='' run _install_ubuntu_misc
