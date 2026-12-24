@@ -319,6 +319,8 @@ Each repo under active work has a tmux session running `claude --remote-control`
   `~/.ssh/known_hosts` still trusts them. To retire a key, add the new trusted line, the
   `@revoked` line and the `HostKeyAlgorithms` pin in `.ssh/config` in one commit: a client
   without the pin can pick a revoked key that the server still serves, and is refused.
+  On native Windows, `setup_windows.ps1 -setup` refreshes `known_hosts_fleet` but never an
+  existing `~/.ssh/config`, so replace that file by hand to get the pin.
 
 Design: `docs/superpowers/specs/2026-11-19-repo-session-management-design.md`; Rex backend:
 `docs/superpowers/specs/2026-12-22-rex-session-backend-design.md`.
