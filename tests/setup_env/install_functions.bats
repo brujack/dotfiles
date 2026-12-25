@@ -758,3 +758,144 @@ EOF
   update_gems
   grep -q "gem update" "${MOCK_CALLS_FILE}"
 }
+
+# ── prune_old_ruby_gems ──────────────────────────────────────────────────────
+
+# A chruby-style home: ruby ${RUBY_VER} installed, and one gem folder per argument.
+_gem_home() {
+  export MACOS=1
+  unset LINUX DRY_RUN _DOTFILES_RUN_TMPDIR
+  export HOME="${BATS_TEST_TMPDIR}/gemhome"
+  export RUBY_VER="4.0.10"
+  mkdir -p "${HOME}/.rubies/ruby-${RUBY_VER}/bin" "${HOME}/.gem/ruby"
+  printf '#!/bin/sh\n' > "${HOME}/.rubies/ruby-${RUBY_VER}/bin/ruby"
+  chmod +x "${HOME}/.rubies/ruby-${RUBY_VER}/bin/ruby"
+  local _v
+  for _v in "$@"; do
+    mkdir -p "${HOME}/.gem/ruby/${_v}/gems/x"
+  done
+}
+
+_gem_dirs() { ls "${HOME}/.gem/ruby" | LC_ALL=C sort | tr '\n' ' '; }
+
+@test "prune_old_ruby_gems removes only versions older than RUBY_VER, compared as numbers" {
+  _gem_home 2.6.0 3.4.8 4.0.9 4.0.10 4.0.11 4.1.0 5.0.0 3.5.0-preview1 old-3.4.8 notes
+  touch "${HOME}/.gem/ruby/1.0.0"
+  mkdir -p "${BATS_TEST_TMPDIR}/elsewhere/gems"
+  ln -s "${BATS_TEST_TMPDIR}/elsewhere" "${HOME}/.gem/ruby/3.0.0"
+  run prune_old_ruby_gems
+  [ "$status" -eq 0 ]
+  [ "$(_gem_dirs)" = "1.0.0 2.6.0 3.0.0 3.5.0-preview1 4.0.10 4.0.11 4.1.0 5.0.0 notes old-3.4.8 " ]
+  [ -d "${BATS_TEST_TMPDIR}/elsewhere/gems" ]
+  [[ "$output" == *"Removing gems of old ruby 3.4.8"* ]]
+  [[ "$output" == *"Removing gems of old ruby 4.0.9"* ]]
+  run prune_old_ruby_gems
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "prune_old_ruby_gems keeps the current series' X.Y.0 folder, where gem install --user-install puts gems" {
+  _gem_home 3.4.0 4.0.0 4.0.1 4.0.10
+  run prune_old_ruby_gems
+  [ "$status" -eq 0 ]
+  [ "$(_gem_dirs)" = "4.0.0 4.0.10 " ]
+  # The series follows RUBY_VER: under 4.1.3 it is 4.1.0 that is in use, and 4.0.0 is old.
+  export RUBY_VER="4.1.3"
+  mkdir -p "${HOME}/.rubies/ruby-4.1.3/bin" "${HOME}/.gem/ruby/4.1.0" "${HOME}/.gem/ruby/4.1.3"
+  cp "${HOME}/.rubies/ruby-4.0.10/bin/ruby" "${HOME}/.rubies/ruby-4.1.3/bin/ruby"
+  run prune_old_ruby_gems
+  [ "$status" -eq 0 ]
+  [ "$(_gem_dirs)" = "4.1.0 4.1.3 " ]
+}
+
+@test "prune_old_ruby_gems keeps every gem while the RUBY_VER folder is a link to an older one" {
+  _gem_home 4.0.9
+  ln -s 4.0.9 "${HOME}/.gem/ruby/${RUBY_VER}"
+  run prune_old_ruby_gems
+  [ "$status" -eq 0 ]
+  [ -d "${HOME}/.gem/ruby/${RUBY_VER}/gems" ]
+}
+
+@test "prune_old_ruby_gems keeps every gem until RUBY_VER and its gems are installed" {
+  _gem_home 3.4.8 4.0.9
+  run prune_old_ruby_gems
+  [ "$status" -eq 0 ]
+  [ "$(_gem_dirs)" = "3.4.8 4.0.9 " ]
+  mkdir -p "${HOME}/.gem/ruby/${RUBY_VER}"
+  chmod -x "${HOME}/.rubies/ruby-${RUBY_VER}/bin/ruby"
+  run prune_old_ruby_gems
+  [ "$status" -eq 0 ]
+  [ "$(_gem_dirs)" = "3.4.8 4.0.10 4.0.9 " ]
+}
+
+@test "prune_old_ruby_gems does nothing on Linux, without a usable RUBY_VER, or without gems" {
+  _gem_home 3.4.8 4.0.10
+  export LINUX=1
+  unset MACOS
+  prune_old_ruby_gems
+  [ "$(_gem_dirs)" = "3.4.8 4.0.10 " ]
+  export MACOS=1
+  unset LINUX
+  local _bad
+  for _bad in "" "4.0" "latest" "4.0.10/.."; do
+    RUBY_VER="${_bad}" run prune_old_ruby_gems
+    [ "$status" -eq 0 ]
+    [ "$(_gem_dirs)" = "3.4.8 4.0.10 " ]
+  done
+  # A pre-release RUBY_VER that is installed and has gems: only the format check stops it.
+  mkdir -p "${HOME}/.rubies/ruby-4.1.0-preview1/bin" "${HOME}/.gem/ruby/4.1.0-preview1"
+  cp "${HOME}/.rubies/ruby-4.0.10/bin/ruby" "${HOME}/.rubies/ruby-4.1.0-preview1/bin/ruby"
+  RUBY_VER="4.1.0-preview1" run prune_old_ruby_gems
+  [ "$status" -eq 0 ]
+  [ "$(_gem_dirs)" = "3.4.8 4.0.10 4.1.0-preview1 " ]
+  rm -r "${HOME}/.gem"
+  run prune_old_ruby_gems
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "prune_old_ruby_gems --dry-run names the folders and removes none" {
+  _gem_home 3.4.8 4.0.10
+  DRY_RUN=1 run prune_old_ruby_gems
+  [ "$status" -eq 0 ]
+  [ "$(_gem_dirs)" = "3.4.8 4.0.10 " ]
+  [[ "$output" == *"Would remove gems of old ruby 3.4.8"* ]]
+}
+
+@test "prune_old_ruby_gems warns, tries the rest and returns 0 when a folder cannot be removed" {
+  # 4.0.9 sorts last, so its failure is the last thing the loop does.
+  _gem_home 3.4.7 3.4.8 4.0.9 4.0.10
+  rm() { [[ "$*" == *3.4.7* || "$*" == *4.0.9* ]] && return 1; command rm "$@"; }
+  run prune_old_ruby_gems
+  unset -f rm
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not remove the gems of old ruby 3.4.7"* ]]
+  [ "$(_gem_dirs)" = "3.4.7 4.0.10 4.0.9 " ]
+}
+
+@test "prune_old_ruby_gems records what it could not remove for the update summary, and nothing otherwise" {
+  _gem_home 3.4.7 3.4.8 4.0.10
+  export _DOTFILES_RUN_TMPDIR="${BATS_TEST_TMPDIR}/run"
+  mkdir -p "${_DOTFILES_RUN_TMPDIR}"
+  rm() { return 1; }
+  run prune_old_ruby_gems
+  unset -f rm
+  [ "$status" -eq 0 ]
+  [ "$(< "${_DOTFILES_RUN_TMPDIR}/prune_failed_gems")" = $'3.4.7\n3.4.8' ]
+  rm "${_DOTFILES_RUN_TMPDIR}/prune_failed_gems"
+  run prune_old_ruby_gems
+  [ ! -e "${_DOTFILES_RUN_TMPDIR}/prune_failed_gems" ]
+}
+
+@test "update_gems prunes old gems after a good update, and not after a failed one" {
+  _gem_home 3.4.8 4.0.10
+  export PATH="${BATS_TEST_DIRNAME}/../mocks:${PATH}"
+  export MOCK_GEM_EXIT=3
+  run update_gems
+  [ "$status" -eq 3 ]
+  [ "$(_gem_dirs)" = "3.4.8 4.0.10 " ]
+  unset MOCK_GEM_EXIT
+  run update_gems
+  [ "$status" -eq 0 ]
+  [ "$(_gem_dirs)" = "4.0.10 " ]
+}
