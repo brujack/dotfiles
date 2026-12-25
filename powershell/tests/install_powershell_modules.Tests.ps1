@@ -5,7 +5,10 @@ BeforeAll {
     HOME        = $env:HOME
     USERPROFILE = $env:USERPROFILE
     APPDATA     = $env:APPDATA
+    DOTFILES_PS_MODULES = $env:DOTFILES_PS_MODULES
   }
+  # Remove-OldModuleVersion deletes: no test may reach the real module folder.
+  $env:DOTFILES_PS_MODULES = Join-Path ([System.IO.Path]::GetTempPath()) "no-modules-$PID"
   $script:savedProviderHome = (Get-PSProvider FileSystem).Home
 
   # Stubs for commands absent on some hosts; nothing here touches PSGallery. Every command
@@ -58,6 +61,7 @@ BeforeAll {
     $psi.Environment['USERPROFILE'] = $fxHome
     $psi.Environment['DOTFILES_PS_DOCUMENTS'] = $fxDocs
     $psi.Environment['PSModulePath'] = $fxModules
+    $psi.Environment['DOTFILES_PS_MODULES'] = $fxModules
     foreach ($xdg in @('XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME')) {
       $psi.Environment[$xdg] = Join-Path $fxHome $xdg
     }
@@ -220,5 +224,272 @@ Describe "install_powershell_modules.ps1 exit codes (R22)" {
     $r.TimedOut | Should -BeFalse
     $r.ExitCode | Should -Be 1
     $r.Output | Should -Match 'failed to install module\(s\): posh-git'
+  }
+}
+
+Describe "Remove-OldModuleVersion" {
+  BeforeAll {
+    # Create <root>/<name>/<version> as PowerShellGet leaves it. -Needs goes into the manifest,
+    # -InfoNeeds into PSGetModuleInfo.xml, which is where Az keeps its exact list.
+    function script:New-FakeModule {
+      param([string]$Name, [string]$Version, [string]$Needs = '', [object[]]$InfoNeeds = @())
+      $dir = Join-Path $script:root $Name -AdditionalChildPath $Version
+      $null = New-Item -ItemType Directory -Path $dir -Force
+      Set-Content -LiteralPath (Join-Path $dir "$Name.psd1") -Value "@{ ModuleVersion = '$Version'; RequiredModules = @($Needs) }"
+      $info = Join-Path $dir 'PSGetModuleInfo.xml'
+      [PSCustomObject]@{ Name = $Name; Dependencies = $InfoNeeds } | Export-Clixml -LiteralPath $info
+      # Install-Module hides this file on Windows and macOS; Linux has no such attribute.
+      if (-not $IsLinux) { (Get-Item -LiteralPath $info -Force).Attributes = 'Hidden' }
+    }
+    function script:Get-Left {
+      param([string]$Name)
+      (Get-ChildItem -LiteralPath (Join-Path $script:root $Name) | Sort-Object Name).Name -join ' '
+    }
+  }
+  BeforeEach {
+    $script:root = Join-Path $TestDrive ([guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Path $script:root
+    Mock Write-Warning { }
+  }
+  It "keeps only the newest version, compared as numbers" {
+    '1.9.0', '1.10.0', '1.2.3' | ForEach-Object { New-FakeModule -Name 'Solo' -Version $_ }
+    New-FakeModule -Name 'Single' -Version '0.1'
+    Remove-OldModuleVersion -Root $script:root
+    Get-Left 'Solo'   | Should -Be '1.10.0'
+    Get-Left 'Single' | Should -Be '0.1'
+  }
+  It "keeps the version dotfiles pins, for user, Unix and test modules, beside a newer one" {
+    $unix = 'Microsoft.PowerShell.UnixTabCompletion'
+    $unixPin = (Get-ModulePin -Unix:$true)[$unix]
+    $unixPin, '0.0.1', '99.0.0' | ForEach-Object { New-FakeModule -Name $unix -Version $_ }
+    $pin = (Get-ModulePin -Unix:$true)['posh-git']
+    $pin, '0.0.1', '99.0.0' | ForEach-Object { New-FakeModule -Name 'posh-git' -Version $_ }
+    $data = Import-PowerShellDataFile -LiteralPath (Join-Path (Split-Path -Parent $script:installScript) 'powershell_module_pins.psd1')
+    $data.Test['Pester'], '0.0.1', '99.0.0' | ForEach-Object { New-FakeModule -Name 'Pester' -Version $_ }
+    Remove-OldModuleVersion -Root $script:root
+    Get-Left $unix      | Should -Be "$unixPin 99.0.0"
+    Get-Left 'posh-git' | Should -Be "$pin 99.0.0"
+    Get-Left 'Pester'   | Should -Be "$($data.Test['Pester']) 99.0.0"
+  }
+  It "keeps an exact version that PSGetModuleInfo.xml names when the manifest names none, as Az does" {
+    New-FakeModule -Name 'Meta' -Version '11.2.0' -InfoNeeds @([ordered]@{ Name = 'Part'; RequiredVersion = '6.13.0' })
+    '6.2.0', '6.13.0', '6.14.0' | ForEach-Object { New-FakeModule -Name 'Part' -Version $_ }
+    Remove-OldModuleVersion -Root $script:root
+    Get-Left 'Part' | Should -Be '6.13.0 6.14.0'
+  }
+  It "keeps an exact version that the manifest names" {
+    New-FakeModule -Name 'Meta' -Version '1.0' -Needs "@{ ModuleName = 'Part'; RequiredVersion = '1.0' }, 'Other'"
+    '1.0', '2.0', '3.0' | ForEach-Object { New-FakeModule -Name 'Part' -Version $_ }
+    '1.0', '2.0' | ForEach-Object { New-FakeModule -Name 'Other' -Version $_ }
+    Remove-OldModuleVersion -Root $script:root
+    Get-Left 'Part'  | Should -Be '1.0 3.0'
+    Get-Left 'Other' | Should -Be '2.0'
+  }
+  It "keeps the newest version inside a range, from either file" {
+    New-FakeModule -Name 'A' -Version '1.0' -Needs "@{ ModuleName = 'Part'; ModuleVersion = '1.0'; MaximumVersion = '2.5' }"
+    New-FakeModule -Name 'B' -Version '1.0' -InfoNeeds @(@{ Name = 'Part'; MinimumVersion = '1.0'; MaximumVersion = '1.5' })
+    '1.0', '1.5', '2.0', '2.5', '3.0' | ForEach-Object { New-FakeModule -Name 'Part' -Version $_ }
+    Remove-OldModuleVersion -Root $script:root
+    Get-Left 'Part' | Should -Be '1.5 2.5 3.0'
+  }
+  It "keeps every version of a module whose need it cannot turn into plain versions: <Case>" -ForEach @(
+    @{ Case = 'PSResourceGet range'; Need = @{ Name = 'Part'; VersionRange = '[1.0, 1.0]' } }
+    @{ Case = 'prerelease exact';    Need = @{ Name = 'Part'; RequiredVersion = '1.0.0-beta' } }
+    @{ Case = 'wildcard maximum';    Need = @{ Name = 'Part'; MaximumVersion = '1.*' } }
+    @{ Case = 'unknown minimum';     Need = @{ Name = 'Part'; MinimumVersion = 'one' } }
+  ) {
+    New-FakeModule -Name 'Meta' -Version '1.0' -InfoNeeds @($Need)
+    '1.0', '1.5', '2.0' | ForEach-Object { New-FakeModule -Name 'Part' -Version $_ }
+    '1.0', '2.0' | ForEach-Object { New-FakeModule -Name 'Solo' -Version $_ }
+    Remove-OldModuleVersion -Root $script:root
+    Get-Left 'Part' | Should -Be '1.0 1.5 2.0'
+    Get-Left 'Solo' | Should -Be '2.0'
+  }
+  It "reads the manifest of a hand-copied module without a version folder, and one named in another case" {
+    $null = New-Item -ItemType Directory -Path (Join-Path $script:root 'Hand')
+    Set-Content -LiteralPath (Join-Path $script:root 'Hand/hand.psd1') -Value "@{ RequiredModules = @(@{ ModuleName = 'Part'; RequiredVersion = '1.0' }) }"
+    '1.0', '1.5', '2.0' | ForEach-Object { New-FakeModule -Name 'Part' -Version $_ }
+    Remove-OldModuleVersion -Root $script:root
+    Get-Left 'Part' | Should -Be '1.0 2.0'
+  }
+  It "keeps the newest complete version when a newer one is only half installed: missing <Missing>" -ForEach @(
+    @{ Missing = 'Part.psd1' }, @{ Missing = 'PSGetModuleInfo.xml' }
+  ) {
+    '1.0', '1.5', '2.0' | ForEach-Object { New-FakeModule -Name 'Part' -Version $_ }
+    Remove-Item -LiteralPath (Join-Path $script:root 'Part' -AdditionalChildPath '2.0', $Missing) -Force
+    New-FakeModule -Name 'Meta' -Version '1.0' -InfoNeeds @(@{ Name = 'Part'; MinimumVersion = '1.0' })
+    Remove-OldModuleVersion -Root $script:root
+    Get-Left 'Part' | Should -Be '1.5 2.0'
+  }
+  It "does not let a half-installed version stand in for a complete one" {
+    # No module needs Half, so only the newest rule can keep 1.5.
+    '1.0', '1.5', '2.0' | ForEach-Object { New-FakeModule -Name 'Half' -Version $_ }
+    Remove-Item -LiteralPath (Join-Path $script:root 'Half/2.0/Half.psd1')
+    # Part 3.0 is the newest, so only the need of Meta can keep 1.5.
+    '1.0', '1.5', '2.0', '3.0' | ForEach-Object { New-FakeModule -Name 'Part' -Version $_ }
+    Remove-Item -LiteralPath (Join-Path $script:root 'Part/2.0/Part.psd1')
+    New-FakeModule -Name 'Meta' -Version '1.0' -InfoNeeds @(@{ Name = 'Part'; MinimumVersion = '1.0'; MaximumVersion = '2.5' })
+    Remove-OldModuleVersion -Root $script:root
+    Get-Left 'Half' | Should -Be '1.5 2.0'
+    Get-Left 'Part' | Should -Be '1.5 2.0 3.0'
+  }
+  It "counts a range's own limits as inside it" {
+    New-FakeModule -Name 'A' -Version '1.0' -InfoNeeds @(@{ Name = 'Part'; MinimumVersion = '1.5'; MaximumVersion = '1.6' })
+    New-FakeModule -Name 'B' -Version '1.0' -InfoNeeds @(@{ Name = 'Part'; MinimumVersion = '1.1'; MaximumVersion = '1.2' })
+    '1.0', '1.2', '1.5', '2.0' | ForEach-Object { New-FakeModule -Name 'Part' -Version $_ }
+    Remove-OldModuleVersion -Root $script:root
+    Get-Left 'Part' | Should -Be '1.2 1.5 2.0'
+  }
+  It "ends when two modules need each other" {
+    New-FakeModule -Name 'A' -Version '1.0' -InfoNeeds @(@{ Name = 'B'; RequiredVersion = '1.0' })
+    New-FakeModule -Name 'B' -Version '1.0' -InfoNeeds @(@{ Name = 'A'; RequiredVersion = '1.0' })
+    '2.0', '3.0' | ForEach-Object { New-FakeModule -Name 'A' -Version $_; New-FakeModule -Name 'B' -Version $_ }
+    New-FakeModule -Name 'Top' -Version '1.0' -InfoNeeds @(@{ Name = 'A'; RequiredVersion = '1.0' })
+    Remove-OldModuleVersion -Root $script:root
+    Get-Left 'A' | Should -Be '1.0 3.0'
+    Get-Left 'B' | Should -Be '1.0 3.0'
+  }
+  It "keeps a version folder that Install-Module did not make, and what it needs" {
+    # A flat module whose own data folders look like versions, and a hand-copied old version.
+    $null = New-Item -ItemType Directory -Path (Join-Path $script:root 'Flat/4.0'), (Join-Path $script:root 'Flat/6.0')
+    Set-Content -LiteralPath (Join-Path $script:root 'Flat/Flat.psd1') -Value "@{ RequiredModules = @(@{ ModuleName = 'Part'; RequiredVersion = '1.0' }) }"
+    New-FakeModule -Name 'Copied' -Version '1.0' -Needs "@{ ModuleName = 'Part'; RequiredVersion = '1.5' }"
+    Remove-Item -LiteralPath (Join-Path $script:root 'Copied/1.0/PSGetModuleInfo.xml') -Force
+    New-FakeModule -Name 'Copied' -Version '2.0'
+    '1.0', '1.5', '1.7', '2.0' | ForEach-Object { New-FakeModule -Name 'Part' -Version $_ }
+    Remove-OldModuleVersion -Root $script:root
+    Get-Left 'Flat'   | Should -Be '4.0 6.0 Flat.psd1'
+    Get-Left 'Copied' | Should -Be '1.0 2.0'
+    Get-Left 'Part'   | Should -Be '1.0 1.5 2.0'
+  }
+  It "keeps <_> modules and versions, and what they need" -ForEach @(
+    if ($IsLinux -or $IsMacOS) { 'SymbolicLink' } else { 'SymbolicLink', 'Junction' }
+  ) {
+    $dev = Join-Path $TestDrive "dev-$([guid]::NewGuid())"
+    $null = New-Item -ItemType Directory -Path "$dev/Mod/1.0", "$dev/Mod/2.0", "$dev/Ver"
+    Set-Content -LiteralPath "$dev/Mod/1.0/Mod.psd1" -Value "@{ RequiredModules = @(@{ ModuleName = 'Part'; RequiredVersion = '1.0' }) }"
+    Set-Content -LiteralPath "$dev/Mod/2.0/Mod.psd1" -Value '@{ }'
+    # Complete installs behind the links, so that being a link is all that protects them.
+    'Mod/1.0', 'Mod/2.0', 'Ver' | ForEach-Object { [PSCustomObject]@{ Dependencies = @() } | Export-Clixml -LiteralPath "$dev/$_/PSGetModuleInfo.xml" }
+    Set-Content -LiteralPath "$dev/Ver/Tool.psd1" -Value "@{ RequiredModules = @(@{ ModuleName = 'Part'; RequiredVersion = '1.5' }) }"
+    $null = New-Item -ItemType $_ -Path (Join-Path $script:root 'Mod') -Target (Join-Path $dev 'Mod')
+    New-FakeModule -Name 'Tool' -Version '2.0'
+    $null = New-Item -ItemType $_ -Path (Join-Path $script:root 'Tool/0.5') -Target (Join-Path $dev 'Ver')
+    '1.0', '1.5', '1.7', '2.0' | ForEach-Object { New-FakeModule -Name 'Part' -Version $_ }
+    Remove-OldModuleVersion -Root $script:root
+    Test-Path "$dev/Mod/1.0/Mod.psd1" | Should -BeTrue
+    Test-Path (Join-Path $script:root 'Tool/0.5/Tool.psd1') | Should -BeTrue
+    Get-Left 'Part' | Should -Be '1.0 1.5 2.0'
+  }
+  It "reads the needs of a hidden module" {
+    $name = if ($IsLinux -or $IsMacOS) { '.Hidden' } else { 'Hidden' }
+    New-FakeModule -Name $name -Version '1.0' -InfoNeeds @(@{ Name = 'Part'; RequiredVersion = '1.0' })
+    if (-not ($IsLinux -or $IsMacOS)) { (Get-Item -LiteralPath (Join-Path $script:root $name)).Attributes = 'Directory,Hidden' }
+    '1.0', '1.5', '2.0' | ForEach-Object { New-FakeModule -Name 'Part' -Version $_ }
+    Remove-OldModuleVersion -Root $script:root
+    Get-Left 'Part' | Should -Be '1.0 2.0'
+  }
+  It "removes nothing and warns when a folder cannot be listed: <Folder>" -Skip:(-not ($IsLinux -or $IsMacOS) -or (id -u) -eq 0) -ForEach @(
+    @{ Folder = 'Closed' }, @{ Folder = 'Closed/1.0' }
+  ) {
+    New-FakeModule -Name 'Closed' -Version '1.0' -InfoNeeds @(@{ Name = 'Part'; RequiredVersion = '1.0' })
+    '1.0', '2.0' | ForEach-Object { New-FakeModule -Name 'Part' -Version $_ }
+    $closed = Join-Path $script:root $Folder
+    try {
+      chmod 000 $closed
+      Remove-OldModuleVersion -Root $script:root
+    } finally { chmod 700 $closed }
+    Get-Left 'Part' | Should -Be '1.0 2.0'
+    Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like 'No old module version is removed*' }
+  }
+  It "follows the needs of a version it kept only because another module needs it" {
+    New-FakeModule -Name 'Top' -Version '1.0' -InfoNeeds @(@{ Name = 'Mid'; RequiredVersion = '1.0' })
+    New-FakeModule -Name 'Mid' -Version '1.0' -InfoNeeds @(@{ Name = 'Low'; RequiredVersion = '1.0' })
+    New-FakeModule -Name 'Mid' -Version '2.0'
+    '1.0', '1.5', '2.0' | ForEach-Object { New-FakeModule -Name 'Low' -Version $_ }
+    Remove-OldModuleVersion -Root $script:root
+    Get-Left 'Mid' | Should -Be '1.0 2.0'
+    Get-Left 'Low' | Should -Be '1.0 2.0'
+  }
+  It "ignores the needs of a version it removes" {
+    New-FakeModule -Name 'Top' -Version '1.0' -InfoNeeds @(@{ Name = 'Low'; RequiredVersion = '1.0' })
+    New-FakeModule -Name 'Top' -Version '2.0'
+    '1.0', '2.0' | ForEach-Object { New-FakeModule -Name 'Low' -Version $_ }
+    Remove-OldModuleVersion -Root $script:root
+    Get-Left 'Low' | Should -Be '2.0'
+  }
+  It "removes nothing and warns when it cannot read the <File> of a version it keeps" -ForEach @(
+    @{ File = 'Broken.psd1' }, @{ File = 'PSGetModuleInfo.xml' }
+  ) {
+    '1.0', '2.0' | ForEach-Object { New-FakeModule -Name 'Solo' -Version $_ }
+    New-FakeModule -Name 'Broken' -Version '1.0'
+    Set-Content -LiteralPath (Join-Path $script:root 'Broken' -AdditionalChildPath '1.0', $File) -Value '@{ not closed <' -Force
+    Remove-OldModuleVersion -Root $script:root
+    Get-Left 'Solo' | Should -Be '1.0 2.0'
+    Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like '*Broken 1.0*' }
+  }
+  It "leaves files, links and folders that are not a plain version alone" {
+    '1.0', '2.0' | ForEach-Object { New-FakeModule -Name 'Solo' -Version $_ }
+    $null = New-Item -ItemType Directory -Path (Join-Path $script:root 'Solo/en-US'), (Join-Path $script:root 'Flat')
+    # A complete copy kept by hand under a name that is not a version.
+    Copy-Item -LiteralPath (Join-Path $script:root 'Solo/1.0') -Destination (Join-Path $script:root 'Solo/1.0-saved') -Recurse -Force
+    Set-Content -LiteralPath (Join-Path $script:root 'Flat/Flat.psm1') -Value ''
+    if ($IsLinux -or $IsMacOS) {
+      $away = Join-Path $TestDrive "away-$([guid]::NewGuid())"
+      $null = New-Item -ItemType Directory -Path $away
+      $null = New-Item -ItemType SymbolicLink -Path (Join-Path $script:root 'Solo/0.5') -Target $away
+    }
+    Remove-OldModuleVersion -Root $script:root
+    Test-Path (Join-Path $script:root 'Solo/1.0')       | Should -BeFalse
+    Test-Path (Join-Path $script:root 'Solo/en-US')     | Should -BeTrue
+    Test-Path (Join-Path $script:root 'Solo/1.0-saved') | Should -BeTrue
+    Test-Path (Join-Path $script:root 'Flat/Flat.psm1') | Should -BeTrue
+    if ($IsLinux -or $IsMacOS) { Test-Path (Join-Path $script:root 'Solo/0.5') | Should -BeTrue }
+  }
+  It "warns and goes on when one folder cannot be removed" {
+    '1.0', '2.0' | ForEach-Object { New-FakeModule -Name 'Aaa' -Version $_; New-FakeModule -Name 'Bbb' -Version $_ }
+    $script:locked = Join-Path $script:root 'Aaa' -AdditionalChildPath '1.0'
+    Mock Remove-Item {
+      if ($LiteralPath -eq $script:locked) { throw 'in use' }
+      [System.IO.Directory]::Delete([string]$LiteralPath, $true)
+    }
+    { Remove-OldModuleVersion -Root $script:root } | Should -Not -Throw
+    Get-Left 'Aaa' | Should -Be '1.0 2.0'
+    Get-Left 'Bbb' | Should -Be '2.0'
+    Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like '*Aaa 1.0*in use*' }
+  }
+  It "warns when the system refuses the removal" -Skip:(-not ($IsLinux -or $IsMacOS) -or (id -u) -eq 0) {
+    '1.0', '2.0' | ForEach-Object { New-FakeModule -Name 'Solo' -Version $_ }
+    $module = Join-Path $script:root 'Solo'
+    try {
+      chmod 500 $module "$module/1.0"
+      Remove-OldModuleVersion -Root $script:root
+    } finally { chmod 700 $module "$module/1.0" }
+    Get-Left 'Solo' | Should -Be '1.0 2.0'
+    Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like 'Could not remove old module version Solo 1.0*' }
+  }
+  It "removes nothing with -WhatIf, and accepts a folder that does not exist" {
+    '1.0', '2.0' | ForEach-Object { New-FakeModule -Name 'Solo' -Version $_ }
+    Remove-OldModuleVersion -Root $script:root -WhatIf
+    Get-Left 'Solo' | Should -Be '1.0 2.0'
+    Remove-OldModuleVersion -Root (Join-Path $script:root 'absent')
+    Should -Invoke Write-Warning -Times 0 -Exactly
+  }
+}
+
+Describe "Get-UserModuleRoot" {
+  It "is the folder PowerShell itself puts first in PSModulePath" {
+    $saved = $env:DOTFILES_PS_MODULES
+    try {
+      $env:DOTFILES_PS_MODULES = $null
+      # A fresh child, because this process may have been started with another PSModulePath.
+      $first = & (Join-Path $PSHOME 'pwsh') -NoProfile -Command '$env:PSModulePath.Split([System.IO.Path]::PathSeparator)[0]'
+      Get-UserModuleRoot | Should -Be $first
+    } finally { $env:DOTFILES_PS_MODULES = $saved }
+  }
+  It "honours DOTFILES_PS_MODULES and says so, because that folder is deleted from" {
+    Mock Write-Warning { }
+    Get-UserModuleRoot | Should -Be $env:DOTFILES_PS_MODULES
+    Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like "*DOTFILES_PS_MODULES*$env:DOTFILES_PS_MODULES*" }
   }
 }
