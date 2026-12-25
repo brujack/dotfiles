@@ -5,7 +5,10 @@ BeforeAll {
     HOME        = $env:HOME
     USERPROFILE = $env:USERPROFILE
     APPDATA     = $env:APPDATA
+    DOTFILES_PS_MODULES = $env:DOTFILES_PS_MODULES
   }
+  # Remove-OldModuleVersion deletes: no test may reach the real module folder.
+  $env:DOTFILES_PS_MODULES = Join-Path ([System.IO.Path]::GetTempPath()) "no-modules-$PID"
   $script:savedProviderHome = (Get-PSProvider FileSystem).Home
 
   # Every command that could install or change repository state is stubbed if absent and
@@ -57,6 +60,7 @@ BeforeAll {
     $psi.Environment['USERPROFILE'] = $fxHome
     $psi.Environment['DOTFILES_PS_DOCUMENTS'] = $fxDocs
     $psi.Environment['PSModulePath'] = $fxModules
+    $psi.Environment['DOTFILES_PS_MODULES'] = $fxModules
     foreach ($xdg in @('XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME')) {
       $psi.Environment[$xdg] = Join-Path $fxHome $xdg
     }
@@ -113,6 +117,19 @@ Describe "update_powershell_modules.ps1" {
     Should -Invoke Install-Module -Times 0
   }
 
+  It "removes old module versions after a good update, and none when an install failed" {
+    $fixture = Join-Path $TestDrive 'prune'
+    $old = Join-Path $fixture 'modules' -AdditionalChildPath 'Solo', '1.0'
+    $new = Join-Path $fixture 'modules' -AdditionalChildPath 'Solo', '2.0'
+    $null = New-Item -ItemType Directory -Path $old, $new
+    $r = Invoke-ModuleScriptChild -Script $script:updateScript -FixtureRoot $fixture -FailNames 'posh-git'
+    $r.ExitCode | Should -Be 1
+    Test-Path $old | Should -BeTrue
+    $r = Invoke-ModuleScriptChild -Script $script:updateScript -FixtureRoot $fixture
+    $r.ExitCode | Should -Be 0 -Because $r.Output
+    Test-Path $old | Should -BeFalse
+    Test-Path $new | Should -BeTrue
+  }
   It "never changes PSGallery trust" {
     & $script:updateScript
     Should -Invoke Set-PSRepository -Times 0

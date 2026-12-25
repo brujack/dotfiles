@@ -432,7 +432,7 @@ dotfiles/
 │   ├── choco_packages.psd1   # Chocolatey package list read by setup_windows.ps1
 │   ├── runner-common.ps1     # Setup and lint shared by run-lint.ps1 and run-tests.ps1
 │   └── tests/                # Pester tests (version pinned in powershell_module_pins.psd1)
-├── powershell_module_pins.psd1 # PowerShell module versions, read by install/update_powershell_modules.ps1 and profile.ps1
+├── powershell_module_pins.psd1 # PowerShell module versions, read by install/update_powershell_modules.ps1 and profile.ps1; the updater then removes old versions nothing needs
 ├── .zshrc                    # Main zsh config (sources .zshrc.d modules)
 ├── .zprofile                 # Zsh login shell config
 ├── .zshenv                   # Every zsh: CLAUDE_CODE_PLUGIN_DIRS (progress mod), soft nofile raised to the hard limit; non-interactive: Homebrew python3 first on macOS; sources ~/.zshenv.local

@@ -3,6 +3,8 @@
 . (Join-Path $PSScriptRoot 'install_powershell_modules.ps1')
 try {
   Install-PinnedModule
+  # Not reached when an install failed: the old versions may be the only working ones then.
+  Remove-OldModuleVersion -Root (Get-UserModuleRoot)
   exit 0
 } catch {
   Write-Error $_
