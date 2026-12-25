@@ -632,6 +632,28 @@ _rex_healthy() {
   _rex_ls '{"sessions": [{"label": "etch-cli", "session_id": "s1"}, {"label": "dotfiles", "session_id": "s2"}]}'
   _live 101 etch-cli
   _live 102 dotfiles
+  mkdir -p "${HOME}/.config/rex"
+  /bin/ln -sf "${PERSONAL_GITREPOS}/${DOTFILES}/config/rex/init.lua" "${HOME}/.config/rex/init.lua"
+}
+
+@test "doctor rex: init.lua missing, a plain file or another link fails with the setup_user remedy" {
+  local _link="${HOME}/.config/rex/init.lua" _case
+  _rex_healthy
+  for _case in missing file other; do
+    rm -f "${_link}"
+    case "${_case}" in
+      file) : > "${_link}" ;;
+      other) /bin/ln -s "${BATS_TEST_TMPDIR}/other.lua" "${_link}" ;;
+    esac
+    run _doctor_check_repo_sessions
+    [[ "${output}" == *"repo-sessions: ~/.config/rex/init.lua is not this repo's link — run: ./setup_env.sh -t setup_user"* ]] || { echo "case ${_case}"; return 1; }
+    [[ "${output}" != *"PASS"* ]] || return 1
+  done
+}
+
+@test "doctor tmux: init.lua is not checked" {
+  run _doctor_check_repo_sessions
+  [[ "${output}" != *"init.lua"* ]]
 }
 
 @test "doctor rex: healthy host passes, lists with --autostart=false and warns about nothing" {

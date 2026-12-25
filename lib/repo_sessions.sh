@@ -127,7 +127,7 @@ _repo_sessions_backend() {
 # run_rex_detached; tests/setup_env/repo_sessions.bats asserts the two strings are identical.
 _REPO_SESSIONS_REX_LS_SHAPE='type=="object" and has("sessions") and ((.sessions|type)=="array" or .sessions==null) and all(.sessions[]?; type=="object")'
 
-# Rex-host arm of the doctor check: rex.service/rex.socket state, the listing, repos
+# Rex-host arm of the doctor check: rex.service/rex.socket state, the init.lua link, the listing, repos
 # with no live Claude, Claudes outside rex.service and open repo-sessions-run sessions.
 # Not standalone: it reads and updates _systemctl, _notlive, _outside and _issues
 # of _doctor_check_repo_sessions through dynamic scope.
@@ -140,6 +140,12 @@ _doctor_repo_sessions_rex_arm() {
         "$("${_systemctl}" --user is-active rex.socket 2> /dev/null)" != "active" ]]; then
         doctor_fail "repo-sessions" \
             "rex.service and rex.socket are both inactive — run: systemctl --user start rex.socket"
+        _issues=$((_issues + 1))
+    fi
+    # Without this file's resume rules a rex.service restart resumes no Claude.
+    if [[ "$(readlink "${HOME}/.config/rex/init.lua" 2> /dev/null)" != "${PERSONAL_GITREPOS}/${DOTFILES}/config/rex/init.lua" ]]; then
+        # shellcheck disable=SC2088 # the literal ~ is the operator-facing path, not a path to expand
+        doctor_fail "repo-sessions" "~/.config/rex/init.lua is not this repo's link — run: ./setup_env.sh -t setup_user"
         _issues=$((_issues + 1))
     fi
     if ! command -v "${_jq}" > /dev/null 2>&1; then

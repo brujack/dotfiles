@@ -92,11 +92,13 @@ refuse_tmux_in_rex_service() {
 }
 
 # report_live <name> <dir>: true, naming the pid, when a Claude already runs for the repo.
+# True even when the line cannot be printed: false makes the caller start a second Claude.
 report_live() {
   local name="$1" dir="$2" live
   live="$(claude_live_pids "${name}" "${PERSONAL_ROOT}/${dir}" | head -n 1)"
   [[ -n "${live}" ]] || return 1
   printf 'repo-session: %s: already running (pid %s)\n' "${name}" "${live%%$'\t'*}"
+  return 0
 }
 
 # run_tmux_detached <name> <dir> <tmux_bin> <pane_cmd>: live check, then create unless a session exists.

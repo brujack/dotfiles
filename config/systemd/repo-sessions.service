@@ -1,5 +1,5 @@
 [Unit]
-Description=Create repo tmux sessions (repo-session --all)
+Description=Create repo tmux sessions at boot (nothing on a Rex host)
 
 [Service]
 Type=oneshot

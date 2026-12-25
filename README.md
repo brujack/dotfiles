@@ -277,8 +277,9 @@ Each repo under active work has a session running `claude --remote-control` on `
 - `repo-session <dir>` (dir relative to `~/git-repos/personal`) attaches to that repo's
   session, or creates it and starts `claude`.
 - On a listed Linux host, `setup_user` installs the `repo-sessions.service` user unit and
-  enables linger, so the sessions are recreated detached after a reboot. `-t doctor` reports
-  linger, the unit and any missing session.
+  enables linger. After a reboot the unit recreates a tmux host's sessions detached; on a Rex
+  host it creates nothing, because Rex restores its own sessions and resumes Claude in them.
+  `-t doctor` reports linger, the unit and any missing session.
 - `REPO_SESSION_BACKEND` in `config/repo-sessions.sh` picks `tmux` or `rex` per host:
   `claude` is `tmux` until its cutover, `workstation` is `rex`. On a `rex` host
   `repo-session --detached` creates a Rex session instead, and interactive use exits 4: attach
@@ -293,8 +294,9 @@ Each repo under active work has a session running `claude --remote-control` on `
   `ssh://claude`, then again for `ssh://workstation`. Rex.app 1.0.2 does not offer the hosts
   `clients.lua` declares. Leave out the user name: the `repo_sessions` action looks for hosts
   named exactly `claude` and `workstation`. Then **Recreate repo Claude sessions** in the same
-  palette starts every listed session that is missing on both hosts, and prints what it did in a
-  `repo-sessions-run` session per host, which you close.
+  palette starts the listed sessions that are missing on a Rex host, and shows its output in a
+  `repo-sessions-run` session per host, which you close. On a tmux host it reports the running
+  sessions but refuses to start a missing one: use that repo's Warp tab.
 - `rex-restart` (linked into `~/.local/bin` on a listed Linux host) is the one sanctioned way
   to restart `rex.service`: the operator runs it, it confirms at a terminal and waits for
   idle. Setup, update and doctor never restart.

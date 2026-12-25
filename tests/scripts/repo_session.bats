@@ -357,6 +357,15 @@ tmux_calls() { wc -l < "${TMUX_LOG}" | tr -d ' '; }
   ! grep -q -- '^new-session' "${TMUX_LOG}"
 }
 
+@test "--detached creates nothing for a live repo when it cannot print" {
+  live_claude dotfiles 4242
+  "${SCRIPT}" --detached dotfiles < /dev/null >&- 2> /dev/null
+  ! grep -q -- '^new-session' "${TMUX_LOG}" || return 1
+  rex_host
+  "${SCRIPT}" --detached dotfiles < /dev/null >&- 2> /dev/null
+  [ "$(rex_calls)" -eq 0 ]
+}
+
 @test "--detached --all skips live repos and creates the rest" {
   live_claude etch-cli 4242
   run "${SCRIPT}" --detached --all < /dev/null
