@@ -495,6 +495,7 @@ V2: PASS.
 - R10 reviewed: Rex.app 1.0.2 does not offer the hosts `clients.lua` declares, so the operator adds `ssh://claude` and `ssh://workstation` once by hand on each client Mac (README), and Design 6's one-time removal applies only to entries under another name, such as `bruce@claude` — measured on the studio (2026-12-25).
 - V2 reviewed: `workstation` moves to `rex` with V2 only partly passed — operator, 2026-12-25: "we can move workstation over and continue testing there". V2 still gates `claude`.
 - R16 reviewed: `Workspace.terminalFontPointSize` is 15, `Workspace.terminalFontName` is `Hack Nerd Font Mono` and `Workspace.terminalCursorStyle` is `block`, not the captured 14, `MesloLGSDZ Nerd Font Mono` and `bar`, and the theme's cursor is Warp's accent `#ff9f0a`, so Rex looks like Warp — operator, 2026-12-25: "increase the font size in desktop rex by 1", "font better", "yes, orange block is way easier to find".
+- R16 reviewed: while Rex.app is running, `setup_user` still writes nothing and returns 0, but WARNs `quit Rex.app and re-run setup_user` only when the preferences differ from the tracked ones or cannot be read — Rex.app is now open all day, so a WARN with nothing to change meant nothing; operator approved the change, 2026-12-25.
 
 ### Verifications
 

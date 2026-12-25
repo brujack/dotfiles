@@ -398,6 +398,7 @@ _rex_app_plist_no_firstrun() {
   MOCK_PGREP_EXIT=0 MOCK_DEFAULTS_EXPORT_EXIT=5 run install_rex_app_settings
   [ "$status" -eq 0 ]
   [[ "${output}" == *"rex: quit Rex.app and re-run setup_user"* ]]
+  [ "$(printf '%s\n' "${output}" | wc -l)" -eq 1 ]
   [ ! -s "${DEFAULTS_CALLS}" ]
 }
 
