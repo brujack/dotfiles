@@ -509,42 +509,71 @@ _ruby_gem_path_prefix() {
   fi
 }
 
-# prune_old_ruby_gems -- on macOS, remove ~/.gem/ruby/<version> for every version older than
-# RUBY_VER. chruby gives each ruby its own gem folder and nothing else removes them: 15 of them
-# held about 17 GB on the Studio (2026-12-24). On Linux an old ruby's gems are part of its rbenv
-# install, which this leaves alone.
-# Two older-looking folders belong to rubies in use and stay. `gem install --user-install` names
-# its folder after the ruby series, so RUBY_VER 4.0.7 uses 4.0.0; and 2.6.0 is macOS's own ruby.
-# Keeps everything until RUBY_VER is installed with a real gem folder of its own: after a bump,
-# the previous version's gems are the ones in use.
-# Always returns 0: a folder that cannot be removed is a WARN in the update summary
-# (prune_failed_gems, read by _update_record_end), never a failed update.
-prune_old_ruby_gems() {
-  [[ -n ${MACOS:-} ]] || return 0
-  local _re='^[0-9]+\.[0-9]+\.[0-9]+$' _root="${HOME:?}/.gem/ruby" _dir _ver
-  [[ ${RUBY_VER:-} =~ ${_re} ]] || return 0
-  [[ -x ${HOME}/.rubies/ruby-${RUBY_VER}/bin/ruby ]] || return 0
-  [[ -d ${_root}/${RUBY_VER} && ! -L ${_root}/${RUBY_VER} ]] || return 0
-  for _dir in "${_root}"/*; do
-    _ver="${_dir##*/}"
-    [[ -d ${_dir} && ! -L ${_dir} && ${_ver} =~ ${_re} ]] || continue
-    [[ ${_ver} == 2.6.0 || ${_ver} == "${RUBY_VER%.*}.0" ]] && continue
+# _managed_ruby_in_use -- rc 0 when RUBY_VER is installed here and is the ruby in use, so that
+# older ones can go. After a bump the previous version is still the working one, until setup
+# installs the new one. A link counts as not installed: what it points to could be an old version.
+_managed_ruby_in_use() {
+  [[ ${RUBY_VER:-} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  local _ruby
+  if [[ -n ${MACOS:-} ]]; then
+    _ruby="${HOME:?}/.rubies/ruby-${RUBY_VER}"
+    [[ -d ${HOME}/.gem/ruby/${RUBY_VER} && ! -L ${HOME}/.gem/ruby/${RUBY_VER} ]] || return 1
+  elif [[ -n ${LINUX:-} ]]; then
+    _ruby="${HOME:?}/.rbenv/versions/${RUBY_VER}"
+    [[ "$(cat "${HOME}/.rbenv/version" 2>/dev/null)" == "${RUBY_VER}" ]] || return 1
+  else
+    return 1
+  fi
+  [[ -x ${_ruby}/bin/ruby && ! -L ${_ruby} ]]
+}
+
+# _prune_versions_below_ruby_ver LABEL ROOT PREFIX [KEEP...] -- remove each folder
+# ROOT/PREFIX<x.y.z> whose version is older than RUBY_VER and is not a KEEP version. Links, files
+# and other names stay. A folder that cannot be removed is recorded in prune_failed_rubies, which
+# _update_record_end reads, as "LABEL <version>".
+_prune_versions_below_ruby_ver() {
+  local _label="$1" _root="$2" _prefix="$3" _dir _ver
+  shift 3
+  for _dir in "${_root:?}/${_prefix}"*; do
+    _ver="${_dir#"${_root}/${_prefix}"}"
+    [[ -d ${_dir} && ! -L ${_dir} && ${_ver} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+    [[ " $* " == *" ${_ver} "* ]] && continue
     [[ "$(_semver_cmp "${_ver}" "${RUBY_VER}")" == "-1" ]] || continue
     if _dry_run_active; then
-      printf "Would remove gems of old ruby %s\\n" "${_ver}"
+      printf "Would remove %s %s\\n" "${_label}" "${_ver}"
       continue
     fi
-    printf "Removing gems of old ruby %s\\n" "${_ver}"
-    rm -rf "${_root:?}/${_ver:?}" && continue
-    log_warn "could not remove the gems of old ruby ${_ver} (${_dir})"
-    [[ -d ${_DOTFILES_RUN_TMPDIR:-} ]] && printf '%s\n' "${_ver}" >> "${_DOTFILES_RUN_TMPDIR}/prune_failed_gems"
+    printf "Removing %s %s\\n" "${_label}" "${_ver}"
+    rm -rf "${_root:?}/${_prefix}${_ver:?}" && continue
+    log_warn "could not remove ${_label} ${_ver} (${_dir})"
+    [[ -d ${_DOTFILES_RUN_TMPDIR:-} ]] && printf '%s %s\n' "${_label}" "${_ver}" >> "${_DOTFILES_RUN_TMPDIR}/prune_failed_rubies"
   done
+  return 0
+}
+
+# prune_old_rubies -- remove the rubies older than RUBY_VER, and their gems, once RUBY_VER is the
+# ruby in use. Nothing else removes them: 15 old gem folders held about 17 GB on the Studio, and
+# five old rbenv rubies 18 GB on workstation (2026-12-24).
+# On macOS chruby gives each ruby its own folder in ~/.gem/ruby. Two older-looking ones belong to
+# rubies in use and stay: `gem install --user-install` names its folder after the ruby series, so
+# RUBY_VER 4.0.7 uses 4.0.0; and 2.6.0 is macOS's own ruby. On Linux a ruby's gems are inside its
+# rbenv folder.
+# Always returns 0: a folder that cannot be removed is a WARN in the update summary, never a
+# failed update.
+prune_old_rubies() {
+  _managed_ruby_in_use || return 0
+  if [[ -n ${MACOS:-} ]]; then
+    _prune_versions_below_ruby_ver "gems of old ruby" "${HOME:?}/.gem/ruby" "" 2.6.0 "${RUBY_VER%.*}.0"
+    _prune_versions_below_ruby_ver "old ruby" "${HOME:?}/.rubies" "ruby-"
+  else
+    _prune_versions_below_ruby_ver "old ruby" "${HOME:?}/.rbenv/versions" ""
+  fi
   return 0
 }
 
 update_gems() {
   PATH="$(_ruby_gem_path_prefix)${PATH}" gem update || return
-  prune_old_ruby_gems
+  prune_old_rubies
 }
 
 # update_pwsh_modules -- install the PowerShell modules pinned in powershell_module_pins.psd1 and
