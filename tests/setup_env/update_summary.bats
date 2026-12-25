@@ -595,6 +595,34 @@ _seed_ledger() {
   [ "${status}" -eq 1 ]
 }
 
+@test "_update_summary adds the run record warning to the log without losing what was there" {
+  _seed_ledger
+  touch "${SPOOL}/a.json"
+  printf 'previous run\n' > "${UPDATE_LOG_PATH}"
+  run _update_summary
+  grep -qx 'previous run' "${UPDATE_LOG_PATH}"
+  grep -q 'Update Summary' "${UPDATE_LOG_PATH}"
+  grep -qF '[WARN] 1 run record(s) not sent' "${UPDATE_LOG_PATH}"
+}
+
+@test "_update_summary logs the last 10 non-blank lines of the ledger's reason for unsent run records" {
+  _seed_ledger "$(for _i in {1..12}; do printf 'line %s\n\n' "${_i}"; done)"
+  touch "${SPOOL}/a.json"
+  run _update_summary
+  [ "$(sed -n '/run record/,$p' "${UPDATE_LOG_PATH}" | tail -n +2)" = "$(printf '  line %s\n' {3..12})" ]
+}
+
+@test "_update_summary still shows the run record warning when the log cannot be written" {
+  _seed_ledger
+  touch "${SPOOL}/a.json"
+  export UPDATE_LOG_PATH="${BATS_TEST_TMPDIR}/no-such-dir/update.log"
+  run _update_summary
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"[WARN] 1 run record(s) not sent"* ]]
+  # Once for the summary's own log entry, once for the warning's.
+  [ "$(grep -cF "Could not write to ${UPDATE_LOG_PATH}" <<< "${output}")" -eq 2 ]
+}
+
 @test "_update_summary keeps a failed update's exit code when run records are stuck" {
   _seed_ledger
   touch "${SPOOL}/a.json"
