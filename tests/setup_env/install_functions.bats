@@ -937,6 +937,9 @@ _rbenv_home() {
     chmod +x "${HOME}/.rbenv/versions/${_v}/bin/ruby"
   done
   printf '%s\n' "${RUBY_VER}" > "${HOME}/.rbenv/version"
+  # Records what is installed at the time of the call, so a rehash before the removal shows.
+  # shellcheck disable=SC2329 # invoked by prune_old_rubies
+  rbenv() { printf '%s with %s\n' "$*" "$(_rbenv_rubies)" >> "${HOME}/rbenv_calls"; return "${MOCK_RBENV_EXIT:-0}"; }
 }
 
 _rbenv_rubies() { ls "${HOME}/.rbenv/versions" | LC_ALL=C sort | tr '\n' ' '; }
@@ -949,12 +952,33 @@ _rbenv_rubies() { ls "${HOME}/.rbenv/versions" | LC_ALL=C sort | tr '\n' ' '; }
   [ "$status" -eq 0 ]
   [[ "$output" == *"Would remove old ruby 3.4.8"* ]]
   [ -d "${HOME}/.rbenv/versions/3.4.8" ]
+  [ ! -e "${HOME}/rbenv_calls" ]
   run prune_old_rubies
   [ "$status" -eq 0 ]
   [ "$(_rbenv_rubies)" = "3.0.0 3.5.0-preview1 4.0.10 4.0.11 jruby-9.4.0.0 " ]
   [ -d "${HOME}/.gem/ruby/3.4.8" ]
   [ -d "${HOME}/.rubies/ruby-3.4.8" ]
   run prune_old_rubies
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "prune_old_rubies refreshes rbenv's shims after the removal, and warns when that fails" {
+  _rbenv_home 3.4.8
+  run prune_old_rubies
+  [ "$status" -eq 0 ]
+  [ -z "${output#*Removing old ruby 3.4.8}" ]
+  [ "$(< "${HOME}/rbenv_calls")" = "rehash with 4.0.10 " ]
+  export MOCK_RBENV_EXIT=1
+  run prune_old_rubies
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"rbenv rehash failed"* ]]
+  # No rbenv on PATH: nothing to refresh, and no message.
+  unset -f rbenv
+  local _bin="${BATS_TEST_TMPDIR}/nobin" _t
+  mkdir -p "${_bin}"
+  for _t in cat rm bash; do ln -s "$(command -v "${_t}")" "${_bin}/${_t}"; done
+  PATH="${_bin}" run prune_old_rubies
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
@@ -982,6 +1006,29 @@ _rbenv_rubies() { ls "${HOME}/.rbenv/versions" | LC_ALL=C sort | tr '\n' ' '; }
   ln -s 3.4.8 "${HOME}/.rbenv/versions/4.0.10"
   run prune_old_rubies
   [ -x "${HOME}/.rbenv/versions/3.4.8/bin/ruby" ]
+}
+
+@test "prune_old_rubies returns 0 when the last old ruby cannot be removed, on macOS and Linux" {
+  # 4.0.9 sorts last and there is no run folder, so the failure is the last thing each loop does.
+  _gem_home 4.0.10
+  mkdir -p "${HOME}/.rubies/ruby-4.0.9"
+  rm() { return 1; }
+  run prune_old_rubies
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not remove old ruby 4.0.9"* ]]
+  _rbenv_home 3.4.8 4.0.9
+  run prune_old_rubies
+  unset -f rm
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not remove old ruby 4.0.9"* ]]
+}
+
+@test "prune_old_rubies removes nothing when the platform is neither macOS nor Linux" {
+  _rbenv_home 3.4.8
+  unset LINUX
+  run prune_old_rubies
+  [ "$status" -eq 0 ]
+  [ "$(_rbenv_rubies)" = "3.4.8 4.0.10 " ]
 }
 
 @test "prune_old_rubies records an old ruby it could not remove, tries the rest and returns 0" {

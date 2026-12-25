@@ -567,8 +567,12 @@ prune_old_rubies() {
     _prune_versions_below_ruby_ver "old ruby" "${HOME:?}/.rubies" "ruby-"
   else
     _prune_versions_below_ruby_ver "old ruby" "${HOME:?}/.rbenv/versions" ""
+    # Drops the shims of commands only a removed ruby had. New shells do not: they start rbenv
+    # with --no-rehash.
+    if ! _dry_run_active && command -v rbenv > /dev/null; then
+      rbenv rehash || log_warn "rbenv rehash failed: commands of a removed ruby may still be on PATH"
+    fi
   fi
-  return 0
 }
 
 update_gems() {
