@@ -69,23 +69,31 @@ function Get-UserModuleRoot {
   Join-Path (Split-Path -Parent $PROFILE.CurrentUserAllHosts) 'Modules'
 }
 
-# Module name -> its installed versions, newest first, for each module in <Root>. A module without
-# version folders has one entry whose Version is $null. Links are left out.
+# Module name -> what is installed under it in <Root>, newest version first: one entry for each
+# version folder and one, with no Version, for the module folder itself. Only a real folder with
+# both the module's own file and PSGetModuleInfo.xml, which Install-Module writes, is Removable; a
+# link, a hand-made copy, a half-finished install or a data folder that merely looks like a
+# version is not. Throws when a folder cannot be listed.
 function Get-InstalledModuleVersion {
   param([string]$Root)
 
-  $versions = @{}
-  foreach ($module in (Get-ChildItem -LiteralPath $Root -Directory | Where-Object { -not $_.LinkType })) {
-    $found = foreach ($dir in (Get-ChildItem -LiteralPath $module.FullName -Directory | Where-Object { -not $_.LinkType })) {
+  $listArgs = @{ Directory = $true; Force = $true; ErrorAction = 'Stop' }
+  $entries = foreach ($module in (Get-ChildItem -LiteralPath $Root @listArgs)) {
+    [PSCustomObject]@{ Module = $module.Name; Version = $null; Path = $module.FullName; Label = $module.Name; Removable = $false }
+    foreach ($dir in (Get-ChildItem -LiteralPath $module.FullName @listArgs)) {
       $parsed = $null
-      if ([version]::TryParse($dir.Name, [ref]$parsed)) {
-        [PSCustomObject]@{ Module = $module.Name; Version = $parsed; Path = $dir.FullName; Label = "$($module.Name) $($dir.Name)" }
+      if (-not [version]::TryParse($dir.Name, [ref]$parsed)) { continue }
+      $files = @((Get-ChildItem -LiteralPath $dir.FullName -File -Force -ErrorAction Stop).Name)
+      $loads = "$($module.Name).psd1", "$($module.Name).psm1", "$($module.Name).dll" | Where-Object { $files -contains $_ }
+      [PSCustomObject]@{
+        Module = $module.Name; Version = $parsed; Path = $dir.FullName; Label = "$($module.Name) $($dir.Name)"
+        Removable = $loads -and $files -contains 'PSGetModuleInfo.xml' -and -not $dir.LinkType -and -not $module.LinkType
       }
     }
-    if (-not $found) {
-      $found = [PSCustomObject]@{ Module = $module.Name; Version = $null; Path = $module.FullName; Label = $module.Name }
-    }
-    $versions[$module.Name] = @($found | Sort-Object -Property Version -Descending)
+  }
+  $versions = @{}
+  foreach ($group in ($entries | Group-Object -Property Module)) {
+    $versions[$group.Name] = @($group.Group | Sort-Object -Property Version -Descending)
   }
   return $versions
 }
@@ -111,7 +119,7 @@ function Get-ModuleNeed {
   param([string]$Name, [string]$Path)
 
   # -Force: Install-Module hides PSGetModuleInfo.xml on Windows and macOS.
-  $files = Get-ChildItem -LiteralPath $Path -File -Force
+  $files = Get-ChildItem -LiteralPath $Path -File -Force -ErrorAction Stop
   foreach ($manifest in ($files | Where-Object { $_.Name -eq "$Name.psd1" })) {
     $readArgs = @{ LiteralPath = $manifest.FullName; ErrorAction = 'Stop' }
     # Only newer PowerShell has this switch; without it a manifest of over 500 keys is refused.
@@ -135,8 +143,9 @@ function Get-ModuleNeed {
   }
 }
 
-# The paths to keep, as the keys of a hashtable: for each module the newest version and the one
-# powershell_module_pins.psd1 names, then the newest that satisfies each need of a kept version.
+# The paths to keep, as the keys of a hashtable: everything that is not Removable; and of the rest,
+# for each module, the newest version, the one powershell_module_pins.psd1 names, and the newest
+# that satisfies each need of anything kept.
 # Throws when the needs of a kept version cannot be read.
 function Get-ModuleVersionToKeep {
   param([hashtable]$Installed)
@@ -146,8 +155,8 @@ function Get-ModuleVersionToKeep {
   $queue = [System.Collections.Generic.Queue[object]]::new()
   foreach ($name in $Installed.Keys) {
     $pins = foreach ($group in $data.Values) { if ($group[$name]) { [version]$group[$name] } }
-    $queue.Enqueue($Installed[$name][0])
-    $Installed[$name] | Where-Object { $_.Version -and $_.Version -in $pins } | ForEach-Object { $queue.Enqueue($_) }
+    $Installed[$name] | Where-Object { $_.Removable } | Select-Object -First 1 | ForEach-Object { $queue.Enqueue($_) }
+    $Installed[$name] | Where-Object { -not $_.Removable -or $_.Version -in $pins } | ForEach-Object { $queue.Enqueue($_) }
   }
   while ($queue.Count -gt 0) {
     $item = $queue.Dequeue()
@@ -159,7 +168,7 @@ function Get-ModuleVersionToKeep {
       throw "cannot read what $($item.Label) needs: $($_.Exception.Message)"
     }
     foreach ($need in $needs) {
-      $candidates = @($Installed[$need.Name] | Where-Object { $_ })
+      $candidates = @($Installed[$need.Name] | Where-Object { $_.Removable })
       if (-not $need.All) {
         $candidates = @($candidates | Where-Object {
           (-not $need.Exact -or $_.Version -eq $need.Exact) -and
@@ -181,15 +190,15 @@ function Remove-OldModuleVersion {
   param([Parameter(Mandatory)][string]$Root)
 
   if (-not (Test-Path -LiteralPath $Root -PathType Container)) { return }
-  $installed = Get-InstalledModuleVersion -Root $Root
   try {
+    $installed = Get-InstalledModuleVersion -Root $Root
     $keep = Get-ModuleVersionToKeep -Installed $installed
   } catch {
     Write-Warning "No old module version is removed: $($_.Exception.Message)"
     return
   }
   foreach ($item in ($installed.Values | ForEach-Object { $_ } | Sort-Object -Property Label)) {
-    if ($keep.ContainsKey($item.Path) -or -not $PSCmdlet.ShouldProcess($item.Path, 'Remove old module version')) { continue }
+    if (-not $item.Removable -or $keep.ContainsKey($item.Path) -or -not $PSCmdlet.ShouldProcess($item.Path, 'Remove old module version')) { continue }
     try {
       Remove-Item -LiteralPath $item.Path -Recurse -Force -ErrorAction Stop
       Write-Output "Removed old module version $($item.Label)"

@@ -122,6 +122,11 @@ Describe "update_powershell_modules.ps1" {
     $old = Join-Path $fixture 'modules' -AdditionalChildPath 'Solo', '1.0'
     $new = Join-Path $fixture 'modules' -AdditionalChildPath 'Solo', '2.0'
     $null = New-Item -ItemType Directory -Path $old, $new
+    # The two files that make a version complete.
+    $old, $new | ForEach-Object {
+      Set-Content -LiteralPath (Join-Path $_ 'Solo.psd1') -Value '@{ }'
+      [PSCustomObject]@{ Dependencies = @() } | Export-Clixml -LiteralPath (Join-Path $_ 'PSGetModuleInfo.xml')
+    }
     $r = Invoke-ModuleScriptChild -Script $script:updateScript -FixtureRoot $fixture -FailNames 'posh-git'
     $r.ExitCode | Should -Be 1
     Test-Path $old | Should -BeTrue
