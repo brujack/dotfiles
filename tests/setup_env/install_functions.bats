@@ -977,7 +977,8 @@ _rbenv_rubies() { ls "${HOME}/.rbenv/versions" | LC_ALL=C sort | tr '\n' ' '; }
   unset -f rbenv
   local _bin="${BATS_TEST_TMPDIR}/nobin" _t
   mkdir -p "${_bin}"
-  for _t in cat rm bash; do ln -s "$(command -v "${_t}")" "${_bin}/${_t}"; done
+  # The real ln: the mock would record /opt/homebrew/bin/bash, which teardown refuses.
+  for _t in cat rm bash; do /bin/ln -s "$(command -v "${_t}")" "${_bin}/${_t}"; done
   PATH="${_bin}" run prune_old_rubies
   [ "$status" -eq 0 ]
   [ -z "$output" ]
