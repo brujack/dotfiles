@@ -357,6 +357,20 @@ tmux_calls() { wc -l < "${TMUX_LOG}" | tr -d ' '; }
   ! grep -q -- '^new-session' "${TMUX_LOG}"
 }
 
+@test "--detached finds a Claude started by hand in the repo folder, without --name" {
+  mkdir -p "${_PROC_ROOT}/4242" "${PERSONAL}/dotfiles"
+  printf 'claude\0' > "${_PROC_ROOT}/4242/cmdline"
+  printf '0::/x\n' > "${_PROC_ROOT}/4242/cgroup"
+  /bin/ln -s "${PERSONAL}/dotfiles" "${_PROC_ROOT}/4242/cwd"
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${output}" = "repo-session: dotfiles: already running (pid 4242)" ]
+  ! grep -q -- '^new-session' "${TMUX_LOG}" || return 1
+  rex_host
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${output}" = "repo-session: dotfiles: already running (pid 4242)" ]
+  [ "$(rex_calls)" -eq 0 ]
+}
+
 @test "--detached creates nothing for a live repo when it cannot print" {
   # stdout is open read-only, so every write to it fails.
   live_claude dotfiles 4242

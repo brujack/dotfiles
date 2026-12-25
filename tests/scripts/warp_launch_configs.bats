@@ -265,7 +265,7 @@ PY
   [ "$(tab_execs "${WARP_DIR}/reception.yaml" ansible-local | paste -sd';' -)" = "export ENV=genexxe_centrepointe;git status" ]
 }
 
-@test "tab titles are unique in studio and reception, so the ansible session and ansible-local differ" {
+@test "tab titles are unique in studio and reception, scratch aside" {
   python3 -c 'import yaml' 2>/dev/null || skip "PyYAML not installed"
   local c
   for c in studio reception; do
