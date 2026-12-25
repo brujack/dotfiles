@@ -215,7 +215,7 @@ subshell and record a section status like any other. See
 - `--mas-install` — (setup only) Install/update Mac App Store apps via mas (macOS only)
 - `--brew-only` — update Homebrew formulae and casks only (with `-t update`)
 - `--pip-only` — update pip packages only (with `-t update`)
-- `--gems-only` — update Ruby gems only (with `-t update`); on macOS a gems update also removes the gem folders of rubies older than `RUBY_VER`, once `RUBY_VER` has its own
+- `--gems-only` — update Ruby gems only (with `-t update`); on macOS a gems update also removes the gem folders of rubies older than `RUBY_VER` (except macOS's own, `2.6.0`), once `RUBY_VER` has its own
 - `--mas-only` — update Mac App Store apps only (with `-t update`)
 - `--claude-only` — reconcile and update Claude plugins only (with `-t update`). It skips the `ai-config` pull a full run does first, so it reconciles against whatever that checkout already has on disk
 - `--pkgs-only` — update Linux system packages only (apt/snap/flatpak) (with `-t update`)

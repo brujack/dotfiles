@@ -779,13 +779,13 @@ _gem_home() {
 _gem_dirs() { ls "${HOME}/.gem/ruby" | LC_ALL=C sort | tr '\n' ' '; }
 
 @test "prune_old_ruby_gems removes only versions older than RUBY_VER, compared as numbers" {
-  _gem_home 2.6.0 3.4.8 4.0.9 4.0.10 4.0.11 4.1.0 5.0.0 3.5.0-preview1 notes
+  _gem_home 2.6.0 3.4.8 4.0.9 4.0.10 4.0.11 4.1.0 5.0.0 3.5.0-preview1 old-3.4.8 notes
   touch "${HOME}/.gem/ruby/1.0.0"
   mkdir -p "${BATS_TEST_TMPDIR}/elsewhere/gems"
   ln -s "${BATS_TEST_TMPDIR}/elsewhere" "${HOME}/.gem/ruby/3.0.0"
   run prune_old_ruby_gems
   [ "$status" -eq 0 ]
-  [ "$(_gem_dirs)" = "1.0.0 2.6.0 3.0.0 3.5.0-preview1 4.0.10 4.0.11 4.1.0 5.0.0 notes " ]
+  [ "$(_gem_dirs)" = "1.0.0 2.6.0 3.0.0 3.5.0-preview1 4.0.10 4.0.11 4.1.0 5.0.0 notes old-3.4.8 " ]
   [ -d "${BATS_TEST_TMPDIR}/elsewhere/gems" ]
   [[ "$output" == *"Removing gems of old ruby 3.4.8"* ]]
   [[ "$output" == *"Removing gems of old ruby 4.0.9"* ]]
@@ -815,7 +815,7 @@ _gem_dirs() { ls "${HOME}/.gem/ruby" | LC_ALL=C sort | tr '\n' ' '; }
   [ "$status" -eq 0 ]
   [ "$(_gem_dirs)" = "3.4.8 4.0.9 " ]
   mkdir -p "${HOME}/.gem/ruby/${RUBY_VER}"
-  rm "${HOME}/.rubies/ruby-${RUBY_VER}/bin/ruby"
+  chmod -x "${HOME}/.rubies/ruby-${RUBY_VER}/bin/ruby"
   run prune_old_ruby_gems
   [ "$status" -eq 0 ]
   [ "$(_gem_dirs)" = "3.4.8 4.0.10 4.0.9 " ]
@@ -835,6 +835,12 @@ _gem_dirs() { ls "${HOME}/.gem/ruby" | LC_ALL=C sort | tr '\n' ' '; }
     [ "$status" -eq 0 ]
     [ "$(_gem_dirs)" = "3.4.8 4.0.10 " ]
   done
+  # A pre-release RUBY_VER that is installed and has gems: only the format check stops it.
+  mkdir -p "${HOME}/.rubies/ruby-4.1.0-preview1/bin" "${HOME}/.gem/ruby/4.1.0-preview1"
+  cp "${HOME}/.rubies/ruby-4.0.10/bin/ruby" "${HOME}/.rubies/ruby-4.1.0-preview1/bin/ruby"
+  RUBY_VER="4.1.0-preview1" run prune_old_ruby_gems
+  [ "$status" -eq 0 ]
+  [ "$(_gem_dirs)" = "3.4.8 4.0.10 4.1.0-preview1 " ]
   rm -r "${HOME}/.gem"
   run prune_old_ruby_gems
   [ "$status" -eq 0 ]
