@@ -104,11 +104,12 @@ _rex_app_settings_py() {
 }
 
 # install_rex_app_settings: makes Rex.app's preferences match config/rex/app-settings
-# on a client Mac. Fails closed: writes nothing while Rex.app runs (it would
-# overwrite the plist on quit), when it cannot tell whether it runs, or before its
-# first launch finished (Onboarding.firstRun absent; never written here). Returns 0
-# when it wrote or deliberately waited, 1 when it could not decide or a defaults
-# write failed. Records from `plan` are key<TAB>type<TAB>value, split without eval.
+# on a client Mac. Fails closed: writes nothing while Rex.app runs (it would overwrite
+# the plist on quit), when it cannot tell whether it runs, or before its first launch
+# finished (Onboarding.firstRun absent; never written here). While Rex.app runs it asks
+# for a quit only when the preferences do not already match. Returns 0 when it wrote or
+# deliberately waited, 1 when it could not decide or a defaults write failed. Records
+# from `plan` are key<TAB>type<TAB>value, split without eval.
 # Seams (via _bats_seam): _REX_APP_PGREP, _DEFAULTS_BIN.
 install_rex_app_settings() {
   local _pgrep _defaults _plan _key _type _value _rc=0 _prc=0
@@ -118,7 +119,10 @@ install_rex_app_settings() {
   "${_pgrep}" -x Rex > /dev/null 2>&1 || _prc=$?
   case "${_prc}" in
     0)
-      log_warn "rex: quit Rex.app and re-run setup_user"
+      # A failed read also asks for a quit: the next run, without Rex.app, prints the cause.
+      if ! _plan="$(_rex_app_settings_py plan 2> /dev/null)" || [[ -n ${_plan} ]]; then
+        log_warn "rex: quit Rex.app and re-run setup_user"
+      fi
       return 0
       ;;
     1) ;;

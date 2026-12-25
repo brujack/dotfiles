@@ -323,7 +323,7 @@ _rex_app_plist_no_firstrun() {
   python3 -c 'import plistlib,sys; plistlib.dump({"Workspace.tabStyle":"x"}, open(sys.argv[1],"wb"), fmt=plistlib.FMT_XML)' "${REX_PLIST_XML}"
 }
 
-@test "Rex.app running: WARN, no defaults call, pgrep called with exactly -x Rex" {
+@test "Rex.app running with other preferences: WARN, no defaults write, pgrep called with exactly -x Rex" {
   _rex_app_setup
   _rex_app_plist
   MOCK_PGREP_EXIT=0 run install_rex_app_settings
@@ -380,6 +380,25 @@ _rex_app_plist_no_firstrun() {
   _rex_app_plist matching
   run install_rex_app_settings
   [ "$status" -eq 0 ]
+  [ ! -s "${DEFAULTS_CALLS}" ]
+}
+
+@test "Rex.app running with matching preferences: no WARN, nothing written, return 0" {
+  _rex_app_setup
+  _rex_app_plist matching
+  MOCK_PGREP_EXIT=0 run install_rex_app_settings
+  [ "$status" -eq 0 ]
+  [ -z "${output}" ]
+  [ ! -s "${DEFAULTS_CALLS}" ]
+}
+
+@test "Rex.app running with unreadable preferences: WARN to quit, nothing written, return 0" {
+  _rex_app_setup
+  _rex_app_plist matching
+  MOCK_PGREP_EXIT=0 MOCK_DEFAULTS_EXPORT_EXIT=5 run install_rex_app_settings
+  [ "$status" -eq 0 ]
+  [[ "${output}" == *"rex: quit Rex.app and re-run setup_user"* ]]
+  [ "$(printf '%s\n' "${output}" | wc -l)" -eq 1 ]
   [ ! -s "${DEFAULTS_CALLS}" ]
 }
 
