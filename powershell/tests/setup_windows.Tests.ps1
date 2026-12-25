@@ -220,11 +220,13 @@ Describe "Get-ChocoPackageList" {
     @($actual | Select-Object -Unique).Count | Should -Be $actual.Count
   }
 
-  It "lists git (Chocolatey owns Git updates) and neither powershell-core nor boxstarter" {
+  It "lists git (Chocolatey owns Git updates) and none of the packages removed on purpose" {
     $actual = @(Get-ChocoPackageList)
     $actual | Should -Contain 'git'
     $actual | Should -Not -Contain 'powershell-core'
     $actual | Should -Not -Contain 'boxstarter'
+    $actual | Should -Not -Contain 'spotify'
+    $actual | Should -Not -Contain 'atom'
   }
 
   It "fails naming the path when the data file is missing" {
@@ -3038,6 +3040,7 @@ Describe "setup and update order and failure paths" {
 
   Context "Invoke-DotfilesUpdate" {
     BeforeEach {
+      $script:RestartInProgress = $false
       $script:order = [System.Collections.Generic.List[string]]::new()
       Mock choco { $global:LASTEXITCODE = 0 } -ParameterFilter { $args.Count -eq 2 -and $args[0] -eq 'list' -and $args[1] -eq '--limit-output' }
       Mock choco { $global:LASTEXITCODE = 0; $script:order.Add('choco') } -ParameterFilter { $args.Count -eq 3 -and $args[0] -eq 'upgrade' }
