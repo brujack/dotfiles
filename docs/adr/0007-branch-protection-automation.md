@@ -1,7 +1,14 @@
 # ADR-0007: Codify Branch Protection via Script
 
 **Date:** 2026-05-19
-**Status:** Accepted
+**Status:** Superseded 2026-12-25 (script deleted, ai-config#442)
+
+> GitHub's live setting is now the only copy of each repo's branch protection. The script's
+> lists had drifted: a run would have removed `test-macos` and `renderings-install` from
+> dotfiles' required checks. Read the live setting with
+> `gh api repos/brujack/<repo>/branches/<branch>/protection`; change one repo with one `gh api`
+> call (`new-repo-bootstrap` skill, Step 9). The text below is the original decision, and its
+> per-repo lists are out of date.
 
 ## Context
 
@@ -51,6 +58,7 @@ docs, memory, and config-only changes per the git-workflow standard.
 
 ## Related
 
-- [scripts/apply-branch-protection.sh](../../../ai-config/scripts/apply-branch-protection.sh)
+- `scripts/apply-branch-protection.sh` in ai-config (deleted by ai-config#442)
+- [ai-config docs/superpowers/specs/2026-12-25-delete-unsafe-commands-design.md](../../../ai-config/docs/superpowers/specs/2026-12-25-delete-unsafe-commands-design.md)
 - [ai-config docs/superpowers/specs/2026-05-19-branch-protection-design.md](../../../ai-config/docs/superpowers/specs/2026-05-19-branch-protection-design.md)
 - ADR-0005: Require secrets guarding in all personal repos

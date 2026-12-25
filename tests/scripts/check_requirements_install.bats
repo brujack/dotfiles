@@ -83,13 +83,15 @@ _job_block() {
   run "${SCRIPT}"
   [ "${status}" -eq 0 ]
   [ "$(grep -c '^venv ' "${CALLS}")" -eq 3 ]
-  [ "$(grep -c '^pip ' "${CALLS}")" -eq 5 ]
+  [ "$(grep -c '^pip ' "${CALLS}")" -eq 7 ]
   [ "$(grep '^pip ' "${CALLS}" | grep -vc -- '--require-hashes')" -eq 0 ]
-  # Order mirrors the consumers: test then audit, mutation alone, test then mutation.
+  # Order mirrors the consumers: test then audit; mutation, test, audit; test then mutation.
   run grep -o 'requirements-ci-[a-z]*\.txt' "${CALLS}"
   [ "${output}" = "requirements-ci-test.txt
 requirements-ci-audit.txt
 requirements-ci-mutation.txt
+requirements-ci-test.txt
+requirements-ci-audit.txt
 requirements-ci-test.txt
 requirements-ci-mutation.txt" ]
 }
@@ -99,7 +101,7 @@ requirements-ci-mutation.txt" ]
   run "${SCRIPT}"
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"FAILED: ci-test+ci-audit"* ]]
-  [[ "${output}" == *"OK: ci-mutation"* ]]
+  [[ "${output}" == *"FAILED: ci-mutation+ci-test+ci-audit"* ]]
   [[ "${output}" == *"OK: ci-test+ci-mutation"* ]]
   [ "$(grep -c '^venv ' "${CALLS}")" -eq 3 ]
 }
@@ -135,7 +137,7 @@ requirements-ci-mutation.txt" ]
   run "${SCRIPT}"
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"MISSING: requirements-ci-audit.txt"* ]]
-  [[ "${output}" == *"OK: ci-mutation"* ]]
+  [[ "${output}" == *"OK: ci-test+ci-mutation"* ]]
   [ "$(grep -c 'requirements-ci-audit.txt' "${CALLS}")" -eq 0 ]
 }
 
