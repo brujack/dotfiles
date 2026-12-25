@@ -495,12 +495,12 @@ V2: PASS.
 
 ### Verifications
 
-- V1: no evidence recorded
+- V1: passed 2026-12-25 on workstation, not claude (Claude Code 2.1.358, rex server started 2026-12-23): `program_resume_records` for a pane running `claude --name restore-probe --remote-control` in the dotfiles checkout held `"trusted": true` and `claude --resume <uuid> --name restore-probe --remote-control`. The forwarded payload fields were not re-read.
 - V2: no evidence recorded
 - V3: no evidence recorded
 - V4: no evidence recorded
 - V5: no evidence recorded
 - V6: no evidence recorded
 - V7: no evidence recorded
-- V8: no evidence recorded
+- V8: passed 2026-12-25 on workstation (rex 1.1.0-snapshot.3823) with no client connected: after `systemctl --user restart rex.service` the first `rex --autostart=false ls --json` that answered (0.8 s) listed the session, and `claude --resume <uuid>` was in `/proc` at 1.5 s with the same conversation on screen; a second restart after `daemon-reload` resumed it again. The probe ran in the dotfiles checkout, not a scratch directory: Claude Code asks to trust a new folder first. The probe session was closed.
 - V9: no evidence recorded
