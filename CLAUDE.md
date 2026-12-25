@@ -435,6 +435,8 @@ pwsh -Command "Install-Module PSScriptAnalyzer -Force -Scope CurrentUser"
 
 - Isolate tfenv's clone with `_TFENV_ROOT` (not a real `~/.tfenv`) and fail it via `_TFENV_REPO_URL`, never a real network call. → `dotfiles-test-seams.md` § `CLAUDE.md relocation: tfenv root and repo url seams`
 
+- Set `DOTFILES_PS_MODULES` to a fixture in Pester files reaching `Remove-OldModuleVersion`. → `dotfiles-test-seams.md` § `pwsh modules seam`
+
 - Point `_TERRAFORM_SKILL_REPO` at a local `file://` bare repo in any test that reaches `install_terraform_skill`'s real clone (default is the GitHub URL). → `dotfiles-test-seams.md` § `terraform-skill repo seam`
 
 - Drive all three pwsh states through `_PWSH_BIN` and the timeout through `_PWSH_PROBE_TIMEOUT`; test the `timeout`-absent fallback with a scoped `PATH` and a `#!/bin/bash` stub, in both directions. → `dotfiles-test-seams.md` § `CLAUDE.md relocation: pwsh probe seams`
@@ -564,9 +566,6 @@ The `secret-scan` CI job (`gitleaks`) scans recent commits for credential patter
 runs, the following vars are set:
 
 - `detect_env()` (bash) and `config/profiles.zsh` (zsh) set `PROFILE` (`personal_laptop`, `mac_workstation`, `mac_mini`, `linux_workstation`, `wsl2_workstation` or `unknown`) and the `HAS_*` flags (GUI, DEVTOOLS, AWS, K8S, DOCKER, RUST, SNAP, FLATPAK, PRINTING); `HAS_SNAP` and `HAS_FLATPAK` are linux_workstation only; the per-profile matrix is reference. → `dotfiles-conventions.md` § `CLAUDE.md budget: Profile var matrix`
-
-`server` is gone — it belonged to a retired mac mini that no hostname has mapped to since,
-and `PROFILE_CAPS[server]` was deleted with it.
 
 **A `-1` suffix on a hostname is that machine's wireless-interface name** — `hostname -s`
 returns it whenever the machine is off ethernet — and both spellings resolve to the same `PROFILE`/`HAS_*` set.

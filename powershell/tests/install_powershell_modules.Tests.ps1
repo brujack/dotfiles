@@ -321,6 +321,18 @@ Describe "Remove-OldModuleVersion" {
     Remove-OldModuleVersion -Root $script:root
     Get-Left 'Part' | Should -Be '1.5 2.0'
   }
+  It "does not let a half-installed version stand in for a complete one" {
+    # No module needs Half, so only the newest rule can keep 1.5.
+    '1.0', '1.5', '2.0' | ForEach-Object { New-FakeModule -Name 'Half' -Version $_ }
+    Remove-Item -LiteralPath (Join-Path $script:root 'Half/2.0/Half.psd1')
+    # Part 3.0 is the newest, so only the need of Meta can keep 1.5.
+    '1.0', '1.5', '2.0', '3.0' | ForEach-Object { New-FakeModule -Name 'Part' -Version $_ }
+    Remove-Item -LiteralPath (Join-Path $script:root 'Part/2.0/Part.psd1')
+    New-FakeModule -Name 'Meta' -Version '1.0' -InfoNeeds @(@{ Name = 'Part'; MinimumVersion = '1.0'; MaximumVersion = '2.5' })
+    Remove-OldModuleVersion -Root $script:root
+    Get-Left 'Half' | Should -Be '1.5 2.0'
+    Get-Left 'Part' | Should -Be '1.5 2.0 3.0'
+  }
   It "counts a range's own limits as inside it" {
     New-FakeModule -Name 'A' -Version '1.0' -InfoNeeds @(@{ Name = 'Part'; MinimumVersion = '1.5'; MaximumVersion = '1.6' })
     New-FakeModule -Name 'B' -Version '1.0' -InfoNeeds @(@{ Name = 'Part'; MinimumVersion = '1.1'; MaximumVersion = '1.2' })
@@ -350,16 +362,19 @@ Describe "Remove-OldModuleVersion" {
     Get-Left 'Copied' | Should -Be '1.0 2.0'
     Get-Left 'Part'   | Should -Be '1.0 1.5 2.0'
   }
-  It "keeps linked modules and linked versions, and what they need" -Skip:(-not ($IsLinux -or $IsMacOS)) {
+  It "keeps <_> modules and versions, and what they need" -ForEach @(
+    if ($IsLinux -or $IsMacOS) { 'SymbolicLink' } else { 'SymbolicLink', 'Junction' }
+  ) {
     $dev = Join-Path $TestDrive "dev-$([guid]::NewGuid())"
     $null = New-Item -ItemType Directory -Path "$dev/Mod/1.0", "$dev/Mod/2.0", "$dev/Ver"
     Set-Content -LiteralPath "$dev/Mod/1.0/Mod.psd1" -Value "@{ RequiredModules = @(@{ ModuleName = 'Part'; RequiredVersion = '1.0' }) }"
     Set-Content -LiteralPath "$dev/Mod/2.0/Mod.psd1" -Value '@{ }'
-    '1.0', '2.0' | ForEach-Object { [PSCustomObject]@{ Dependencies = @() } | Export-Clixml -LiteralPath "$dev/Mod/$_/PSGetModuleInfo.xml" }
+    # Complete installs behind the links, so that being a link is all that protects them.
+    'Mod/1.0', 'Mod/2.0', 'Ver' | ForEach-Object { [PSCustomObject]@{ Dependencies = @() } | Export-Clixml -LiteralPath "$dev/$_/PSGetModuleInfo.xml" }
     Set-Content -LiteralPath "$dev/Ver/Tool.psd1" -Value "@{ RequiredModules = @(@{ ModuleName = 'Part'; RequiredVersion = '1.5' }) }"
-    $null = New-Item -ItemType SymbolicLink -Path (Join-Path $script:root 'Mod') -Target "$dev/Mod"
+    $null = New-Item -ItemType $_ -Path (Join-Path $script:root 'Mod') -Target (Join-Path $dev 'Mod')
     New-FakeModule -Name 'Tool' -Version '2.0'
-    $null = New-Item -ItemType SymbolicLink -Path (Join-Path $script:root 'Tool/0.5') -Target "$dev/Ver"
+    $null = New-Item -ItemType $_ -Path (Join-Path $script:root 'Tool/0.5') -Target (Join-Path $dev 'Ver')
     '1.0', '1.5', '1.7', '2.0' | ForEach-Object { New-FakeModule -Name 'Part' -Version $_ }
     Remove-OldModuleVersion -Root $script:root
     Test-Path "$dev/Mod/1.0/Mod.psd1" | Should -BeTrue
@@ -416,6 +431,8 @@ Describe "Remove-OldModuleVersion" {
   It "leaves files, links and folders that are not a plain version alone" {
     '1.0', '2.0' | ForEach-Object { New-FakeModule -Name 'Solo' -Version $_ }
     $null = New-Item -ItemType Directory -Path (Join-Path $script:root 'Solo/en-US'), (Join-Path $script:root 'Flat')
+    # A complete copy kept by hand under a name that is not a version.
+    Copy-Item -LiteralPath (Join-Path $script:root 'Solo/1.0') -Destination (Join-Path $script:root 'Solo/1.0-saved') -Recurse -Force
     Set-Content -LiteralPath (Join-Path $script:root 'Flat/Flat.psm1') -Value ''
     if ($IsLinux -or $IsMacOS) {
       $away = Join-Path $TestDrive "away-$([guid]::NewGuid())"
@@ -425,6 +442,7 @@ Describe "Remove-OldModuleVersion" {
     Remove-OldModuleVersion -Root $script:root
     Test-Path (Join-Path $script:root 'Solo/1.0')       | Should -BeFalse
     Test-Path (Join-Path $script:root 'Solo/en-US')     | Should -BeTrue
+    Test-Path (Join-Path $script:root 'Solo/1.0-saved') | Should -BeTrue
     Test-Path (Join-Path $script:root 'Flat/Flat.psm1') | Should -BeTrue
     if ($IsLinux -or $IsMacOS) { Test-Path (Join-Path $script:root 'Solo/0.5') | Should -BeTrue }
   }
