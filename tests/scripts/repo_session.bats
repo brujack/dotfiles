@@ -358,11 +358,12 @@ tmux_calls() { wc -l < "${TMUX_LOG}" | tr -d ' '; }
 }
 
 @test "--detached creates nothing for a live repo when it cannot print" {
+  # stdout is open read-only, so every write to it fails.
   live_claude dotfiles 4242
-  "${SCRIPT}" --detached dotfiles < /dev/null >&- 2> /dev/null
+  "${SCRIPT}" --detached dotfiles < /dev/null 1< /dev/null 2> /dev/null
   ! grep -q -- '^new-session' "${TMUX_LOG}" || return 1
   rex_host
-  "${SCRIPT}" --detached dotfiles < /dev/null >&- 2> /dev/null
+  "${SCRIPT}" --detached dotfiles < /dev/null 1< /dev/null 2> /dev/null
   [ "$(rex_calls)" -eq 0 ]
 }
 
