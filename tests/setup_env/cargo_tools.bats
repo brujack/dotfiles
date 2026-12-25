@@ -487,6 +487,40 @@ cargo-denylist v9.9.9:
   grep -qF "cargo install --locked cargo-audit@0.22.2" "${MOCK_CALLS_FILE}"
 }
 
+# _build_pkg_config OS [stub]: runs install_cargo_tools with two crates absent, on OS (LINUX or
+# MACOS), and prints the distinct PKG_CONFIG values cargo was given. stub: executable or missing.
+_build_pkg_config() {
+  export HAS_RUST=1 MOCK_CARGO_LIST _SYS_PKG_CONFIG="${BATS_TEST_TMPDIR}/usr-pkg-config"
+  unset LINUX MACOS
+  export "$1=1"
+  [[ "${2:-executable}" == missing ]] || { : > "${_SYS_PKG_CONFIG}"; chmod +x "${_SYS_PKG_CONFIG}"; }
+  MOCK_CARGO_LIST="$(_cargo_list_fixture "cargo-tarpaulin=ABSENT" "cargo-audit=ABSENT")"
+  install_cargo_tools > /dev/null || return 1
+  sed -n 's/^cargo-env PKG_CONFIG=//p' "${MOCK_CALLS_FILE}" | sort | uniq -c | sed 's/^ *//'
+}
+
+@test "install_cargo_tools: Linux builds every crate with the system pkg-config, not linuxbrew's" {
+  run _build_pkg_config LINUX
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "2 ${BATS_TEST_TMPDIR}/usr-pkg-config" ]
+}
+
+@test "install_cargo_tools: the system pkg-config setting does not reach the caller" {
+  unset PKG_CONFIG
+  _build_pkg_config LINUX > /dev/null
+  [ -z "${PKG_CONFIG+set}" ]
+}
+
+@test "install_cargo_tools: PKG_CONFIG is left alone on macOS and without a system pkg-config" {
+  export PKG_CONFIG=/callers/own
+  run _build_pkg_config MACOS
+  [ "${output}" = "2 /callers/own" ]
+  : > "${MOCK_CALLS_FILE}"
+  rm -f "${BATS_TEST_TMPDIR}/usr-pkg-config"
+  run _build_pkg_config LINUX missing
+  [ "${output}" = "2 /callers/own" ]
+}
+
 @test "install_cargo_tools: LIBGIT2_NO_PKG_CONFIG=1 only on tarpaulin's install, empty on another crate's" {
   export HAS_RUST=1
   export MOCK_CARGO_LIST

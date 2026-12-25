@@ -974,6 +974,15 @@ install_cargo_tools() (
   fi
   cd "${HOME}" || return 1
 
+  # linuxbrew's pkg-config comes first on PATH and names linuxbrew's openssl. A crate built
+  # against it records no path to that library, so it compiles and then cannot start
+  # (cargo-tarpaulin 0.37.5 on workstation, 2026-12-25: "libssl.so.4: cannot open shared
+  # object file"). The export stays inside this subshell. Seam: _SYS_PKG_CONFIG.
+  local _pkg_config="${_SYS_PKG_CONFIG:-/usr/bin/pkg-config}"
+  if [[ -n ${LINUX:-} && -x ${_pkg_config} ]]; then
+    export PKG_CONFIG="${_pkg_config}"
+  fi
+
   local _cargo
   if [[ -n "${_CARGO_BIN:-}" ]] && [[ -x "${_CARGO_BIN}" ]]; then
     _cargo="${_CARGO_BIN}"
