@@ -509,28 +509,35 @@ _ruby_gem_path_prefix() {
   fi
 }
 
-# prune_old_ruby_gems -- on macOS, remove ~/.gem/ruby/<version> for every ruby older than
+# prune_old_ruby_gems -- on macOS, remove ~/.gem/ruby/<version> for every version older than
 # RUBY_VER. chruby gives each ruby its own gem folder and nothing else removes them: 15 of them
-# held about 17 GB on the Studio (2026-12-24). On Linux an old ruby's gems live inside the rbenv
-# install, so there is nothing to do.
-# Keeps everything until RUBY_VER is installed with a gem folder of its own: after a bump, the
-# previous version's gems are the ones in use. 2.6.0 belongs to macOS's own /usr/bin/ruby.
-# Always returns 0: a folder that cannot be removed is a warning, never a failed update.
+# held about 17 GB on the Studio (2026-12-24). On Linux an old ruby's gems are part of its rbenv
+# install, which this leaves alone.
+# Two older-looking folders belong to rubies in use and stay. `gem install --user-install` names
+# its folder after the ruby series, so RUBY_VER 4.0.7 uses 4.0.0; and 2.6.0 is macOS's own ruby.
+# Keeps everything until RUBY_VER is installed with a real gem folder of its own: after a bump,
+# the previous version's gems are the ones in use.
+# Always returns 0: a folder that cannot be removed is a WARN in the update summary
+# (prune_failed_gems, read by _update_record_end), never a failed update.
 prune_old_ruby_gems() {
   [[ -n ${MACOS:-} ]] || return 0
   local _re='^[0-9]+\.[0-9]+\.[0-9]+$' _root="${HOME:?}/.gem/ruby" _dir _ver
   [[ ${RUBY_VER:-} =~ ${_re} ]] || return 0
-  [[ -x ${HOME}/.rubies/ruby-${RUBY_VER}/bin/ruby && -d ${_root}/${RUBY_VER} ]] || return 0
+  [[ -x ${HOME}/.rubies/ruby-${RUBY_VER}/bin/ruby ]] || return 0
+  [[ -d ${_root}/${RUBY_VER} && ! -L ${_root}/${RUBY_VER} ]] || return 0
   for _dir in "${_root}"/*; do
     _ver="${_dir##*/}"
-    [[ -d ${_dir} && ! -L ${_dir} && ${_ver} =~ ${_re} && ${_ver} != 2.6.0 ]] || continue
+    [[ -d ${_dir} && ! -L ${_dir} && ${_ver} =~ ${_re} ]] || continue
+    [[ ${_ver} == 2.6.0 || ${_ver} == "${RUBY_VER%.*}.0" ]] && continue
     [[ "$(_semver_cmp "${_ver}" "${RUBY_VER}")" == "-1" ]] || continue
     if _dry_run_active; then
       printf "Would remove gems of old ruby %s\\n" "${_ver}"
       continue
     fi
     printf "Removing gems of old ruby %s\\n" "${_ver}"
-    rm -rf "${_root:?}/${_ver:?}" || log_warn "could not remove the gems of old ruby ${_ver} (${_dir})"
+    rm -rf "${_root:?}/${_ver:?}" && continue
+    log_warn "could not remove the gems of old ruby ${_ver} (${_dir})"
+    [[ -d ${_DOTFILES_RUN_TMPDIR:-} ]] && printf '%s\n' "${_ver}" >> "${_DOTFILES_RUN_TMPDIR}/prune_failed_gems"
   done
   return 0
 }

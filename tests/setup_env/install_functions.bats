@@ -764,7 +764,7 @@ EOF
 # A chruby-style home: ruby ${RUBY_VER} installed, and one gem folder per argument.
 _gem_home() {
   export MACOS=1
-  unset LINUX DRY_RUN
+  unset LINUX DRY_RUN _DOTFILES_RUN_TMPDIR
   export HOME="${BATS_TEST_TMPDIR}/gemhome"
   export RUBY_VER="4.0.10"
   mkdir -p "${HOME}/.rubies/ruby-${RUBY_VER}/bin" "${HOME}/.gem/ruby"
@@ -792,6 +792,21 @@ _gem_dirs() { ls "${HOME}/.gem/ruby" | LC_ALL=C sort | tr '\n' ' '; }
   run prune_old_ruby_gems
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+}
+
+@test "prune_old_ruby_gems keeps the current series' X.Y.0 folder, where gem install --user-install puts gems" {
+  _gem_home 3.4.0 4.0.0 4.0.1 4.0.10
+  run prune_old_ruby_gems
+  [ "$status" -eq 0 ]
+  [ "$(_gem_dirs)" = "4.0.0 4.0.10 " ]
+}
+
+@test "prune_old_ruby_gems keeps every gem while the RUBY_VER folder is a link to an older one" {
+  _gem_home 4.0.9
+  ln -s 4.0.9 "${HOME}/.gem/ruby/${RUBY_VER}"
+  run prune_old_ruby_gems
+  [ "$status" -eq 0 ]
+  [ -d "${HOME}/.gem/ruby/${RUBY_VER}/gems" ]
 }
 
 @test "prune_old_ruby_gems keeps every gem until RUBY_VER and its gems are installed" {
@@ -842,6 +857,20 @@ _gem_dirs() { ls "${HOME}/.gem/ruby" | LC_ALL=C sort | tr '\n' ' '; }
   [ "$status" -eq 0 ]
   [[ "$output" == *"could not remove the gems of old ruby 3.4.7"* ]]
   [ "$(_gem_dirs)" = "3.4.7 4.0.10 " ]
+}
+
+@test "prune_old_ruby_gems records what it could not remove for the update summary, and nothing otherwise" {
+  _gem_home 3.4.7 3.4.8 4.0.10
+  export _DOTFILES_RUN_TMPDIR="${BATS_TEST_TMPDIR}/run"
+  mkdir -p "${_DOTFILES_RUN_TMPDIR}"
+  rm() { return 1; }
+  run prune_old_ruby_gems
+  unset -f rm
+  [ "$status" -eq 0 ]
+  [ "$(< "${_DOTFILES_RUN_TMPDIR}/prune_failed_gems")" = $'3.4.7\n3.4.8' ]
+  rm "${_DOTFILES_RUN_TMPDIR}/prune_failed_gems"
+  run prune_old_ruby_gems
+  [ ! -e "${_DOTFILES_RUN_TMPDIR}/prune_failed_gems" ]
 }
 
 @test "update_gems prunes old gems after a good update, and not after a failed one" {

@@ -1641,6 +1641,19 @@ _unknown_result='updated; change list unavailable (snapshot failed)'
   [ "$(cat "${_DOTFILES_RUN_TMPDIR}/result_gems")" = "${_unknown_result}" ]
 }
 
+@test "gems: old gems that could not be removed turn a good update into a WARN that names them" {
+  printf 'a (1.0)\n' > "${_DOTFILES_RUN_TMPDIR}/pre_gems"
+  export MOCK_GEM_LIST_OUTPUT="a (1.0)"
+  _update_record_end "gems" 0
+  [ "$(< "${_DOTFILES_RUN_TMPDIR}/status_gems")" = "OK" ]
+  printf '3.4.7\n3.4.8\n' > "${_DOTFILES_RUN_TMPDIR}/prune_failed_gems"
+  _update_record_end "gems" 0
+  [ "$(< "${_DOTFILES_RUN_TMPDIR}/status_gems")" = "WARN" ]
+  [ "$(< "${_DOTFILES_RUN_TMPDIR}/result_gems")" = "no changes; could not remove gems of old ruby 3.4.7, 3.4.8" ]
+  _update_record_end "gems" 1
+  [ "$(< "${_DOTFILES_RUN_TMPDIR}/status_gems")" = "FAIL" ]
+}
+
 @test "gems: the snapshot uses the gem update_gems uses (rbenv shims on Linux)" {
   export LINUX=1 HOME="${BATS_TEST_TMPDIR}/home"
   unset MACOS
