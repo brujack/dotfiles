@@ -59,54 +59,21 @@ function Install-PinnedModule {
 
 # The folder Install-Module -Scope CurrentUser writes to. DOTFILES_PS_MODULES replaces it in tests.
 function Get-UserModuleRoot {
-  if ($env:DOTFILES_PS_MODULES) { return $env:DOTFILES_PS_MODULES }
+  if ($env:DOTFILES_PS_MODULES) {
+    Write-Warning "DOTFILES_PS_MODULES is set: old module versions are removed from $env:DOTFILES_PS_MODULES"
+    return $env:DOTFILES_PS_MODULES
+  }
   if ($IsLinux -or $IsMacOS) {
     return [System.Management.Automation.Platform]::SelectProductNameForDirectory('USER_MODULES')
   }
   Join-Path (Split-Path -Parent $PROFILE.CurrentUserAllHosts) 'Modules'
 }
 
-# What one installed module version needs, as Name/Exact/Min/Max. Reads both files that say so:
-# the manifest, and PSGetModuleInfo.xml, the only one where Az lists its exact versions. Throws
-# when a file that exists cannot be read.
-function Get-ModuleNeed {
-  param([string]$Name, [string]$Path)
+# Module name -> its installed versions, newest first, for each module in <Root>. A module without
+# version folders has one entry whose Version is $null. Links are left out.
+function Get-InstalledModuleVersion {
+  param([string]$Root)
 
-  $manifest = Join-Path $Path "$Name.psd1"
-  if (Test-Path -LiteralPath $manifest) {
-    $readArgs = @{ LiteralPath = $manifest; ErrorAction = 'Stop' }
-    # Only newer PowerShell has this switch; without it a manifest of over 500 keys is refused.
-    if ((Get-Command Import-PowerShellDataFile).Parameters.ContainsKey('SkipLimitCheck')) {
-      $readArgs['SkipLimitCheck'] = $true
-    }
-    foreach ($need in (Import-PowerShellDataFile @readArgs).RequiredModules) {
-      if ($need -is [string]) {
-        [PSCustomObject]@{ Name = $need; Exact = $null; Min = $null; Max = $null }
-      } elseif ($need) {
-        [PSCustomObject]@{ Name = $need.ModuleName; Exact = $need.RequiredVersion; Min = $need.ModuleVersion; Max = $need.MaximumVersion }
-      }
-    }
-  }
-  $info = Join-Path $Path 'PSGetModuleInfo.xml'
-  if (Test-Path -LiteralPath $info) {
-    foreach ($need in (Import-Clixml -LiteralPath $info -ErrorAction Stop).Dependencies) {
-      if ($need) {
-        [PSCustomObject]@{ Name = $need.Name; Exact = $need.RequiredVersion; Min = $need.MinimumVersion; Max = $need.MaximumVersion }
-      }
-    }
-  }
-}
-
-# Install-Module adds a version beside the old ones and nothing removes those: the Studio had 599
-# old versions, 13 GB (2026-12-24). For each module in <Root> keep the newest version, the one
-# powershell_module_pins.psd1 names, and the newest that satisfies each need of a kept version;
-# remove the rest. When the needs of a kept version cannot be read, remove nothing.
-function Remove-OldModuleVersion {
-  [CmdletBinding(SupportsShouldProcess)]
-  param([Parameter(Mandatory)][string]$Root)
-
-  if (-not (Test-Path -LiteralPath $Root -PathType Container)) { return }
-  # Module name -> its versions, newest first. Links and folders not named like a version stay.
   $versions = @{}
   foreach ($module in (Get-ChildItem -LiteralPath $Root -Directory | Where-Object { -not $_.LinkType })) {
     $found = foreach ($dir in (Get-ChildItem -LiteralPath $module.FullName -Directory | Where-Object { -not $_.LinkType })) {
@@ -115,16 +82,72 @@ function Remove-OldModuleVersion {
         [PSCustomObject]@{ Module = $module.Name; Version = $parsed; Path = $dir.FullName; Label = "$($module.Name) $($dir.Name)" }
       }
     }
-    if ($found) { $versions[$module.Name] = @($found | Sort-Object -Property Version -Descending) }
+    if (-not $found) {
+      $found = [PSCustomObject]@{ Module = $module.Name; Version = $null; Path = $module.FullName; Label = $module.Name }
+    }
+    $versions[$module.Name] = @($found | Sort-Object -Property Version -Descending)
   }
+  return $versions
+}
+
+# One need as Name/Exact/Min/Max. All is set when a bound is not a plain version (a prerelease, a
+# wildcard, or the VersionRange that PSResourceGet writes): then any installed version may be it.
+function ConvertTo-ModuleNeed {
+  param([string]$Name, $Exact, $Min, $Max, $Range)
+
+  $need = @{ Name = $Name; Exact = $Exact; Min = $Min; Max = $Max; All = [bool]$Range }
+  foreach ($bound in 'Exact', 'Min', 'Max') {
+    $parsed = $null
+    if ($need[$bound] -and -not [version]::TryParse([string]$need[$bound], [ref]$parsed)) { $need['All'] = $true }
+    $need[$bound] = $parsed
+  }
+  [PSCustomObject]$need
+}
+
+# What one installed module version needs. Reads both files that say so: the manifest, and
+# PSGetModuleInfo.xml, the only one where Az lists its exact versions. Throws when a file that
+# exists cannot be read.
+function Get-ModuleNeed {
+  param([string]$Name, [string]$Path)
+
+  # -Force: Install-Module hides PSGetModuleInfo.xml on Windows and macOS.
+  $files = Get-ChildItem -LiteralPath $Path -File -Force
+  foreach ($manifest in ($files | Where-Object { $_.Name -eq "$Name.psd1" })) {
+    $readArgs = @{ LiteralPath = $manifest.FullName; ErrorAction = 'Stop' }
+    # Only newer PowerShell has this switch; without it a manifest of over 500 keys is refused.
+    if ((Get-Command Import-PowerShellDataFile).Parameters.ContainsKey('SkipLimitCheck')) {
+      $readArgs['SkipLimitCheck'] = $true
+    }
+    foreach ($need in (Import-PowerShellDataFile @readArgs).RequiredModules) {
+      if ($need -is [string]) {
+        ConvertTo-ModuleNeed -Name $need
+      } elseif ($need) {
+        ConvertTo-ModuleNeed -Name $need.ModuleName -Exact $need.RequiredVersion -Min $need.ModuleVersion -Max $need.MaximumVersion
+      }
+    }
+  }
+  foreach ($info in ($files | Where-Object { $_.Name -eq 'PSGetModuleInfo.xml' })) {
+    foreach ($need in (Import-Clixml -LiteralPath $info.FullName -ErrorAction Stop).Dependencies) {
+      if ($need) {
+        ConvertTo-ModuleNeed -Name $need.Name -Exact $need.RequiredVersion -Min $need.MinimumVersion -Max $need.MaximumVersion -Range $need.VersionRange
+      }
+    }
+  }
+}
+
+# The paths to keep, as the keys of a hashtable: for each module the newest version and the one
+# powershell_module_pins.psd1 names, then the newest that satisfies each need of a kept version.
+# Throws when the needs of a kept version cannot be read.
+function Get-ModuleVersionToKeep {
+  param([hashtable]$Installed)
 
   $data = Import-PowerShellDataFile -LiteralPath (Join-Path $PSScriptRoot 'powershell_module_pins.psd1')
   $keep = @{}
   $queue = [System.Collections.Generic.Queue[object]]::new()
-  foreach ($name in $versions.Keys) {
+  foreach ($name in $Installed.Keys) {
     $pins = foreach ($group in $data.Values) { if ($group[$name]) { [version]$group[$name] } }
-    $versions[$name] | Select-Object -First 1 | ForEach-Object { $queue.Enqueue($_) }
-    $versions[$name] | Where-Object { $_.Version -in $pins } | ForEach-Object { $queue.Enqueue($_) }
+    $queue.Enqueue($Installed[$name][0])
+    $Installed[$name] | Where-Object { $_.Version -and $_.Version -in $pins } | ForEach-Object { $queue.Enqueue($_) }
   }
   while ($queue.Count -gt 0) {
     $item = $queue.Dequeue()
@@ -133,27 +156,45 @@ function Remove-OldModuleVersion {
     try {
       $needs = @(Get-ModuleNeed -Name $item.Module -Path $item.Path)
     } catch {
-      Write-Warning "Cannot read what $($item.Label) needs, so no old module version is removed: $($_.Exception.Message)"
-      return
+      throw "cannot read what $($item.Label) needs: $($_.Exception.Message)"
     }
     foreach ($need in $needs) {
-      $versions[[string]$need.Name] | Where-Object {
-        (-not $need.Exact -or $_.Version -eq [version]$need.Exact) -and
-        (-not $need.Min -or $_.Version -ge [version]$need.Min) -and
-        (-not $need.Max -or $_.Version -le [version]$need.Max)
-      } | Select-Object -First 1 | ForEach-Object { $queue.Enqueue($_) }
+      $candidates = @($Installed[$need.Name] | Where-Object { $_ })
+      if (-not $need.All) {
+        $candidates = @($candidates | Where-Object {
+          (-not $need.Exact -or $_.Version -eq $need.Exact) -and
+          (-not $need.Min -or $_.Version -ge $need.Min) -and
+          (-not $need.Max -or $_.Version -le $need.Max)
+        } | Select-Object -First 1)
+      }
+      $candidates | ForEach-Object { $queue.Enqueue($_) }
     }
   }
+  return $keep
+}
 
-  foreach ($name in ($versions.Keys | Sort-Object)) {
-    foreach ($item in $versions[$name]) {
-      if ($keep.ContainsKey($item.Path) -or -not $PSCmdlet.ShouldProcess($item.Path, 'Remove old module version')) { continue }
-      try {
-        Remove-Item -LiteralPath $item.Path -Recurse -Force -ErrorAction Stop
-        Write-Output "Removed old module version $($item.Label)"
-      } catch {
-        Write-Warning "Could not remove old module version $($item.Label): $($_.Exception.Message)"
-      }
+# Install-Module adds a version beside the old ones and nothing removes those: the Studio had 599
+# old versions, 13 GB (2026-12-24). Removes from <Root> what Get-ModuleVersionToKeep does not
+# name, and nothing at all when it cannot tell.
+function Remove-OldModuleVersion {
+  [CmdletBinding(SupportsShouldProcess)]
+  param([Parameter(Mandatory)][string]$Root)
+
+  if (-not (Test-Path -LiteralPath $Root -PathType Container)) { return }
+  $installed = Get-InstalledModuleVersion -Root $Root
+  try {
+    $keep = Get-ModuleVersionToKeep -Installed $installed
+  } catch {
+    Write-Warning "No old module version is removed: $($_.Exception.Message)"
+    return
+  }
+  foreach ($item in ($installed.Values | ForEach-Object { $_ } | Sort-Object -Property Label)) {
+    if ($keep.ContainsKey($item.Path) -or -not $PSCmdlet.ShouldProcess($item.Path, 'Remove old module version')) { continue }
+    try {
+      Remove-Item -LiteralPath $item.Path -Recurse -Force -ErrorAction Stop
+      Write-Output "Removed old module version $($item.Label)"
+    } catch {
+      Write-Warning "Could not remove old module version $($item.Label): $($_.Exception.Message)"
     }
   }
 }
