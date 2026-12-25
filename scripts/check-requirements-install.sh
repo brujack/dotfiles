@@ -29,15 +29,14 @@ _PYTHON="${RENDERINGS_INSTALL_PYTHON:-python3}"
 _TMP_ROOT="${RENDERINGS_INSTALL_TMP_ROOT:-${TMPDIR:-/tmp}}"
 
 # Consumer install shapes, one venv each, files installed in order as separate
-# pip calls. Mirrored from the consumers' workflows on 2026-11-04:
-#   ci-test+ci-audit     ai-config ci.yml test/lint jobs
-#   ci-mutation          ai-config mutation-pr.yml
-#   ci-test+ci-mutation  ai-config mutation-review.yml, mutation-testing.yml
-# state-ledger's jobs use the same shapes. A consumer adding a new combination
-# needs a row here.
+# pip calls. Mirrored from the consumers' workflows on 2026-12-25:
+#   ci-test+ci-audit              ai-config and state-ledger ci.yml
+#   ci-mutation+ci-test+ci-audit  ai-config mutation-lines.yml
+#   ci-test+ci-mutation           ai-config mutation-review.yml, state-ledger mutation-testing.yml
+# A consumer adding a new combination needs a row here.
 readonly _SHAPES=(
   "ci-test+ci-audit:requirements-ci-test.txt requirements-ci-audit.txt"
-  "ci-mutation:requirements-ci-mutation.txt"
+  "ci-mutation+ci-test+ci-audit:requirements-ci-mutation.txt requirements-ci-test.txt requirements-ci-audit.txt"
   "ci-test+ci-mutation:requirements-ci-test.txt requirements-ci-mutation.txt"
 )
 

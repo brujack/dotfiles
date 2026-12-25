@@ -166,7 +166,7 @@ ci-audit = [
 
 # cosmic-ray is split out because it is the whale: its closure is ~29 packages
 # and carries SQLAlchemy, aiohttp, GitPython, yarl, frozenlist and multidict.
-# It is PR-triggered in ai-config and math -- but from mutation-pr.yml, a
+# It is PR-triggered in ai-config (mutation-lines.yml) and math (mutation-pr.yml), each a
 # SEPARATE workflow from the job that runs `make test`. So the per-PR test path
 # never needs it, and a repo that does not mutation-test should not carry an
 # ORM, an HTTP client and a git library in order to run a linter.
