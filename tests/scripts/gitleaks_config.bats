@@ -18,22 +18,23 @@ setup() {
   FPR="$(bash -c 'source "$1"; printf "%s" "${REX_GPG_FPR}"' _ "${REPO_ROOT}/lib/constants.sh")"
   # A pattern here would widen the one allowlisted regex.
   [[ ${FPR} =~ ^[0-9A-F]{40}$ ]]
-  EXPECTED='title
+  EXPECTED='<title>
 [extend]
 useDefault = true
 [allowlist]
-description
+<description>
 commits = [
-COMMITS
+<commits>
 ]
 regexes = [
-REX_GPG_FPR
+<REX_GPG_FPR>
 ]'
 }
 
 # config_shape FILE: prints one word per line of FILE that can change a scan. A known
-# line becomes its name (consecutive commits become one COMMITS); any other line is
-# printed as it is, so it can never equal EXPECTED.
+# line with a value becomes a <placeholder>, consecutive commits one <commits>; any
+# other line is printed as it is. A line that is itself a placeholder is not TOML,
+# and gitleaks refuses to load such a file.
 config_shape() {
   local _line _last="" _word
   local _note='# .*[0-9]{4}-[0-9]{2}-[0-9]{2}'
@@ -43,15 +44,15 @@ config_shape() {
     [[ ${_line} != *$'\r'* && ${_line} =~ ^[[:blank:]]*(#|$) ]] && continue
     _word="${_line}"
     if [[ ${_line} =~ ^title\ =\ \"[^\"\\]*\"$ ]]; then
-      _word=title
+      _word='<title>'
     elif [[ ${_line} =~ ^description\ =\ \"[^\"\\]*\"$ ]]; then
-      _word=description
+      _word='<description>'
     elif [[ ${_line} =~ ${_commit} ]]; then
-      _word=COMMITS
+      _word='<commits>'
     elif [[ ${_line} =~ ${_regex} ]]; then
-      _word=REX_GPG_FPR
+      _word='<REX_GPG_FPR>'
     fi
-    [[ ${_word} == COMMITS && ${_last} == COMMITS ]] || printf '%s\n' "${_word}"
+    [[ ${_word} == '<commits>' && ${_last} == "${_word}" ]] || printf '%s\n' "${_word}"
     _last="${_word}"
   done < "$1"
 }
@@ -109,4 +110,17 @@ refused() {
   refused "fingerprint without a date" 'added 2026-11-28' 'added' || return 1
   refused "no start anchor" "${_key}" "'''${FPR}\$'''," || return 1
   refused "no end anchor" "${_key}" "'''^${FPR}'''," || return 1
+}
+
+@test "a string opened on a known line, or an unterminated last line, is refused" {
+  local _key="  '''^${FPR}\$'''," _desc
+  _desc="$(command grep '^description = ' "${CFG}")"
+  refused "title opens a string" 'title = "dotfiles gitleaks config"' 'title = """' || return 1
+  refused "title in a literal" 'title = "dotfiles gitleaks config"' "title = '''title = \"a\"" || return 1
+  refused "description opens a string" "${_desc}" 'description = """' || return 1
+  refused "description in a literal" "${_desc}" "description = '''description = \"a\"" || return 1
+  refused "before the fingerprint" "${_key}" "  'ghp_.*',${_key}" || return 1
+  refused "a bare placeholder word" "${_desc}" 'description' || return 1
+  printf 'paths = ["."]' | cat "${CFG}" - > "${BATS_TEST_TMPDIR}/last"
+  [ "$(config_shape "${BATS_TEST_TMPDIR}/last")" != "${EXPECTED}" ]
 }
