@@ -2,6 +2,7 @@
   # Chocolatey packages installed by setup_windows.ps1, in install order.
   # Not spotify: its install script waits, with no time limit, for a Spotify process to start.
   # None did over ssh on cruncher (2026-12-25), so `choco upgrade all` hung. Use the Store version.
+  # Removing a name here does not uninstall it: `choco upgrade all` still upgrades an installed copy.
   Packages = @(
     '1password'
     'adobereader'
