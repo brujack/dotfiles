@@ -902,7 +902,7 @@ _update_summary() {
   printf "Log appended: %s\n" "${_log}"
 
   # stderr (only) goes through tee: shown as it comes, so Ctrl-C in a slow send hides
-  # nothing, and kept for _ledger_warn_stuck to put in the log.
+  # nothing printed so far, and kept for _ledger_warn_stuck to put in the log.
   local _ledger_err="${_DOTFILES_RUN_TMPDIR}/err_state-ledger"
   { _ledger_write_dotfiles_entry 2>&1 >&3 3>&- | tee "${_ledger_err}" >&2 3>&-; } 3>&1
   _ledger_warn_stuck "${_ledger_err}" "${_log}"
