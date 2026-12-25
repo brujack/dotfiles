@@ -3,7 +3,7 @@
 
 # Fixed section order for summary display
 readonly _UPDATE_SECTION_ORDER=(
-  brew softwareupdate apt snap flatpak mas ai-config claude plugin-node terraform-skill npm pip pip-check pyenv-shims gems
+  brew softwareupdate apt snap flatpak mas ai-config claude plugin-node terraform-skill npm pip pip-check pyenv-shims gems pwsh-modules
   git-repos legacy-rsync gitleaks git-hooks aws rust cargo-tools pinned-uv elan oh-my-zsh zsh-autosuggestions tpm tfenv cheat.sh brew-drift
 )
 
@@ -142,6 +142,19 @@ _update_skip() {
   local _section="$1" _reason="$2"
   printf "SKIP\n" > "${_DOTFILES_RUN_TMPDIR}/status_${_section}"
   printf "%s\n" "${_reason}" > "${_DOTFILES_RUN_TMPDIR}/result_${_section}"
+}
+
+# _update_pwsh_modules_result FILE -- what the PowerShell module updater's output in FILE says it
+# did, from the lines Install-PinnedModule and Remove-OldModuleVersion print.
+_update_pwsh_modules_result() {
+  local _installed _removed
+  _installed=$(grep -c "^Installing '" "$1")
+  _removed=$(grep -c '^Removed old module version ' "$1")
+  if [[ "${_installed}${_removed}" == "00" ]]; then
+    printf 'no changes'
+  else
+    printf '%s module(s) installed, %s old version(s) removed' "${_installed}" "${_removed}"
+  fi
 }
 
 # _update_status_is_fail SECTION -- true when SECTION already recorded FAIL. The
@@ -421,6 +434,9 @@ _update_record_end() {
       else
         _result="${_UPDATE_NO_CHANGE_LIST}"
       fi
+      ;;
+    pwsh-modules)
+      _result="$(_update_pwsh_modules_result "${_DOTFILES_RUN_TMPDIR}/err_pwsh-modules")"
       ;;
     pip)
       if [[ -f "${_DOTFILES_RUN_TMPDIR}/pip_outdated" ]]; then

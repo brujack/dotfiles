@@ -152,7 +152,7 @@ On a machine where the repo is already cloned (e.g. synced from another workstat
 ./setup_env.sh -t update
 ```
 
-This updates Homebrew, apt/snap packages, system flatpaks, pip, Ruby gems, Mac App Store apps, and Claude plugins in one pass, and sweeps git hooks across every personal repo carrying an `install-hooks` target — reporting which repos were updated and which are missing hooks entirely. See [Update Log](#update-log-dotfiles-updatelog) for the output format.
+This updates Homebrew, apt/snap packages, system flatpaks, pip, Ruby gems, PowerShell modules (where some are installed), Mac App Store apps, and Claude plugins in one pass, and sweeps git hooks across every personal repo carrying an `install-hooks` target — reporting which repos were updated and which are missing hooks entirely. See [Update Log](#update-log-dotfiles-updatelog) for the output format.
 
 **It exits non-zero when a section fails.** Before #250 every run exited 0 regardless, so
 nothing could branch on the outcome — a cron job or wrapper had no way to tell a clean run

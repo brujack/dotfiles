@@ -403,8 +403,6 @@ pwsh -Command "Install-Module PSScriptAnalyzer -Force -Scope CurrentUser"
 
 - POST to `${NTFY_URL}/${NTFY_TOPIC}` with auth (never bare `${NTFY_URL}`); credentials on stdin via `curl -K -`, never `-u`; refuse a credential with a newline (never escape); run the detector under `env -u NTFY_URL -u NTFY_USER -u NTFY_PASSWORD`, redact every message before POST, keep the heartbeat as a second silent-when-clean channel. → `dotfiles-test-seams.md` § `CLAUDE.md relocation: cadence ntfy delivery rules`
 
-- This group covers the pyenv shim defect and the cargo plugin repair added 2026-09-17; treat each seam below individually, not as one combined pyenv/cargo unit. → `dotfiles-test-seams.md` § `Pyenv-rehash and cargo-tools seams overview`
-
 - Set `_OVERRIDE_PYENV_ROOT` in every test touching shim counting or the pyenv-rehash hook install (`PYENV_ROOT` outranks a fixture `HOME`). → `dotfiles-test-seams.md` § `CLAUDE.md relocation: pyenv root override seam`
 
 - `load_mocks` exports `_CARGO_BIN` to a recording mock (else a real `~/.cargo/bin/cargo` compiles all eight `CARGO_TOOLS`); a test of the other resolution branches unsets it and isolates itself.
@@ -435,7 +433,7 @@ pwsh -Command "Install-Module PSScriptAnalyzer -Force -Scope CurrentUser"
 
 - Isolate tfenv's clone with `_TFENV_ROOT` (not a real `~/.tfenv`) and fail it via `_TFENV_REPO_URL`, never a real network call. → `dotfiles-test-seams.md` § `CLAUDE.md relocation: tfenv root and repo url seams`
 
-- Set `DOTFILES_PS_MODULES` to a fixture in Pester files using `Remove-OldModuleVersion`. → `dotfiles-test-seams.md` § `pwsh modules seam`
+- Set `DOTFILES_PS_MODULES` to a fixture in Pester files using `Remove-OldModuleVersion`; `load_mocks` stubs `_PWSH_MODULES_UPDATER`, else a `run_update` test whose `HOME` holds a module installs real ones. → `dotfiles-test-seams.md` § `pwsh modules seam`
 
 - Point `_TERRAFORM_SKILL_REPO` at a local `file://` bare repo in any test that reaches `install_terraform_skill`'s real clone (default is the GitHub URL). → `dotfiles-test-seams.md` § `terraform-skill repo seam`
 

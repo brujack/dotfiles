@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Stand-in for update_pwsh_modules, reached only through _PWSH_MODULES_UPDATER
+# (load_mocks points the seam here, so no test installs or removes real modules).
+#   MOCK_CALLS_FILE               if set, "pwsh-modules-update" is appended to it
+#   MOCK_PWSH_MODULES_OUTPUT      if set, printed on stdout, or on stderr when the exit status
+#                                 is not 0, as Write-Error does
+#   MOCK_PWSH_MODULES_EXIT        exit status (default 0)
+if [[ -n ${MOCK_CALLS_FILE:-} ]]; then
+  printf 'pwsh-modules-update\n' >> "${MOCK_CALLS_FILE}"
+fi
+if [[ -n ${MOCK_PWSH_MODULES_OUTPUT:-} ]]; then
+  if [[ ${MOCK_PWSH_MODULES_EXIT:-0} -eq 0 ]]; then
+    printf '%s\n' "${MOCK_PWSH_MODULES_OUTPUT}"
+  else
+    printf '%s\n' "${MOCK_PWSH_MODULES_OUTPUT}" >&2
+  fi
+fi
+exit "${MOCK_PWSH_MODULES_EXIT:-0}"

@@ -1628,6 +1628,14 @@ run_update() {
     _update_skip "gems" "flag not set"
   fi
 
+  # ── pwsh-modules ──────────────────────────────────────────────────────────
+  # Full runs only: the Az and AWS modules are large downloads.
+  if [[ ${_run_all} -eq 1 ]]; then
+    _update_pwsh_modules_section
+  else
+    _update_skip "pwsh-modules" "flag not set"
+  fi
+
   # ── drift check ───────────────────────────────────────────────────────────
   _update_check_brewfile_drift
 
