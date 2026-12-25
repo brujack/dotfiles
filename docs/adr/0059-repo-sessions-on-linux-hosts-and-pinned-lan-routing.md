@@ -65,7 +65,8 @@ Alternatives considered (spec, Approaches and External Review):
 
 `repo-session` gains a per-host Rex backend. `config/repo-sessions.sh` now carries
 `REPO_SESSION_BACKEND`, keyed by `hostname -s`, and PR1 ships both `claude` and
-`workstation` on `tmux`; the operator flips one host per commit. On both backends a repo
+`workstation` on `tmux`; the operator flips one host per commit (`workstation` moved to
+`rex` on 2026-12-25). On both backends a repo
 with a live Claude (found by `--name` or working directory under `/proc`) gets nothing
 created, so no checkout ever has two Claudes. `repo-sessions.service` now runs
 `repo-session --detached --all --boot`, which creates nothing on a Rex host because Rex

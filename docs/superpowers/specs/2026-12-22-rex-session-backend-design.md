@@ -496,11 +496,11 @@ V2: PASS.
 ### Verifications
 
 - V1: passed 2026-12-25 on workstation, not claude (Claude Code 2.1.358, rex server started 2026-12-23): `program_resume_records` for a pane running `claude --name restore-probe --remote-control` in the dotfiles checkout held `"trusted": true` and `claude --resume <uuid> --name restore-probe --remote-control`. The forwarded payload fields were not re-read.
-- V2: no evidence recorded
+- V2: partly, 2026-12-25: after `rex.service` on claude was restarted, reception's Rex.app 1.0.2 reconnected to claude by itself (`rex client ls`), while sshd on workstation held two connections from the bastion. Whether reception lists the sessions, and whether it reaches workstation, was not looked at.
 - V3: no evidence recorded
 - V4: no evidence recorded
 - V5: no evidence recorded
 - V6: no evidence recorded
-- V7: no evidence recorded
+- V7: passed 2026-12-25 with the shipped `repo_sessions` action instead of a throwaway one: run from Rex.app 1.0.2 on the studio, it created one `repo-sessions-run` session on claude and one on workstation; both blocks exited 0, stayed open, and started no second Claude. Rex.app did not offer the hosts `clients.lua` declares, so both were first added by hand with Add Remote Host.
 - V8: passed 2026-12-25 on workstation (rex 1.1.0-snapshot.3823) with no client connected: after `systemctl --user restart rex.service` the first `rex --autostart=false ls --json` that answered (0.8 s) listed the session, and `claude --resume <uuid>` was in `/proc` at 1.5 s with the same conversation on screen; a second restart after `daemon-reload` resumed it again. The probe ran in the dotfiles checkout, not a scratch directory: Claude Code asks to trust a new folder first. The probe session was closed.
 - V9: no evidence recorded

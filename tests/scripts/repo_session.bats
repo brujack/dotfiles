@@ -343,16 +343,17 @@ tmux_calls() { wc -l < "${TMUX_LOG}" | tr -d ' '; }
   [ "$(tmux_calls)" -eq 0 ]
 }
 
-@test "tracked list ships tmux for claude and workstation per R1" {
+@test "tracked list ships tmux for claude and rex for workstation" {
   run bash -c 'source "$1"; printf "%s|%s" "${REPO_SESSION_BACKEND[claude]}" "${REPO_SESSION_BACKEND[workstation]}"' _ "${REPO_ROOT}/config/repo-sessions.sh"
   [ "${status}" -eq 0 ]
-  [ "${output}" = "tmux|tmux" ]
+  [ "${output}" = "tmux|rex" ]
 }
 
-@test "--detached creates nothing for a live repo and succeeds" {
+@test "--detached creates nothing for a live repo, says so and succeeds" {
   live_claude dotfiles 4242
   run "${SCRIPT}" --detached dotfiles < /dev/null
   [ "${status}" -eq 0 ]
+  [ "${output}" = "repo-session: dotfiles: already running (pid 4242)" ]
   ! grep -q -- '^new-session' "${TMUX_LOG}"
 }
 
@@ -598,11 +599,12 @@ NEW_ARGV_TAIL='-c PERSONAL/dotfiles --json -- zsh -ic claude --name "$(basename 
   [ "$(grep -c -- ' new dotfiles ' "${MOCK_REX_LOG}")" -eq 1 ]
 }
 
-@test "rex: a live repo is a success with no rex call" {
+@test "rex: a live repo is reported as running, a success with no rex call" {
   rex_host
   live_claude dotfiles 4242
   run "${SCRIPT}" --detached dotfiles < /dev/null
   [ "${status}" -eq 0 ]
+  [ "${output}" = "repo-session: dotfiles: already running (pid 4242)" ]
   [ "$(rex_calls)" -eq 0 ]
 }
 

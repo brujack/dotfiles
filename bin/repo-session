@@ -91,13 +91,19 @@ refuse_tmux_in_rex_service() {
   printf 'repo-session: %s uses the tmux backend; not starting tmux inside rex.service, where the next rex.service restart would end it; run repo-session from an ssh shell\n' "${HOST}" >&2
 }
 
+# report_live <name> <dir>: true, naming the pid, when a Claude already runs for the repo.
+report_live() {
+  local name="$1" dir="$2" live
+  live="$(claude_live_pids "${name}" "${PERSONAL_ROOT}/${dir}" | head -n 1)"
+  [[ -n "${live}" ]] || return 1
+  printf 'repo-session: %s: already running (pid %s)\n' "${name}" "${live%%$'\t'*}"
+}
+
 # run_tmux_detached <name> <dir> <tmux_bin> <pane_cmd>: live check, then create unless a session exists.
 # The caller holds the lock.
 run_tmux_detached() {
   local name="$1" dir="$2" tmux_bin="$3" pane_cmd="$4"
-  if [[ -n "$(claude_live_pids "${name}" "${PERSONAL_ROOT}/${dir}")" ]]; then
-    return 0
-  fi
+  report_live "${name}" "${dir}" && return 0
   "${tmux_bin}" has-session -t "=${name}" 2> /dev/null 8>&- && return 0
   if in_rex_service; then
     refuse_tmux_in_rex_service
@@ -112,9 +118,7 @@ run_tmux_detached() {
 run_rex_detached() {
   local name="$1" dir="$2"
   local rex_bin="${_REX_BIN:-rex}" listing claude_cmd tries i rc
-  if [[ -n "$(claude_live_pids "${name}" "${PERSONAL_ROOT}/${dir}")" ]]; then
-    return 0
-  fi
+  report_live "${name}" "${dir}" && return 0
   if ! listing="$("${rex_bin}" --autostart=false ls --json 8>&-)" ||
     ! jq -e 'type=="object" and has("sessions") and ((.sessions|type)=="array" or .sessions==null) and all(.sessions[]?; type=="object")' <<< "${listing}" > /dev/null 2>&1; then
     printf 'repo-session: cannot list Rex sessions on %s; created nothing\n' "${HOST}" >&2
