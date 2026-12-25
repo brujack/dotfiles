@@ -347,7 +347,7 @@ _rex_app_plist_no_firstrun() {
   [ "$status" -eq 0 ]
   command grep -qxF 'write com.superlogical.rex Workspace.sidebarPosition -string left' "${DEFAULTS_CALLS}"
   command grep -qxF 'write com.superlogical.rex Workspace.terminalFontName -string MesloLGSDZ Nerd Font Mono' "${DEFAULTS_CALLS}"
-  command grep -qxF 'write com.superlogical.rex Workspace.terminalFontPointSize -float 14' "${DEFAULTS_CALLS}"
+  command grep -qxF 'write com.superlogical.rex Workspace.terminalFontPointSize -float 15' "${DEFAULTS_CALLS}"
   command grep -q '^write com.superlogical.rex Workspace.customThemes -data [0-9a-f]\{64,\}$' "${DEFAULTS_CALLS}"
   [ "$(wc -l < "${DEFAULTS_CALLS}")" -eq 10 ]
   [ "$(command grep -n 'customThemes' "${DEFAULTS_CALLS}" | cut -d: -f1)" -lt \
