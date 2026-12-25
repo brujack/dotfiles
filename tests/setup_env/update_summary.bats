@@ -533,11 +533,12 @@ _seed_ledger() {
   touch "${SPOOL}/a.json" "${SPOOL}/b.json" "${SPOOL}/c.json"
   run --separate-stderr _update_summary
   [ "${status}" -eq 0 ]
-  [[ "${output}" == *"[WARN] 3 run record(s) could not be sent to state-ledger"* ]]
+  [[ "${output}" == *"[WARN] 3 run record(s) not sent to state-ledger"* ]]
   [[ "${output}" == *"${SPOOL}"* ]]
   # The reason stays on stderr as the ledger printed it, and is in the log too.
   [[ "${stderr}" == *"A GitGuardian API key is needed"* ]]
-  grep -qF '[WARN] 3 run record(s) could not be sent to state-ledger' "${UPDATE_LOG_PATH}"
+  [[ "${output}" != *"A GitGuardian API key is needed"* ]]
+  grep -qF '[WARN] 3 run record(s) not sent to state-ledger' "${UPDATE_LOG_PATH}"
   grep -qF 'Error: A GitGuardian API key is needed to use ggshield.' "${UPDATE_LOG_PATH}"
 }
 
@@ -566,13 +567,41 @@ _seed_ledger() {
   [[ "${output}" != *"run record"* ]]
 }
 
+@test "_update_summary says nothing about run records on a dry run, which sends none" {
+  _seed_ledger
+  touch "${SPOOL}/a.json"
+  DRY_RUN=1 run _update_summary
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"ledger write (entry suppressed)"* ]]
+  [[ "${output}" != *"run record"* ]]
+}
+
+@test "_update_summary keeps the ledger's own stdout on stdout" {
+  _seed_ledger
+  printf 'printf "run-id-1\\n"\n' >> "${LEDGER_BIN}"
+  run --separate-stderr _update_summary
+  [[ "${output}" == *"run-id-1"* ]]
+  [[ "${stderr}" != *"run-id-1"* ]]
+}
+
+@test "_update_summary shows the ledger's messages before the write ends" {
+  _seed_ledger $'slow push\n'
+  # The stub ends only once its message has reached the terminal side, or after 10 s.
+  printf 'for _ in {1..100}; do grep -q "slow push" "%s" && exit 0; sleep 0.1; done\nprintf "held back\\n" >&2\n' \
+    "${BATS_TEST_TMPDIR}/terminal" >> "${LEDGER_BIN}"
+  _update_summary > /dev/null 2> "${BATS_TEST_TMPDIR}/terminal"
+  grep -q 'slow push' "${BATS_TEST_TMPDIR}/terminal"
+  run grep 'held back' "${BATS_TEST_TMPDIR}/terminal"
+  [ "${status}" -eq 1 ]
+}
+
 @test "_update_summary keeps a failed update's exit code when run records are stuck" {
   _seed_ledger
   touch "${SPOOL}/a.json"
   printf 'FAIL\n' > "${_DOTFILES_RUN_TMPDIR}/status_brew"
   run _update_summary
   [ "${status}" -eq 1 ]
-  [[ "${output}" == *"[WARN] 1 run record(s) could not be sent"* ]]
+  [[ "${output}" == *"[WARN] 1 run record(s) not sent"* ]]
 }
 
 @test "_update_summary strips escape sequences from the ledger's reason in the log" {

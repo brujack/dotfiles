@@ -799,20 +799,21 @@ _ledger_write_dotfiles_entry() {
 }
 
 # _ledger_warn_stuck ERR_FILE LOG
-# Warns, on screen and in LOG, when ledger still holds records it could not send.
-# Call it after this run's write, which retries every queued record first, so what
-# is left is stuck. LOG also gets the last 10 lines of ERR_FILE, the write's
-# stderr, as the reason. It is not a summary section, because the summary is
-# printed before the write. Quarantined records are not counted: ledger never
-# retries them.
+# Warns, on screen and in LOG, when ledger still holds records it has not sent.
+# Call it after this run's write, which tries the queued records again first; what
+# is left can include this run's own record. LOG also gets the last 10 lines of
+# ERR_FILE, the write's stderr, as the reason. It is not a summary section, because
+# the summary is printed before the write. A dry run sends nothing, so it says
+# nothing. Quarantined records are not counted: ledger never retries them.
 _ledger_warn_stuck() {
   local _err_file="$1" _log="$2"
   local _spool="${HOME}/.local/state/state-ledger/spool" _file _n=0 _msg
+  _dry_run_active && return 0
   for _file in "${_spool}"/*.json; do
     [[ -f "${_file}" ]] && _n=$(( _n + 1 ))
   done
   [[ "${_n}" -eq 0 ]] && return 0
-  _msg="[WARN] ${_n} run record(s) could not be sent to state-ledger; kept in ${_spool} and retried on every run"
+  _msg="[WARN] ${_n} run record(s) not sent to state-ledger; kept in ${_spool} until a later run sends them"
   printf '%s\n' "${_msg}"
   {
     printf '%s\n' "${_msg}"
@@ -900,10 +901,10 @@ _update_summary() {
 
   printf "Log appended: %s\n" "${_log}"
 
-  # Captured, then shown: _ledger_warn_stuck puts the reason in the log too.
+  # stderr (only) goes through tee: shown as it comes, so Ctrl-C in a slow send hides
+  # nothing, and kept for _ledger_warn_stuck to put in the log.
   local _ledger_err="${_DOTFILES_RUN_TMPDIR}/err_state-ledger"
-  _ledger_write_dotfiles_entry 2> "${_ledger_err}" || true
-  cat "${_ledger_err}" >&2
+  { _ledger_write_dotfiles_entry 2>&1 >&3 3>&- | tee "${_ledger_err}" >&2 3>&-; } 3>&1
   _ledger_warn_stuck "${_ledger_err}" "${_log}"
   return $(( _fail > 0 ))
 }
