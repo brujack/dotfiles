@@ -107,6 +107,18 @@ teardown() {
   [[ -L "${HOME}/.config/rex/init.lua" ]]
 }
 
+@test "the cursor is Warp's: a block in the accent colour, the same in both rex themes" {
+  local _accent _app
+  _accent="$(awk -F'"' '/^accent:/ { print tolower($2) }' "${REPO_ROOT}/.warp/themes/green_on_black.yaml")"
+  [[ "${_accent}" =~ ^#[0-9a-f]{6}$ ]]
+  command grep -qxF "cursor-color = ${_accent}" "${REPO_ROOT}/.config/rex/themes/green-on-black"
+  _app="$(python3 -c 'import json, sys
+c = json.load(open(sys.argv[1]))["palette"]["cursor"]
+print("#%02x%02x%02x" % tuple(round(c[k] * 255) for k in ("red", "green", "blue")))' "${REPO_ROOT}/config/rex/green-on-black.theme.json")"
+  [ "${_app}" = "${_accent}" ]
+  command grep -qxF $'Workspace.terminalCursorStyle\tstring\tblock' "${REPO_ROOT}/config/rex/app-settings"
+}
+
 @test "the green-on-black theme is linked on every host, without HAS_DEVTOOLS" {
   unset HAS_DEVTOOLS
   run install_rex_config
@@ -346,8 +358,8 @@ _rex_app_plist_no_firstrun() {
   run install_rex_app_settings
   [ "$status" -eq 0 ]
   command grep -qxF 'write com.superlogical.rex Workspace.sidebarPosition -string left' "${DEFAULTS_CALLS}"
-  command grep -qxF 'write com.superlogical.rex Workspace.terminalFontName -string MesloLGSDZ Nerd Font Mono' "${DEFAULTS_CALLS}"
-  command grep -qxF 'write com.superlogical.rex Workspace.terminalFontPointSize -float 14' "${DEFAULTS_CALLS}"
+  command grep -qxF 'write com.superlogical.rex Workspace.terminalFontName -string Hack Nerd Font Mono' "${DEFAULTS_CALLS}"
+  command grep -qxF 'write com.superlogical.rex Workspace.terminalFontPointSize -float 15' "${DEFAULTS_CALLS}"
   command grep -q '^write com.superlogical.rex Workspace.customThemes -data [0-9a-f]\{64,\}$' "${DEFAULTS_CALLS}"
   [ "$(wc -l < "${DEFAULTS_CALLS}")" -eq 10 ]
   [ "$(command grep -n 'customThemes' "${DEFAULTS_CALLS}" | cut -d: -f1)" -lt \
@@ -360,7 +372,7 @@ _rex_app_plist_no_firstrun() {
   printf '#!/usr/bin/env bash\n[[ $1 == export ]] && exec cat "${REX_PLIST_XML}"\nprintf "<%%s>\\n" "$@" >> "${DEFAULTS_CALLS}"\n' > "${_DEFAULTS_BIN}"
   run install_rex_app_settings
   [ "$status" -eq 0 ]
-  command grep -qxF '<MesloLGSDZ Nerd Font Mono>' "${DEFAULTS_CALLS}"
+  command grep -qxF '<Hack Nerd Font Mono>' "${DEFAULTS_CALLS}"
 }
 
 @test "matching preferences: nothing written (idempotent)" {

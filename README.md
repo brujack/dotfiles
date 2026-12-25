@@ -271,28 +271,37 @@ cp config/local.sh.example config/local.sh
 
 ### Repo sessions (tmux or Rex, Warp)
 
-Each repo under active work has a tmux session running `claude --remote-control` on
-`claude` or `workstation`, listed per host in `config/repo-sessions.sh`.
+Each repo under active work has a session running `claude --remote-control` on `claude`
+(tmux) or `workstation` (Rex), listed per host in `config/repo-sessions.sh`.
 
 - `repo-session <dir>` (dir relative to `~/git-repos/personal`) attaches to that repo's
   session, or creates it and starts `claude`.
 - On a listed Linux host, `setup_user` installs the `repo-sessions.service` user unit and
-  enables linger, so the sessions are recreated detached after a reboot. `-t doctor` reports
-  linger, the unit and any missing session.
-- `REPO_SESSION_BACKEND` in `config/repo-sessions.sh` picks `tmux` or `rex` per host (both
-  hosts are `tmux` until the cutover). On a `rex` host `repo-session --detached` creates a Rex
-  session instead, and interactive use exits 4: attach through Rex.app. `setup_user` links
+  enables linger. After a reboot the unit recreates a tmux host's sessions detached; on a Rex
+  host it creates nothing, because Rex restores its own sessions and resumes Claude in them.
+  `-t doctor` reports linger, the unit and any missing session.
+- `REPO_SESSION_BACKEND` in `config/repo-sessions.sh` picks `tmux` or `rex` per host:
+  `claude` is `tmux` until its cutover, `workstation` is `rex`. On a `rex` host
+  `repo-session --detached` creates a Rex session instead, and interactive use exits 4: attach
+  through Rex.app. `setup_user` links
   `config/rex/init.lua` (trusted resume of `claude --remote-control` under
   `~/git-repos/personal`) into `~/.config/rex/`; on a Mac it links `clients.lua` (the
   `repo_sessions` action) and applies the Rex.app look from `config/rex/app-settings`
   with `defaults write` (left vertical tabs, dark, the green-on-black theme). `-t doctor`
   reports drift in both. A restart of `rex.service` ends every pane's in-flight work, so
   `repo-session` never starts tmux inside it.
+- On each Mac, connect Rex.app to both hosts once by hand: Shift+Cmd+P, **Add Remote Host…**,
+  `ssh://claude`, then again for `ssh://workstation`. Rex.app 1.0.2 does not offer the hosts
+  `clients.lua` declares. Leave out the user name: the `repo_sessions` action looks for hosts
+  named exactly `claude` and `workstation`. Then **Recreate repo Claude sessions** in the same
+  palette starts the listed sessions that are missing on a Rex host, and shows its output in a
+  `repo-sessions-run` session per host, which you close. On a tmux host it reports the running
+  sessions but refuses to start a missing one: use that repo's Warp tab.
 - `rex-restart` (linked into `~/.local/bin` on a listed Linux host) is the one sanctioned way
   to restart `rex.service`: the operator runs it, it confirms at a terminal and waits for
   idle. Setup, update and doctor never restart.
 - Each Mac has a Warp launch config (`.warp/launch_configurations/studio.yaml`,
-  `laptop.yaml`, `reception.yaml`) with one tab per session. `studio.yaml` also keeps the
+  `laptop.yaml`, `reception.yaml`) with one tab per tmux session. `studio.yaml` also keeps the
   Studio's update tabs and its local working tabs (`ansible-local`, `ratna`,
   `codex-ai-config` and two `scratch` tabs). `reception.yaml` opens with
   `update-reception`, `ansible-local`, `update-home`, `update-office` and `scratch`;

@@ -343,17 +343,42 @@ tmux_calls() { wc -l < "${TMUX_LOG}" | tr -d ' '; }
   [ "$(tmux_calls)" -eq 0 ]
 }
 
-@test "tracked list ships tmux for claude and workstation per R1" {
+@test "tracked list ships tmux for claude and rex for workstation" {
   run bash -c 'source "$1"; printf "%s|%s" "${REPO_SESSION_BACKEND[claude]}" "${REPO_SESSION_BACKEND[workstation]}"' _ "${REPO_ROOT}/config/repo-sessions.sh"
   [ "${status}" -eq 0 ]
-  [ "${output}" = "tmux|tmux" ]
+  [ "${output}" = "tmux|rex" ]
 }
 
-@test "--detached creates nothing for a live repo and succeeds" {
+@test "--detached creates nothing for a live repo, says so and succeeds" {
   live_claude dotfiles 4242
   run "${SCRIPT}" --detached dotfiles < /dev/null
   [ "${status}" -eq 0 ]
+  [ "${output}" = "repo-session: dotfiles: already running (pid 4242)" ]
   ! grep -q -- '^new-session' "${TMUX_LOG}"
+}
+
+@test "--detached finds a Claude started by hand in the repo folder, without --name" {
+  mkdir -p "${_PROC_ROOT}/4242" "${PERSONAL}/dotfiles"
+  printf 'claude\0' > "${_PROC_ROOT}/4242/cmdline"
+  printf '0::/x\n' > "${_PROC_ROOT}/4242/cgroup"
+  /bin/ln -s "${PERSONAL}/dotfiles" "${_PROC_ROOT}/4242/cwd"
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${output}" = "repo-session: dotfiles: already running (pid 4242)" ]
+  ! grep -q -- '^new-session' "${TMUX_LOG}" || return 1
+  rex_host
+  run "${SCRIPT}" --detached dotfiles < /dev/null
+  [ "${output}" = "repo-session: dotfiles: already running (pid 4242)" ]
+  [ "$(rex_calls)" -eq 0 ]
+}
+
+@test "--detached creates nothing for a live repo when it cannot print" {
+  # stdout is open read-only, so every write to it fails.
+  live_claude dotfiles 4242
+  "${SCRIPT}" --detached dotfiles < /dev/null 1< /dev/null 2> /dev/null
+  ! grep -q -- '^new-session' "${TMUX_LOG}" || return 1
+  rex_host
+  "${SCRIPT}" --detached dotfiles < /dev/null 1< /dev/null 2> /dev/null
+  [ "$(rex_calls)" -eq 0 ]
 }
 
 @test "--detached --all skips live repos and creates the rest" {
@@ -598,11 +623,12 @@ NEW_ARGV_TAIL='-c PERSONAL/dotfiles --json -- zsh -ic claude --name "$(basename 
   [ "$(grep -c -- ' new dotfiles ' "${MOCK_REX_LOG}")" -eq 1 ]
 }
 
-@test "rex: a live repo is a success with no rex call" {
+@test "rex: a live repo is reported as running, a success with no rex call" {
   rex_host
   live_claude dotfiles 4242
   run "${SCRIPT}" --detached dotfiles < /dev/null
   [ "${status}" -eq 0 ]
+  [ "${output}" = "repo-session: dotfiles: already running (pid 4242)" ]
   [ "$(rex_calls)" -eq 0 ]
 }
 

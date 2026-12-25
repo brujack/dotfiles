@@ -91,10 +91,10 @@ expected_pairs() {
 @test "each config's session tabs equal the (host, dir) pairs of repo-sessions.sh" {
   local c expected actual
   expected="$(expected_pairs | LC_ALL=C sort)"
-  [ "$(printf '%s\n' "${expected}" | wc -l)" -eq 8 ]
+  [ "$(printf '%s\n' "${expected}" | wc -l)" -eq 7 ]
   for c in "${CONFIGS[@]}"; do
     actual="$(tab_pairs "${WARP_DIR}/${c}.yaml" | LC_ALL=C sort)"
-    [ "$(printf '%s\n' "${actual}" | wc -l)" -eq 8 ]
+    [ "$(printf '%s\n' "${actual}" | wc -l)" -eq 7 ]
     [ "${actual}" = "${expected}" ]
   done
 }
@@ -245,7 +245,7 @@ scratch|/Users/bruce|"
 
 @test "studio tab order: update-claude below update-workstation, codex beside ai-config, scratch last" {
   python3 -c 'import yaml' 2>/dev/null || skip "PyYAML not installed"
-  [ "$(tab_rows "${WARP_DIR}/studio.yaml" | cut -d'|' -f1 | paste -sd' ' -)" = "update-studio update-laptop update-workstation update-claude ansible-local ratna etch-cli etch-config dotfiles ai-config codex-ai-config ai-devops math math-proofs ansible scratch scratch" ]
+  [ "$(tab_rows "${WARP_DIR}/studio.yaml" | cut -d'|' -f1 | paste -sd' ' -)" = "update-studio update-laptop update-workstation update-claude ansible-local ratna etch-cli etch-config dotfiles ai-config codex-ai-config ai-devops math math-proofs scratch scratch" ]
 }
 
 # Print every exec line of the named tab in a config, one per line.
@@ -265,7 +265,7 @@ PY
   [ "$(tab_execs "${WARP_DIR}/reception.yaml" ansible-local | paste -sd';' -)" = "export ENV=genexxe_centrepointe;git status" ]
 }
 
-@test "tab titles are unique in studio and reception, so the ansible session and ansible-local differ" {
+@test "tab titles are unique in studio and reception, scratch aside" {
   python3 -c 'import yaml' 2>/dev/null || skip "PyYAML not installed"
   local c
   for c in studio reception; do
