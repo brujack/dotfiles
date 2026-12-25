@@ -626,10 +626,10 @@ _update_record_end() {
 
   printf "OK\n" > "${_DOTFILES_RUN_TMPDIR}/status_${_section}"
   printf "%s\n" "${_result}" > "${_DOTFILES_RUN_TMPDIR}/result_${_section}"
-  # Written by prune_old_ruby_gems (lib/developer.sh), one version per line.
-  local _unpruned="${_DOTFILES_RUN_TMPDIR}/prune_failed_gems"
+  # Written by prune_old_rubies (lib/developer.sh), one removal per line.
+  local _unpruned="${_DOTFILES_RUN_TMPDIR}/prune_failed_rubies"
   if [[ "${_section}" == "gems" && -s "${_unpruned}" ]]; then
-    _update_warn "gems" "${_result}; could not remove gems of old ruby $(_update_join < "${_unpruned}")"
+    _update_warn "gems" "${_result}; could not remove $(_update_join < "${_unpruned}")"
   fi
 }
 

@@ -152,7 +152,7 @@ On a machine where the repo is already cloned (e.g. synced from another workstat
 ./setup_env.sh -t update
 ```
 
-This updates Homebrew, apt/snap packages, system flatpaks, pip, Ruby gems, PowerShell modules (where some are installed), Mac App Store apps, and Claude plugins in one pass, and sweeps git hooks across every personal repo carrying an `install-hooks` target — reporting which repos were updated and which are missing hooks entirely. See [Update Log](#update-log-dotfiles-updatelog) for the output format.
+This updates Homebrew, apt/snap packages, system flatpaks, pip, Ruby gems (removing Rubies older than the pinned version, with their gems), PowerShell modules (where some are installed), Mac App Store apps, and Claude plugins in one pass, and sweeps git hooks across every personal repo carrying an `install-hooks` target — reporting which repos were updated and which are missing hooks entirely. See [Update Log](#update-log-dotfiles-updatelog) for the output format.
 
 **It exits non-zero when a section fails.** Before #250 every run exited 0 regardless, so
 nothing could branch on the outcome — a cron job or wrapper had no way to tell a clean run
@@ -215,7 +215,7 @@ subshell and record a section status like any other. See
 - `--mas-install` — (setup only) Install/update Mac App Store apps via mas (macOS only)
 - `--brew-only` — update Homebrew formulae and casks only (with `-t update`)
 - `--pip-only` — update pip packages only (with `-t update`)
-- `--gems-only` — update Ruby gems only (with `-t update`); on macOS a gems update also removes the gem folders of rubies older than `RUBY_VER` (except macOS's own, `2.6.0`, and the current series' `X.Y.0`), once `RUBY_VER` has its own
+- `--gems-only` — update Ruby gems only (with `-t update`); a gems update also removes the rubies older than `RUBY_VER` with their gems, once `RUBY_VER` is installed and in use (on Linux: is rbenv's global version). The gem folders of macOS's own ruby, `2.6.0`, and of the current series, `X.Y.0`, stay. `-t recreate-ruby` does the same after its rebuild
 - `--mas-only` — update Mac App Store apps only (with `-t update`)
 - `--claude-only` — reconcile and update Claude plugins only (with `-t update`). It skips the `ai-config` pull a full run does first, so it reconciles against whatever that checkout already has on disk
 - `--pkgs-only` — update Linux system packages only (apt/snap/flatpak) (with `-t update`)
