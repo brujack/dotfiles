@@ -1650,6 +1650,10 @@ _unknown_result='updated; change list unavailable (snapshot failed)'
   _update_record_end "gems" 0
   [ "$(< "${_DOTFILES_RUN_TMPDIR}/status_gems")" = "WARN" ]
   [ "$(< "${_DOTFILES_RUN_TMPDIR}/result_gems")" = "no changes; could not remove gems of old ruby 3.4.7, 3.4.8" ]
+  # A later section leaves the gems row alone.
+  _update_record_end "cheat.sh" 0
+  [ "$(< "${_DOTFILES_RUN_TMPDIR}/status_cheat.sh")" = "OK" ]
+  [ "$(< "${_DOTFILES_RUN_TMPDIR}/result_gems")" = "no changes; could not remove gems of old ruby 3.4.7, 3.4.8" ]
   _update_record_end "gems" 1
   [ "$(< "${_DOTFILES_RUN_TMPDIR}/status_gems")" = "FAIL" ]
 }

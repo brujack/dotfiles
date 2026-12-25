@@ -799,6 +799,13 @@ _gem_dirs() { ls "${HOME}/.gem/ruby" | LC_ALL=C sort | tr '\n' ' '; }
   run prune_old_ruby_gems
   [ "$status" -eq 0 ]
   [ "$(_gem_dirs)" = "4.0.0 4.0.10 " ]
+  # The series follows RUBY_VER: under 4.1.3 it is 4.1.0 that is in use, and 4.0.0 is old.
+  export RUBY_VER="4.1.3"
+  mkdir -p "${HOME}/.rubies/ruby-4.1.3/bin" "${HOME}/.gem/ruby/4.1.0" "${HOME}/.gem/ruby/4.1.3"
+  cp "${HOME}/.rubies/ruby-4.0.10/bin/ruby" "${HOME}/.rubies/ruby-4.1.3/bin/ruby"
+  run prune_old_ruby_gems
+  [ "$status" -eq 0 ]
+  [ "$(_gem_dirs)" = "4.1.0 4.1.3 " ]
 }
 
 @test "prune_old_ruby_gems keeps every gem while the RUBY_VER folder is a link to an older one" {
@@ -856,13 +863,14 @@ _gem_dirs() { ls "${HOME}/.gem/ruby" | LC_ALL=C sort | tr '\n' ' '; }
 }
 
 @test "prune_old_ruby_gems warns, tries the rest and returns 0 when a folder cannot be removed" {
-  _gem_home 3.4.7 3.4.8 4.0.10
-  rm() { [[ "$*" == *3.4.7* ]] && return 1; command rm "$@"; }
+  # 4.0.9 sorts last, so its failure is the last thing the loop does.
+  _gem_home 3.4.7 3.4.8 4.0.9 4.0.10
+  rm() { [[ "$*" == *3.4.7* || "$*" == *4.0.9* ]] && return 1; command rm "$@"; }
   run prune_old_ruby_gems
   unset -f rm
   [ "$status" -eq 0 ]
   [[ "$output" == *"could not remove the gems of old ruby 3.4.7"* ]]
-  [ "$(_gem_dirs)" = "3.4.7 4.0.10 " ]
+  [ "$(_gem_dirs)" = "3.4.7 4.0.10 4.0.9 " ]
 }
 
 @test "prune_old_ruby_gems records what it could not remove for the update summary, and nothing otherwise" {
