@@ -500,9 +500,25 @@ _build_pkg_config() {
 }
 
 @test "install_cargo_tools: Linux builds every crate with the system pkg-config, not linuxbrew's" {
+  export PKG_CONFIG=/callers/own
   run _build_pkg_config LINUX
   [ "${status}" -eq 0 ]
   [ "${output}" = "2 ${BATS_TEST_TMPDIR}/usr-pkg-config" ]
+}
+
+@test "install_cargo_tools: the system pkg-config is /usr/bin's, whatever comes first on PATH" {
+  local _dir="${BATS_TEST_TMPDIR}/brew" _want=""
+  mkdir -p "${_dir}"
+  printf '#!/bin/sh\n' > "${_dir}/pkg-config"
+  chmod +x "${_dir}/pkg-config"
+  # A Mac has none there; the setting then stays unset.
+  [[ -x /usr/bin/pkg-config ]] && _want=/usr/bin/pkg-config
+  export HAS_RUST=1 LINUX=1 MOCK_CARGO_LIST
+  unset MACOS PKG_CONFIG _SYS_PKG_CONFIG
+  MOCK_CARGO_LIST="$(_cargo_list_fixture "cargo-tarpaulin=ABSENT")"
+  PATH="${_dir}:${PATH}" run install_cargo_tools
+  [ "${status}" -eq 0 ]
+  command grep -qxF "cargo-env PKG_CONFIG=${_want}" "${MOCK_CALLS_FILE}"
 }
 
 @test "install_cargo_tools: the system pkg-config setting does not reach the caller" {
