@@ -513,6 +513,132 @@ firefox 124.0"
   [ -f "${UPDATE_LOG_PATH}" ]
 }
 
+# _seed_ledger [stderr text] -- a ledger that prints that text on stderr and exits 0, plus what
+# _ledger_write_run_entry needs before it writes. Sets SPOOL, where ledger queues unsent records.
+_seed_ledger() {
+  SPOOL="${HOME}/.local/state/state-ledger/spool"
+  mkdir -p "${SPOOL}/quarantine" "${HOME}/.config/dotfiles"
+  printf 'machine-1\n' > "${HOME}/.config/dotfiles/machine-id"
+  printf '2026-12-25T00:00:00Z\n' > "${_DOTFILES_RUN_TMPDIR}/started_at"
+  printf '%s' "${1:-}" > "${BATS_TEST_TMPDIR}/ledger_stderr"
+  export LEDGER_BIN="${BATS_TEST_TMPDIR}/ledger-stub"
+  printf '#!/usr/bin/env bash\ncat > /dev/null\ncat "%s" >&2\n' "${BATS_TEST_TMPDIR}/ledger_stderr" > "${LEDGER_BIN}"
+  chmod +x "${LEDGER_BIN}"
+  printf 'OK\n' > "${_DOTFILES_RUN_TMPDIR}/status_brew"
+  printf 'no changes\n' > "${_DOTFILES_RUN_TMPDIR}/result_brew"
+}
+
+@test "_update_summary warns with the number of stuck run records and the reason, on screen and in the log" {
+  _seed_ledger $'Error: A GitGuardian API key is needed to use ggshield.\nWARNING: ledger write failed, spooling\n'
+  touch "${SPOOL}/a.json" "${SPOOL}/b.json" "${SPOOL}/c.json"
+  run --separate-stderr _update_summary
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"[WARN] 3 run record(s) not sent to state-ledger"* ]]
+  [[ "${output}" == *"${SPOOL}"* ]]
+  # The reason stays on stderr as the ledger printed it, and is in the log too.
+  [[ "${stderr}" == *"A GitGuardian API key is needed"* ]]
+  [[ "${output}" != *"A GitGuardian API key is needed"* ]]
+  grep -qF '[WARN] 3 run record(s) not sent to state-ledger' "${UPDATE_LOG_PATH}"
+  grep -qF 'Error: A GitGuardian API key is needed to use ggshield.' "${UPDATE_LOG_PATH}"
+}
+
+@test "_update_summary says nothing about run records when none is stuck" {
+  _seed_ledger
+  # A quarantined record is not retried, and other files are not records.
+  touch "${SPOOL}/quarantine/q.json" "${SPOOL}/notes.txt"
+  run _update_summary
+  [ "${status}" -eq 0 ]
+  [[ "${output}" != *"run record"* ]]
+  ! grep -q 'run record' "${UPDATE_LOG_PATH}" || return 1
+}
+
+@test "_update_summary says nothing about run records without a spool directory" {
+  run _update_summary
+  [ "${status}" -eq 0 ]
+  [[ "${output}" != *"run record"* ]]
+}
+
+@test "_update_summary counts stuck run records after this run's write, which retries them" {
+  _seed_ledger
+  touch "${SPOOL}/a.json"
+  printf 'rm -f "%s/a.json"\n' "${SPOOL}" >> "${LEDGER_BIN}"
+  run _update_summary
+  [ "${status}" -eq 0 ]
+  [[ "${output}" != *"run record"* ]]
+}
+
+@test "_update_summary says nothing about run records on a dry run, which sends none" {
+  _seed_ledger
+  touch "${SPOOL}/a.json"
+  DRY_RUN=1 run _update_summary
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"ledger write (entry suppressed)"* ]]
+  [[ "${output}" != *"run record"* ]]
+}
+
+@test "_update_summary keeps the ledger's own stdout on stdout" {
+  _seed_ledger
+  printf 'printf "run-id-1\\n"\n' >> "${LEDGER_BIN}"
+  run --separate-stderr _update_summary
+  [[ "${output}" == *"run-id-1"* ]]
+  [[ "${stderr}" != *"run-id-1"* ]]
+}
+
+@test "_update_summary shows the ledger's messages before the write ends" {
+  _seed_ledger $'slow push\n'
+  # The stub ends only once its message has reached the terminal side, or after 10 s.
+  printf 'for _ in {1..100}; do grep -q "slow push" "%s" && exit 0; sleep 0.1; done\nprintf "held back\\n" >&2\n' \
+    "${BATS_TEST_TMPDIR}/terminal" >> "${LEDGER_BIN}"
+  _update_summary > /dev/null 2> "${BATS_TEST_TMPDIR}/terminal"
+  grep -q 'slow push' "${BATS_TEST_TMPDIR}/terminal"
+  run grep 'held back' "${BATS_TEST_TMPDIR}/terminal"
+  [ "${status}" -eq 1 ]
+}
+
+@test "_update_summary adds the run record warning to the log without losing what was there" {
+  _seed_ledger
+  touch "${SPOOL}/a.json"
+  printf 'previous run\n' > "${UPDATE_LOG_PATH}"
+  run _update_summary
+  grep -qx 'previous run' "${UPDATE_LOG_PATH}"
+  grep -q 'Update Summary' "${UPDATE_LOG_PATH}"
+  grep -qF '[WARN] 1 run record(s) not sent' "${UPDATE_LOG_PATH}"
+}
+
+@test "_update_summary logs the last 10 non-blank lines of the ledger's reason for unsent run records" {
+  _seed_ledger "$(for _i in {1..12}; do printf 'line %s\n\n' "${_i}"; done)"
+  touch "${SPOOL}/a.json"
+  run _update_summary
+  [ "$(sed -n '/run record/,$p' "${UPDATE_LOG_PATH}" | tail -n +2)" = "$(printf '  line %s\n' {3..12})" ]
+}
+
+@test "_update_summary still shows the run record warning when the log cannot be written" {
+  _seed_ledger
+  touch "${SPOOL}/a.json"
+  export UPDATE_LOG_PATH="${BATS_TEST_TMPDIR}/no-such-dir/update.log"
+  run _update_summary
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"[WARN] 1 run record(s) not sent"* ]]
+  # Once for the summary's own log entry, once for the warning's.
+  [ "$(grep -cF "Could not write to ${UPDATE_LOG_PATH}" <<< "${output}")" -eq 2 ]
+}
+
+@test "_update_summary keeps a failed update's exit code when run records are stuck" {
+  _seed_ledger
+  touch "${SPOOL}/a.json"
+  printf 'FAIL\n' > "${_DOTFILES_RUN_TMPDIR}/status_brew"
+  run _update_summary
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"[WARN] 1 run record(s) not sent"* ]]
+}
+
+@test "_update_summary strips escape sequences from the ledger's reason in the log" {
+  _seed_ledger $'\e[31mscan refused\e[0m\n'
+  touch "${SPOOL}/a.json"
+  run _update_summary
+  grep -qx '  scan refused' "${UPDATE_LOG_PATH}"
+}
+
 @test "_update_summary appends to existing log file" {
   printf "previous run\n" > "${UPDATE_LOG_PATH}"
   local _s
