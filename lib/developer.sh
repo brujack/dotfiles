@@ -556,8 +556,8 @@ update_pwsh_modules() {
 
 # _pwsh_modules_installed -- rc 0 when this user has a PowerShell module other than the two test
 # tools that install-test-modules.ps1 adds. The updater installs every pinned module, about 2 GB
-# with Az and AWS, so a machine that never had them is left alone; install_powershell_modules.ps1
-# is how it gets them.
+# with Az and AWS, so a machine with no other module is left alone (install_powershell_modules.ps1
+# is how it gets them), and one with any other module gets the full pinned set.
 _pwsh_modules_installed() {
   local _dir
   for _dir in "${XDG_DATA_HOME:-${HOME}/.local/share}"/powershell/Modules/*/; do

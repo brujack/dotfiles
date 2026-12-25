@@ -33,6 +33,10 @@ STUB
   mkdir -p "${_MODULES}/Az"
 }
 
+teardown() {
+  assert_no_real_root_paths
+}
+
 # One full run (no flag) as a dry run, so every other section stays quiet; the section
 # itself is driven through _update_pwsh_modules_section below.
 _full_run() {
@@ -70,6 +74,15 @@ Removed old module version PSFzf 2.6.0"
   [ "$(_result)" = "2 module(s) installed, 3 old version(s) removed" ]
 }
 
+@test "pwsh-modules: a run that only removes old versions reports them" {
+  export HAS_DEVTOOLS=1
+  export MOCK_PWSH_MODULES_OUTPUT="Removed old module version Az 11.2.0
+Removed old module version PSFzf 2.6.0"
+  _update_pwsh_modules_section
+  [ "$(_status)" = "OK" ]
+  [ "$(_result)" = "0 module(s) installed, 2 old version(s) removed" ]
+}
+
 @test "pwsh-modules: nothing installed or removed reads as no changes" {
   export HAS_DEVTOOLS=1
   export MOCK_PWSH_MODULES_OUTPUT="Module 'posh-git' 1.1.0 is already installed"
@@ -92,9 +105,11 @@ Removed old module version PSFzf 2.6.0"
 @test "pwsh-modules: a failed update is FAIL with its output kept" {
   export HAS_DEVTOOLS=1
   export MOCK_PWSH_MODULES_OUTPUT="failed to install module(s): Az" MOCK_PWSH_MODULES_EXIT=1
-  _update_pwsh_modules_section
+  # The operator sees it live, and the summary repeats it.
+  _update_pwsh_modules_section > "${BATS_TEST_TMPDIR}/shown" 2> /dev/null
   [ "$(_status)" = "FAIL" ]
-  grep -qF "failed to install module(s): Az" "${_DOTFILES_RUN_TMPDIR}/err_pwsh-modules"
+  grep -qF "failed to install module(s): Az" "${BATS_TEST_TMPDIR}/shown"
+  grep -qF "failed to install module(s): Az" "${_DOTFILES_RUN_TMPDIR}/detail_pwsh-modules"
 }
 
 @test "pwsh-modules: skips without HAS_DEVTOOLS, without pwsh and under --dry-run, and runs nothing" {
