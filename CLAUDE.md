@@ -435,7 +435,7 @@ pwsh -Command "Install-Module PSScriptAnalyzer -Force -Scope CurrentUser"
 
 - Isolate tfenv's clone with `_TFENV_ROOT` (not a real `~/.tfenv`) and fail it via `_TFENV_REPO_URL`, never a real network call. → `dotfiles-test-seams.md` § `CLAUDE.md relocation: tfenv root and repo url seams`
 
-- Set `DOTFILES_PS_MODULES` to a fixture in Pester files reaching `Remove-OldModuleVersion`. → `dotfiles-test-seams.md` § `pwsh modules seam`
+- Set `DOTFILES_PS_MODULES` to a fixture in Pester files using `Remove-OldModuleVersion`. → `dotfiles-test-seams.md` § `pwsh modules seam`
 
 - Point `_TERRAFORM_SKILL_REPO` at a local `file://` bare repo in any test that reaches `install_terraform_skill`'s real clone (default is the GitHub URL). → `dotfiles-test-seams.md` § `terraform-skill repo seam`
 
