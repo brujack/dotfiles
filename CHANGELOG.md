@@ -3,106 +3,116 @@
 
 ## Bug Fixes
 
-- keep UpdateHostKeys off, per the fleet spec (#541)
+- scan what the remote lacks, not stale refs (#574)
 
-- one registry host name for ssh-keys and the audit (#543)
-
-- give every fleet host name its full name (#548)
-
-- read sshd -T keywords case-insensitively in ssh-harden (#549)
-
-- load DISM via Windows PowerShell, install mongodb-shell (#552)
-
-- refuse setup under Microsoft Store pwsh (#555)
-
-- log in to cruncher's Windows sshd as bruja (#558)
+- drop the legacy home key from the ssh agent (#577)
 
 
 
 ## Documentation
 
-- mark PQ ssh PR3 plan done
+- record rex backend V7 gate
 
-- PQ ssh PR5a plan and R22/R26 amendments
+- record rex backend V2 gate
 
-- mark PQ ssh PR5a plan done
+- add Rex.app client preferences (R16, R17, V9)
 
-- PQ ssh PR5b plan (RSA host-key pin)
+- rex session backend PR1 plan
 
-- mark PQ ssh PR5b plan done
+- rex safe restart design
 
-- amend PQ ssh R20/R21 for cruncher's measured state
+- mark rex session backend PR1 done
 
-- PQ ssh PR4 cruncher split-port sshd plan
+- document the rex repo-session backend in README
 
-- mark PQ ssh PR4 cruncher plan done
+- lint for fd 9 in tracked shell
 
-- add the DONE banner to the PQ ssh PR4 plan
+- rex-restart detaches and fails closed (lens round 1)
 
-- native-Windows per-machine ssh keys (cruncher-win)
+- rex-restart round 2: strays by origin, terminal-only confirm, 12h wait
 
-- revise Windows ssh keys after Step 8 round 1
+- rex-restart round 3: strays by kind, re-list each poll
 
-- revise Windows ssh keys after Step 8 round 2
+- notify when rex.service runs a replaced binary
 
-- name the round-2 revision commit
+- 2026-12-22-rex-safe-restart-design external review round 1
 
-- revise Windows ssh keys after Step 8 round 3
+- approve rex safe restart design
 
-- 2026-12-16-windows-per-machine-ssh-keys-design external review round 1
+- record rex-restart gates V1, V2(a-d), V3
 
-- approve Windows per-machine ssh keys; amend world-class R10, R26, V4
+- record rex-restart V2(e): ids stable, resume blocked by R12 hook
 
-- native-Windows per-machine ssh keys plan
+- record rex-restart dispositions and R12 shipped
 
-- four Windows ssh-keys review findings
+- rex safe restart implementation plan
 
-- mark windows-ssh-keys done (dotfiles#553)
+- mark rex-safe-restart Done (dotfiles#567)
 
-- native Windows per-machine ssh keys in README
+- ssh-crypto-audit --algs design
 
-- gitleaks 8.30.1 fleet install design
+- retire ssh-crypto-audit --algs
 
-- gitleaks install per version, refresh all slots
+- TrueNAS ssh is a manual operator task
 
-- gitleaks bounded rollout, stale-checkout warning
+- TrueNAS ssh is hardened; log a flaky rex test
 
-- gitleaks stale-checkout seam and quote parsing
+- every ssh server is pinned
 
-- 2026-12-16-gitleaks-fleet-install-design external review round 1
+- name the keys the agent drops; note the work bind servers
 
-- approve gitleaks fleet install, record dispositions
+- drop the CI token row, add the Pillow alert
 
-- gitleaks fleet install plan
+- add Anthropic weekly features digest 2026-12-14 (#544)
 
-- four gitleaks install review findings
+- add Claude Code weekly features digest 2026-12-14 (#545)
 
-- mark gitleaks-fleet-install done (dotfiles#554)
+- add Anthropic weekly features digest 2026-12-21 (#561)
 
-- three cruncher ssh findings
-
-- setup_windows needs the MSI pwsh (dotfiles#555)
-
-- cruncher-win login; close its backlog row (dotfiles#558)
+- add Claude Code weekly features digest 2026-12-21 (#562)
 
 
 
 ## Features
 
-- fleet_rsa first for bare claude/workstation on Linux (#538)
+- Rex backend, managed Rex config and doctor checks (#566)
 
-- fleet_rsa first for every bare fleet hostname (#539)
+- rex-restart, a safe restart of rex.service for Claude panes (#567)
 
-- track fleet host keys in known_hosts_fleet (#540)
+- install tshark on every Ubuntu host (#568)
 
-- pin RSA host keys for the fleet hosts (#547)
+- scan pushed commits with gitleaks (#569)
 
-- cruncher split-port sshd for the PQ rollout (#551)
+- pin GitHub to its RSA host key (#570)
 
-- per-machine ssh keys on native Windows (#553)
+- scan commit and tag messages (#571)
 
-- install pinned gitleaks per version before the hook sweep (#554)
+- trust and pin eight infra RSA host keys (#572)
 
-- pin cruncher's RSA-4096 host keys (#556)
+- trust and pin the Proxmox RSA host keys (#573)
+
+- trust and pin the TrueNAS RSA host key (#575)
+
+- reach the work bind servers from the work Macs (#578)
+
+- refuse joined checks that bats ignores (#579)
+
+- install session-manager-plugin and add ssh lab (#580)
+
+- stop generating documentation for installed gems (#581)
+
+- remove the gems of old rubies on macOS (#582)
+
+- remove old module versions after an update (#583)
+
+- update PowerShell modules with everything else (#584)
+
+- remove rubies older than the pinned one (#585)
+
+
+
+## Testing
+
+- signal the worker on evidence, not after a delay (#576)
 
 
