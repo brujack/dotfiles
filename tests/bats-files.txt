@@ -105,6 +105,7 @@ tests/setup_env/pinned_gitleaks.bats
 tests/setup_env/pinned_uv.bats
 tests/setup_env/plugin_node_paths.bats
 tests/setup_env/profiles.bats
+tests/setup_env/pwsh_modules_update.bats
 tests/setup_env/pyenv_rehash_hook.bats
 tests/setup_env/release_asset_pins.bats
 tests/setup_env/release_binary.bats

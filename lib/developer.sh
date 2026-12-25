@@ -547,6 +547,60 @@ update_gems() {
   prune_old_ruby_gems
 }
 
+# update_pwsh_modules -- install the PowerShell modules pinned in powershell_module_pins.psd1 and
+# remove the old versions nothing needs. Without a profile, which imports those modules, and
+# without a prompt or stdin, so it can never wait for an answer.
+update_pwsh_modules() {
+  "${_PWSH_BIN:-pwsh}" -NoProfile -NonInteractive -File "${DOTFILES_REPO_ROOT}/update_powershell_modules.ps1" < /dev/null
+}
+
+# _pwsh_modules_installed -- rc 0 when this user has a PowerShell module other than the two test
+# tools that install-test-modules.ps1 adds. The updater installs every pinned module, about 2 GB
+# with Az and AWS, so a machine that never had them is left alone; install_powershell_modules.ps1
+# is how it gets them.
+_pwsh_modules_installed() {
+  local _dir
+  for _dir in "${XDG_DATA_HOME:-${HOME}/.local/share}"/powershell/Modules/*/; do
+    case "${_dir}" in
+      */Pester/ | */PSScriptAnalyzer/ | */\*/) ;;
+      *) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# _update_pwsh_modules_section -- the pwsh-modules section of run_update. Skipped under --dry-run
+# because the updater has no preview of its own and removes folders.
+_update_pwsh_modules_section() {
+  if [[ -z ${HAS_DEVTOOLS:-} ]]; then
+    _update_skip "pwsh-modules" "HAS_DEVTOOLS not set"
+    return 0
+  fi
+  if ! command -v "${_PWSH_BIN:-pwsh}" > /dev/null; then
+    _update_skip "pwsh-modules" "pwsh not installed"
+    return 0
+  fi
+  if ! _pwsh_modules_installed; then
+    _update_skip "pwsh-modules" "no PowerShell modules installed"
+    return 0
+  fi
+  if _dry_run_active; then
+    _update_skip "pwsh-modules" "dry run"
+    return 0
+  fi
+  _update_record_start "pwsh-modules"
+  printf "updating PowerShell modules\\n"
+  local _updater
+  _updater="$(_bats_seam "${_PWSH_MODULES_UPDATER:-}" update_pwsh_modules)"
+  local _err="${_DOTFILES_RUN_TMPDIR}/err_pwsh-modules"
+  "${_updater}" 2>&1 | tee "${_err}"
+  _update_record_end "pwsh-modules" "${PIPESTATUS[0]}"
+  # Both warnings of Remove-OldModuleVersion (install_powershell_modules.ps1).
+  if grep -qE 'Could not remove old module version|No old module version is removed' "${_err}"; then
+    _update_warn "pwsh-modules" "$(_update_pwsh_modules_result "${_err}"); some old module versions stay, see the output above"
+  fi
+}
+
 install_github_cli_linux() {
   if [[ -n ${UBUNTU} ]]; then
     printf "installing github cli on Ubuntu\\n"

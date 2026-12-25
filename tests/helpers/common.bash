@@ -74,6 +74,10 @@ load_mocks() {
   # elan for real on a dev box (tdd.md E2). Tests of the production path empty
   # BATS_TEST_TMPDIR for the call and stub the function.
   export _ELAN_PINNED_INSTALLER="${REPO_ROOT}/tests/stubs/elan-pinned-install-stub"
+  # run_update's pwsh-modules section runs the PowerShell module updater on any HAS_DEVTOOLS
+  # profile with a real pwsh, so without this default a full run_update test would download
+  # modules and remove old versions for real.
+  export _PWSH_MODULES_UPDATER="${REPO_ROOT}/tests/stubs/pwsh-modules-update-stub"
   # update_rust looks for Homebrew's keg-only rustup ahead of PATH, and the
   # real kegs exist on provisioned machines (/opt/homebrew on a mac,
   # /home/linuxbrew on claude), so without this default an update_rust test
