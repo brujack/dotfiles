@@ -580,7 +580,9 @@ gh pr create
 
 The Studio checks every fleet repo on Mondays at 09:14 and sends one phone message when security
 updates are waiting ([design](docs/superpowers/specs/2026-12-25-monday-security-alert-design.md)).
-No message normally means that nothing is waiting. Each finding ends with a link:
+No message normally means that nothing is waiting. The weekly checks go to the ntfy topic
+`NTFY_WEEKLY_TOPIC` in `config/local.sh` when it is set, otherwise to `NTFY_TOPIC`. Each finding ends
+with a link:
 
 - `<repo>#<number>  …  security PR  …`: Renovate opened a PR. Merge it by hand once CI is green.
 - `<repo>  …  <severity>  <package>  …`: GitHub knows a fixed version. Without a PR in the same
