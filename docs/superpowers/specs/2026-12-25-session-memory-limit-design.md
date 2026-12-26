@@ -203,3 +203,33 @@ Report: [round3.md](2026-12-25-session-memory-limit-design.external-review/round
 | F3.5 | Fixed | V3 names the lines that count | unjudged | Addressed ("Yes") |
 
 Stopped: reviewer recommended stopping in round 3
+
+## Amendments
+
+- finding R5 (2026-12-25, reviewer A): DIFFERS — The required cases are covered with a fake systemctl, but the test 'oomd: the seams are ignored outside bats' (tests/setup_env/repo_sessions.bats:627) sets BATS_TEST_TMPDIR='' so the function uses the real paths: on a host with the packaged file it runs cmp on the real /etc/systemd/system/user@.service.d/50-no-pressure-kill.conf (read only; sudo and systemctl are recorders), while the requirement says no test reaches /etc.
+- R5 -> The bats tests cover R2, R3 and R4 with a fake `systemctl`, with a wrong number and with an empty value among the cases of R4, and with the right file but the value still `kill` among those of R3; no test runs the real `systemctl` or `sudo`, and none writes to `/etc` or the user's real `~/.config`. — the test that proves that the seams are ignored outside bats has to read the real path in `/etc`, and passes with and without the file there
+
+## Spec alignment (2026-12-25)
+
+- spec: docs/superpowers/specs/2026-12-25-session-memory-limit-design.md
+- anchor: f4aeddef2cb79bc10a0b77c8223db86a00cdccc9
+- in scope: R1, R2, R3, R4, R5, R6, R7
+- out of scope: none
+
+### Findings
+
+| ID | Reviewer | Verdict | Reason | Amendment |
+| --- | --- | --- | --- | --- |
+| R5 | A | DIFFERS | The required cases are covered with a fake systemctl, but the test 'oomd: the seams are ignored outside bats' (tests/setup_env/repo_sessions.bats:627) sets BATS_TEST_TMPDIR='' so the function uses the real paths: on a host with the packaged file it runs cmp on the real /etc/systemd/system/user@.service.d/50-no-pressure-kill.conf (read only; sudo and systemctl are recorders), while the requirement says no test reaches /etc. | - R5 -> The bats tests cover R2, R3 and R4 with a fake `systemctl`, with a wrong number and with an empty value among the cases of R4, and with the right file but the value still `kill` among those of R3; no test runs the real `systemctl` or `sudo`, and none writes to `/etc` or the user's real `~/.config`. — the test that proves that the seams are ignored outside bats has to read the real path in `/etc`, and passes with and without the file there |
+
+### Reviewed
+
+- none
+
+### Verifications
+
+- V1: after the merge, on claude
+- V2: after the merge, on claude
+- V3: 2027-01-01
+- V4: before the reload of V1
+- V5: after the merge; user@995.service is on the list of oomctl on 2026-12-25
