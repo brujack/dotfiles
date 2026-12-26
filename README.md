@@ -300,9 +300,9 @@ Each repo under active work has a session running `claude --remote-control` on `
 - `rex-restart` (linked into `~/.local/bin` on a listed Linux host) is the one sanctioned way
   to restart `rex.service`: the operator runs it, it confirms at a terminal and waits for
   idle. Setup, update and doctor never restart.
-- On a listed Linux host, each tmux session has a memory limit of 25% of RAM and 8 GiB of swap.
-  Files that the session writes to `/tmp` count too. A command that reaches the limit is ended,
-  and the session goes on. Rex sessions have no limit.
+- On a listed Linux host, each tmux pane has a memory limit of 25% of RAM and 8 GiB of swap. A
+  repo session has one pane. Files that it writes to `/tmp` count too. A command that reaches
+  the limit is ended, and the session goes on. Rex sessions have no limit.
 - A command that ends with 137, 143, `Killed` or unexpectedly empty output may have hit it. Run
   a bigger job in its own scope, with at most what `free -g` shows as available:
   `systemd-run --user --scope -q --collect -p MemoryMax=<n>G -p MemorySwapMax=0 bash -c '<command>'`.
@@ -311,8 +311,8 @@ Each repo under active work has a session running `claude --remote-control` on `
   on these hosts. `setup_user` undoes Ubuntu's setting with `sudo`, in
   `/etc/systemd/system/user@.service.d/50-no-pressure-kill.conf`. A machine that stalls on
   memory is then not rescued. See `docs/adr/0068-session-memory-limit.md`.
-- `-t doctor` reports a running tmux session with a wrong limit, tmux sessions with no scope
-  (the systemd group that holds the limit), and `systemd-oomd` still able to end whole sessions.
+- `-t doctor` reports a running tmux pane with a wrong limit, tmux sessions while there is no
+  scope at all (the systemd group that holds the limit), and `systemd-oomd` still able to end whole sessions.
 - Each Mac has a Warp launch config (`.warp/launch_configurations/studio.yaml`,
   `laptop.yaml`, `reception.yaml`) with one tab per tmux session. `studio.yaml` also keeps the
   Studio's update tabs and its local working tabs (`ansible-local`, `ratna`,

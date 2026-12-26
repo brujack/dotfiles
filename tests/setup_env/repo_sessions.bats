@@ -7,9 +7,10 @@
 # a seam (_SYSTEMCTL_BIN, _LOGINCTL_BIN, _TMUX_BIN) to a recording stub, and
 # tests/mocks/sudo execs the stub path it is given. All stubs append to one calls
 # file (MOCK_CALLS_FILE) so the relative order of calls can be asserted.
-# One exception: "sudo never runs the _LOGINCTL_BIN seam outside bats" blanks
-# BATS_TEST_TMPDIR, so the seam is ignored and loginctl resolves by name to a
-# recorder that test puts first on PATH.
+# Two exceptions blank BATS_TEST_TMPDIR, so that the seams are ignored: "sudo never
+# runs the _LOGINCTL_BIN seam outside bats" and "oomd: the seams are ignored outside
+# bats". The programs then resolve by name to recorders that the test puts first on
+# PATH. The second also reads, never writes, the real systemd-oomd files.
 
 load '../helpers/common.bash'
 
@@ -776,6 +777,14 @@ _warns_for() {
   _warns_for tmux-spawn-b.scope
 }
 
+@test "doctor memory: every wrong scope is named" {
+  _healthy
+  _scope tmux-spawn-b.scope infinity
+  _scope tmux-spawn-c.scope infinity
+  run _doctor_check_repo_sessions
+  _warns_for "tmux-spawn-b.scope, tmux-spawn-c.scope"
+}
+
 @test "doctor memory: a scope gone before show is skipped" {
   _healthy
   _list_scope tmux-spawn-gone.scope
@@ -823,6 +832,15 @@ _warns_for() {
   run _doctor_check_repo_sessions
   [[ "${output}" != *"${NO_SCOPE_WARN}"* ]] || return 1
   [[ "${output}" != *"${LIMIT_WARN}"* ]] || return 1
+}
+
+@test "doctor memory: a Rex host is told about systemd-oomd too" {
+  export _REPO_SESSION_HOST=workstation
+  printf 'declare -A REPO_SESSION_BACKEND=([workstation]=rex)\n' >> "${REPO_SESSIONS_FILE}"
+  _set_sessions ansible
+  : > "${STUB_DIR}/oomd_active"
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"${OOMD_WARN}"* ]] || return 1
 }
 
 @test "doctor memory: systemd-oomd active with kill warns" {

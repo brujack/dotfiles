@@ -52,7 +52,8 @@ Alternatives rejected:
 Two drop-in files, on every Linux host with an entry in `config/repo-sessions.sh`. The operator
 approved both on 2026-12-25.
 
-`~/.config/systemd/user/tmux-spawn-.scope.d/memory.conf`, for each tmux session:
+`~/.config/systemd/user/tmux-spawn-.scope.d/memory.conf`, for each tmux pane. A repo session has one
+pane; a session with two has two limits:
 
 ```ini
 [Scope]

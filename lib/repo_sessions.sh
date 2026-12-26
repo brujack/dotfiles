@@ -294,8 +294,8 @@ _repo_sessions_limit_ok() {
     ((${_off#-} * 100 <= $2))
 }
 
-# Warns about running tmux scopes without the limit, and about sessions without a
-# scope. Not standalone: like the Rex arm it reads _systemctl, _tmux, _backend and
+# Warns about running tmux scopes without the limit, and about sessions while there
+# is no scope at all. Not standalone: like the Rex arm it reads _systemctl, _tmux, _backend and
 # _dirs of _doctor_check_repo_sessions and updates _issues through dynamic scope.
 _doctor_repo_sessions_scopes() {
     local _list _unit _rest _props _quarter _dir _wrong="" _found=0
