@@ -3748,12 +3748,16 @@ _cheat_mode() {
   local clean_path
   clean_path="$(printf "%s" "${PATH}" | tr ':' '\n' | grep -v "tests/mocks" | tr '\n' ':' | sed 's/:$//')"
   export PATH="${tmp_mocks}:${clean_path}"
+  # Real git is on PATH from here on. Refuse every remote transport, so a step that
+  # is not stubbed below fails the same way with and without a network.
+  export GIT_ALLOW_PROTOCOL=file
   setup_ai_config() { return 0; }
   sync_git_repos() { return 0; }
   sync_legacy_dirs() { return 0; }
   install_git_hooks_all_repos() { return 0; }
   ensure_state_ledger() { return 0; }
-  export -f setup_ai_config sync_git_repos sync_legacy_dirs install_git_hooks_all_repos ensure_state_ledger
+  install_terraform_skill() { return 0; }
+  export -f setup_ai_config sync_git_repos sync_legacy_dirs install_git_hooks_all_repos ensure_state_ledger install_terraform_skill
 
   # _zsh_autosug's parent, ~/.oh-my-zsh, exists the moment the plugin
   # directory does -- run_update's own oh-my-zsh section then fires too,

@@ -189,7 +189,7 @@ _install_ubuntu_tmp_inodes() {
     return 0
   fi
 
-  local _cfg=0 _existing=""
+  local _cfg=0 _existing="" _wrote=0
   if [[ -e ${_dropin} ]]; then
     if [[ ! -r ${_dropin} ]]; then
       printf 'tmp-inodes: %s exists but is unreadable; fix by hand\n' "${_dropin}" >&2
@@ -218,6 +218,12 @@ _install_ubuntu_tmp_inodes() {
     fi
     _cfg="${TMP_NR_INODES}"
     _existing=16m
+    _wrote=1
+  fi
+
+  # Reload after a write, and also when systemd itself reports that the unit's files changed
+  # since it read them: an earlier run may have written the drop-in and then failed to reload.
+  if ((_wrote == 1)) || [[ "$("${_systemctl}" show -P NeedDaemonReload tmp.mount 2> /dev/null)" == yes ]]; then
     if [[ -n ${_SYSTEMCTL_BIN} ]]; then
       "${_systemctl}" daemon-reload
     else
@@ -226,7 +232,11 @@ _install_ubuntu_tmp_inodes() {
       printf 'tmp-inodes: daemon-reload failed\n' >&2
       return 1
     }
-    printf 'tmp-inodes: drop-in written (%s)\n' "${_dropin}"
+    if ((_wrote == 1)); then
+      printf 'tmp-inodes: drop-in written (%s)\n' "${_dropin}"
+    else
+      printf 'tmp-inodes: reloaded systemd for %s\n' "${_dropin}"
+    fi
   fi
 
   # An absent nr_inodes in the live options means tmpfs's default (half of RAM in pages),

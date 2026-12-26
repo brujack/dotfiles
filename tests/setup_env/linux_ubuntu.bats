@@ -6752,6 +6752,25 @@ _tmp_inodes_calls() { grep -c "^$1" "${MOCK_CALLS_FILE}" || true; }
   [ "$status" -eq 0 ]
 }
 
+@test "tmp_inodes: a reload that failed is run again on the next run, although the drop-in is already right" {
+  MOCK_SYSTEMCTL_RELOAD_EXIT=1 run _install_ubuntu_tmp_inodes
+  [ "$status" -eq 1 ]
+  [ -e "${_TMP_DROPIN}" ]
+  MOCK_TMP_NEED_RELOAD=yes MOCK_SYSTEMCTL_RELOAD_EXIT=1 run --separate-stderr _install_ubuntu_tmp_inodes
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"tmp-inodes: daemon-reload failed"* ]]
+  [ "$(_tmp_inodes_calls 'systemctl daemon-reload')" -eq 2 ]
+  MOCK_TMP_NEED_RELOAD=yes run _install_ubuntu_tmp_inodes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"tmp-inodes: reloaded systemd for ${_TMP_DROPIN}"* ]]
+  [[ "$output" != *"drop-in written"* ]]
+  [ "$(_tmp_inodes_calls 'systemctl daemon-reload')" -eq 3 ]
+  run _install_ubuntu_tmp_inodes
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"reloaded systemd"* ]]
+  [ "$(_tmp_inodes_calls 'systemctl daemon-reload')" -eq 3 ]
+}
+
 @test "tmp_inodes: a drop-in at nr_inodes=0 (unlimited) is kept, while a 1k drop-in in the same fixture is raised" {
   printf '[Mount]\nOptions=mode=1777,nr_inodes=0\n' > "${_TMP_DROPIN}"
   run _install_ubuntu_tmp_inodes

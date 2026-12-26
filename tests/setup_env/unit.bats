@@ -784,6 +784,46 @@ EOF
   [ "$status" -ne 0 ]
 }
 
+# Runs the real setup_env.sh as a subprocess, so its dispatch lines are exercised, from a
+# tree whose last sourced lib replaces both recreate workflows with recorders. The
+# workflows delete a toolchain, so the version managers are inert stubs too: a dispatch
+# that got past the recorders would still delete nothing.
+_run_recreate_dispatch() {
+  local _tree="${BATS_TEST_TMPDIR}/dispatch" _lib _tool
+  mkdir -p "${_tree}/lib" "${_tree}/config" "${_tree}/bin"
+  cp "${REPO_ROOT}/setup_env.sh" "${_tree}/setup_env.sh"
+  ln -s "${REPO_ROOT}/config/profiles.sh" "${_tree}/config/profiles.sh"
+  for _lib in "${REPO_ROOT}"/lib/*; do
+    ln -s "${_lib}" "${_tree}/lib/${_lib##*/}"
+  done
+  rm "${_tree}/lib/ssh_wsl.sh"
+  cat > "${_tree}/lib/ssh_wsl.sh" <<'STUB'
+run_recreate_venv() { printf 'called run_recreate_venv\n'; }
+run_recreate_ruby() { printf 'called run_recreate_ruby\n'; }
+STUB
+  for _tool in rbenv ruby-install pyenv; do
+    printf '#!/bin/sh\nexit 1\n' > "${_tree}/bin/${_tool}"
+    chmod +x "${_tree}/bin/${_tool}"
+  done
+  ln -s "${REPO_ROOT}/tests/mocks/brew" "${_tree}/bin/brew"
+  export MOCK_CALLS_FILE="${BATS_TEST_TMPDIR}/mock_calls"
+  PATH="${_tree}/bin:${PATH}" run bash "${_tree}/setup_env.sh" -t "$1"
+}
+
+@test "setup_env.sh -t recreate-ruby runs run_recreate_ruby and not the venv workflow" {
+  _run_recreate_dispatch recreate-ruby
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | command grep -c '^called run_recreate_ruby$')" -eq 1 ]
+  [[ "$output" != *"called run_recreate_venv"* ]]
+}
+
+@test "setup_env.sh -t recreate-venv runs run_recreate_venv and not the ruby workflow" {
+  _run_recreate_dispatch recreate-venv
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | command grep -c '^called run_recreate_venv$')" -eq 1 ]
+  [[ "$output" != *"called run_recreate_ruby"* ]]
+}
+
 @test "recreate_ruby on Linux returns non-zero when install_ruby soft-fails" {
   export LINUX=1; unset MACOS
   export HOME="${BATS_TEST_TMPDIR}/recreate_ruby_fail_home"

@@ -141,7 +141,8 @@ load_mocks() {
   # never be reached (tdd.md E2). The stock unit fixture carries systemd's stock line;
   # the systemctl stub prints it as FragmentPath (MOCK_TMP_FRAGMENT="" means no unit),
   # and the findmnt stub reports a live nr_inodes already at the ceiling
-  # (MOCK_TMP_LIVE_INODES overrides); MOCK_SYSTEMCTL_RELOAD_EXIT sets daemon-reload's exit. The tracked tests/mocks/mount (first on PATH) records MOUNT CALLED and exits 1: the step
+  # (MOCK_TMP_LIVE_INODES overrides); MOCK_SYSTEMCTL_RELOAD_EXIT sets daemon-reload's exit
+  # and MOCK_TMP_NEED_RELOAD tmp.mount's NeedDaemonReload (default "no"). The tracked tests/mocks/mount (first on PATH) records MOUNT CALLED and exits 1: the step
   # must never run it, and a test asserts that.
   if [[ -n "${BATS_TEST_TMPDIR:-}" ]]; then
     export _TMP_DROPIN="${BATS_TEST_TMPDIR}/tmp-mount.d/override.conf"
