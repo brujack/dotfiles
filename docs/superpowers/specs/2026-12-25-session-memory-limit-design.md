@@ -2,6 +2,7 @@
 
 - **Date:** 2026-12-25
 - **Repo:** dotfiles
+- **Approved:** 2026-12-25
 
 ## Problem
 
@@ -129,21 +130,21 @@ Reviewed at commit: `9ce7bdfb` (the version with a Rex file and without `systemd
 Finding: Worth building. (1) `systemd-oomd` was missing. (2) The check after a week could pass on nothing. (3) The Rex file has no incident behind it: defer it. (4) The incident of 2026-11-23 was missing.
 Assumption: A session at its limit is ended by the kernel before pressure stays above 50% for 20 s. The reviewer did not test it, because the test could end live sessions.
 Author response: (1) R3; with it the assumption no longer decides whether a session lives. (2) V3 reads the journals. (3) Deferred, R7. (4) Added.
-Disposition:
+Disposition: Addressed (operator, 2026-12-25: "Yes")
 
 ### Ergonomics
 
 Finding: (1) A command that is ended does not say why, and in a pipe it can look like a success. (2) Doctor did not look at Rex on a host that has both. (3) Doctor ignored swap.
 Assumption: The jobs that nobody measured fit in 62 GiB.
 Author response: (1) Design 3, V4. (2) No Rex file any more. (3) R4. The assumption stays open: V3 answers it from real use, and the rule says how to run a bigger job.
-Disposition:
+Disposition: Addressed (operator, 2026-12-25: "Yes")
 
 ### Risk
 
 Finding: (1) `systemd-oomd`, as above. (2) Files on tmpfs can cost the session its Claude process. (3) Checks could pass on nothing. (4) The numbers for `workstation` did not add up.
 Assumption: As in Goal-Fit.
 Author response: (1) as above. (2) Not solved: named under "What stays possible", and the rule sends large files to `/var/tmp`. (3) R4, V3. (4) No Rex file any more.
-Disposition:
+Disposition: Addressed (operator, 2026-12-25: "Yes")
 
 ### Round 2
 
@@ -154,7 +155,7 @@ Reviewed at commit: `2a07ffc6` (the version with `ManagedOOMPreference=omit` for
 Finding: (1) `omit` for scopes leaves the tmux server as a target, and with it all sessions. (2) The rule's check looked at the wrong counter for jobs in their own scope, and that counter never goes down. (3) Two checks could pass on empty lists. (4) The arm that removes links on Rex hosts is not worth its code. (5) A smaller `/tmp` was not weighed.
 Assumption: With scopes marked, pressure stays low enough that `systemd-oomd` never reaches the tmux server.
 Author response: (1) R3 replaces `omit`, and the assumption is gone with it. (2) The rule reads the kernel's journal, and has a bound for the bigger job. (3) V1, V3. (4) Cut. (5) Rejected with a reason.
-Disposition:
+Disposition: Addressed (operator, 2026-12-25: "Yes")
 
 ## External Review
 
@@ -166,13 +167,13 @@ Report: [round1.md](2026-12-25-session-memory-limit-design.external-review/round
 
 | finding | disposition | evidence | reviewer verdict | operator (Step 9) |
 | ------- | ----------- | -------- | ---------------- | ----------------- |
-| F1.1 | Fixed twice | First `omit` for scopes, which round 2 refused; now R3 | not accepted, see F2.1 | |
-| F1.2 | Kept, named | "What stays possible"; the rule sends large files to `/var/tmp`; V2 proves the program-memory case only | accepted | |
-| F1.3 | Fixed | Design 3 and V4: the rule is in `core.md`, which every session loads | accepted | |
-| F1.4 | Fixed | R4 compares all four values with the expected ones; no Rex arm any more | accepted | |
-| F1.5 | Fixed | V1 checks `anon` and `shmem` before the reload | accepted | |
-| F1.6 | Fixed | The Rex file is deferred, R7 | accepted | |
-| F1.7 | Fixed | As F1.6 | accepted | |
+| F1.1 | Fixed twice | First `omit` for scopes, which round 2 refused; now R3 | not accepted, see F2.1 | Addressed ("Yes") |
+| F1.2 | Kept, named | "What stays possible"; the rule sends large files to `/var/tmp`; V2 proves the program-memory case only | accepted | Addressed ("Yes") |
+| F1.3 | Fixed | Design 3 and V4: the rule is in `core.md`, which every session loads | accepted | Addressed ("Yes") |
+| F1.4 | Fixed | R4 compares all four values with the expected ones; no Rex arm any more | accepted | Addressed ("Yes") |
+| F1.5 | Fixed | V1 checks `anon` and `shmem` before the reload | accepted | Addressed ("Yes") |
+| F1.6 | Fixed | The Rex file is deferred, R7 | accepted | Addressed ("Yes") |
+| F1.7 | Fixed | As F1.6 | accepted | Addressed ("Yes") |
 
 ### Round 2 (reviewed at `2a07ffc64dc91402611c4d25a41e53599bbc429d`)
 
@@ -182,10 +183,10 @@ Report: [round2.md](2026-12-25-session-memory-limit-design.external-review/round
 
 | finding | disposition | evidence | reviewer verdict | operator (Step 9) |
 | ------- | ----------- | -------- | ---------------- | ----------------- |
-| F2.1 | Fixed | The operator chose the reviewer's first route: R3, N4 | accepted | |
-| F2.2 | Fixed | Measurements; V5 uses `user@995.service` as its control | accepted | |
-| F2.3 | Fixed | First item under "What stays possible" | accepted | |
-| F2.4 | Fixed | The rule reads the kernel's journal of the last ten minutes | not accepted, see F3.2 | |
+| F2.1 | Fixed | The operator chose the reviewer's first route: R3, N4 | accepted | Addressed ("Yes") |
+| F2.2 | Fixed | Measurements; V5 uses `user@995.service` as its control | accepted | Addressed ("Yes") |
+| F2.3 | Fixed | First item under "What stays possible" | accepted | Addressed ("Yes") |
+| F2.4 | Fixed | The rule reads the kernel's journal of the last ten minutes | not accepted, see F3.2 | Addressed ("Yes") |
 
 ### Round 3 (reviewed at `2d8f3c96e1a54b7697ae4e5de9e2f5b726c7fd8a`)
 
@@ -195,10 +196,10 @@ Report: [round3.md](2026-12-25-session-memory-limit-design.external-review/round
 
 | finding | disposition | evidence | reviewer verdict | operator (Step 9) |
 | ------- | ----------- | -------- | ---------------- | ----------------- |
-| F3.1 | Fixed | R3 reloads by effect; the case is in R5 | unjudged | |
-| F3.2 | Fixed | The rule names 143 and prints the groups; run on `claude` with a job of its own | unjudged | |
-| F3.3 | Fixed | V5 looks before any restart | unjudged | |
-| F3.4 | Fixed | V5 makes a control on `workstation` when it has none | unjudged | |
-| F3.5 | Fixed | V3 names the lines that count | unjudged | |
+| F3.1 | Fixed | R3 reloads by effect; the case is in R5 | unjudged | Addressed ("Yes") |
+| F3.2 | Fixed | The rule names 143 and prints the groups; run on `claude` with a job of its own | unjudged | Addressed ("Yes") |
+| F3.3 | Fixed | V5 looks before any restart | unjudged | Addressed ("Yes") |
+| F3.4 | Fixed | V5 makes a control on `workstation` when it has none | unjudged | Addressed ("Yes") |
+| F3.5 | Fixed | V3 names the lines that count | unjudged | Addressed ("Yes") |
 
 Stopped: reviewer recommended stopping in round 3
