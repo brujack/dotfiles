@@ -12,7 +12,7 @@ Seven Claude sessions and a proof audit share `claude` (247 GiB of RAM, 628 GiB 
 - 2026-11-15: a test run in the math session reached 239 GB. The session, nine days old, was gone.
 - 2026-11-23: the kernel ended a program in a session's scope that had peaked at 227 GB. The session, five days old, was gone.
 
-**`systemd-oomd`.** Ubuntu's default lets it end a whole scope under `user@.service` when tasks there stall on memory for more than 50% of 20 seconds. It ignores `OOMPolicy`.
+**`systemd-oomd`.** Ubuntu's package tells it to watch `user@.service` and to end a whole scope or service there when tasks stall on memory for more than 50% of 20 seconds. It ignores `OOMPolicy` and every `MemoryMax`.
 
 - 2026-12-08: three sessions within 30 minutes. Two of them were three weeks old.
 - 2026-12-25, 00:56: an audit inside its own limit of 150 GiB, because it was swapping. The audit that runs now is in the same state: 149 of 150 GiB and 104 GiB of swap.
@@ -28,8 +28,10 @@ The tests ran in a private `systemd --user` instance inside a scope of 300 to 60
 | Where do tmux sessions run? | Each pane is in its own `tmux-spawn-<uuid>.scope`, with `OOMPolicy=stop` and no limit. The tmux server is outside them |
 | Does a drop-in folder for the name prefix apply? | Yes: `tmux-spawn-.scope.d/` applied to `tmux-spawn-aaaa-bbbb.scope` |
 | What happens to a runaway? | It was ended (exit 137), and the shell that started it went on |
-| Can a scope opt out of `systemd-oomd`? | Yes. `ManagedOOMPreference=omit` in `scope.d/` set the mark `user.oomd_omit` on a session-like and on an audit-like scope. The manual says that it is respected when the scope and `user@.service` have the same owner, and here they have. That `systemd-oomd` then spares them was not tested |
-| Does it need new sessions? | No. After `systemctl --user daemon-reload` running scopes had the new settings and the same processes, and the audit-like scope kept its own `MemoryMax`. After the files were removed and a second reload, everything was as before |
+| Does it need new sessions? | No. After `systemctl --user daemon-reload` a running scope had the new settings and the same process. After the file was removed and a second reload, everything was as before |
+| Where is the tmux server? | In `repo-sessions.service`, one process for all seven sessions. When a private tmux server was killed, its pane's process was gone within a second |
+| What does `systemd-oomd` end when scopes opt out with `ManagedOOMPreference=omit`? | By its source, the next service. On `claude` that is a running proof job and then the tmux server (two reviewers) |
+| Does it watch this user now? | No, by accident. `oomctl` lists only `user@995.service`. A user `daemon-reload` at 13:42 took `user@1000.service` off its list, although the setting still reads `kill`. By the source, a reload of the system manager, a restart of `systemd-oomd` or a reboot puts it back |
 | What do sessions hold? | 0.1 to 0.4 GiB of program memory each, up to 6.9 GiB of files on tmpfs, up to 3 GiB of swap |
 | What if a command fills `/tmp`? | `/tmp` is a tmpfs of 124 GiB. Ending a process does not free its files, so the kernel ended the other programs in the scope first and the writer last (two reviewers, each with a probe) |
 
@@ -46,9 +48,9 @@ What the sessions reported as their largest jobs:
 
 ## Decision
 
-Two drop-in files under `~/.config/systemd/user/`, on hosts whose sessions run in tmux. Today that is `claude`.
+Two drop-in files, on every Linux host with an entry in `config/repo-sessions.sh`.
 
-`tmux-spawn-.scope.d/memory.conf`, for each session:
+`~/.config/systemd/user/tmux-spawn-.scope.d/memory.conf`, for each tmux session:
 
 ```ini
 [Scope]
@@ -57,59 +59,68 @@ MemoryMax=25%
 MemorySwapMax=8G
 ```
 
-`scope.d/oomd.conf`, for every scope of the user, sessions and audits alike:
+`/etc/systemd/system/user@.service.d/50-no-pressure-kill.conf`, for all users of the machine:
 
 ```ini
-[Scope]
-ManagedOOMPreference=omit
+[Service]
+ManagedOOMMemoryPressure=auto
 ```
 
-- **25%** is 62 GiB. One runaway beside an audit of 150 GiB is 212 of 247. The operator approved this file and this number on 2026-12-25.
+- **25%** is 62 GiB on `claude`. One runaway beside an audit of 150 GiB is 212 of 247.
 - **8 GiB of swap**, because without a limit a runaway would move into 628 GiB of swap instead of ending.
-- **`omit` for all scopes at once.** If only sessions opted out, the audit would be the only one left to end. `systemd-oomd` guards against a machine that stalls on memory. Sessions and audits now have limits of their own, and the kernel still ends a process when memory runs out. This file is new since the operator's approval.
+- **`auto`** is systemd's own default. It undoes the `kill` that Ubuntu's package sets, so `systemd-oomd` no longer ends anything of a user. That covers scopes, services and Rex's terminals, and leaves no wrong target.
+
+The operator approved the first file and the 25% on 2026-12-25, and the second file, with `sudo`, on the same day.
 
 **Rejected:**
 
 - **A hook that wraps each Bash command, or a `ulimit`.** It misses MCP servers, counts each process on its own, and is code in the path of every command.
 - **Only `OOMPolicy=continue`.** A runaway could still take the machine and the audit with it.
-- **`avoid` in place of `omit`.** When every scope is marked `avoid`, one of them is still chosen.
-- **A limit for Rex, now.** `workstation` has had no kill, `rex.service` already has `OOMPolicy=continue`, and Rex makes the groups of its terminals itself, so neither a limit for one session nor `omit` reaches them. On a Rex host `scope.d/oomd.conf` would even do harm: audits would opt out, and only the Rex sessions would be left to end. So these files belong to tmux hosts only, and the move of `claude` to Rex needs its own answer first.
+- **`ManagedOOMPreference=omit` for scopes.** The tmux server would be next. For scopes and services together it does not reach the terminals of Rex.
+- **Leave `systemd-oomd` as it is.** Everything that it ended on `claude` since November was a session or an audit.
+- **A smaller `/tmp`,** so that a writer gets an error before the session reaches its limit. All sessions share `/tmp`, and it holds 39 GiB now.
+- **A limit for Rex, now.** `workstation` has had no kill, and `rex.service` already has `OOMPolicy=continue`. Rex makes the groups of its terminals itself, so no systemd file sets a limit for one session.
 
 ## Design
 
-1. `config/systemd/` holds both files. On a host whose backend is `tmux`, `_repo_sessions_install_linux` links them and reloads the user manager, before the check that returns early when the unit is already enabled. On a host whose backend is `rex` it removes the two links if they are this repo's, and reloads if it removed one.
-2. The tmux arm of `_doctor_check_repo_sessions` asks systemd for the effective values of each running `tmux-spawn-*.scope`, not for the files. So it also notices when tmux gives its scopes another name.
-3. An agent has to know what happened. A command that is ended prints `Killed` and exits 137, but in a pipe it can look like an empty success. So ai-config's `core.md`, which every session loads, gets one rule, in the words that the operator approves:
+1. `config/systemd/tmux-spawn-memory.conf` holds the first file. `_repo_sessions_install_linux` links it and reloads the user manager, before the check that returns early when the unit is already enabled. On a Rex host it does nothing until tmux makes a scope.
+2. The second file is written by its own function in `lib/repo_sessions.sh`, in the way of `_install_ubuntu_tmp_inodes`: write with `sudo tee`, read back, reload the system manager. It does nothing where Ubuntu's `10-oomd-user-service-defaults.conf` does not exist.
+3. `_doctor_check_repo_sessions` asks systemd for the effective values, not for the files: of each running `tmux-spawn-*.scope`, so that it also notices when tmux gives its scopes another name, and of `user@<uid>.service`.
+4. An agent has to know what happened. A command that is ended prints `Killed` and exits 137, but in a pipe it can look like an empty success. So ai-config's `core.md`, which every session loads, gets one rule, in the words that the operator approves:
 
-   > A command that ends with 137, `Killed` or unexpectedly empty output may have hit its session's memory limit (25% of RAM, files in `/tmp` included). Before you read it as a result, look for `oom_kill` above 0 in `/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/memory.events`. Run a bigger job in its own scope: `systemd-run --user --scope -q --collect -p MemoryMax=<n>G -p MemorySwapMax=0 bash -c '<command>'`. Write files of more than 10 GB to `/var/tmp`, not `/tmp`.
+   > A command that ends with 137, `Killed` or unexpectedly empty output may have hit its session's memory limit (25% of RAM, files in `/tmp` included). Before you read it as a result, run `journalctl -k --since -10min -g 'out of memory'`. Run a bigger job in its own scope, with at most what `free -g` shows as available: `systemd-run --user --scope -q --collect -p MemoryMax=<n>G -p MemorySwapMax=0 bash -c '<command>'`. Write files of more than 10 GB to `/var/tmp`, not `/tmp`.
 
 **What stays possible:**
 
-- A session that writes about 70 GiB to `/tmp` loses Claude before the writer, and the files go on counting until someone deletes them. Before this change such a session lived until `/tmp` was full. The most that a session holds there now is 7 GiB.
+- A machine that stalls on memory is no longer rescued. The running audit has a limit on memory but none on swap, and holds 104 GiB of swap already. Such a program can make `claude` slow for a long time, until most of the 628 GiB of swap is used.
+- A session that writes about 70 GiB to `/tmp` loses Claude before the writer, because ending a process does not free its files. They go on counting until someone deletes them. Before this change such a session lived until `/tmp` was full. The most that a session holds there now is 7 GiB, and the largest known file is 45.5 GiB.
 - Several runaway sessions at once can still fill the machine, and the audit can then be the one that the kernel ends.
 - Two large jobs in one session can reach the limit. Two runs of math-proofs' Lean tests need about 54 GiB by its own estimate. Near the limit a session gets slower first, because the kernel takes back page cache.
 - A runaway made of many small processes can cost Claude's own process before the last of them.
-- A command that starts its own scope has only the limit that it sets, and `systemd-oomd` no longer ends it.
+- A command that starts its own scope has only the limit that it sets, and Rex sessions have none.
 
 ## Requirements
 
-- **R1.** `config/systemd/tmux-spawn-memory.conf` holds a `[Scope]` section with exactly the settings `OOMPolicy=continue`, `MemoryMax=25%` and `MemorySwapMax=8G`; `config/systemd/scope-oomd.conf` holds a `[Scope]` section with exactly the setting `ManagedOOMPreference=omit`; comments in both say why, and in the second that it must not be used on a Rex host.
-- **R2.** On a Linux host with an entry in `config/repo-sessions.sh` and the backend `tmux`, `install_repo_sessions` links the first file to `~/.config/systemd/user/tmux-spawn-.scope.d/memory.conf` and the second to `~/.config/systemd/user/scope.d/oomd.conf`, and then runs `systemctl --user daemon-reload`, also when `repo-sessions.service` is already enabled. A second run changes no file. A failed `mkdir`, link or reload logs a warning and returns 1.
-- **R3.** On a Linux host with an entry and the backend `rex`, `install_repo_sessions` creates neither link, removes each of the two that points into this repo, and runs `systemctl --user daemon-reload` after a removal; a file at one of these paths that is not this repo's link stays, with a warning.
-- **R4.** On a host whose backend is `tmux`, doctor warns `memory limit wrong on: <scope names> — run: ./setup_env.sh -t setup_user` when a running `tmux-spawn-*.scope` has a `MemoryMax` that is not a number of bytes within 1% of a quarter of `MemTotal`, a `MemorySwapMax` other than 8589934592, an `OOMPolicy` other than `continue` or a `ManagedOOMPreference` other than `omit`; an empty value counts as wrong. It warns `no tmux-spawn scope found, so no session has a memory limit` when one of the host's tmux sessions exists but no such scope does.
-- **R5.** The bats tests cover R2, R3 and R4 with a fake `systemctl`, with a wrong number and with an empty value among the cases of R4; no test reaches the user's real systemd or `~/.config`.
-- **R6.** `README.md` says in the section on repo sessions what the limit is, that files in `/tmp` count, and how a job that needs more is started. An ADR records the decision, the incidents, the numbers and what stays possible.
-- **R7.** The Backlog in `docs/superpowers/README.md` has a row that the move of `claude` to Rex must not happen before its sessions have an answer to a runaway and to `systemd-oomd` there, with the facts from "Rejected" above.
-- **V1.** Before the reload on `claude`, no session scope holds more `anon` and `shmem` together than 50 GiB. After it, every running `tmux-spawn-*.scope` has the four settings, the running audit scope has `ManagedOOMPreference=omit` and its own `MemoryMax`, and the process ids of all Claude processes and of the audit are the same as before. The plan records both.
-- **V2.** On `claude`, in the scope of the session that does the work, with its limit lowered through `systemctl --user set-property --runtime` to at most 4 GiB above its use: a command that allocates without end is ended, and the session goes on. The plan records the kernel's log line, and doctor passes after the limit is back.
-- **V3.** A week after the merge, the plan records every line since the merge in the journals of the kernel, the user manager and `systemd-oomd` that names a killed process or scope, with what was lost. A kill of a legitimate job, or a session that `systemd-oomd` ended, reopens the decision.
-- **V4.** The rule of Design 3 is in ai-config's `core.md`, in the operator's approved words, before the reload of V1.
+- **R1.** `config/systemd/tmux-spawn-memory.conf` holds a `[Scope]` section with exactly the settings `OOMPolicy=continue`, `MemoryMax=25%` and `MemorySwapMax=8G`, and comments that say why.
+- **R2.** On a Linux host with an entry in `config/repo-sessions.sh`, `install_repo_sessions` links that file to `~/.config/systemd/user/tmux-spawn-.scope.d/memory.conf` and then runs `systemctl --user daemon-reload`, also when `repo-sessions.service` is already enabled. A second run changes no file. A failed `mkdir`, link or reload logs a warning and returns 1.
+- **R3.** On the same hosts, when `/usr/lib/systemd/system/user@.service.d/10-oomd-user-service-defaults.conf` exists, `install_repo_sessions` writes `/etc/systemd/system/user@.service.d/50-no-pressure-kill.conf` with `sudo`, with a comment that says why, a `[Service]` section and exactly the setting `ManagedOOMMemoryPressure=auto`; reads it back; and runs `sudo systemctl daemon-reload`. When the file already has this content it neither writes nor reloads. A failed step logs a warning and returns 1. Without the packaged file it does nothing and says so.
+- **R4.** Doctor warns `memory limit wrong on: <scope names> — run: ./setup_env.sh -t setup_user` when a running `tmux-spawn-*.scope` has a `MemoryMax` that is not a number of bytes within 1% of a quarter of `MemTotal`, a `MemorySwapMax` other than 8589934592 or an `OOMPolicy` other than `continue`; an empty value counts as wrong. On a host whose backend is `tmux` it warns `no tmux-spawn scope found, so no session has a memory limit` when one of the host's tmux sessions exists but no such scope does. While `systemd-oomd` is active it warns `systemd-oomd can end whole sessions — run: ./setup_env.sh -t setup_user` unless `ManagedOOMMemoryPressure` of `user@<uid>.service` is `auto`.
+- **R5.** The bats tests cover R2, R3 and R4 with a fake `systemctl`, with a wrong number and with an empty value among the cases of R4; no test reaches the user's real systemd, `sudo`, `/etc` or `~/.config`.
+- **R6.** `README.md` says in the section on repo sessions what the limit is, that files in `/tmp` count, how a job that needs more is started, and that `systemd-oomd` no longer watches users. An ADR records the decision, the incidents, the numbers and what stays possible.
+- **R7.** The Backlog in `docs/superpowers/README.md` has a row that Rex sessions have no memory limit, to be answered before `claude` moves to Rex, with the facts from "Rejected" above.
+- **V1.** Before the user reload on `claude`, no session scope holds more `anon` and `shmem` together than 50 GiB. After it, every running `tmux-spawn-*.scope` has the three settings. The seven Claude processes, the tmux server and the running audit, if there is one, have the same process ids as before. The plan records the lists, and an empty list is a failure.
+- **V2.** On `claude`, in the scope of the session that does the work, with its limit lowered through `systemctl --user set-property --runtime` to at most 4 GiB above its use: a command that allocates without end is ended, and the session goes on. The plan records the line that the command of the rule in Design 4 prints, and doctor passes after the limit is back.
+- **V3.** A week after the merge, the plan records every line since the merge in the journals of the kernel, the user manager and `systemd-oomd` that names a killed process or scope, with what was lost; the line of V2 must be among them. A kill of a legitimate job reopens the decision.
+- **V4.** The rule of Design 4 is in ai-config's `core.md`, in the operator's approved words, before the reload of V1.
+- **V5.** On `claude`, `oomctl` lists `user@995.service` before R3's file is installed. After the install and a restart of `systemd-oomd` it lists no `user@` unit. The same is checked on `workstation` when `setup_user` runs there. The absence of `user@1000.service` alone proves nothing, because a user reload removes it too.
 - **N1.** Nothing restarts a session, the tmux server, `repo-sessions.service`, `rex.service` or an audit.
 - **N2.** No limit on other units, on `app.slice`, `user@.service` or `system.slice`, and none on CPU.
 - **N3.** No hook and no change to Claude's settings.
-- **N4.** `/etc`, the packaged units and the configuration of `systemd-oomd` are not changed, and nothing in another repository but the rule of V4.
+- **N4.** In `/etc` only the file of R3 is written. The packaged units and `oomd.conf` are not changed, `systemd-oomd` is not removed or disabled, and nothing in another repository changes but the rule of V4.
 
 ## Multi-Lens Review
+
+### Round 1
 
 Reviewed at commit: `9ce7bdfb` (the version with a Rex file and without `systemd-oomd`)
 
@@ -117,7 +128,7 @@ Reviewed at commit: `9ce7bdfb` (the version with a Rex file and without `systemd
 
 Finding: Worth building. (1) `systemd-oomd` was missing. (2) The check after a week could pass on nothing. (3) The Rex file has no incident behind it: defer it. (4) The incident of 2026-11-23 was missing.
 Assumption: A session at its limit is ended by the kernel before pressure stays above 50% for 20 s. The reviewer did not test it, because the test could end live sessions.
-Author response: (1) `scope.d/oomd.conf`; with it the assumption no longer decides whether a session lives. (2) V3 reads the journals. (3) Deferred, R3 and R7. (4) Added.
+Author response: (1) R3; with it the assumption no longer decides whether a session lives. (2) V3 reads the journals. (3) Deferred, R7. (4) Added.
 Disposition:
 
 ### Ergonomics
@@ -134,6 +145,17 @@ Assumption: As in Goal-Fit.
 Author response: (1) as above. (2) Not solved: named under "What stays possible", and the rule sends large files to `/var/tmp`. (3) R4, V3. (4) No Rex file any more.
 Disposition:
 
+### Round 2
+
+Reviewed at commit: `2a07ffc6` (the version with `ManagedOOMPreference=omit` for scopes), one fresh reviewer.
+
+### Goal-Fit and Risk
+
+Finding: (1) `omit` for scopes leaves the tmux server as a target, and with it all sessions. (2) The rule's check looked at the wrong counter for jobs in their own scope, and that counter never goes down. (3) Two checks could pass on empty lists. (4) The arm that removes links on Rex hosts is not worth its code. (5) A smaller `/tmp` was not weighed.
+Assumption: With scopes marked, pressure stays low enough that `systemd-oomd` never reaches the tmux server.
+Author response: (1) R3 replaces `omit`, and the assumption is gone with it. (2) The rule reads the kernel's journal, and has a bound for the bigger job. (3) V1, V3. (4) Cut. (5) Rejected with a reason.
+Disposition:
+
 ## External Review
 
 ### Round 1 (reviewed at `9ce7bdfbfd5eaf76f67d4ecdd542fcb8d1760bf4`)
@@ -144,10 +166,23 @@ Report: [round1.md](2026-12-25-session-memory-limit-design.external-review/round
 
 | finding | disposition | evidence | reviewer verdict | operator (Step 9) |
 | ------- | ----------- | -------- | ---------------- | ----------------- |
-| F1.1 | Fixed | `scope.d/oomd.conf` covers sessions and audits at once; R1, R2, R4, V1, V3 | unjudged | |
-| F1.2 | Kept, named | "What stays possible"; the rule sends large files to `/var/tmp`; V2 proves the program-memory case only | unjudged | |
-| F1.3 | Fixed | Design 3 and V4: the rule is in `core.md`, which every session loads | unjudged | |
-| F1.4 | Fixed | R4 compares all four values with the expected ones; no Rex arm any more | unjudged | |
-| F1.5 | Fixed | V1 checks `anon` and `shmem` before the reload | unjudged | |
-| F1.6 | Fixed | The Rex file is deferred, R3 and R7 | unjudged | |
-| F1.7 | Fixed | As F1.6 | unjudged | |
+| F1.1 | Fixed twice | First `omit` for scopes, which round 2 refused; now R3 | not accepted, see F2.1 | |
+| F1.2 | Kept, named | "What stays possible"; the rule sends large files to `/var/tmp`; V2 proves the program-memory case only | accepted | |
+| F1.3 | Fixed | Design 3 and V4: the rule is in `core.md`, which every session loads | accepted | |
+| F1.4 | Fixed | R4 compares all four values with the expected ones; no Rex arm any more | accepted | |
+| F1.5 | Fixed | V1 checks `anon` and `shmem` before the reload | accepted | |
+| F1.6 | Fixed | The Rex file is deferred, R7 | accepted | |
+| F1.7 | Fixed | As F1.6 | accepted | |
+
+### Round 2 (reviewed at `2a07ffc64dc91402611c4d25a41e53599bbc429d`)
+
+Report: [round2.md](2026-12-25-session-memory-limit-design.external-review/round2.md)
+
+#### Author response
+
+| finding | disposition | evidence | reviewer verdict | operator (Step 9) |
+| ------- | ----------- | -------- | ---------------- | ----------------- |
+| F2.1 | Fixed | The operator chose the reviewer's first route: R3, N4 | unjudged | |
+| F2.2 | Fixed | Measurements; V5 uses `user@995.service` as its control | unjudged | |
+| F2.3 | Fixed | First item under "What stays possible" | unjudged | |
+| F2.4 | Fixed | The rule reads the kernel's journal of the last ten minutes | unjudged | |
