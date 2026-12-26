@@ -104,3 +104,38 @@ teardown() {
   [[ "$output" == *"not studio"* ]]
   [[ "$output" != *"[DRY RUN]"* ]]
 }
+
+@test "sync_legacy_dirs refuses in a Claude shell and runs no rsync" {
+  export MOCK_HOSTNAME_OUTPUT=studio
+  unset DOTFILES_AGENT_RUN
+  export CLAUDECODE=1
+  : > "${MOCK_CALLS_FILE}"
+  run sync_legacy_dirs
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"legacy-rsync refused"* ]]
+  ! command grep -q '^rsync ' "${MOCK_CALLS_FILE}" || return 1
+  export DOTFILES_AGENT_RUN="mocked rsync only"
+  run sync_legacy_dirs
+  [ "$status" -eq 0 ]
+  command grep -q '^rsync ' "${MOCK_CALLS_FILE}"
+}
+
+@test "sync_legacy_dirs off the studio is a skip, not a refusal, in a Claude shell" {
+  export MOCK_HOSTNAME_OUTPUT=workstation CLAUDECODE=1
+  unset DOTFILES_AGENT_RUN
+  run sync_legacy_dirs
+  [ "$status" -eq 0 ]
+}
+
+@test "legacy_rsync.sh without helpers.sh still refuses when the caller stubs the dry-run check" {
+  run env -u DOTFILES_AGENT_RUN CLAUDECODE=1 bash -c '
+    _dry_run_active() { return 1; }
+    source "$1"
+    _agent_run_allowed "rsync"' _ "${REPO_ROOT}/lib/legacy_rsync.sh"
+  [ "$status" -eq 1 ]
+  run env -u CLAUDECODE bash -c '
+    _dry_run_active() { return 1; }
+    source "$1"
+    _agent_run_allowed "rsync"' _ "${REPO_ROOT}/lib/legacy_rsync.sh"
+  [ "$status" -eq 0 ]
+}

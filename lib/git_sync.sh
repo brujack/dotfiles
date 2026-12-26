@@ -19,6 +19,13 @@ if ! declare -f _dry_run_active >/dev/null 2>&1; then
   _dry_run_active() { return 0; }
 fi
 
+# _agent_run_allowed is normally provided by lib/helpers.sh too. The fallback cannot
+# count on the dry-run one above: a caller's own _dry_run_active keeps that from being
+# defined, so a Claude shell is refused here unless that function says dry run.
+if ! declare -f _agent_run_allowed >/dev/null 2>&1; then
+  _agent_run_allowed() { [[ -z "${CLAUDECODE:-}" ]] || _dry_run_active; }
+fi
+
 # git with the four repo-location variables stripped. git -C does not override
 # an inherited GIT_DIR (see shell.md), and a hook or worktree parent exports
 # one, which would point every fetch, status and push below at that repo.
@@ -99,6 +106,9 @@ _git_sync_one_repo() {
           printf "[DRY RUN] git -C %s push --quiet\n" "${_path}"
           return 0
         fi
+        # Checked here too, because this function is the natural one to call on its own.
+        # Quiet when allowed: sync_git_repos already printed the reason once.
+        _agent_run_allowed "git push" > /dev/null || return 1
         if GIT_SSH_COMMAND="$(_git_ssh_opts)" _git_sync_git -C "${_path}" push --quiet; then
           return 0
         fi
@@ -126,6 +136,8 @@ _git_sync_one_repo() {
 }
 
 sync_git_repos() {
+  _agent_run_allowed "git-repos sync" || return 1
+
   local _had_warning=0
   local _repo
   local _base="${_OVERRIDE_PERSONAL_GITREPOS:-${PERSONAL_GITREPOS:-}}"

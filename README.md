@@ -221,6 +221,8 @@ subshell and record a section status like any other. See
 - `--pkgs-only` — update Linux system packages only (apt/snap/flatpak) (with `-t update`)
 - `--update` — (check-versions only) interactively prompt to update each outdated pin in `lib/constants.sh` (homebrew-install is report-only)
 
+In a shell that Claude Code started, `-t update` and `scripts/sync_git_repos.sh` refuse to run for real unless the command carries a reason of 10 characters or more, not counting spaces: `DOTFILES_AGENT_RUN='<reason>' ./setup_env.sh -t update`. A command typed with `!` inside Claude Code needs it too. Your own terminals and commands over ssh are not affected (except panes of a tmux server that a Claude shell started: `unset CLAUDECODE` there), and `--dry-run` needs no reason.
+
 Flags are additive: `./setup_env.sh -t update --brew-only --pip-only` runs only brew and pip.
 
 ### Update Log (`~/.dotfiles-update.log`)

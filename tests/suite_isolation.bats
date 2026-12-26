@@ -81,6 +81,14 @@ _uv_ver() {
   done
 }
 
+@test "the suite clears the mark of a Claude shell, so tests run alike for everyone" {
+  mkfx 'env > "${OUT}"'
+  run env CLAUDECODE=1 DOTFILES_AGENT_RUN="a reason from the caller" OUT="${OUT}" bats "${FX}/a.bats" < /dev/null
+  [ "${status}" -eq 0 ]
+  command grep -q '^HOME=' "${OUT}"
+  ! command grep -qE '^(CLAUDECODE|DOTFILES_AGENT_RUN)=' "${OUT}" || return 1
+}
+
 @test "a caller's MOCK_CALLS_FILE survives" {
   mkfx 'env > "${OUT}"'
   run env MOCK_CALLS_FILE=/caller/calls OUT="${OUT}" bats "${FX}/a.bats" < /dev/null

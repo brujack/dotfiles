@@ -945,6 +945,9 @@ _update_apt_signer_check() {
 }
 
 run_update() {
+  # First, before the run directory and the state-ledger checkout are touched.
+  _agent_run_allowed "setup_env.sh -t update" || return 1
+
   local _run_all=0
   _any_update_flag || _run_all=1
 

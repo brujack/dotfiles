@@ -32,6 +32,9 @@ setup_suite() {
     export XDG_CONFIG_HOME="${_BATS_SENTINEL}/xdg/config" XDG_CACHE_HOME="${_BATS_SENTINEL}/xdg/cache"
     export XDG_DATA_HOME="${_BATS_SENTINEL}/xdg/data" XDG_STATE_HOME="${_BATS_SENTINEL}/xdg/state"
     export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+    # _agent_run_allowed (lib/helpers.sh) refuses a real update in a Claude shell. The
+    # suite is isolated above, and must behave alike for an agent and the operator.
+    unset CLAUDECODE DOTFILES_AGENT_RUN
     if [[ -z "${MOCK_CALLS_FILE:-}" ]]; then
         export MOCK_CALLS_FILE="${_BATS_SENTINEL}/mock_calls"
     fi
