@@ -898,6 +898,10 @@ STUB
   export DOTFILES_AGENT_RUN="          "
   run _agent_run_allowed "the update"
   [ "$status" -eq 1 ]
+  export DOTFILES_AGENT_RUN="Bruce said"
+  run _agent_run_allowed "the update"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not counting spaces"* ]]
   export DOTFILES_AGENT_RUN="1234567890"
   run _agent_run_allowed "the update"
   [ "$status" -eq 0 ]

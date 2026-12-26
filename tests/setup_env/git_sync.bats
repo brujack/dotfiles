@@ -458,3 +458,32 @@ _make_decoy() {
   [ "$status" -eq 0 ]
   [ "$(git -C "${ORIGIN}" rev-parse master)" != "${_before}" ]
 }
+
+@test "_git_sync_one_repo called on its own pushes nothing in a Claude shell" {
+  local _before
+  git -C "${CLONE}" commit -q --allow-empty -m unpushed
+  _before="$(git -C "${ORIGIN}" rev-parse master)"
+  unset DOTFILES_AGENT_RUN
+  export CLAUDECODE=1
+  run _git_sync_one_repo "${CLONE}"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"git push refused"* ]]
+  [ "$(git -C "${ORIGIN}" rev-parse master)" = "${_before}" ]
+  export DOTFILES_AGENT_RUN="fixture repositories only"
+  run _git_sync_one_repo "${CLONE}"
+  [ "$status" -eq 0 ]
+  [ "$(git -C "${ORIGIN}" rev-parse master)" != "${_before}" ]
+}
+
+@test "git_sync.sh without helpers.sh still refuses when the caller stubs the dry-run check" {
+  run env -u DOTFILES_AGENT_RUN CLAUDECODE=1 bash -c '
+    _dry_run_active() { return 1; }
+    source "$1"
+    _agent_run_allowed "git push"' _ "${REPO_ROOT}/lib/git_sync.sh"
+  [ "$status" -eq 1 ]
+  run env -u CLAUDECODE bash -c '
+    _dry_run_active() { return 1; }
+    source "$1"
+    _agent_run_allowed "git push"' _ "${REPO_ROOT}/lib/git_sync.sh"
+  [ "$status" -eq 0 ]
+}

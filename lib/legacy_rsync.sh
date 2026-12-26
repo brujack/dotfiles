@@ -9,10 +9,11 @@ if ! declare -f _dry_run_active >/dev/null 2>&1; then
   _dry_run_active() { return 0; }
 fi
 
-# _agent_run_allowed is normally provided by lib/helpers.sh too. Without that file
-# the dry-run fallback above already stops every write, so there is nothing to refuse.
+# _agent_run_allowed is normally provided by lib/helpers.sh too. The fallback cannot
+# count on the dry-run one above: a caller's own _dry_run_active keeps that from being
+# defined, so a Claude shell is refused here unless that function says dry run.
 if ! declare -f _agent_run_allowed >/dev/null 2>&1; then
-  _agent_run_allowed() { return 0; }
+  _agent_run_allowed() { [[ -z "${CLAUDECODE:-}" ]] || _dry_run_active; }
 fi
 
 # The Studio is studio wired and studio-1 on wifi (config/profiles.sh).

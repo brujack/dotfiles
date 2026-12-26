@@ -33,7 +33,8 @@ Options:
 Exit codes:
   0  everything synced cleanly
   1  bad option, or refused: Claude Code started this shell and
-     DOTFILES_AGENT_RUN holds no reason (10 characters or more)
+     DOTFILES_AGENT_RUN holds no reason (10 characters or more,
+     not counting spaces)
   2  completed, but one or more repos/targets were skipped (see warnings above)
 USAGE
 }

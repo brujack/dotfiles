@@ -81,8 +81,8 @@ _dry_run_active() {
 # hand (2026-07-18 the sync script, 2026-08-23 a whole update): real pushes and
 # `rsync --delete` to other machines. Claude Code sets CLAUDECODE and a script it
 # starts inherits it; the bats suite clears it (tests/helpers/suite_isolation.bash)
-# because it brings its own isolation. ssh does not carry it, so an update started
-# on another machine is not covered. This stops accidents, not a false reason.
+# because it brings its own isolation. ssh and `env -i` drop it, so an update started
+# through either is not covered. This stops accidents, not a false reason.
 _agent_run_allowed() {
   local _what="$1" _reason="${DOTFILES_AGENT_RUN:-}"
   [[ -n "${CLAUDECODE:-}" ]] || return 0
@@ -96,7 +96,7 @@ _agent_run_allowed() {
   {
     printf '%s refused: Claude Code started this shell, and this is the real thing: it changes this machine and can push to others.\n' "${_what}"
     printf 'To test a change, use the bats suite. --dry-run pushes nothing, but still installs packages.\n'
-    printf "If the operator asked for the real run: DOTFILES_AGENT_RUN='<reason, 10 characters or more>' <command>\n"
+    printf "If the operator asked for the real run: DOTFILES_AGENT_RUN='<reason, 10 characters or more, not counting spaces>' <command>\n"
   } >&2
   return 1
 }

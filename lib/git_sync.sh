@@ -19,10 +19,11 @@ if ! declare -f _dry_run_active >/dev/null 2>&1; then
   _dry_run_active() { return 0; }
 fi
 
-# _agent_run_allowed is normally provided by lib/helpers.sh too. Without that file
-# the dry-run fallback above already stops every write, so there is nothing to refuse.
+# _agent_run_allowed is normally provided by lib/helpers.sh too. The fallback cannot
+# count on the dry-run one above: a caller's own _dry_run_active keeps that from being
+# defined, so a Claude shell is refused here unless that function says dry run.
 if ! declare -f _agent_run_allowed >/dev/null 2>&1; then
-  _agent_run_allowed() { return 0; }
+  _agent_run_allowed() { [[ -z "${CLAUDECODE:-}" ]] || _dry_run_active; }
 fi
 
 # git with the four repo-location variables stripped. git -C does not override
@@ -105,6 +106,9 @@ _git_sync_one_repo() {
           printf "[DRY RUN] git -C %s push --quiet\n" "${_path}"
           return 0
         fi
+        # Checked here too, because this function is the natural one to call on its own.
+        # Quiet when allowed: sync_git_repos already printed the reason once.
+        _agent_run_allowed "git push" > /dev/null || return 1
         if GIT_SSH_COMMAND="$(_git_ssh_opts)" _git_sync_git -C "${_path}" push --quiet; then
           return 0
         fi
