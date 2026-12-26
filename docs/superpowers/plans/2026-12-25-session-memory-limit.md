@@ -1,5 +1,7 @@
 # Limit the Memory of tmux Sessions Implementation Plan
 
+> **Status: DONE** — merged 2026-12-25 as dotfiles#594 (`da8d9e48`) and live on `claude` since 22:13 that day. Open: V3 on 2027-01-01, and `workstation` at its next `setup_user` (Backlog).
+
 spec: docs/superpowers/specs/2026-12-25-session-memory-limit-design.md
 
 > **For agentic workers:** REQUIRED SUB-SKILL: use the local `subagent-driven-development` skill.
@@ -115,3 +117,10 @@ depends_on: [1]
 ## Non-goal check
 
 2026-12-25, one fresh reviewer, `nongoal-check.md`: N1, N2, N3 and N4 CLEAR.
+
+## Live results on `claude`, 2026-12-25
+
+- **V1.** Before: seven Claude processes, one tmux server, one audit scope and three audit services; the largest session held 3.6 GiB of `anon` and `shmem`. After both reloads the list of process ids was identical. All seven `tmux-spawn-*.scope` units show `MemoryMax=66391019520`, `MemorySwapMax=8589934592` and `OOMPolicy=continue`, and the kernel has the same number.
+- **V5.** `oomctl` listed `user@995.service` before the install. After it, with no restart of `systemd-oomd`, it listed no `user@` unit, and both users show `auto`.
+- **V2.** In ai-config's session, lowered to 12169 MiB, 2 GiB above its use: a program that allocated without end was ended with 137 at 11.7 GB. `oom_kill` went from 0 to 1, Claude and all others kept their process ids, and the limit is back at 25%. The rule's command printed `oom_memcg=/user.slice/user-1000.slice/user@1000.service/app.slice/tmux-spawn-6bacd18e-82ae-43a2-97df-742a0b55a1b1.scope`. Doctor passes.
+- **V4.** The rule is in ai-config's `core.md` since `6d9c6fe8`, before the reload.
