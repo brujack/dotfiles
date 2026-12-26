@@ -187,6 +187,9 @@ load_mocks() {
   export _REX_SYSTEMCTL_BIN="${BATS_TEST_TMPDIR:-/nonexistent}/no-rex-systemctl"
   export _REX_PROC_ROOT="${BATS_TEST_TMPDIR:-/nonexistent}/no-rex-proc"
   export _REX_BIN="${BATS_TEST_TMPDIR:-/nonexistent}/no-rex-bin"
+  # install_repo_sessions writes a systemd-oomd drop-in under /etc with sudo.
+  export _OOMD_STOCK="${BATS_TEST_TMPDIR:-/nonexistent}/no-oomd-stock"
+  export _OOMD_DROPIN="${BATS_TEST_TMPDIR:-/nonexistent}/no-oomd-dropin"
   # _install_macos_rex (install_macos_casks, HAS_DEVTOOLS) writes under /Applications
   # and runs codesign, spctl, diskutil, plutil, sw_vers and ditto. Same fail-closed shape: every seam is
   # a missing path or an unresolvable host; tests/setup_env/macos.bats `_rex_mac_env`

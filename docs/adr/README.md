@@ -71,3 +71,4 @@ Cross-cutting decisions that apply across personal repos. Repo-specific decision
 | [0065](0065-tflint-pinned-release-binary.md) | Install tflint as a pinned release binary on every platform, accepting its BUSL terms | 2026-11-28 | Accepted |
 | [0066](0066-powershell-windows-ci-and-real-effect-tests.md) | Gate every PR on a Windows PowerShell job, and test setup_windows.ps1 by its effects | 2026-11-29 | Accepted |
 | [0067](0067-post-quantum-ssh-rsa-keys-and-measured-rollout.md) | Post-quantum ssh key exchange, RSA-4096 keys, and a measured rollout | 2026-12-12 | Accepted |
+| [0068](0068-session-memory-limit.md) | Limit the memory of each tmux session, and stop systemd-oomd ending user work | 2026-12-25 | Accepted |

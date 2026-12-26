@@ -7,9 +7,10 @@
 # a seam (_SYSTEMCTL_BIN, _LOGINCTL_BIN, _TMUX_BIN) to a recording stub, and
 # tests/mocks/sudo execs the stub path it is given. All stubs append to one calls
 # file (MOCK_CALLS_FILE) so the relative order of calls can be asserted.
-# One exception: "sudo never runs the _LOGINCTL_BIN seam outside bats" blanks
-# BATS_TEST_TMPDIR, so the seam is ignored and loginctl resolves by name to a
-# recorder that test puts first on PATH.
+# Two exceptions blank BATS_TEST_TMPDIR, so that the seams are ignored: "sudo never
+# runs the _LOGINCTL_BIN seam outside bats" and "oomd: the seams are ignored outside
+# bats". The programs then resolve by name to recorders that the test puts first on
+# PATH. The second also reads, never writes, the real systemd-oomd files.
 
 load '../helpers/common.bash'
 
@@ -39,6 +40,10 @@ setup() {
   export _LOGINCTL_BIN="${STUB_DIR}/loginctl"
   export _TMUX_BIN="${STUB_DIR}/tmux"
   export _SYSTEMD_USER_DIR="${HOME}/.config/systemd/user"
+  # R3 writes under /etc and reads /usr/lib; both point into the fixture. The
+  # packaged file is absent unless a test makes it (_ubuntu_oomd).
+  export _OOMD_STOCK="${BATS_TEST_TMPDIR}/usr/10-oomd-user-service-defaults.conf"
+  export _OOMD_DROPIN="${BATS_TEST_TMPDIR}/etc/user@.service.d/50-no-pressure-kill.conf"
   # Doctor reads live Claudes from a fixture /proc and reaches rex only through the mock.
   export _PROC_ROOT="${BATS_TEST_TMPDIR}/proc"
   mkdir -p "${_PROC_ROOT}"
@@ -58,6 +63,9 @@ EOF
   # OS vars are not set by load_setup_env; a developer shell may export either.
   unset MACOS LINUX UBUNTU
   UNIT_SRC="${REPO_ROOT}/config/systemd/repo-sessions.service"
+  LIMIT_SRC="${REPO_ROOT}/config/systemd/tmux-spawn-memory.conf"
+  LIMIT_DEST="${_SYSTEMD_USER_DIR}/tmux-spawn-.scope.d/memory.conf"
+  OOMD_SRC="${REPO_ROOT}/config/systemd/user-no-pressure-kill.conf"
   # The chmod mock logged the stub setup above; start every test from an empty record.
   : > "${MOCK_CALLS_FILE}"
 }
@@ -74,6 +82,31 @@ _write_stubs() {
 #!/usr/bin/env bash
 printf 'systemctl %s\n' "$*" >> "${MOCK_CALLS_FILE}"
 [[ -n "${STUB_FAIL_ARGS:-}" && "$*" == *"${STUB_FAIL_ARGS}"* ]] && exit 1
+# systemd-oomd: the value of user@<uid>.service is in oomd_value (`kill` until a
+# system daemon-reload, which oomd_stuck makes useless).
+# Like the real one, `show` answers only for the properties it is asked for: -P prints
+# the bare value, -p prints NAME=value, and an unknown name prints nothing.
+_value="$(cat "${STUB_DIR}/oomd_value" 2>/dev/null || printf 'kill')"
+case "$*" in
+  "show user@${UID}.service -P ManagedOOMMemoryPressure") printf '%s\n' "${_value}"; exit 0 ;;
+  "show user@${UID}.service -p ManagedOOMMemoryPressure")
+    printf 'ManagedOOMMemoryPressure=%s\n' "${_value}"; exit 0 ;;
+  "show user@"*) exit 0 ;;
+  daemon-reload) [[ -e "${STUB_DIR}/oomd_stuck" ]] || printf 'auto\n' > "${STUB_DIR}/oomd_value"; exit 0 ;;
+  "is-active systemd-oomd")
+    if [[ -e "${STUB_DIR}/oomd_active" ]]; then printf 'active\n'; exit 0; fi
+    printf 'inactive\n'; exit 3 ;;
+  # Scopes: `scopes` is the listing; show_<unit> holds one unit's properties, and
+  # a unit without that file is gone, which systemd reports as below with rc 0.
+  "--user list-units "*) cat "${STUB_DIR}/scopes" 2>/dev/null; exit 0 ;;
+  "--user show "*)
+    _all="$(cat "${STUB_DIR}/show_$3" 2>/dev/null \
+      || printf 'ActiveState=inactive\nOOMPolicy=\nMemoryMax=infinity\nMemorySwapMax=infinity\n')"
+    while IFS= read -r _line; do
+      [[ " $* " == *" -p ${_line%%=*} "* ]] && printf '%s\n' "${_line}"
+    done <<< "${_all}"
+    exit 0 ;;
+esac
 case "$2" in
   is-enabled)
     if [[ -e "${STUB_DIR}/enabled_word" ]]; then cat "${STUB_DIR}/enabled_word"; exit 0; fi
@@ -118,6 +151,12 @@ _line_of() {
 
 _set_sessions() { printf '%s\n' "$@" > "${STUB_DIR}/sessions"; }
 
+# Make this an Ubuntu host: the packaged systemd-oomd setting exists.
+_ubuntu_oomd() {
+  mkdir -p "$(dirname "${_OOMD_STOCK}")"
+  printf '[Service]\nManagedOOMMemoryPressure=kill\n' > "${_OOMD_STOCK}"
+}
+
 # ── unit file ────────────────────────────────────────────────────────────────
 
 @test "unit: carries KillMode=process, TimeoutStartSec=180 and an ExecStart with no dash prefix" {
@@ -143,6 +182,21 @@ _set_sessions() { printf '%s\n' "$@" > "${STUB_DIR}/sessions"; }
   chmod +x "${HOME}/.local/bin/repo-session"
   run systemd-analyze --user verify "${UNIT_SRC}"
   [ "$status" -eq 0 ]
+}
+
+# ── memory limit files ───────────────────────────────────────────────────────
+
+# _settings <file>: its lines without comments and blanks.
+_settings() { grep -vE '^[[:space:]]*(#|$)' "$1"; }
+
+@test "limit file: exactly the scope settings of R1" {
+  [ "$(_settings "${REPO_ROOT}/config/systemd/tmux-spawn-memory.conf")" = \
+    $'[Scope]\nOOMPolicy=continue\nMemoryMax=25%\nMemorySwapMax=8G' ]
+}
+
+@test "oomd file: exactly the service setting of R3" {
+  [ "$(_settings "${REPO_ROOT}/config/systemd/user-no-pressure-kill.conf")" = \
+    $'[Service]\nManagedOOMMemoryPressure=auto' ]
 }
 
 # ── installer ────────────────────────────────────────────────────────────────
@@ -238,6 +292,9 @@ _set_sessions() { printf '%s\n' "$@" > "${STUB_DIR}/sessions"; }
   mkdir -p "${_mockbin}"
   printf '#!/usr/bin/env bash\nprintf "loginctl %%s\\n" "$*" >> "${MOCK_CALLS_FILE}"\n[[ "$1" == show-user ]] && printf "Linger=no\\n"\nexit 0\n' > "${_mockbin}/loginctl"
   chmod +x "${_mockbin}/loginctl"
+  # Outside bats the oomd seams are ignored too, and that step would name /etc.
+  # It has its own test of this ("oomd: the seams are ignored outside bats").
+  _repo_sessions_stop_oomd() { return 0; }
   PATH="${_mockbin}:${PATH}" BATS_TEST_TMPDIR='' _LOGINCTL_BIN="${_seam}" run install_repo_sessions
   [ "$status" -eq 0 ]
   grep -qx 'sudo loginctl enable-linger tester' "${MOCK_CALLS_FILE}"
@@ -410,12 +467,415 @@ _set_sessions() { printf '%s\n' "$@" > "${STUB_DIR}/sessions"; }
   [[ "${output}" == *"enable"* ]]
 }
 
+# ── memory limit install ─────────────────────────────────────────────────────
+
+@test "install: Linux listed host links the scope limit, then reloads the user manager once" {
+  export LINUX=1
+  run install_repo_sessions
+  [ "$status" -eq 0 ]
+  [ "$(readlink "${LIMIT_DEST}")" = "${LIMIT_SRC}" ]
+  [ "$(grep -cx 'systemctl --user daemon-reload' "${MOCK_CALLS_FILE}")" -eq 1 ]
+  [ "$(_line_of "${LIMIT_DEST}")" -lt "$(_line_of 'systemctl --user daemon-reload')" ]
+}
+
+@test "install: links the scope limit also when the unit is already enabled" {
+  export LINUX=1
+  : > "${STUB_DIR}/enabled"
+  run install_repo_sessions
+  [ "$status" -eq 0 ]
+  [ "$(readlink "${LIMIT_DEST}")" = "${LIMIT_SRC}" ]
+  grep -qx 'systemctl --user daemon-reload' "${MOCK_CALLS_FILE}"
+}
+
+@test "install: a second run does not link the scope limit again" {
+  export LINUX=1
+  run install_repo_sessions
+  [ "$status" -eq 0 ]
+  : > "${MOCK_CALLS_FILE}"
+  run install_repo_sessions
+  [ "$status" -eq 0 ]
+  [ "$(readlink "${LIMIT_DEST}")" = "${LIMIT_SRC}" ]
+  run ! grep -qE '^(ln|mv|rm) ' "${MOCK_CALLS_FILE}"
+}
+
+@test "install: cannot create the scope limit dir returns 1 before any reload" {
+  export LINUX=1
+  mkdir -p "${_SYSTEMD_USER_DIR}"
+  : > "${_SYSTEMD_USER_DIR}/tmux-spawn-.scope.d"
+  run install_repo_sessions
+  [ "$status" -eq 1 ]
+  [[ "${output}" == *"mkdir failed"*"tmux-spawn-memory.conf"* ]] || return 1
+  run ! grep -q 'daemon-reload' "${MOCK_CALLS_FILE}"
+}
+
+@test "install: failed scope limit link returns 1 before any reload" {
+  export LINUX=1
+  safe_link() { [[ "$2" == *memory.conf ]] && return 1; command ln -sf "$1" "$2"; }
+  run install_repo_sessions
+  [ "$status" -eq 1 ]
+  [[ "${output}" == *"cannot link tmux-spawn-memory.conf"* ]] || return 1
+  run ! grep -q 'daemon-reload' "${MOCK_CALLS_FILE}"
+}
+
+# ── systemd-oomd ─────────────────────────────────────────────────────────────
+
+# _written: the fixture /etc file holds exactly this repo's content.
+_written() { cmp -s "${OOMD_SRC}" "${_OOMD_DROPIN}"; }
+
+@test "oomd: writes the file with sudo, then reloads the system manager" {
+  _ubuntu_oomd
+  run _repo_sessions_stop_oomd "${REPO_ROOT}"
+  [ "$status" -eq 0 ]
+  _written
+  grep -qx "sudo tee ${_OOMD_DROPIN}" "${MOCK_CALLS_FILE}"
+  grep -qx "sudo ${_SYSTEMCTL_BIN} daemon-reload" "${MOCK_CALLS_FILE}"
+  [ "$(_line_of 'sudo tee')" -lt "$(_line_of 'daemon-reload')" ]
+}
+
+@test "oomd: no packaged setting says so and does nothing" {
+  run _repo_sessions_stop_oomd "${REPO_ROOT}"
+  [ "$status" -eq 0 ]
+  [ "${output}" = "systemd-oomd: skipped (no packaged setting for user@.service)" ]
+  [ ! -e "${_OOMD_DROPIN}" ]
+  [ ! -s "${MOCK_CALLS_FILE}" ]
+}
+
+@test "oomd: a second run writes nothing and does not reload" {
+  _ubuntu_oomd
+  run _repo_sessions_stop_oomd "${REPO_ROOT}"
+  [ "$status" -eq 0 ]
+  : > "${MOCK_CALLS_FILE}"
+  run _repo_sessions_stop_oomd "${REPO_ROOT}"
+  [ "$status" -eq 0 ]
+  run ! grep -qE '^sudo |daemon-reload' "${MOCK_CALLS_FILE}"
+}
+
+@test "oomd: a file with other content is written again" {
+  _ubuntu_oomd
+  mkdir -p "$(dirname "${_OOMD_DROPIN}")"
+  printf '[Service]\nManagedOOMMemoryPressure=kill\n' > "${_OOMD_DROPIN}"
+  run _repo_sessions_stop_oomd "${REPO_ROOT}"
+  [ "$status" -eq 0 ]
+  _written
+}
+
+@test "oomd: right file but the value still kill reloads without writing" {
+  _ubuntu_oomd
+  mkdir -p "$(dirname "${_OOMD_DROPIN}")"
+  command cp "${OOMD_SRC}" "${_OOMD_DROPIN}"
+  run _repo_sessions_stop_oomd "${REPO_ROOT}"
+  [ "$status" -eq 0 ]
+  grep -qx "sudo ${_SYSTEMCTL_BIN} daemon-reload" "${MOCK_CALLS_FILE}"
+  run ! grep -q '^sudo tee' "${MOCK_CALLS_FILE}"
+}
+
+@test "oomd: value still kill after the reload warns and returns 1" {
+  _ubuntu_oomd
+  : > "${STUB_DIR}/oomd_stuck"
+  run _repo_sessions_stop_oomd "${REPO_ROOT}"
+  [ "$status" -eq 1 ]
+  [[ "${output}" == *"still not auto"* ]] || return 1
+}
+
+@test "oomd: failed mkdir warns and returns 1" {
+  _ubuntu_oomd
+  : > "${BATS_TEST_TMPDIR}/etc"
+  run _repo_sessions_stop_oomd "${REPO_ROOT}"
+  [ "$status" -eq 1 ]
+  [[ "${output}" == *"cannot write ${_OOMD_DROPIN}"* ]] || return 1
+  run ! grep -q 'daemon-reload' "${MOCK_CALLS_FILE}"
+}
+
+@test "oomd: failed tee warns and returns 1" {
+  _ubuntu_oomd
+  export MOCK_TEE_EXIT=1
+  run _repo_sessions_stop_oomd "${REPO_ROOT}"
+  [ "$status" -eq 1 ]
+  [[ "${output}" == *"cannot write ${_OOMD_DROPIN}"* ]] || return 1
+  run ! grep -q 'daemon-reload' "${MOCK_CALLS_FILE}"
+}
+
+@test "oomd: a write that did not arrive warns and returns 1" {
+  _ubuntu_oomd
+  sudo() {
+    [[ "$1" == tee ]] && { cat > /dev/null; return 0; }
+    command sudo "$@"
+  }
+  run _repo_sessions_stop_oomd "${REPO_ROOT}"
+  [ "$status" -eq 1 ]
+  [[ "${output}" == *"read-back mismatch"* ]] || return 1
+  run ! grep -q 'daemon-reload' "${MOCK_CALLS_FILE}"
+}
+
+@test "oomd: failed system daemon-reload warns and returns 1" {
+  _ubuntu_oomd
+  export STUB_FAIL_ARGS=daemon-reload
+  run _repo_sessions_stop_oomd "${REPO_ROOT}"
+  [ "$status" -eq 1 ]
+  [[ "${output}" == *"sudo systemctl daemon-reload failed"* ]] || return 1
+}
+
+@test "oomd: a dry run writes and reloads nothing" {
+  _ubuntu_oomd
+  export DRY_RUN=1
+  run _repo_sessions_stop_oomd "${REPO_ROOT}"
+  [ "$status" -eq 0 ]
+  [[ "${output}" == "[DRY RUN]"* ]] || return 1
+  [ ! -e "${_OOMD_DROPIN}" ]
+  [ ! -s "${MOCK_CALLS_FILE}" ]
+}
+
+@test "oomd: the seams are ignored outside bats" {
+  _ubuntu_oomd
+  # Recorders that run nothing stand first on PATH: with the seams ignored, the
+  # function names the real paths, and only these may receive them. They record
+  # in a ledger of their own, because teardown rejects a real path in the usual one.
+  local _ledger="${BATS_TEST_TMPDIR}/seam-calls"
+  : > "${_ledger}"
+  local _mockbin="${BATS_TEST_TMPDIR}/mockbin"
+  mkdir -p "${_mockbin}"
+  printf '#!/usr/bin/env bash\nprintf "sudo %%s\\n" "$*" >> "${SEAM_LEDGER}"\n[[ "$1" == tee ]] && cat > /dev/null\nexit 0\n' > "${_mockbin}/sudo"
+  printf '#!/usr/bin/env bash\nprintf "systemctl %%s\\n" "$*" >> "${SEAM_LEDGER}"\nprintf "kill\\n"\n' > "${_mockbin}/systemctl"
+  chmod +x "${_mockbin}/sudo" "${_mockbin}/systemctl"
+  local _real_stock=/usr/lib/systemd/system/user@.service.d/10-oomd-user-service-defaults.conf
+
+  SEAM_LEDGER="${_ledger}" PATH="${_mockbin}:${PATH}" BATS_TEST_TMPDIR='' run _repo_sessions_stop_oomd "${REPO_ROOT}"
+
+  run ! grep -qF "${_OOMD_DROPIN}" "${_ledger}"
+  run ! grep -qF "${_SYSTEMCTL_BIN}" "${_ledger}"
+  if [[ -e "${_real_stock}" ]]; then
+    # Either the file is missing there (sudo mkdir) or it is right (sudo reload).
+    grep -qE '^sudo (mkdir -p /etc/systemd/system/user@\.service\.d|systemctl daemon-reload)$' "${_ledger}"
+  else
+    [ ! -s "${_ledger}" ]
+  fi
+}
+
+@test "install: writes the oomd file after the user reload, also with the unit enabled" {
+  export LINUX=1
+  _ubuntu_oomd
+  : > "${STUB_DIR}/enabled"
+  run install_repo_sessions
+  [ "$status" -eq 0 ]
+  _written
+  [ "$(_line_of 'systemctl --user daemon-reload')" -lt "$(_line_of 'sudo tee')" ]
+}
+
+@test "install: a failed oomd step returns 1, but the unit is still enabled" {
+  export LINUX=1
+  _ubuntu_oomd
+  : > "${STUB_DIR}/oomd_stuck"
+  run install_repo_sessions
+  [ "$status" -eq 1 ]
+  grep -q 'systemctl --user enable repo-sessions.service' "${MOCK_CALLS_FILE}"
+}
+
+@test "install: a failed oomd step returns 1 also when the unit is enabled already" {
+  export LINUX=1
+  _ubuntu_oomd
+  : > "${STUB_DIR}/oomd_stuck"
+  : > "${STUB_DIR}/enabled"
+  run install_repo_sessions
+  [ "$status" -eq 1 ]
+}
+
+# ── doctor: memory limit ─────────────────────────────────────────────────────
+
+# The fixture host has 1000000 kB of RAM, so a quarter is 256000000 bytes.
+_meminfo() { printf 'MemTotal:        1000000 kB\nMemFree:  1 kB\n' > "${_PROC_ROOT}/meminfo"; }
+
+# _list_scope <name>: the unit appears in the listing, with no properties yet.
+_list_scope() {
+  printf '%s loaded active running tmux child pane 1 launched by process 2\n' "$1" >> "${STUB_DIR}/scopes"
+}
+
+# _scope <name> [MemoryMax] [MemorySwapMax] [OOMPolicy], in systemd's own order.
+_scope() {
+  _list_scope "$1"
+  printf 'OOMPolicy=%s\nMemoryMax=%s\nMemorySwapMax=%s\nActiveState=active\n' \
+    "${4-continue}" "${2-256000000}" "${3-8589934592}" > "${STUB_DIR}/show_$1"
+}
+
+LIMIT_WARN="memory limit wrong on:"
+NO_SCOPE_WARN="no tmux-spawn scope found, so no session has a memory limit"
+OOMD_WARN="systemd-oomd can end whole sessions — run: ./setup_env.sh -t setup_user"
+
+# _doctor_with_scope [_scope arguments]: a healthy host with that one extra scope.
+_doctor_with_scope() {
+  _healthy
+  _scope "$@"
+  run _doctor_check_repo_sessions
+  [ "$status" -eq 0 ]
+}
+
+# _warns_for <name>: the limit warning names exactly this scope.
+_warns_for() {
+  [[ "${output}" == *"${LIMIT_WARN} $1 — run: ./setup_env.sh -t setup_user"* ]] || return 1
+  [[ "${output}" != *"[PASS]"* ]] || return 1
+}
+
+@test "doctor memory: a right scope passes" {
+  _doctor_with_scope tmux-spawn-b.scope
+  [[ "${output}" == *"[PASS]"* ]] || return 1
+  [[ "${output}" != *"${LIMIT_WARN}"* ]] || return 1
+  grep -qxF "systemctl --user list-units --type=scope --state=running --plain --no-legend tmux-spawn-*.scope" "${MOCK_CALLS_FILE}"
+}
+
+@test "doctor memory: MemoryMax infinity warns" {
+  _doctor_with_scope tmux-spawn-b.scope infinity
+  _warns_for tmux-spawn-b.scope
+}
+
+@test "doctor memory: a wrong MemoryMax number warns" {
+  _doctor_with_scope tmux-spawn-b.scope 512000000
+  _warns_for tmux-spawn-b.scope
+}
+
+@test "doctor memory: an empty MemoryMax warns" {
+  _doctor_with_scope tmux-spawn-b.scope ""
+  _warns_for tmux-spawn-b.scope
+}
+
+@test "doctor memory: a wrong MemorySwapMax warns" {
+  _doctor_with_scope tmux-spawn-b.scope 256000000 infinity
+  _warns_for tmux-spawn-b.scope
+}
+
+@test "doctor memory: a wrong OOMPolicy warns" {
+  _doctor_with_scope tmux-spawn-b.scope 256000000 8589934592 stop
+  _warns_for tmux-spawn-b.scope
+}
+
+@test "doctor memory: 0.5% off a quarter passes, above and below" {
+  _healthy
+  _scope tmux-spawn-b.scope 257280000
+  _scope tmux-spawn-c.scope 254720000
+  run _doctor_check_repo_sessions
+  [[ "${output}" != *"${LIMIT_WARN}"* ]] || return 1
+  [[ "${output}" == *"[PASS]"* ]] || return 1
+}
+
+@test "doctor memory: 2% above a quarter warns" {
+  _doctor_with_scope tmux-spawn-b.scope 261120000
+  _warns_for tmux-spawn-b.scope
+}
+
+@test "doctor memory: 2% below a quarter warns" {
+  _doctor_with_scope tmux-spawn-b.scope 250880000
+  _warns_for tmux-spawn-b.scope
+}
+
+@test "doctor memory: an unreadable MemTotal fails closed" {
+  _healthy
+  rm "${_PROC_ROOT}/meminfo"
+  run _doctor_check_repo_sessions
+  _warns_for tmux-spawn-a.scope
+}
+
+@test "doctor memory: of two scopes only the wrong one is named" {
+  _doctor_with_scope tmux-spawn-b.scope infinity
+  _warns_for tmux-spawn-b.scope
+}
+
+@test "doctor memory: every wrong scope is named" {
+  _healthy
+  _scope tmux-spawn-b.scope infinity
+  _scope tmux-spawn-c.scope infinity
+  run _doctor_check_repo_sessions
+  _warns_for "tmux-spawn-b.scope, tmux-spawn-c.scope"
+}
+
+@test "doctor memory: a scope gone before show is skipped" {
+  _healthy
+  _list_scope tmux-spawn-gone.scope
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"[PASS]"* ]] || return 1
+  [[ "${output}" != *"${LIMIT_WARN}"* ]] || return 1
+}
+
+@test "doctor memory: a show that fails counts the scope as wrong" {
+  _healthy
+  export STUB_FAIL_ARGS="show tmux-spawn-a.scope"
+  run _doctor_check_repo_sessions
+  _warns_for tmux-spawn-a.scope
+}
+
+@test "doctor memory: a listing that fails warns" {
+  _healthy
+  export STUB_FAIL_ARGS=list-units
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"cannot list tmux scopes"* ]] || return 1
+  [[ "${output}" != *"[PASS]"* ]] || return 1
+}
+
+@test "doctor memory: a session and no scope warns" {
+  _healthy
+  : > "${STUB_DIR}/scopes"
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"${NO_SCOPE_WARN}"* ]] || return 1
+  [[ "${output}" != *"[PASS]"* ]] || return 1
+}
+
+@test "doctor memory: no session and no scope is silent about scopes" {
+  _healthy
+  : > "${STUB_DIR}/scopes"
+  : > "${STUB_DIR}/sessions"
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"no tmux session for"* ]] || return 1
+  [[ "${output}" != *"${NO_SCOPE_WARN}"* ]] || return 1
+}
+
+@test "doctor memory: a Rex host with no scope is silent about scopes" {
+  export _REPO_SESSION_HOST=workstation
+  printf 'declare -A REPO_SESSION_BACKEND=([workstation]=rex)\n' >> "${REPO_SESSIONS_FILE}"
+  _set_sessions ansible
+  run _doctor_check_repo_sessions
+  [[ "${output}" != *"${NO_SCOPE_WARN}"* ]] || return 1
+  [[ "${output}" != *"${LIMIT_WARN}"* ]] || return 1
+}
+
+@test "doctor memory: a Rex host is told about systemd-oomd too" {
+  export _REPO_SESSION_HOST=workstation
+  printf 'declare -A REPO_SESSION_BACKEND=([workstation]=rex)\n' >> "${REPO_SESSIONS_FILE}"
+  _set_sessions ansible
+  : > "${STUB_DIR}/oomd_active"
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"${OOMD_WARN}"* ]] || return 1
+}
+
+@test "doctor memory: systemd-oomd active with kill warns" {
+  _healthy
+  : > "${STUB_DIR}/oomd_active"
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"${OOMD_WARN}"* ]] || return 1
+  [[ "${output}" != *"[PASS]"* ]] || return 1
+}
+
+@test "doctor memory: systemd-oomd active with auto passes" {
+  _healthy
+  : > "${STUB_DIR}/oomd_active"
+  printf 'auto\n' > "${STUB_DIR}/oomd_value"
+  run _doctor_check_repo_sessions
+  [[ "${output}" != *"${OOMD_WARN}"* ]] || return 1
+  [[ "${output}" == *"[PASS]"* ]] || return 1
+}
+
+@test "doctor memory: systemd-oomd inactive is silent" {
+  _healthy
+  run _doctor_check_repo_sessions
+  [[ "${output}" != *"${OOMD_WARN}"* ]] || return 1
+  [[ "${output}" == *"[PASS]"* ]] || return 1
+}
+
 # ── doctor ───────────────────────────────────────────────────────────────────
 
 _healthy() {
   printf 'yes\n' > "${STUB_DIR}/linger"
   : > "${STUB_DIR}/enabled"
   _set_sessions etch-cli dotfiles
+  # With a session running, doctor expects a limited scope.
+  _meminfo
+  _scope tmux-spawn-a.scope
 }
 
 @test "doctor: all healthy passes" {
@@ -809,7 +1269,8 @@ _rex_healthy() {
   run _doctor_check_repo_sessions
   [[ "${output}" == *"repo-sessions: more than one live Claude for: etch-cli"* ]]
   [ ! -s "${MOCK_REX_LOG}" ]
-  run command grep -c 'is-active' "${MOCK_CALLS_FILE}"
+  # Only rex units: the memory arm asks is-active about systemd-oomd.
+  run command grep -c 'is-active rex' "${MOCK_CALLS_FILE}"
   [ "${output}" = "0" ]
   [[ "${output}" != *"PASS"* ]]
 }
