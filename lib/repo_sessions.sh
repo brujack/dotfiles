@@ -38,6 +38,72 @@ _repo_sessions_link() {
     }
 }
 
+# _repo_sessions_limit_scopes <repo root>: link the memory limit that systemd
+# applies to every tmux-spawn-*.scope. The caller reloads the user manager.
+_repo_sessions_limit_scopes() {
+    local _unit_dir="${_SYSTEMD_USER_DIR:-${HOME}/.config/systemd/user}"
+    _repo_sessions_link "$1/config/systemd/tmux-spawn-memory.conf" \
+        "${_unit_dir}/tmux-spawn-.scope.d/memory.conf" "tmux-spawn-memory.conf" || return 1
+}
+
+# _repo_sessions_oomd_value <systemctl>: what systemd-oomd may do to this user's
+# manager, as systemd sees it now (`kill` or `auto`).
+_repo_sessions_oomd_value() {
+    "$1" show "user@${UID}.service" -P ManagedOOMMemoryPressure 2> /dev/null
+}
+
+# _repo_sessions_write_oomd <src> <dest>: write as root, then read back.
+_repo_sessions_write_oomd() {
+    local _src="$1" _dest="$2"
+    { sudo mkdir -p "$(dirname "${_dest}")" && cat "${_src}" | sudo tee "${_dest}" > /dev/null; } || {
+        log_warn "repo-sessions: cannot write ${_dest}"
+        return 1
+    }
+    cmp -s "${_src}" "${_dest}" || {
+        log_warn "repo-sessions: read-back mismatch for ${_dest}"
+        return 1
+    }
+}
+
+# _repo_sessions_reload_oomd <systemctl>: reload the system manager and confirm
+# that the new value took effect.
+_repo_sessions_reload_oomd() {
+    sudo "$1" daemon-reload || {
+        log_warn "repo-sessions: sudo systemctl daemon-reload failed"
+        return 1
+    }
+    [[ "$(_repo_sessions_oomd_value "$1")" == "auto" ]] || {
+        log_warn "repo-sessions: ManagedOOMMemoryPressure of user@${UID}.service is still not auto"
+        return 1
+    }
+}
+
+# _repo_sessions_stop_oomd <repo root>: Ubuntu's package lets systemd-oomd end
+# whole sessions. Undo that setting, only where the packaged file exists.
+_repo_sessions_stop_oomd() {
+    local _src="$1/config/systemd/user-no-pressure-kill.conf" _dropin _stock _systemctl
+    # All three reach `sudo` or decide whether it runs: _bats_seam ignores them
+    # outside bats, so an exported seam never chooses what runs as root.
+    _systemctl="$(_bats_seam "${_SYSTEMCTL_BIN:-}" systemctl)"
+    _dropin="$(_bats_seam "${_OOMD_DROPIN:-}" /etc/systemd/system/user@.service.d/50-no-pressure-kill.conf)"
+    _stock="$(_bats_seam "${_OOMD_STOCK:-}" /usr/lib/systemd/system/user@.service.d/10-oomd-user-service-defaults.conf)"
+    if [[ ! -e "${_stock}" ]]; then
+        printf 'systemd-oomd: skipped (no packaged setting for user@.service)\n'
+        return 0
+    fi
+    if _dry_run_active; then
+        printf '[DRY RUN] would write %s with sudo and reload the system manager, if needed\n' "${_dropin}"
+        return 0
+    fi
+    if ! cmp -s "${_src}" "${_dropin}"; then
+        _repo_sessions_write_oomd "${_src}" "${_dropin}" || return 1
+    elif [[ "$(_repo_sessions_oomd_value "${_systemctl}")" == "auto" ]]; then
+        return 0
+    fi
+    # Reached after a write, or when an earlier reload never happened.
+    _repo_sessions_reload_oomd "${_systemctl}" || return 1
+}
+
 _repo_sessions_install_macos() {
     local _root="$1"
     _repo_sessions_link "${_root}/bin/home-lan-probe" \
@@ -83,10 +149,15 @@ _repo_sessions_install_linux() {
         return 1
     }
 
+    _repo_sessions_limit_scopes "${_root}" || return 1
+
     run_cmd "${_systemctl}" --user daemon-reload || {
         log_warn "repo-sessions: systemctl --user daemon-reload failed"
         return 1
     }
+    # Before the early return below: an enabled unit does not mean this is done.
+    _repo_sessions_stop_oomd "${_root}" || return 1
+
     # Already enabled is a no-op, so a second run changes nothing.
     # Keyed on the word: `enabled-runtime` also exits 0 but does not survive a reboot.
     [[ "$("${_systemctl}" --user is-enabled repo-sessions.service 2> /dev/null)" == "enabled" ]] && return 0
@@ -193,6 +264,77 @@ _doctor_repo_sessions_rex_arm() {
     return 0
 }
 
+# A quarter of this machine's RAM in bytes: what MemoryMax=25% should come to.
+_repo_sessions_quarter_ram() {
+    local _key _kb _unit
+    while read -r _key _kb _unit; do
+        [[ "${_key}" == "MemTotal:" ]] || continue
+        printf '%s' "$((_kb * 1024 / 4))"
+        return 0
+    done 2> /dev/null < "${_PROC_ROOT:-/proc}/meminfo"
+    return 1
+}
+
+# _repo_sessions_limit_ok <`systemctl show` output> <quarter of RAM in bytes>.
+# Read by name: systemd prints the properties in its own order.
+_repo_sessions_limit_ok() {
+    local _key _value _max="" _swap="" _policy="" _off
+    while IFS='=' read -r _key _value; do
+        case "${_key}" in
+            MemoryMax) _max="${_value}" ;;
+            MemorySwapMax) _swap="${_value}" ;;
+            OOMPolicy) _policy="${_value}" ;;
+        esac
+    done <<< "$1"
+    [[ "${_policy}" == "continue" && "${_swap}" == "8589934592" && "${_max}" =~ ^[0-9]+$ ]] || return 1
+    # Within 1%: systemd rounds the percentage to whole pages.
+    _off=$((_max - $2))
+    ((${_off#-} * 100 <= $2))
+}
+
+# Warns about running tmux scopes without the limit, and about sessions without a
+# scope. Not standalone: like the Rex arm it reads _systemctl, _tmux, _backend and
+# _dirs of _doctor_check_repo_sessions and updates _issues through dynamic scope.
+_doctor_repo_sessions_scopes() {
+    local _list _unit _rest _props _quarter _dir _wrong="" _found=0
+    _quarter="$(_repo_sessions_quarter_ram)" || _quarter=0
+    _list="$("${_systemctl}" --user list-units --type=scope --state=running --plain --no-legend 'tmux-spawn-*.scope' 2> /dev/null)" || {
+        doctor_warn "repo-sessions" "cannot list tmux scopes — run: systemctl --user list-units --type=scope"
+        _issues=$((_issues + 1))
+        return 0
+    }
+    while read -r _unit _rest; do
+        [[ -n "${_unit}" ]] || continue
+        if _props="$("${_systemctl}" --user show "${_unit}" -p ActiveState -p MemoryMax -p MemorySwapMax -p OOMPolicy 2> /dev/null)"; then
+            # A scope that ended after the listing has no limit to judge.
+            [[ $'\n'"${_props}"$'\n' == *$'\nActiveState=active\n'* ]] || continue
+        fi
+        _found=1
+        _repo_sessions_limit_ok "${_props}" "${_quarter}" || _wrong="${_wrong:+${_wrong}, }${_unit}"
+    done <<< "${_list}"
+    if [[ -n "${_wrong}" ]]; then
+        doctor_warn "repo-sessions" "memory limit wrong on: ${_wrong} — run: ./setup_env.sh -t setup_user"
+        _issues=$((_issues + 1))
+    fi
+    # Only tmux makes these scopes, so a Rex host has none to miss.
+    [[ "${_found}" -eq 0 && "${_backend}" == "tmux" ]] || return 0
+    for _dir in "${_dirs[@]}"; do
+        "${_tmux}" has-session -t "=${_dir##*/}" 2> /dev/null || continue
+        doctor_warn "repo-sessions" "no tmux-spawn scope found, so no session has a memory limit"
+        _issues=$((_issues + 1))
+        return 0
+    done
+}
+
+# Memory arm of the doctor check, on either backend. Dynamic scope as above.
+_doctor_repo_sessions_memory_arm() {
+    _doctor_repo_sessions_scopes
+    [[ "$("${_systemctl}" is-active systemd-oomd 2> /dev/null)" == "active" ]] || return 0
+    [[ "$(_repo_sessions_oomd_value "${_systemctl}")" == "auto" ]] && return 0
+    doctor_warn "repo-sessions" "systemd-oomd can end whole sessions — run: ./setup_env.sh -t setup_user"
+    _issues=$((_issues + 1))
+}
+
 _doctor_check_repo_sessions() {
     local _entry _dir _name _missing="" _issues=0 _backend _pids _n _pid _cg
     local _notlive="" _dups="" _outside="" _seen=" " _dupnames=" " _host
@@ -288,6 +430,7 @@ _doctor_check_repo_sessions() {
             _issues=$((_issues + 1))
             ;;
     esac
+    _doctor_repo_sessions_memory_arm
 
     [[ "${_issues}" -eq 0 ]] && doctor_pass "repo-sessions: unit enabled, sessions present"
     return 0
