@@ -32,6 +32,8 @@ Options:
 
 Exit codes:
   0  everything synced cleanly
+  1  bad option, or refused: Claude Code started this shell and
+     DOTFILES_AGENT_RUN holds no reason (10 characters or more)
   2  completed, but one or more repos/targets were skipped (see warnings above)
 USAGE
 }
@@ -83,6 +85,8 @@ sync_git_repos_main() {
         ;;
     esac
   done
+
+  _agent_run_allowed "sync_git_repos.sh" || return 1
 
   local _rc=0
 

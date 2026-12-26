@@ -438,3 +438,23 @@ _make_decoy() {
   [ "$status" -eq 2 ]
   [[ "$output" == *"git-repos: syncing ${CLONE}"* ]]
 }
+
+@test "sync_git_repos refuses in a Claude shell and pushes nothing" {
+  local _base="${TESTDIR}/agent-base" _before
+  mkdir -p "${_base}"
+  git clone -q "${ORIGIN}" "${_base}/repo"
+  git -C "${_base}/repo" commit -q --allow-empty -m unpushed
+  _before="$(git -C "${ORIGIN}" rev-parse master)"
+  unset DOTFILES_AGENT_RUN
+  export CLAUDECODE=1 _OVERRIDE_PERSONAL_GITREPOS="${_base}"
+  export _OVERRIDE_STATE_LEDGER_DIR="${TESTDIR}/no-ledger"
+  run sync_git_repos
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"git-repos sync refused"* ]]
+  [ "$(git -C "${ORIGIN}" rev-parse master)" = "${_before}" ]
+  # The same fixture does push once a reason is given.
+  export DOTFILES_AGENT_RUN="fixture repositories only"
+  run sync_git_repos
+  [ "$status" -eq 0 ]
+  [ "$(git -C "${ORIGIN}" rev-parse master)" != "${_before}" ]
+}

@@ -19,6 +19,12 @@ if ! declare -f _dry_run_active >/dev/null 2>&1; then
   _dry_run_active() { return 0; }
 fi
 
+# _agent_run_allowed is normally provided by lib/helpers.sh too. Without that file
+# the dry-run fallback above already stops every write, so there is nothing to refuse.
+if ! declare -f _agent_run_allowed >/dev/null 2>&1; then
+  _agent_run_allowed() { return 0; }
+fi
+
 # git with the four repo-location variables stripped. git -C does not override
 # an inherited GIT_DIR (see shell.md), and a hook or worktree parent exports
 # one, which would point every fetch, status and push below at that repo.
@@ -126,6 +132,8 @@ _git_sync_one_repo() {
 }
 
 sync_git_repos() {
+  _agent_run_allowed "git-repos sync" || return 1
+
   local _had_warning=0
   local _repo
   local _base="${_OVERRIDE_PERSONAL_GITREPOS:-${PERSONAL_GITREPOS:-}}"

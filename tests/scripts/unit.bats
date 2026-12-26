@@ -565,6 +565,20 @@ teardown() {
   grep -q "^rsync " "${MOCK_CALLS_FILE}"
 }
 
+@test "sync_git_repos.sh exits 1 in a Claude shell and syncs nothing" {
+  export MOCK_HOSTNAME_OUTPUT=studio
+  export MOCK_CALLS_FILE="${BATS_TEST_TMPDIR}/mock_calls"
+  export HOME="${BATS_TEST_TMPDIR}"
+  mkdir -p "${HOME}/git-repos/personal"
+  : > "${MOCK_CALLS_FILE}"
+  run env -u DOTFILES_AGENT_RUN CLAUDECODE=1 bash "${REPO_ROOT}/scripts/sync_git_repos.sh" --legacy-only
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"sync_git_repos.sh refused"* ]]
+  ! command grep -q '^rsync ' "${MOCK_CALLS_FILE}" || return 1
+  run env -u DOTFILES_AGENT_RUN CLAUDECODE=1 bash "${REPO_ROOT}/scripts/sync_git_repos.sh" --help
+  [ "$status" -eq 0 ]
+}
+
 # ── pre-commit-hook.sh ────────────────────────────────────────────────────────
 
 @test "pre-commit-hook.sh is executable" {

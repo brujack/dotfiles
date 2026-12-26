@@ -75,6 +75,32 @@ _dry_run_active() {
   esac
 }
 
+# _agent_run_allowed <what>
+# Refuses <what> in a shell that Claude Code started, unless this is a dry run or
+# the caller gives a reason. An agent testing a change twice ran the real thing by
+# hand (2026-07-18 the sync script, 2026-08-23 a whole update): real pushes and
+# `rsync --delete` to other machines. Claude Code sets CLAUDECODE and a script it
+# starts inherits it; the bats suite clears it (tests/helpers/suite_isolation.bash)
+# because it brings its own isolation. ssh does not carry it, so an update started
+# on another machine is not covered. This stops accidents, not a false reason.
+_agent_run_allowed() {
+  local _what="$1" _reason="${DOTFILES_AGENT_RUN:-}"
+  [[ -n "${CLAUDECODE:-}" ]] || return 0
+  _dry_run_active && return 0
+  _reason="${_reason//[[:space:]]/ }"
+  # Ten characters that are not blanks: a flag such as "1" or "yes" is no reason.
+  if [[ "${_reason// /}" =~ ^.{10} ]]; then
+    printf '%s runs for real from a Claude shell: %s\n' "${_what}" "${_reason}"
+    return 0
+  fi
+  {
+    printf '%s refused: Claude Code started this shell, and this is the real thing: it changes this machine and can push to others.\n' "${_what}"
+    printf 'To test a change, use the bats suite. --dry-run pushes nothing, but still installs packages.\n'
+    printf "If the operator asked for the real run: DOTFILES_AGENT_RUN='<reason, 10 characters or more>' <command>\n"
+  } >&2
+  return 1
+}
+
 run_cmd() {
   if _dry_run_active; then
     printf "[DRY RUN] %s\n" "$*"

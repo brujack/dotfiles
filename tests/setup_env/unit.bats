@@ -1,5 +1,7 @@
 #!/usr/bin/env bats
 
+bats_require_minimum_version 1.5.0
+
 setup() {
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   source "${REPO_ROOT}/tests/helpers/common.bash"
@@ -861,6 +863,70 @@ STUB
 @test "run_update is defined after sourcing setup_env" {
   declare -f run_update &>/dev/null
   [ "$?" -eq 0 ]
+}
+
+# ── _agent_run_allowed ────────────────────────────────────────────────────────
+# Claude Code sets CLAUDECODE in the shells it starts, and a script written there
+# inherits it. suite_isolation.bash clears it for the suite, so these set it.
+
+@test "_agent_run_allowed is silent and allows a shell Claude did not start" {
+  unset CLAUDECODE DOTFILES_AGENT_RUN
+  run _agent_run_allowed "the update"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  export CLAUDECODE=""
+  run _agent_run_allowed "the update"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "_agent_run_allowed refuses in a Claude shell and names the way through" {
+  unset DOTFILES_AGENT_RUN
+  export CLAUDECODE=1
+  run --separate-stderr _agent_run_allowed "the update"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"the update refused"* ]]
+  [[ "$stderr" == *"DOTFILES_AGENT_RUN="* ]]
+  [[ "$stderr" == *"--dry-run"* ]]
+}
+
+@test "_agent_run_allowed takes a reason of 10 characters or more, and prints it" {
+  export CLAUDECODE=1 DOTFILES_AGENT_RUN="123456789"
+  run _agent_run_allowed "the update"
+  [ "$status" -eq 1 ]
+  export DOTFILES_AGENT_RUN="          "
+  run _agent_run_allowed "the update"
+  [ "$status" -eq 1 ]
+  export DOTFILES_AGENT_RUN="1234567890"
+  run _agent_run_allowed "the update"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"the update"*"1234567890"* ]]
+}
+
+@test "_agent_run_allowed lets a dry run through in a Claude shell" {
+  unset DOTFILES_AGENT_RUN
+  export CLAUDECODE=1 DRY_RUN=1
+  run _agent_run_allowed "the update"
+  [ "$status" -eq 0 ]
+  export DRY_RUN=0
+  run _agent_run_allowed "the update"
+  [ "$status" -eq 1 ]
+}
+
+@test "run_update refuses in a Claude shell before it does anything" {
+  # The first step is replaced and stops the run, so a missing guard is inert here.
+  _dotfiles_run_tmpdir_setup() { printf 'FIRST-STEP\n'; return 1; }
+  unset DOTFILES_AGENT_RUN
+  export CLAUDECODE=1
+  run run_update
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"-t update refused"* ]]
+  [[ "$output" != *"FIRST-STEP"* ]]
+  export DOTFILES_AGENT_RUN="asked to update this machine"
+  run run_update
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"FIRST-STEP"* ]]
 }
 
 # ── _dry_run_active ───────────────────────────────────────────────────────────

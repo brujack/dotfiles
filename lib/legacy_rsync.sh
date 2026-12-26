@@ -9,6 +9,12 @@ if ! declare -f _dry_run_active >/dev/null 2>&1; then
   _dry_run_active() { return 0; }
 fi
 
+# _agent_run_allowed is normally provided by lib/helpers.sh too. Without that file
+# the dry-run fallback above already stops every write, so there is nothing to refuse.
+if ! declare -f _agent_run_allowed >/dev/null 2>&1; then
+  _agent_run_allowed() { return 0; }
+fi
+
 # The Studio is studio wired and studio-1 on wifi (config/profiles.sh).
 _is_legacy_sync_host() {
   case "$(hostname -s)" in
@@ -22,6 +28,8 @@ sync_legacy_dirs() {
     log_info "legacy-rsync: not studio, skipping"
     return 0
   fi
+
+  _agent_run_allowed "legacy-rsync" || return 1
 
   if _dry_run_active; then
     printf "[DRY RUN] rsync -ar --delete to workstation, laptop-1, ratna\n"
