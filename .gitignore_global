@@ -18,3 +18,6 @@
 __pycache__/
 *.pyc
 *.pyo
+
+# Claude Code adds this line itself, through the ~/.gitignore_global link.
+**/.claude/.cc-writes/
