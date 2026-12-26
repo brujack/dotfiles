@@ -25,6 +25,16 @@ EOF
   mkdir -p "${_OVERRIDE_AI_CONFIG_ROOT}/.claude/scripts"
   : > "${_OVERRIDE_AI_CONFIG_ROOT}/.claude/scripts/renovate_held_check.py"
   : > "${_OVERRIDE_AI_CONFIG_ROOT}/.claude/scripts/ledger_drift_check.sh"
+  : > "${_OVERRIDE_AI_CONFIG_ROOT}/.claude/scripts/security_alert_check.py"
+}
+
+# _plist_values <agent name> <key>: every value under <key>, one per line. Each
+# test names the minute, day and arguments it expects, so a swapped or default
+# argument cannot pass as "a plist exists".
+_plist_values() {
+  sed -n "/<key>$2<\/key>/,/<\/dict>\|<\/array>/p" \
+    "${_RHN_AGENT_DIR}/com.brucejackson.$1.plist" \
+    | sed -n -e 's|.*<string>\(.*\)</string>.*|\1|p' -e 's|.*<key>\(.*\)</key><integer>\(.*\)</integer>.*|\1=\2|p'
 }
 
 @test "installs the agent on the studio profile" {
@@ -212,13 +222,45 @@ EOF
   [ -f "${_RHN_AGENT_DIR}/com.brucejackson.renovate-held.plist" ]
 }
 
-@test "run_setup_user wires both cadence agents (call-site regression guard)" {
+@test "the security-alert agent runs its detector on Mondays at 09:14, on both studio names" {
+  export PROFILE="mac_workstation"
+  local _h
+  for _h in studio studio-1; do
+    rm -f "${_RHN_AGENT_DIR}"/*.plist
+    HOSTNAME_SHORT="${_h}" run install_security_alert_agent
+    [ "$status" -eq 0 ]
+    [ "$(_plist_values security-alert StartCalendarInterval)" = $'Weekday=1\nHour=9\nMinute=14' ]
+    [ "$(_plist_values security-alert ProgramArguments | tail -n 3)" = \
+      "${REPO_ROOT}/scripts/cadence-notify.sh"$'\nsecurity-alert\n'"${_OVERRIDE_AI_CONFIG_ROOT}/.claude/scripts/security_alert_check.py" ]
+  done
+}
+
+@test "the three cadence agents run at three different minutes" {
+  export PROFILE="mac_workstation" HOSTNAME_SHORT="studio"
+  install_renovate_held_agent
+  install_ledger_drift_agent
+  install_security_alert_agent
+  [[ "$(_plist_values renovate-held StartCalendarInterval)" == *"Minute=7" ]]
+  [[ "$(_plist_values ledger-drift StartCalendarInterval)" == *"Minute=21" ]]
+  [[ "$(_plist_values security-alert StartCalendarInterval)" == *"Minute=14" ]]
+}
+
+@test "install_security_alert_agent is a no-op on a non-cadence host" {
+  export PROFILE="personal_laptop" HOSTNAME_SHORT="laptop"
+  run install_security_alert_agent
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -f "${_RHN_AGENT_DIR}/com.brucejackson.security-alert.plist" ]
+}
+
+@test "run_setup_user wires every cadence agent (call-site regression guard)" {
   # install_ledger_drift_agent was defined in f6bfe54 but its call site in
   # run_setup_user was never added. The doctor check
   # _doctor_check_ledger_drift_cadence is already wired into run_doctor, so on
   # the Studio the check would permanently fail and the remedy
   # (setup_env.sh -t setup_user) would not fix it.
   command grep -q 'install_ledger_drift_agent' "${REPO_ROOT}/lib/workflows.sh"
+  command grep -q '^ *install_security_alert_agent' "${REPO_ROOT}/lib/workflows.sh"
 }
 
 @test "install seeds a pending heartbeat when none exists, carrying the bound" {

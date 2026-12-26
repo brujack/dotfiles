@@ -551,3 +551,38 @@ _detector_stderr() {  # $1 = exit code, $2 = stderr line, $3... = stdout lines
   run ! command grep -q 'fixture-after-byte' "${_RHN_NTFY_LOG}"
 }
 
+# _assert_named: the run printed at least one error line, and every one starts
+# with the running job's own name.
+_assert_named() {
+  [ -s "${BATS_TEST_TMPDIR}/err" ]
+  run ! command grep -v '^security-alert: ' "${BATS_TEST_TMPDIR}/err"
+}
+
+@test "every error line names the job that is running" {
+  _detector 1 "a finding"
+  local _err="${BATS_TEST_TMPDIR}/err"
+
+  NTFY_URL="" bash "${SCRIPT}" security-alert "${_RHN_DETECTOR}" 2> "${_err}" || true
+  command grep -q 'no channel' "${_err}"
+  _assert_named
+
+  NTFY_USER="" bash "${SCRIPT}" security-alert "${_RHN_DETECTOR}" 2> "${_err}" || true
+  command grep -q 'credential missing' "${_err}"
+  _assert_named
+
+  NTFY_PASSWORD=$'a\nb' bash "${SCRIPT}" security-alert "${_RHN_DETECTOR}" 2> "${_err}" || true
+  command grep -q 'newline' "${_err}"
+  _assert_named
+
+  _RHN_CURL_BIN=false bash "${SCRIPT}" security-alert "${_RHN_DETECTOR}" 2> "${_err}" || true
+  command grep -q 'delivery failed' "${_err}"
+  _assert_named
+
+  bash "${SCRIPT}" security-alert /nonexistent/detector 2> "${_err}" || true
+  command grep -q 'not executable' "${_err}"
+  _assert_named
+
+  _RHN_MKTEMP=false bash "${SCRIPT}" security-alert "${_RHN_DETECTOR}" 2> "${_err}" || true
+  command grep -q 'temp file' "${_err}"
+  _assert_named
+}

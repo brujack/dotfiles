@@ -563,6 +563,29 @@ gh pr create
 # CI runs → auto-merges on green
 ```
 
+### Security updates that are waiting
+
+The Studio checks every fleet repo on Mondays at 09:14 and sends one phone message when security
+updates are waiting ([design](docs/superpowers/specs/2026-12-25-monday-security-alert-design.md)).
+No message normally means that nothing is waiting. Each line ends with a link:
+
+- `<repo>#<number>  …  security PR  …`: Renovate opened a PR. Merge it by hand once CI is green.
+- `<repo>  …  <severity>  <package>  …`: GitHub knows a fixed version. Without a PR in the same
+  message, update the package in that repo's lock file. When you accept the risk, or the fix cannot
+  be installed, dismiss the alert on GitHub; until then it comes back every Monday.
+- `INCOMPLETE`: the check could not read everything; the message names the cause.
+
+A Python security PR in this repo changes only `uv.lock`, so CI stays red until the generated
+requirements files are rendered on its branch, from a worktree of it:
+
+```bash
+b=renovate/pypi-filelock-vulnerability   # the PR's branch
+git fetch origin && git worktree add -b "$b" .claude/worktrees/security "origin/$b"
+cd .claude/worktrees/security && make sync-requirements-ci
+git commit -am "chore(deps): render requirements" && git push origin "$b"
+gh pr checks --watch && gh pr merge --squash
+```
+
 ## Testing
 
 Uses [BATS](https://github.com/bats-core/bats-core) (Bash Automated Testing System), installed natively.
