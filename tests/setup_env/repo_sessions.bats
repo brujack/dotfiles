@@ -83,8 +83,14 @@ printf 'systemctl %s\n' "$*" >> "${MOCK_CALLS_FILE}"
 [[ -n "${STUB_FAIL_ARGS:-}" && "$*" == *"${STUB_FAIL_ARGS}"* ]] && exit 1
 # systemd-oomd: the value of user@<uid>.service is in oomd_value (`kill` until a
 # system daemon-reload, which oomd_stuck makes useless).
+# Like the real one, `show` answers only for the properties it is asked for: -P prints
+# the bare value, -p prints NAME=value, and an unknown name prints nothing.
+_value="$(cat "${STUB_DIR}/oomd_value" 2>/dev/null || printf 'kill')"
 case "$*" in
-  "show user@"*) cat "${STUB_DIR}/oomd_value" 2>/dev/null || printf 'kill\n'; exit 0 ;;
+  "show user@${UID}.service -P ManagedOOMMemoryPressure") printf '%s\n' "${_value}"; exit 0 ;;
+  "show user@${UID}.service -p ManagedOOMMemoryPressure")
+    printf 'ManagedOOMMemoryPressure=%s\n' "${_value}"; exit 0 ;;
+  "show user@"*) exit 0 ;;
   daemon-reload) [[ -e "${STUB_DIR}/oomd_stuck" ]] || printf 'auto\n' > "${STUB_DIR}/oomd_value"; exit 0 ;;
   "is-active systemd-oomd")
     if [[ -e "${STUB_DIR}/oomd_active" ]]; then printf 'active\n'; exit 0; fi
@@ -93,8 +99,11 @@ case "$*" in
   # a unit without that file is gone, which systemd reports as below with rc 0.
   "--user list-units "*) cat "${STUB_DIR}/scopes" 2>/dev/null; exit 0 ;;
   "--user show "*)
-    cat "${STUB_DIR}/show_$3" 2>/dev/null \
-      || printf 'ActiveState=inactive\nOOMPolicy=\nMemoryMax=infinity\nMemorySwapMax=infinity\n'
+    _all="$(cat "${STUB_DIR}/show_$3" 2>/dev/null \
+      || printf 'ActiveState=inactive\nOOMPolicy=\nMemoryMax=infinity\nMemorySwapMax=infinity\n')"
+    while IFS= read -r _line; do
+      [[ " $* " == *" -p ${_line%%=*} "* ]] && printf '%s\n' "${_line}"
+    done <<< "${_all}"
     exit 0 ;;
 esac
 case "$2" in
@@ -651,13 +660,22 @@ _written() { cmp -s "${OOMD_SRC}" "${_OOMD_DROPIN}"; }
   [ "$(_line_of 'systemctl --user daemon-reload')" -lt "$(_line_of 'sudo tee')" ]
 }
 
-@test "install: a failed oomd step returns 1 and does not enable the unit" {
+@test "install: a failed oomd step returns 1, but the unit is still enabled" {
   export LINUX=1
   _ubuntu_oomd
   : > "${STUB_DIR}/oomd_stuck"
   run install_repo_sessions
   [ "$status" -eq 1 ]
-  run ! grep -q 'systemctl --user enable' "${MOCK_CALLS_FILE}"
+  grep -q 'systemctl --user enable repo-sessions.service' "${MOCK_CALLS_FILE}"
+}
+
+@test "install: a failed oomd step returns 1 also when the unit is enabled already" {
+  export LINUX=1
+  _ubuntu_oomd
+  : > "${STUB_DIR}/oomd_stuck"
+  : > "${STUB_DIR}/enabled"
+  run install_repo_sessions
+  [ "$status" -eq 1 ]
 }
 
 # ── doctor: memory limit ─────────────────────────────────────────────────────

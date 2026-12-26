@@ -119,7 +119,7 @@ _repo_sessions_install_linux() {
         _loginctl="${_LOGINCTL_BIN:-loginctl}"
     fi
     local _unit_dir="${_SYSTEMD_USER_DIR:-${HOME}/.config/systemd/user}"
-    local _linger
+    local _linger _rc=0
 
     _repo_sessions_link "${_root}/bin/repo-session" \
         "${HOME}/.local/bin/repo-session" "repo-session" || return 1
@@ -155,16 +155,18 @@ _repo_sessions_install_linux() {
         log_warn "repo-sessions: systemctl --user daemon-reload failed"
         return 1
     }
-    # Before the early return below: an enabled unit does not mean this is done.
-    _repo_sessions_stop_oomd "${_root}" || return 1
+    # Before the early return below: an enabled unit does not mean this is done. A
+    # failure is reported at the end, so that sessions still start at boot.
+    _repo_sessions_stop_oomd "${_root}" || _rc=1
 
     # Already enabled is a no-op, so a second run changes nothing.
     # Keyed on the word: `enabled-runtime` also exits 0 but does not survive a reboot.
-    [[ "$("${_systemctl}" --user is-enabled repo-sessions.service 2> /dev/null)" == "enabled" ]] && return 0
+    [[ "$("${_systemctl}" --user is-enabled repo-sessions.service 2> /dev/null)" == "enabled" ]] && return "${_rc}"
     run_cmd "${_systemctl}" --user enable repo-sessions.service || {
         log_warn "repo-sessions: systemctl --user enable repo-sessions.service failed"
         return 1
     }
+    return "${_rc}"
 }
 
 install_repo_sessions() {
