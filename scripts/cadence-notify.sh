@@ -138,6 +138,10 @@ _rhn_notify() {
         printf "%s: NTFY_USER/NTFY_PASSWORD unset — credential missing, cannot authenticate\n" "$(_rhn_state_name)" >&2
         return 0
     fi
+    # The weekly checks may have a topic of their own: NTFY_TOPIC also carries every
+    # Claude Code notice, and one message a week is lost among those. Shadowed here
+    # and not in _rhn_ntfy_target, which lib/rex_restart.sh shares.
+    local NTFY_TOPIC="${NTFY_WEEKLY_TOPIC:-${NTFY_TOPIC:-}}"
     local _curl="${_RHN_CURL_BIN:-curl}" _target
     _target="$(_rhn_ntfy_target)"
     # --data-raw, never -d: curl's -d OPENS A FILE when the argument begins with
@@ -183,7 +187,8 @@ _rhn_notify() {
     _cred="${_cred//\\/\\\\}"
     _cred="${_cred//\"/\\\"}"
     printf 'user = "%s"\n' "${_cred}" \
-      | "${_curl}" -fsS -K - --data-raw "${_msg}" "${_target}" >/dev/null 2>&1 \
+      | "${_curl}" -fsS -K - -H "Title: Weekly check: $(_rhn_state_name)" -H "Priority: high" \
+          --data-raw "${_msg}" "${_target}" >/dev/null 2>&1 \
         || printf "%s: ntfy delivery failed\n" "$(_rhn_state_name)" >&2
     return 0
 }

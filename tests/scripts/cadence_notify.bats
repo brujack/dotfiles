@@ -17,6 +17,8 @@ setup() {
   # Distinctive, not "p": _rhn_redact replaces the password value wherever it
   # occurs, so a one-letter password would eat unrelated message text.
   export NTFY_TOPIC="t" NTFY_USER="u" NTFY_PASSWORD="fixture-setup-value"
+  # A developer shell exports it from config/local.sh.
+  unset NTFY_WEEKLY_TOPIC
   # At setup scope, not per-test. _rhn_load_channel falls back to
   # REPO_ROOT/config/local.sh when this is unset, and that file exists untracked
   # on any provisioned machine with a live NTFY_URL -- so any case that unsets
@@ -377,6 +379,37 @@ EOF2
   run bash "${SCRIPT}" "${NAME}" "${_RHN_DETECTOR}"
   command grep -q 'https://ntfy.invalid/preset' "${_RHN_NTFY_LOG}"
   run ! command grep -q 'preset/mytopic' "${_RHN_NTFY_LOG}"
+}
+
+@test "NTFY_WEEKLY_TOPIC from the config replaces NTFY_TOPIC for the weekly checks" {
+  local _cfg="${BATS_TEST_TMPDIR}/local.sh"
+  printf 'export NTFY_URL="https://ntfy.invalid"\nexport NTFY_TOPIC="chatty"\nexport NTFY_WEEKLY_TOPIC="weekly"\nexport NTFY_USER="u"\nexport NTFY_PASSWORD="p"\n' > "${_cfg}"
+  export _RHN_LOCAL_CFG="${_cfg}"
+  unset NTFY_URL NTFY_TOPIC NTFY_USER NTFY_PASSWORD
+  _detector 1 'x#1  1d  major  y'
+  run bash "${SCRIPT}" "${NAME}" "${_RHN_DETECTOR}"
+  [ "$status" -eq 1 ]
+  command grep -q 'https://ntfy.invalid/weekly$' "${_RHN_NTFY_LOG}"
+  run ! command grep -q 'chatty' "${_RHN_NTFY_LOG}"
+}
+
+@test "an empty NTFY_WEEKLY_TOPIC falls back to NTFY_TOPIC" {
+  export NTFY_URL="https://ntfy.invalid" NTFY_TOPIC="chatty" NTFY_WEEKLY_TOPIC=""
+  _detector 1 'x#1  1d  major  y'
+  run bash "${SCRIPT}" "${NAME}" "${_RHN_DETECTOR}"
+  [ "$status" -eq 1 ]
+  command grep -q 'https://ntfy.invalid/chatty$' "${_RHN_NTFY_LOG}"
+}
+
+@test "a finding and an incomplete run both carry a title and high priority" {
+  local _rc
+  for _rc in 1 2; do
+    : > "${_RHN_NTFY_LOG}"
+    _detector "${_rc}" 'x#1  1d  major  y'
+    run bash "${SCRIPT}" "${NAME}" "${_RHN_DETECTOR}"
+    [ "$status" -eq "${_rc}" ] || return 1
+    command grep -q -- '-H Title: Weekly check: renovate-held -H Priority: high' "${_RHN_NTFY_LOG}" || return 1
+  done
 }
 
 @test "missing credentials are reported distinctly from a missing channel" {

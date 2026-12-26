@@ -22,6 +22,10 @@
 # Topic name is your private channel — pick something non-guessable.
 # Subscribe on iOS/macOS via the ntfy app pointing at https://ntfy.conecrazy.ca
 # export NTFY_TOPIC="claude-XXXXXXXX"
+# Optional: a topic for the weekly checks alone (scripts/cadence-notify.sh), so they are not lost
+# among the Claude Code notices. Unset, they use NTFY_TOPIC. The ntfy server must grant
+# NTFY_USER access to it first, or every weekly message is refused with 403.
+# export NTFY_WEEKLY_TOPIC="weekly-XXXXXXXX"
 # export NTFY_URL="https://ntfy.conecrazy.ca"  # default; override if needed
 # export NTFY_USER="bruce"
 # export NTFY_PASSWORD=""  # ntfy user password; required when auth-default-access: deny-all
