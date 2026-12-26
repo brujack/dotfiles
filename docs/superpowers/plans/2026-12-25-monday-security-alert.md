@@ -1,5 +1,9 @@
 # Monday Security Alert Implementation Plan
 
+> **Status: DONE** — merged as ai-config#446 (16728105) and dotfiles#593 (adb4e6c4), 2026-12-26 UTC.
+> Installed on the Studio the same evening: the job, started by launchd, reported `clean` with exit
+> code 0. A marked test finding was sent through the same script. First scheduled run: Monday 2026-12-28 at 09:14.
+
 spec: docs/superpowers/specs/2026-12-25-monday-security-alert-design.md
 
 > **For agentic workers:** implement task by task, tests first. Steps use checkbox (`- [ ]`) syntax.
