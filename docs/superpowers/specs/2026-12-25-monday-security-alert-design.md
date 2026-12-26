@@ -1,7 +1,8 @@
 # Monday phone alert for security updates that are waiting
 
 - **Date:** 2026-12-25
-- **Status:** Draft, revised after review round 2; not yet approved
+- **Status:** Approved
+- **Approved:** 2026-12-25
 - **Repos:** ai-config (detector) and dotfiles (schedule, status check, README)
 
 ## Problem
@@ -182,10 +183,10 @@ Report: [round1.md](2026-12-25-monday-security-alert-design.external-review/roun
 
 | finding | disposition | evidence | reviewer verdict | operator (Step 9) |
 | ------- | ----------- | -------- | ---------------- | ----------------- |
-| F1.1 | Fixed | V4 uses 14 days, one stated population and grouping, and lists held-back packages separately; baseline recounted as 5 of 24; R13 adds the dated reminder | unjudged | |
-| F1.2 | Fixed | R8 reports a rejected or missing login at once. Confirmed with gh 2.108.0 on Linux: a bad token gives rc 1 with `"status":"401"` on stdout, no network gives rc 1 with empty stdout | unjudged | |
-| F1.3 | Fixed | R5 requires one stderr line naming the cause for each exit 2 | unjudged | |
-| F1.4 | Fixed | "What silence means" lists all four cases | unjudged | |
-| F1.5 | Fixed | R11 closes the Backlog row; R12 covers the ai-config knowledge entry | unjudged | |
+| F1.1 | Fixed | V4 uses 14 days, one stated population and grouping, and lists held-back packages separately; baseline recounted as 5 of 24; R13 adds the dated reminder | unjudged | approved as fixed, 2026-12-25 |
+| F1.2 | Fixed | R8 reports a rejected or missing login at once. Confirmed with gh 2.108.0 on Linux: a bad token gives rc 1 with `"status":"401"` on stdout, no network gives rc 1 with empty stdout | unjudged | approved as fixed, 2026-12-25 |
+| F1.3 | Fixed | R5 requires one stderr line naming the cause for each exit 2 | unjudged | approved as fixed, 2026-12-25 |
+| F1.4 | Fixed | "What silence means" lists all four cases | unjudged | approved as fixed, 2026-12-25 |
+| F1.5 | Fixed | R11 closes the Backlog row; R12 covers the ai-config knowledge entry | unjudged | approved as fixed, 2026-12-25 |
 
 Stopped: reviewer recommended stopping in round 1
