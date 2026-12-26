@@ -111,7 +111,7 @@ _doctor_check_cadence() {
     # green doctor would collapse them again.
     if [[ "${_result}" == "incomplete" ]]; then
         doctor_fail "${_cname} cadence" \
-            "last run ${_age}d ago was incomplete — could not determine held majors"
+            "last run ${_age}d ago was incomplete — could not determine an answer"
         return 1
     fi
 
@@ -126,14 +126,13 @@ _doctor_check_cadence() {
 
 # --- LaunchAgent install -------------------------------------------------
 #
-# Studio-only, and that is not arbitrary. The check is FLEET-wide -- it queries
-# all nine repos -- so a second machine running it produces duplicate pushes for
-# the same held PR, which is the fastest way to train the operator to mute the
+# Studio-only, and that is not arbitrary. The checks cover the whole
+# fleet, so a second machine running it produces duplicate pushes for
+# the same finding, which is the fastest way to train the operator to mute the
 # channel. One runner is correct; the Studio is always up.
 
-# Two agents share one installer and one plist template. Two call sites is the
-# threshold that justifies the abstraction; a single one would be the
-# premature-helper anti-pattern maintainability.md names.
+# Every cadence agent shares one installer and one plist template, and runs on
+# Mondays at 09:<minute>. Give each its own minute so that they do not collide.
 
 _rhn_agent_dir()      { printf '%s' "${_RHN_AGENT_DIR:-${HOME}/Library/LaunchAgents}"; }
 _rhn_launchctl()      { printf '%s' "${_RHN_LAUNCHCTL:-launchctl}"; }
@@ -260,16 +259,27 @@ install_renovate_held_agent() {
 # runs from an enrolled machine"; measured 2026-08-25, no machine ran it --
 # nothing in launchctl or crontab, and one executing invocation fleet-wide (the
 # CI job that says it is not the real one). The machine was enrolled; nothing
-# scheduled it. Minute 21 rather than 7 so the two agents do not collide.
+# scheduled it. Nothing depends on minute 21 but
+# its being free.
 install_ledger_drift_agent() {
     _rhn_is_cadence_host || return 0
     _la_install_agent "ledger-drift" \
         "$(_rhn_ai_config_root)/.claude/scripts/ledger_drift_check.sh" 21
 }
 
+# Security updates that are waiting: open security PRs and fixable Dependabot
+# alerts. A job of its own because renovate-held lists only held bot PRs, so an
+# alert without a PR never reaches it.
+install_security_alert_agent() {
+    _rhn_is_cadence_host || return 0
+    _la_install_agent "security-alert" \
+        "$(_rhn_ai_config_root)/.claude/scripts/security_alert_check.py" 14
+}
+
 # Named wrappers so run_doctor reads as a list of checks rather than a list of
 # arguments, matching every other _doctor_check_* in lib/helpers.sh.
 _doctor_check_renovate_cadence() { _doctor_check_cadence "renovate-held"; }
 _doctor_check_ledger_drift_cadence() { _doctor_check_cadence "ledger-drift"; }
+_doctor_check_security_alert_cadence() { _doctor_check_cadence "security-alert"; }
 
 [[ "${BASH_SOURCE[0]}" != "${0}" ]] && return 0

@@ -127,7 +127,7 @@ _rhn_notify() {
     local _msg="$1"
     _rhn_load_channel
     if [[ -z "${NTFY_URL:-}" ]]; then
-        printf "renovate-held: NTFY_URL not set, no channel to deliver on\n" >&2
+        printf "%s: NTFY_URL not set, no channel to deliver on\n" "$(_rhn_state_name)" >&2
         return 0
     fi
     # The endpoint requires auth -- anonymous POST measured at 403 -- so absent
@@ -135,7 +135,7 @@ _rhn_notify() {
     # render as the same message. Reporting them alike is how a 403 every week
     # would read as "no channel configured" and never get chased.
     if [[ -z "${NTFY_USER:-}" || -z "${NTFY_PASSWORD:-}" ]]; then
-        printf "renovate-held: NTFY_USER/NTFY_PASSWORD unset — credential missing, cannot authenticate\n" >&2
+        printf "%s: NTFY_USER/NTFY_PASSWORD unset — credential missing, cannot authenticate\n" "$(_rhn_state_name)" >&2
         return 0
     fi
     local _curl="${_RHN_CURL_BIN:-curl}" _target
@@ -168,7 +168,7 @@ _rhn_notify() {
     # defence in depth, not a live exploit.
     case "${NTFY_USER}${NTFY_PASSWORD}" in
         *$'\n'* | *$'\r'*)
-            printf "renovate-held: credential contains a newline — refusing to build a curl config\n" >&2
+            printf "%s: credential contains a newline — refusing to build a curl config\n" "$(_rhn_state_name)" >&2
             return 0
             ;;
     esac
@@ -184,7 +184,7 @@ _rhn_notify() {
     _cred="${_cred//\"/\\\"}"
     printf 'user = "%s"\n' "${_cred}" \
       | "${_curl}" -fsS -K - --data-raw "${_msg}" "${_target}" >/dev/null 2>&1 \
-        || printf "renovate-held: ntfy delivery failed\n" >&2
+        || printf "%s: ntfy delivery failed\n" "$(_rhn_state_name)" >&2
     return 0
 }
 
@@ -204,7 +204,7 @@ run_cadence_notify() {
     _RHN_NAME="${_name}"
 
     if [[ ! -x "${_detector}" ]]; then
-        printf "renovate-held: detector not executable at %s\n" "${_detector}" >&2
+        printf "%s: detector not executable at %s\n" "${_name}" "${_detector}" >&2
         _rhn_write_heartbeat "incomplete" 2 0 || return 1
         _rhn_notify "${_name} INCOMPLETE - cannot determine: detector missing"
         return 2
@@ -239,7 +239,7 @@ run_cadence_notify() {
     # reachable identically on both.
     local _errfile _mktemp="${_RHN_MKTEMP:-mktemp}"
     if ! _errfile="$("${_mktemp}")"; then
-        printf "cadence-notify: cannot create a temp file for the detector's stderr\n" >&2
+        printf "%s: cannot create a temp file for the detector's stderr\n" "${_name}" >&2
         _rhn_write_heartbeat "incomplete" 2 0 || return 1
         _rhn_notify "${_name} INCOMPLETE - cannot determine: no temp file for detector stderr"
         return 2

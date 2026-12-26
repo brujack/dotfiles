@@ -862,6 +862,7 @@ run_doctor() {
   _doctor_check_plugin_node_paths
   _doctor_check_renovate_cadence
   _doctor_check_ledger_drift_cadence
+  _doctor_check_security_alert_cadence
 
   printf "\n=== Summary ===\n"
   printf "%d checks passed, %d failed, %d warnings\n" "${_DOCTOR_PASS}" "${_DOCTOR_FAIL}" "${_DOCTOR_WARN}"

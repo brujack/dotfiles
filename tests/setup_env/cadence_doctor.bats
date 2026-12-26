@@ -195,3 +195,33 @@ _beat() {  # $1 = age in days, $2 = result
   run _doctor_check_renovate_cadence
   [ "$status" -ne 0 ]
 }
+
+@test "the security-alert cadence is judged by its own heartbeat" {
+  _beat 1
+  run _doctor_check_security_alert_cadence
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"security-alert cadence"*"never run"* ]]
+
+  mkdir -p "${_RHN_STATE_DIR}/security-alert"
+  mv "${_RHN_STATE_DIR}/renovate-held/last-run.json" "${_RHN_STATE_DIR}/security-alert/"
+  run _doctor_check_security_alert_cadence
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"PASS"*"security-alert cadence"* ]]
+}
+
+@test "an incomplete run is described without naming another job's subject" {
+  _beat 1 incomplete
+  run _doctor_check_renovate_cadence
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"was incomplete — could not determine an answer"* ]]
+}
+
+@test "run_doctor checks the security-alert cadence" {
+  local _f
+  for _f in $(declare -F | awk '$3 ~ /^_doctor_check_/ {print $3}'); do
+    eval "${_f}() { :; }"
+  done
+  _doctor_check_security_alert_cadence() { printf 'security-alert checked\n'; }
+  run run_doctor
+  [[ "$output" == *"security-alert checked"* ]]
+}

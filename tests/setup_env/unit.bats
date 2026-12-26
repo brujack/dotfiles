@@ -1086,6 +1086,7 @@ EOF
   _doctor_check_brew_links() { :; }
   _doctor_check_renovate_cadence() { :; }
   _doctor_check_ledger_drift_cadence() { :; }
+  _doctor_check_security_alert_cadence() { :; }
   run run_doctor
   [[ "$output" == *", 0 failed, 1 warnings"* ]]
 }
@@ -2707,6 +2708,7 @@ STUB
   _doctor_check_plugin_node_paths() { :; }
   _doctor_check_renovate_cadence()     { :; }
   _doctor_check_ledger_drift_cadence() { :; }
+  _doctor_check_security_alert_cadence() { :; }
   run run_doctor
   [ "$status" -eq 1 ]
   [[ "$output" == *"[FAIL]"*"inotify"*"${_SYSCTL_CONF} missing; next boot: kernel default"* ]]
@@ -2744,6 +2746,7 @@ STUB
   _doctor_check_plugin_node_paths() { :; }
   _doctor_check_renovate_cadence()     { :; }
   _doctor_check_ledger_drift_cadence() { :; }
+  _doctor_check_security_alert_cadence() { :; }
   run run_doctor
   [[ "$output" == *"[WARN]"*"rex"*"run rex-restart from a terminal"* ]]
 }
@@ -2863,6 +2866,7 @@ _inotify_doctor_conf() { printf 'fs.inotify.max_user_instances = %s\n' "$1" > "$
   _doctor_check_plugin_node_paths() { :; }
   _doctor_check_renovate_cadence()     { :; }
   _doctor_check_ledger_drift_cadence() { :; }
+  _doctor_check_security_alert_cadence() { :; }
   run run_doctor
   [ "$status" -eq 0 ]
   [[ "$output" == *"[WARN]"*"inotify"*"value 1024 below live 4096"* ]]
@@ -3195,7 +3199,7 @@ _keys_doctor_conf() { printf '%s = %s\n' "$2" "$3" > "$1"; }
   local _f
   for _f in profile symlinks symlink_roots tools dev_tools login_shell cred_dirs hooks_path versions \
     aws_key_expiry gnu_coreutils pyenv_shims conffile_dist plugin_node_paths \
-    renovate_cadence ledger_drift_cadence inotify_limits; do
+    renovate_cadence ledger_drift_cadence security_alert_cadence inotify_limits; do
     eval "_doctor_check_${_f}() { :; }"
   done
   run run_doctor
@@ -3680,7 +3684,7 @@ _perf_doctor_tee() { printf "    printf 'kernel.perf_event_paranoid = 2\\\\n' | 
   local _f
   for _f in profile symlinks symlink_roots tools dev_tools login_shell cred_dirs hooks_path versions \
     aws_key_expiry gnu_coreutils pyenv_shims conffile_dist plugin_node_paths \
-    renovate_cadence ledger_drift_cadence inotify_limits kernel_keys; do
+    renovate_cadence ledger_drift_cadence security_alert_cadence inotify_limits kernel_keys; do
     eval "_doctor_check_${_f}() { :; }"
   done
   run run_doctor

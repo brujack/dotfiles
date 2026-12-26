@@ -548,7 +548,7 @@ pwsh -Command "Install-Module PSScriptAnalyzer -Force -Scope CurrentUser"
 
 - To clear Dependabot's repo-wide `automated-security-fixes`, call `PUT vulnerability-alerts` first, then `DELETE automated-security-fixes`, never the reverse (the DELETE 422s while alerts are off). → `dotfiles-conventions.md` § `CLAUDE.md budget: Dependency automated-security-fixes ordering`
 
-- Do not assume Python packages get automated update PRs here: Dependabot auto-PRs are off and Renovate manages no Python, so alerts fire with nothing proposing a fix. → `dotfiles-conventions.md` § `CLAUDE.md budget: Dependency Python no update path`
+- Do not assume a Python alert gets a PR here: Dependabot auto-PRs are off, and a Renovate Python security PR needs `make sync-requirements-ci` by hand (README). → `dotfiles-conventions.md` § `CLAUDE.md budget: Dependency Python no update path`
 
 ## Local-Only State
 
