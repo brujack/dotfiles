@@ -1803,7 +1803,7 @@ STUB
 # The default password is built per run so no password-shaped literal sits in the file.
 ntfy_cfg() {
   RR_PW="${2:-pw${BATS_TEST_NUMBER}x${RANDOM}}"
-  printf 'NTFY_URL=https://ntfy.test\nNTFY_TOPIC=rr\nNTFY_USER=%q\nNTFY_PASSWORD=%q\n' "${1:-bruce}" "${RR_PW}" > "${_REX_RESTART_LOCAL_CFG}"
+  printf 'NTFY_URL=https://ntfy.test\nNTFY_TOPIC=rr\nNTFY_WEEKLY_TOPIC=weekly\nNTFY_USER=%q\nNTFY_PASSWORD=%q\n' "${1:-bruce}" "${RR_PW}" > "${_REX_RESTART_LOCAL_CFG}"
   # NTFY_OMIT=<name> leaves that setting out of the file.
   [[ -z ${NTFY_OMIT:-} ]] || sed -i "/^${NTFY_OMIT}=/d" "${_REX_RESTART_LOCAL_CFG}"
 }
