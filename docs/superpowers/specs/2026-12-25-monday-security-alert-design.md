@@ -20,8 +20,8 @@ dotfiles#462 and dotfiles#522 did.
 
 | Fact | Population | Result |
 | --- | --- | --- |
-| Long waits | Dependabot alerts opened since 2026-10-25 in the ten fleet repos, grouped by repo, package and state | 8 of 27 groups had an alert open for more than 7 days: 7.1, 7.2, 16.5, 17.4 (still open), 18.8, 21.7, 24.0 and 27.8 days |
-| Where | those eight | npm packages in ai-devops and brucejacksonconsulting-site, and `cookie` in etch-cli |
+| Long waits | Dependabot alerts with a fixed release opened from 2026-10-25 to 2026-12-25 in the ten fleet repos, grouped by repo and package, names compared ignoring case | 24 groups; 7 had an alert open for more than 7 days and 5 for more than 14: 16.5, 18.8, 21.7, 24.0 and 27.8 days |
+| Where | those five | npm packages in ai-devops and brucejacksonconsulting-site, and `cookie` in etch-cli |
 | Messages under each rule | the same repos' alerts with a fixed release, replayed over 61 mornings from 2026-10-26, assuming each fix existed when its alert opened | every morning: 47 mornings with a message; first three mornings, then Mondays: 26; Mondays only: 9 |
 | Longest Monday message | the same replay | 15 packages |
 | Security PRs since 2026-11-01 | last 200 PRs of each of the ten repos, title holding `[security]` | five; branch ends `-vulnerability`, title ends `[security]`, `is_bot` true on all |
@@ -70,7 +70,8 @@ would look like. The module reuses the fleet list, `gh` runner, bot parser and a
 `renovate_held_check.py`.
 
 The Studio may run a missed job just after waking. The detector first waits for GitHub to answer,
-trying ten times, 30 seconds apart, before it looks at any repo.
+trying ten times, 30 seconds apart, before it looks at any repo. A rejected or missing login is told
+apart from that and reported at once, because waiting does not fix it.
 
 ### 2. Monday job (dotfiles): LaunchAgent `security-alert`
 
@@ -82,10 +83,13 @@ name `renovate-held` or "held majors" whatever job is running; both will name th
 
 A held security PR is also in the `renovate-held` message of the same morning. That is accepted.
 
-**What silence means.** Nothing is waiting, or the message could not be sent at all: if the network
-or the ntfy server stays down, no failure notice can arrive either, and the next try is a week
-later. Doctor on the Studio shows a run that could not tell and a job that stopped, but not a
-message that failed to send.
+**What silence means.** Usually that nothing is waiting. It can also mean:
+
+- the message could not be sent: if the network or the ntfy server stays down, no failure notice
+  can arrive either, and the next try is a week later;
+- the job did not run, which doctor shows, but only when it is run on the Studio;
+- an alert has no fixed release yet;
+- a security PR carries neither marker and has no matching alert.
 
 ### 3. README (dotfiles)
 
@@ -93,7 +97,8 @@ A short section says what to do with a line: merge the PR when there is one, upd
 when there is none, dismiss the alert to accept the risk. It gives the steps for a Python security
 PR: check out its branch in a worktree, `make sync-requirements-ci`, commit, push, and merge by
 hand once CI is green. The CLAUDE.md line that says Renovate manages no Python is corrected: it
-opens Python security PRs.
+opens Python security PRs. So is the knowledge entry it points to, and the Backlog row about these
+PRs is closed with a pointer to this design.
 
 ## Requirements
 
@@ -101,17 +106,19 @@ opens Python security PRs.
 - **R2.** `[ai-config]` It prints one line `<repo>  <age>d  <severity>  <package>  <n> alert(s)  <url>` for every repo and package, names compared ignoring case, holding at least one open Dependabot alert with a fixed release, where severity is the highest among those alerts, `<n>` counts them, age is that of the oldest, and the link is that of the lowest-numbered alert with the highest severity.
 - **R3.** `[ai-config]` R1 lines come first, then R2 lines from critical to low, oldest first within a severity; it prints nothing else on stdout, and does not report alerts without a fixed release or alerts that are not open.
 - **R4.** `[ai-config]` It reads every page of a repo's alerts.
-- **R5.** `[ai-config]` It exits 0 when every query succeeded and nothing was printed, 1 when every query succeeded and something was printed, and 2 when a query failed, a PR listing reached its limit, a severity was not one of low, medium, high and critical, or it crashed; findings made before a failure still print, and 2 wins over 1.
+- **R5.** `[ai-config]` It exits 0 when every query succeeded and nothing was printed, 1 when every query succeeded and something was printed, and 2 when a query failed, a PR listing reached its limit, a severity was not one of low, medium, high and critical, or it crashed; each of these prints one stderr line naming the cause, and the repo when there is one; findings made before a failure still print, and 2 wins over 1.
 - **R6.** `[ai-config]` A repo whose Dependabot alerts are switched off gives exit 2 and the stderr line `<repo>: Dependabot alerts are switched off`, and the other repos are still checked.
 - **R7.** `[ai-config]` It exits 2 and says so on stderr when no repo in the fleet has a Dependabot alert in any state.
-- **R8.** `[ai-config]` Before the first repo it calls GitHub until one call succeeds, at most ten times, 30 seconds apart; after the tenth failure it exits 2 with the stderr line `GitHub not reachable after 10 tries`.
+- **R8.** `[ai-config]` Before the first repo it calls `gh api rate_limit` until one call succeeds, at most ten times, 30 seconds apart; after the tenth failure it exits 2 with the stderr line `GitHub not reachable after 10 tries`; a call that exits 4 or whose answer has `status` `401` ends the wait at once with exit 2 and the stderr line `GitHub login rejected or missing: run gh auth login`.
 - **R9.** `[dotfiles]` `setup_user` installs `com.brucejackson.security-alert` on `studio` and `studio-1` only, running `cadence-notify.sh security-alert <ai-config>/.claude/scripts/security_alert_check.py` on Mondays at 09:14 local time, and doctor checks its status file as it checks the other two jobs.
 - **R10.** `[dotfiles]` Every line `cadence-notify.sh` prints on stderr after it knows the job's name starts with that name instead of `renovate-held`, and doctor's message for an incomplete run says `could not determine an answer` instead of `could not determine held majors`.
-- **R11.** `[dotfiles]` The README says what to do with each kind of line and lists the manual steps for a Python security PR, and CLAUDE.md no longer says that Renovate manages no Python.
+- **R11.** `[dotfiles]` The README says what to do with each kind of line and lists the manual steps for a Python security PR, and CLAUDE.md no longer says that Renovate manages no Python, and the Backlog row `Renovate Python security PRs edit uv.lock without re-rendering` is closed.
+- **R12.** `[ai-config]` The section `CLAUDE.md budget: Dependency Python no update path` of `docs/knowledge/dotfiles-conventions.md` no longer says that Renovate manages no Python.
+- **R13.** `[dotfiles]` The Backlog in `docs/superpowers/README.md` holds a row for the V4 check, dated 2027-03-29.
 - **V1.** Run the detector on the live fleet on a day with at least one open alert that has a fixed release, and compare its output with the open alerts and PRs read by hand.
 - **V2.** Start the installed job once on the Studio through launchd; the status file says `held` or `clean`, not `incomplete`, which shows that the Studio's own login can read the alerts of all ten repos.
 - **V3.** The message of the first run with a finding arrives on the operator's phone with a link that opens, and the operator confirms it.
-- **V4.** On 2027-03-29, count the packages with an alert open for more than 7 days since the start, against 8 of 27 in the two months before; if the share has not fallen, or the operator finds that the message changed nothing, remove the job.
+- **V4.** On 2027-03-29, count the packages with an alert open for more than 14 days, over alerts opened since the first run, with the population and grouping of the "Long waits" row, and list packages held back by another package separately. The baseline is 5 of 24. If the share has not fallen, or the operator finds that the message changed nothing, remove the job.
 - **N1.** The job never merges, labels, closes or dismisses anything.
 - **N2.** No new GitHub token, secret or workflow permission.
 - **N3.** No change to when `renovate-held` or `ledger-drift` run, or to what they report as findings.
@@ -164,3 +171,21 @@ finding by the operator's choice of Mondays; R4 covers pagination.
 The revision after round 2 only removes parts: the daily schedule, the second age limit, the
 template change, the severity tiers and the suppression rule. The three lenses were not run again;
 the external review reads the result.
+
+## External Review
+
+### Round 1 (reviewed at `a78b657285f798cc2f43b96dae93178f55be47b7`)
+
+Report: [round1.md](2026-12-25-monday-security-alert-design.external-review/round1.md)
+
+#### Author response
+
+| finding | disposition | evidence | reviewer verdict | operator (Step 9) |
+| ------- | ----------- | -------- | ---------------- | ----------------- |
+| F1.1 | Fixed | V4 uses 14 days, one stated population and grouping, and lists held-back packages separately; baseline recounted as 5 of 24; R13 adds the dated reminder | unjudged | |
+| F1.2 | Fixed | R8 reports a rejected or missing login at once. Confirmed with gh 2.108.0 on Linux: a bad token gives rc 1 with `"status":"401"` on stdout, no network gives rc 1 with empty stdout | unjudged | |
+| F1.3 | Fixed | R5 requires one stderr line naming the cause for each exit 2 | unjudged | |
+| F1.4 | Fixed | "What silence means" lists all four cases | unjudged | |
+| F1.5 | Fixed | R11 closes the Backlog row; R12 covers the ai-config knowledge entry | unjudged | |
+
+Stopped: reviewer recommended stopping in round 1
