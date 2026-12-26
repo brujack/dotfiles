@@ -83,6 +83,8 @@ MemorySwapMax=16G
 
 **What stays possible:**
 
+- A session that runs two large jobs at once can reach its limit. Two runs of math-proofs' Lean tests need about 54 GiB by a line through two measured points (8.4 GiB, and 0.39 GiB for each of 48 workers, for each run).
+- Near its limit a session gets slower before anything is ended, because the kernel takes back page cache first.
 - Several runaway tmux sessions at once can still fill the machine.
 - Under one limit for all Rex sessions, a runaway can cost another session its larger job: the kernel ends the largest process under the limit.
 - A runaway made of many small processes can cost Claude's own process, of about 0.4 GiB, before the last of them.
@@ -98,7 +100,7 @@ MemorySwapMax=16G
 - **R6.** `README.md` says in the section on repo sessions what both limits are, that files in `/tmp` count where it is a tmpfs, and how a job that needs more is started. An ADR records the decision, the numbers and what stays possible.
 - **V1.** After the merge, on `claude`: every running `tmux-spawn-*.scope` shows a `MemoryMax` of 25% of RAM, a `MemorySwapMax` of 8 GiB and `OOMPolicy=continue`; the Claude processes and the audits' scopes that ran before the reload run after it, with the same process ids. The plan records both.
 - **V2.** After the merge, on `workstation`: `rex.service` shows a `MemoryMax` of 40% of RAM and a `MemorySwapMax` of 16 GiB, with the same `MainPID` and the same Claude process id as before.
-- **V3.** A week after the merge, the plan records `memory.peak` and the `oom_kill` count of every session scope on `claude` and of `rex.service` on `workstation`, and for each kill what was ended. A kill of a legitimate job reopens the numbers.
+- **V3.** A week after the merge, the plan records `max` and `oom_kill` from `memory.events` and `anon` and `shmem` from `memory.stat` of every session scope on `claude` and of `rex.service` on `workstation`, and for each kill what was ended. `memory.peak` does not count as evidence, because it holds page cache. A kill of a legitimate job, or one that the limit slows into its own timeout, reopens the numbers.
 - **V4.** On `claude`, in the scope of the session that does the work, with its limit lowered for the test through `systemctl --user set-property --runtime` to at most 4 GiB above its use: a command that allocates without end is ended, and the session goes on. The plan records the kernel's log line, and that the limit is back at 25%.
 - **N1.** Nothing restarts a session, the tmux server, `repo-sessions.service`, `rex.service` or an audit.
 - **N2.** No limit on other units, on `app.slice`, `user@.service` or `system.slice`, and none on CPU.
