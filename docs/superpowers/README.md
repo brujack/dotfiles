@@ -6,6 +6,7 @@ Master status index for all specs and implementation plans in this directory.
 
 | Status      | Meaning                                                                 |
 | ----------- | ----------------------------------------------------------------------- |
+| 2026-12-25 | none yet | [Limit the memory of Claude sessions](specs/2026-12-25-session-memory-limit-design.md) | Pending (spec in review) |
 | Done        | Implemented and merged to master                                        |
 | In Progress | Currently being implemented                                             |
 | Pending     | Not yet started                                                         |
