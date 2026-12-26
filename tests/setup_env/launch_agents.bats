@@ -32,7 +32,7 @@ EOF
 # test names the minute, day and arguments it expects, so a swapped or default
 # argument cannot pass as "a plist exists".
 _plist_values() {
-  sed -n "/<key>$2<\/key>/,/<\/dict>\|<\/array>/p" \
+  sed -nE "/<key>$2<\/key>/,/<\/(dict|array)>/p" \
     "${_RHN_AGENT_DIR}/com.brucejackson.$1.plist" \
     | sed -n -e 's|.*<string>\(.*\)</string>.*|\1|p' -e 's|.*<key>\(.*\)</key><integer>\(.*\)</integer>.*|\1=\2|p'
 }

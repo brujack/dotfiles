@@ -126,8 +126,8 @@ _doctor_check_cadence() {
 
 # --- LaunchAgent install -------------------------------------------------
 #
-# Studio-only, and that is not arbitrary. The checks are FLEET-wide -- they query
-# every fleet repo -- so a second machine running it produces duplicate pushes for
+# Studio-only, and that is not arbitrary. The checks cover the whole
+# fleet, so a second machine running it produces duplicate pushes for
 # the same finding, which is the fastest way to train the operator to mute the
 # channel. One runner is correct; the Studio is always up.
 
