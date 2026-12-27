@@ -172,6 +172,7 @@ _stub_all_but_pins_and_zizmor() {
   _check_one_pinned_release() { printf '  [OK]       %-12s\n' "$1"; }
   _check_cv_homebrew_install() { printf '  [OK]       brew\n'; }
   _check_one_cargo_version() { printf '  [OK]       %s\n' "$1"; }
+  _check_one_npm_version() { printf '  [OK]       %s\n' "$1"; }
   # shellcheck disable=SC2034 # read by run_check_versions, sourced from setup_env.sh
   CARGO_TOOLS=(foo@1.0.0)
 }
@@ -443,7 +444,7 @@ _zizmor_mock() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"[INFO]"* ]]
   [[ "$output" == *"0 outdated"* ]]
-  [[ "$output" == *"10 OK"* ]]
+  [[ "$output" == *"22 OK"* ]]
   [[ "$output" == *"[OK]       python3      pinned=3.14.8"* ]]
 }
 
@@ -458,7 +459,7 @@ _zizmor_mock() {
   [[ "$output" == *"1 outdated"* ]]
 }
 
-@test "token-refused: go and python3 still run, 7 checks not run" {
+@test "token-refused: go and python3 still run, 13 checks not run" {
   _stub_all_but_pins
   export GITHUB_TOKEN=$'a\nb'
   export GO_DOWNLOAD_FILENAME="go1.27.1.linux-amd64.tar.gz"
@@ -467,8 +468,8 @@ _zizmor_mock() {
   _fetch_python_latest() { printf '3.14.8 3.15.1'; }
   run run_check_versions
   [ "$status" -eq 2 ]
-  [[ "$output" == *"the 7 checks that send it were not run"* ]]
-  [[ "$output" == *"7 not checked"* ]]
+  [[ "$output" == *"the 13 checks that send it were not run"* ]]
+  [[ "$output" == *"13 not checked"* ]]
   [[ "$output" == *"pinned=1.27.1"* ]]
   [[ "$output" == *"pinned=3.14.8"* ]]
   local _warn_ln _last_check_ln _summary_ln

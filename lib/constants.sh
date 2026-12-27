@@ -31,9 +31,8 @@ GITLEAKS_SHA256_DARWIN_ARM64="b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f1
 # read by scripts/refresh-sha256-pins.sh and scripts/verify-release-asset.sh
 GITLEAKS_SHA256_FOR_VER="8.30.1"
 # npm global packages — pinned by exact version at both lib/workflows.sh call sites.
-# Unlike the GitHub-release pins above, these are NOT covered by
-# `./setup_env.sh -t check-versions`: only jscpd publishes GitHub releases matching
-# its npm version. See docs/superpowers/plans/2026-07-29-npm-global-pinning.md.
+# `./setup_env.sh -t check-versions` compares them with the npm registry's latest tag.
+# See docs/superpowers/plans/2026-07-29-npm-global-pinning.md.
 # read by lib/workflows.sh:_require_npm_pins and run_developer_or_ansible
 CONTEXT7_MCP_VER="4.4.4"
 # read by lib/workflows.sh:_require_npm_pins and run_developer_or_ansible

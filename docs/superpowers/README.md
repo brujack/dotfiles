@@ -291,9 +291,7 @@ None open.
 
 | Feature | Notes |
 | --- | --- |
-| npm global pin bump path | The npm pins in `lib/constants.sh` (the block starting `# npm global packages`) are bumped by hand — `./setup_env.sh -t check-versions` cannot cover them. A `FIRECRAWL_CLI_VER` bump also edits `$FirecrawlCliVersion` in `powershell/setup_windows.ps1`; `tests/scripts/windows_npm_pins.bats` fails if the two differ. Measured 2026-07-29: jscpd works (`releases/latest` 5.0.14 matches npm exactly); firecrawl-cli publishes no GitHub releases at all; exa-mcp-server is actively unsafe to wire in — its `--version` starts the MCP server rather than printing a version, so the checker would hang. A fix needs a per-tool version source (npm registry query) rather than the existing GitHub-releases path. |
-| `tflint` and `tfsec` are unreported by `check-versions` | `run_check_versions` and `_doctor_check_dev_tools` both use `TFLINT_VER`/`TFSEC_VER` only to install and to probe, never to compare against upstream — unlike the eight `CARGO_TOOLS` pins, which now get a `_check_one_cargo_version` loop against crates.io. A stale tflint/tfsec pin is surfaced by nothing. Found while documenting ADR-0032. |
-| `check-versions` covers under half the pins | Beyond tflint/tfsec it also skips `SESSION_MANAGER_PLUGIN_VER` (AWS signs it but publishes no checksum), bats, the npm globals, `KUBERNETES_VER`, `NVIDIA_DRIVER_VER`, `VIRTUALBOX_VER` and the `uv` pin in `ci.yml`. The 2026-10-11 sweep (dotfiles#331) found 15 of those stale by hand query; touchpoints in ai-config memory `ai-config-version-pin-bumps-need-no-spec-or-plan`. |
+| `check-versions` leaves four pins out | `KUBERNETES_VER`, `NVIDIA_DRIVER_VER`, `VIRTUALBOX_VER` and `RUSTUP_VER` name a series or have no GitHub release, so each needs its own source to compare with. The coverage test in `tests/setup_env/workflows.bats` lists them as exempt. |
 
 ### P3 — tech-debt
 
