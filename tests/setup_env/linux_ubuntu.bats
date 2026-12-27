@@ -7681,20 +7681,20 @@ _rex_seed_existing() {
   run _rex_server_stale
   [ "$status" -eq 0 ]
   STUB_REX_STATE=inactive run _rex_server_stale
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 2 ]
   STUB_REX_PID=0 run _rex_server_stale
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 2 ]
   STUB_REX_PID=78 run _rex_server_stale
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 2 ]
 }
 
-@test "rex: _rex_server_stale is 1 when systemctl itself fails" {
+@test "rex: _rex_server_stale is 2 when systemctl itself fails" {
   _rex_env
   _rex_server_running 77 "/usr/bin/rex (deleted)"
-  # A well-formed active answer with a failing exit: only the guard on the call yields 1.
+  # A well-formed active answer with a failing exit: only the guard on the call yields 2.
   printf '#!/usr/bin/env bash\nprintf "ActiveState=active\\nMainPID=77\\n"\nexit 1\n' > "${_REX_SYSTEMCTL_BIN}"
   run _rex_server_stale
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 2 ]
 }
 
 @test "rex: stale warning names rex-restart as the remedy, not a bare systemctl restart" {

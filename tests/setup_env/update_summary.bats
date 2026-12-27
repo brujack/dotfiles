@@ -1184,10 +1184,10 @@ _nv_reboot_count() {
 
 # ── _update_record_end default case ──────────────────────────────────────────
 
-@test "_update_record_end: default case reports updated for untracked section" {
+@test "_update_record_end: default case claims no change it did not measure" {
   _update_record_end "cheat.sh" 0
   grep -q "OK" "${_DOTFILES_RUN_TMPDIR}/status_cheat.sh"
-  grep -q "updated" "${_DOTFILES_RUN_TMPDIR}/result_cheat.sh"
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/result_cheat.sh")" = "ran" ]
 }
 
 @test "_update_record_end brew: reports cask-only update when formulae unchanged" {
@@ -1367,23 +1367,23 @@ _stub_run_update_neighbours() {
 }
 
 @test "_update_summary prints a git-hooks row with the literal result production writes, not a fabricated counts string" {
-  # _update_record_end's git-hooks) arm writes "updated" outside --dry-run
+  # _update_record_end's git-hooks) arm writes "checked" outside --dry-run
   # (the dry-run text is pinned by the two _update_record_end git-hooks
   # tests below). The sweep's own "N checked, M
   # updated, G gaps" line goes to log_info (~/.dotfiles-update.log), never
   # into this table -- do NOT restore a counts-string fixture here; that
   # only round-trips a fabricated literal through pre-existing generic
   # rendering code and proves nothing about the git-hooks wiring. Seed
-  # "updated" (what production actually writes) and assert on the
-  # git-hooks row specifically: a bare `[[ "$output" == *"updated"* ]]`
+  # what production writes and assert on the
+  # git-hooks row specifically: a bare `[[ "$output" == *"checked"* ]]`
   # would pass against nearly any other OK section's row too.
-  printf "OK\n" > "${_DOTFILES_RUN_TMPDIR}/status_git-hooks"
-  printf "updated\n" > "${_DOTFILES_RUN_TMPDIR}/result_git-hooks"
+  unset DRY_RUN
+  _update_record_end "git-hooks" 0
   run _update_summary
   [ "$status" -eq 0 ]
   local _row
   _row=$(grep 'git-hooks' <<< "$output")
-  [[ "${_row}" == "[OK]"*"git-hooks"*"updated" ]]
+  [[ "${_row}" == "[OK]"*"git-hooks"*"checked" ]]
 }
 
 @test "_update_record_end git-hooks under DRY_RUN records OK and dry run: install skipped" {
@@ -1393,13 +1393,13 @@ _stub_run_update_neighbours() {
   [ "$(cat "${_DOTFILES_RUN_TMPDIR}/result_git-hooks")" = "dry run: install skipped" ]
 }
 
-@test "_update_record_end git-hooks without DRY_RUN records updated" {
+@test "_update_record_end git-hooks without DRY_RUN records checked" {
   # bats inherits the caller's environment; a DRY_RUN exported by the
   # invoking shell would otherwise turn this into a second dry-run case.
   unset DRY_RUN
   _update_record_end "git-hooks" 0
   [ "$(cat "${_DOTFILES_RUN_TMPDIR}/status_git-hooks")" = "OK" ]
-  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/result_git-hooks")" = "updated" ]
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/result_git-hooks")" = "checked" ]
 }
 
 # ── _update_record_start legacy-rsync ─────────────────────────────────────────

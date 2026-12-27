@@ -182,7 +182,7 @@ teardown() {
   _check_one_cargo_version "cargo-audit" "0.22.1" > /dev/null
   # The mock logs "curl $*", which flattens quoting -- the multi-word
   # User-Agent arrives as several bare words rather than one quoted argument
-  # ("-A dotfiles check-versions (bjackson@pobox.com) ..."). That flattening
+  # ("-A dotfiles check-versions (https://...) ..."). That flattening
   # changes the STRING'S FORM, not its determinism: the flattened form is
   # exactly reproducible, so a literal match on it pins the actual value sent
   # -- not just that -A was followed by some token, which a default-shaped
@@ -193,7 +193,7 @@ teardown() {
   # we intend. No offline test can prove crates.io's server accepts this
   # exact string -- that is a live-network fact, verified manually against
   # the real endpoint (spec Part 3) and unreachable from a mocked suite.
-  grep -qF -- '-A dotfiles check-versions (bjackson@pobox.com)' "${MOCK_CALLS_FILE}"
+  grep -qF -- '-A dotfiles check-versions (https://github.com/brujack/dotfiles)' "${MOCK_CALLS_FILE}"
 }
 
 @test "_check_one_cargo_version requests _CRATES_API, not the live crates.io default" {

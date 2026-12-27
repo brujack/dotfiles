@@ -232,12 +232,33 @@ _settings() { grep -vE '^[[:space:]]*(#|$)' "$1"; }
   [ ! -s "${MOCK_CALLS_FILE}" ]
 }
 
-@test "install: Linux host with an unreadable list gets nothing" {
+@test "install: Linux host with an unreadable list gets nothing and says so" {
   export LINUX=1 REPO_SESSIONS_FILE="${BATS_TEST_TMPDIR}/absent.sh"
   run install_repo_sessions
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 1 ]
+  [[ "${output}" == *"cannot read the session list"*"absent.sh"* ]]
   [ ! -e "${HOME}/.local/bin" ]
   [ ! -s "${MOCK_CALLS_FILE}" ]
+}
+
+@test "install: a session list with a syntax error is not a host without an entry" {
+  export LINUX=1 REPO_SESSIONS_FILE="${BATS_TEST_TMPDIR}/broken.sh"
+  printf 'declare -A REPO_SESSIONS=(\n' > "${REPO_SESSIONS_FILE}"
+  run install_repo_sessions
+  [ "$status" -eq 1 ]
+  [[ "${output}" == *"cannot read the session list"*"broken.sh"* ]]
+  [ ! -e "${HOME}/.local/bin" ]
+}
+
+@test "install: a list that names no host at all is broken too" {
+  export LINUX=1 REPO_SESSIONS_FILE="${BATS_TEST_TMPDIR}/typo.sh"
+  local _body
+  for _body in '' 'declare -A REPO_SESSION=([claude]="dotfiles")'; do
+    printf '%s\n' "${_body}" > "${REPO_SESSIONS_FILE}"
+    run install_repo_sessions
+    [ "$status" -eq 1 ]
+    [[ "${output}" == *"cannot read the session list"* ]]
+  done
 }
 
 @test "install: neither macOS nor Linux gets nothing" {
@@ -889,6 +910,14 @@ _healthy() {
   [[ "${output}" != *"WARN"* ]]
 }
 
+@test "doctor: fails when the session list cannot be read, never silent" {
+  _healthy
+  export REPO_SESSIONS_FILE="${BATS_TEST_TMPDIR}/broken.sh"
+  printf 'declare -A REPO_SESSIONS=(\n' > "${REPO_SESSIONS_FILE}"
+  run _doctor_check_repo_sessions
+  [[ "${output}" == *"FAIL"*"repo-sessions"*"cannot read the session list"* ]]
+}
+
 @test "doctor: silent on a host with no entry" {
   _healthy
   export _REPO_SESSION_HOST=unlisted
@@ -898,11 +927,11 @@ _healthy() {
   [ ! -s "${MOCK_CALLS_FILE}" ]
 }
 
-@test "doctor: silent when the list is unreadable" {
+@test "doctor: fails when the session list is missing" {
+  _healthy
   export REPO_SESSIONS_FILE="${BATS_TEST_TMPDIR}/absent.sh"
   run _doctor_check_repo_sessions
-  [ "$status" -eq 0 ]
-  [ -z "${output}" ]
+  [[ "${output}" == *"FAIL"*"repo-sessions"*"cannot read the session list"*"absent.sh"* ]]
 }
 
 @test "doctor: Linger off fails with the enable-linger remedy" {
@@ -1042,9 +1071,11 @@ _healthy() {
   [ "${_l[1]}" = "${REPO_ROOT}/tests/stubs/systemctl-stub" ]
   [ "${_l[2]}" = "/usr/bin/false" ]
   [ "${_l[3]}" = "${BATS_TEST_TMPDIR}/lm/systemd-user" ]
-  [ "${_l[4]}" = "${BATS_TEST_TMPDIR}/lm/repo-sessions-empty.sh" ]
-  [ -f "${_l[4]}" ]
-  [ ! -s "${_l[4]}" ]
+  [ "${_l[4]}" = "${BATS_TEST_TMPDIR}/lm/repo-sessions-other-host.sh" ]
+  # A valid list, so nothing calls it broken, and without this host.
+  run env REPO_SESSIONS_FILE="${_l[4]}" _REPO_SESSION_HOST=claude bash -c 'source "$1" && _repo_sessions_entry' _ "${REPO_ROOT}/lib/repo_sessions.sh"
+  [ "$status" -eq 0 ]
+  [ -z "${output}" ]
 }
 
 @test "call site: run_setup_user calls install_repo_sessions" {

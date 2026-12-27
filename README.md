@@ -245,7 +245,7 @@ Each `update` run appends a timestamped entry to `~/.dotfiles-update.log`. The e
 [OK]   zsh-autosuggestions  no changes
 [OK]   tpm                  no changes
 [OK]   tfenv                no changes
-[OK]   cheat.sh             updated
+[OK]   cheat.sh             ran
 [WARN] brew-drift           2 untracked formulae, 1 missing tap
 [SKIP] gems                 flag not set
 

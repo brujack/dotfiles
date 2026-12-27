@@ -185,9 +185,11 @@ _rw_scan_root() {
   return 0
 }
 
-# root_writes_check <marker>
+# root_writes_check <marker> [--require-sudo]
+# Without sudo the scan cannot read every directory and only notes the ones it skipped.
+# CI passes --require-sudo, so that losing sudo there fails instead of seeing less.
 root_writes_check() {
-  local _marker="${1:-}" _sudo _root _entry _joined="" _f _nroots=0
+  local _marker="${1:-}" _require="${2:-}" _sudo _root _entry _joined="" _f _nroots=0
   if [[ -z ${_marker} || ! -f ${_marker} ]]; then
     printf 'root-writes: marker %s is missing\n' "${_marker}" >&2
     return 1
@@ -200,6 +202,9 @@ root_writes_check() {
   _sudo="$(_rw_sudo_cmd)"
   if "${_sudo}" -n true < /dev/null > /dev/null 2>&1; then
     _RW_PRIV=("${_sudo}" -n)
+  elif [[ ${_require} == --require-sudo ]]; then
+    printf 'root-writes: sudo -n does not work, so part of the tree would go unread\n' >&2
+    return 1
   fi
   _RW_TMP="$(mktemp -d "${TMPDIR:-/tmp}/root-writes.XXXXXX")" || {
     printf 'root-writes: cannot create a temporary directory\n' >&2
@@ -240,9 +245,15 @@ root_writes_check() {
 root_writes_main() {
   case "${1:-}" in
     mark) root_writes_mark "${2:-}" ;;
-    check) root_writes_check "${2:-}" ;;
+    check)
+      case "${3:-}" in
+        "" | --require-sudo) root_writes_check "${2:-}" "${3:-}"; return $? ;;
+      esac
+      printf 'usage: root-writes.sh check <marker> [--require-sudo]\n' >&2
+      return 2
+      ;;
     *)
-      printf 'usage: root-writes.sh mark|check <marker>\n' >&2
+      printf 'usage: root-writes.sh mark <marker> | check <marker> [--require-sudo]\n' >&2
       return 2
       ;;
   esac

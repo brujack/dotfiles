@@ -229,6 +229,15 @@ run_rr_ans() {
   [ ! -s "${MOCK_REX_LOG}" ]
 }
 
+@test "rex-restart goes on to list sessions when only the unit file changed" {
+  ln -sfn /usr/bin/rex "${_REX_PROC_ROOT}/4242/exe"
+  export MOCK_RR_NEED_RELOAD=yes MOCK_REX_LS_EXIT=1
+  run_rr
+  [ "${status}" -eq 4 ]
+  [[ "${output}" != *"nothing to do"* ]]
+  [[ "${output}" == *"cannot list Rex sessions"* ]]
+}
+
 @test "rex-restart checks a pending unit before the stale check" {
   set_show inactive 0
   export MOCK_RR_UNITS="rex-restart-9.service loaded active running x"
@@ -532,7 +541,7 @@ run_rr_ans() {
 
 @test "rex-restart never reaches a real systemctl or rex when its seams are unset" {
   # Fakes on PATH record any call. _rex_server_stale keeps its own default (the doctor
-  # and install paths), so exactly one `show` may reach the fake systemctl; the front
+  # and install paths), so only its own `show` may reach the fake systemctl; the front
   # end's own systemctl and rex calls must fail closed on the nonexistent seam path.
   fake="${BATS_TEST_TMPDIR}/fakebin"
   mkdir -p "${fake}"
@@ -544,7 +553,7 @@ run_rr_ans() {
   [ "${status}" -eq 4 ]
   [ "${output}" = "rex-restart: rex.service is not running; nothing to restart" ]
   [ ! -e "${BATS_TEST_TMPDIR}/fake-rex.log" ]
-  [ "$(cat "${BATS_TEST_TMPDIR}/fake-sc.log")" = "--user show rex.service -p ActiveState -p MainPID" ]
+  [ "$(sort -u "${BATS_TEST_TMPDIR}/fake-sc.log")" = "--user show rex.service -p ActiveState -p MainPID" ]
 }
 
 # --- classification, refusals and inventory (R4 R5 R6 R7 R24 R25) ---------------------
@@ -1236,6 +1245,66 @@ status_seq() {
   [ "$(restart_calls)" -eq 0 ]
 }
 
+@test "rex-restart worker: a changed unit file is a reason to restart a current server" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  ln -sfn /usr/bin/rex "${_REX_PROC_ROOT}/4242/exe"
+  MOCK_RR_NEED_RELOAD=yes run_worker
+  [ "${status}" -eq 0 ]
+  [ "$(reload_calls)" -eq 1 ]
+  [ "$(restart_calls)" -eq 1 ]
+}
+
+@test "rex-restart: a unit file newer than the running service counts after a daemon-reload too" {
+  ln -sfn /usr/bin/rex "${_REX_PROC_ROOT}/4242/exe"
+  : > "${BATS_TEST_TMPDIR}/rex.service"
+  : > "${BATS_TEST_TMPDIR}/drop.conf"
+  source "${REPO_ROOT}/lib/rex_restart.sh"
+  _show_unit() { # <start> <fragment> <drop-ins>
+    printf 'ActiveState=active\nMainPID=4242\nActiveEnterTimestamp=@%s\nFragmentPath=%s\nDropInPaths=%s\n' "$@" > "${MOCK_RR_SHOW}"
+  }
+  local _now
+  _now="$(date +%s)"
+  _show_unit $((_now - 1000)) "${BATS_TEST_TMPDIR}/rex.service" ""
+  run _rr_restart_due
+  [ "${status}" -eq 0 ]
+  _show_unit $((_now + 1000)) "${BATS_TEST_TMPDIR}/rex.service" ""
+  run _rr_restart_due
+  [ "${status}" -eq 1 ]
+  # The second drop-in counts as well, and a listed file that is gone does not.
+  _show_unit $((_now - 1000)) /nonexistent/rex.service "/nonexistent/a.conf ${BATS_TEST_TMPDIR}/drop.conf"
+  run _rr_restart_due
+  [ "${status}" -eq 0 ]
+  _show_unit $((_now - 1000)) /nonexistent/rex.service ""
+  run _rr_restart_due
+  [ "${status}" -eq 1 ]
+}
+
+@test "rex-restart says why it asks when only the unit file changed" {
+  ln -sfn /usr/bin/rex "${_REX_PROC_ROOT}/4242/exe"
+  export MOCK_RR_NEED_RELOAD=yes MOCK_REX_LS_EXIT=1
+  run_rr
+  [[ "${output}" == *"the unit file of rex.service changed after it started"* ]]
+}
+
+@test "rex-restart refuses, never reports current, when it cannot read the binary" {
+  rm -f "${_REX_PROC_ROOT}/4242/exe"
+  run_rr
+  [ "${status}" -eq 4 ]
+  [ "${output}" = "rex-restart: cannot read which binary rex.service runs; restarted nothing" ]
+}
+
+@test "_rex_server_stale tells a current binary from one it cannot read" {
+  source "${REPO_ROOT}/lib/rex_restart.sh"
+  run _rex_server_stale
+  [ "${status}" -eq 0 ]
+  ln -sfn /usr/bin/rex "${_REX_PROC_ROOT}/4242/exe"
+  run _rex_server_stale
+  [ "${status}" -eq 1 ]
+  rm -f "${_REX_PROC_ROOT}/4242/exe"
+  run _rex_server_stale
+  [ "${status}" -eq 2 ]
+}
+
 @test "rex-restart worker: an inactive rex.service is refused with exit 4" {
   set_show inactive 0
   run_worker
@@ -1494,7 +1563,7 @@ reload_calls() {
   command grep -qF -- "systemctl --user daemon-reload exited 3; restarted nothing (exit 4)" "${MOCK_CURL_ARGV}"
 }
 
-@test "rex-restart worker: --dry-run neither reads NeedDaemonReload nor reloads" {
+@test "rex-restart worker: --dry-run of a stale server neither reads NeedDaemonReload nor reloads" {
   add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
   MOCK_RR_NEED_RELOAD=yes run_worker --dry-run
   [ "${status}" -eq 0 ]
@@ -2238,6 +2307,15 @@ WRAP
   run_worker
   [ "${status}" -eq 5 ]
   [[ "${output}" == *"rex-restart: missing: rex.service control group cannot be read"* ]]
+}
+
+@test "rex-restart verify: a binary link it cannot read is missing, never a confirmed build" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  rm -f "${_REX_PROC_ROOT}/5252/exe"
+  run_worker
+  [ "${status}" -eq 5 ]
+  [[ "${output}" == *"rex-restart: missing: rex.service: cannot read which binary it runs"* ]]
+  [[ "${output}" != *"runs the installed build"* ]]
 }
 
 # --- second review round: stops report like failures, drain and anchor pins ---------------

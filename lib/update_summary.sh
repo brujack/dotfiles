@@ -190,7 +190,7 @@ _update_ok() {
 # (1) an advisory check section that bypasses _update_record_end entirely,
 # same as _update_ok; and (2) a timed section using the rc-2-means-partial-
 # success shape -- _update_record_end "SECTION" 0 first (so the section's
-# own case-arm result, or the default "updated", is recorded), then this
+# own case-arm result, or the default "ran", is recorded), then this
 # call overwrites the status to WARN. brew-drift is shape (1); every other
 # caller is shape (2). The call sites are the list, not this comment:
 # git grep -n '_update_warn ' lib/
@@ -540,7 +540,7 @@ _update_record_end() {
         _npm_diff=$(_update_diff_lines "${_DOTFILES_RUN_TMPDIR}/pre_npm" "${_DOTFILES_RUN_TMPDIR}/post_npm")
         _npm_count=$(printf '%s' "${_npm_diff}" | grep -c . || true)
         if [[ ${_npm_count} -gt 0 ]]; then
-          _result="${_npm_count} package(s) ($(printf '%s' "${_npm_diff}" | sed 's/^[├└]── //' | _update_join))"
+          _result="${_npm_count} package(s) ($(printf '%s' "${_npm_diff}" | sed -E 's/^(├|└)── //' | _update_join))"
         else
           _result="no changes"
         fi
@@ -630,11 +630,12 @@ _update_record_end() {
       if _dry_run_active; then
         _result="dry run: install skipped"
       else
-        _result="updated"
+        _result="checked"
       fi
       ;;
     *)
-      _result="updated"
+      # Nothing here measures what changed, so the row does not claim that anything did.
+      _result="ran"
       ;;
   esac
 

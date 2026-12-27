@@ -1580,19 +1580,26 @@ _doctor_check_perf_paranoid() {
 # _rex_server_stale lives in lib/rex_restart.sh; skip if it is not loaded.
 # Never restarts anything. Seam (bats only): _REX_BIN.
 _doctor_check_rex_server() {
-  local _rex
+  local _rex _stale=0
   [[ -n ${LINUX} && -n ${HAS_DEVTOOLS} ]] || return 0
   declare -F _rex_server_stale > /dev/null || return 0
   _rex="$(_bats_seam "${_REX_BIN:-}" rex)"
   command -v "${_rex}" > /dev/null 2>&1 || return 0
 
   printf "\nrex server:\n"
-  if _rex_server_stale; then
+  _rex_server_stale || _stale=$?
+  if [[ ${_stale} -eq 0 ]]; then
     local _w
     _w="$(_rex_server_stale_warning)"
     doctor_warn "rex" "${_w#rex: }"
-  else
+  elif _rr_unit_changed; then
+    doctor_warn "rex" "the unit file of rex.service changed after it started; run rex-restart from a terminal to apply it"
+  elif [[ ${_stale} -eq 1 ]]; then
     doctor_pass "rex server runs the installed binary"
+  elif _rr_service_active; then
+    doctor_warn "rex" "cannot read which binary rex.service runs"
+  else
+    doctor_pass "no rex server is running"
   fi
 }
 

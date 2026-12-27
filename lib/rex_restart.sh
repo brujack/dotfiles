@@ -28,25 +28,56 @@ _rr_bin() {
 }
 
 # Rc 0 when the user rex.service is active and its main process runs a binary dpkg
-# has since replaced (its /proc/<pid>/exe link reads "... (deleted)"); 1 otherwise,
-# including when there is no server, no user manager or an unreadable link. Never
-# restarts anything. Seams (honoured only under bats): _REX_SYSTEMCTL_BIN, _REX_PROC_ROOT.
+# has since replaced (its /proc/<pid>/exe link reads "... (deleted)"); 1 when it runs the
+# installed one; 2 when that cannot be told: no server, no user manager or an unreadable
+# link. Never restarts anything. Seams (honoured only under bats): _REX_SYSTEMCTL_BIN, _REX_PROC_ROOT.
 # Read by _install_ubuntu_rex, the -t doctor Rex check and bin/rex-restart.
 _rex_server_stale() {
   local _sc _proc _show _line _state="" _pid="" _exe
   _sc="$(_rr_seam "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
   _proc="$(_rr_seam "${_REX_PROC_ROOT:-}" /proc)"
-  _show="$("${_sc}" --user show rex.service -p ActiveState -p MainPID 2> /dev/null)" || return 1
+  _show="$("${_sc}" --user show rex.service -p ActiveState -p MainPID 2> /dev/null)" || return 2
   while IFS= read -r _line; do
     case ${_line} in
       ActiveState=*) _state="${_line#ActiveState=}" ;;
       MainPID=*) _pid="${_line#MainPID=}" ;;
     esac
   done <<< "${_show}"
-  [[ ${_state} == active ]] || return 1
-  [[ ${_pid} =~ ^[0-9]+$ ]] && ((_pid > 0)) || return 1
-  _exe="$(readlink "${_proc}/${_pid}/exe" 2> /dev/null)" || return 1
+  [[ ${_state} == active ]] || return 2
+  [[ ${_pid} =~ ^[0-9]+$ ]] && ((_pid > 0)) || return 2
+  _exe="$(readlink "${_proc}/${_pid}/exe" 2> /dev/null)" || return 2
   [[ ${_exe} == *" (deleted)" ]]
+}
+
+# _rr_unit_changed: rc 0 when a running rex.service runs under an older unit file than the one on disk:
+# systemd has not read the file again yet, or the file changed after the service started.
+# NeedDaemonReload alone is not enough: any daemon-reload clears it and restarts nothing.
+# ctime, not mtime: a package puts its file in place with the time it was built.
+_rr_unit_changed() {
+  local _sc _show _line _start="" _paths="" _f _ctime
+  _rr_service_active || return 1
+  _sc="$(_rr_seam "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
+  [[ "$("${_sc}" --user show rex.service -p NeedDaemonReload 2> /dev/null)" == "NeedDaemonReload=yes" ]] && return 0
+  _show="$("${_sc}" --user show rex.service --timestamp=unix -p FragmentPath -p DropInPaths -p ActiveEnterTimestamp 2> /dev/null)" || return 1
+  while IFS= read -r _line; do
+    case ${_line} in
+      FragmentPath=* | DropInPaths=*) _paths+=" ${_line#*=}" ;;
+      ActiveEnterTimestamp=@*) _start="${_line#*=@}" ;;
+    esac
+  done <<< "${_show}"
+  [[ ${_start} =~ ^[0-9]+$ ]] || return 1
+  # shellcheck disable=SC2086 # deliberate word split: systemd lists the drop-ins separated by spaces
+  for _f in ${_paths}; do
+    _ctime="$(stat -L -c %Z "${_f}" 2> /dev/null)" || continue
+    [[ ${_ctime} =~ ^[0-9]+$ ]] && ((_ctime > _start)) && return 0
+  done
+  return 1
+}
+
+# _rr_restart_due: rc 0 when a restart would change something: a newer binary or unit file.
+_rr_restart_due() {
+  _rex_server_stale && return 0
+  _rr_unit_changed
 }
 
 # The warning text for a stale Rex server, shared by the install step and -t doctor.
@@ -609,7 +640,14 @@ _rr_cancel() {
 
 # _rr_not_stale_exit: the exit status when rex.service no longer runs a deleted binary.
 _rr_not_stale_exit() {
+  local _stale=0
+  _rex_server_stale || _stale=$?
   if _rr_service_active; then
+    if [[ ${_stale} -eq 2 ]]; then
+      printf 'rex-restart: cannot read which binary rex.service runs; restarted nothing\n' >&2
+      RR_RESULT="cannot read which binary rex.service runs; restarted nothing"
+      return 4
+    fi
     printf 'rex-restart: rex.service already runs the installed build; nothing to do\n'
     RR_RESULT="rex.service already runs the installed build; nothing to do"
     return 0
@@ -626,7 +664,7 @@ _rr_worker_run() {
   _sleep="$(_rr_seam "${_REX_RESTART_SLEEP:-}" "${RR_POLL}")"
   RR_KNOWN_ACTIVE=0 RR_NOTICED=""
   # fd 8 is closed for every child of the worker: the lock outlives none of them.
-  _rex_server_stale 8>&- || {
+  _rr_restart_due 8>&- || {
     _rr_not_stale_exit 8>&-
     return $?
   }
@@ -648,7 +686,7 @@ _rr_worker_run() {
       _rr_poll_once 0 8>&-
       _rc=$?
       _rr_log_busy_change "${_start}"
-      _rex_server_stale 8>&- || {
+      _rr_restart_due 8>&- || {
         _rr_not_stale_exit 8>&-
         return $?
       }
@@ -908,7 +946,7 @@ _rr_verify_panes() {
 # _rr_verify_collect: one look at the restarted unit (R16) into the working arrays RR_W*. rc 0
 # when nothing is missing. Rex is called only while ActiveState reads active.
 _rr_verify_collect() {
-  local _sc _show _line _state="" _result="" _nrestarts="" _grp=""
+  local _sc _show _line _state="" _result="" _nrestarts="" _grp="" _stale=0
   _sc="$(_rr_bin "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
   RR_WMISSING=() RR_WOK=() RR_WRESUME=()
   RR_WSTATE=""
@@ -929,11 +967,12 @@ _rr_verify_collect() {
     return 1
   fi
   _rr_verify_sessions 8>&-
-  if _rex_server_stale 8>&-; then
-    RR_WMISSING+=("rex.service still runs the replaced binary")
-  else
-    RR_WOK+=("rex.service runs the installed build")
-  fi
+  _rex_server_stale 8>&- || _stale=$?
+  case ${_stale} in
+    0) RR_WMISSING+=("rex.service still runs the replaced binary") ;;
+    1) RR_WOK+=("rex.service runs the installed build") ;;
+    *) RR_WMISSING+=("rex.service: cannot read which binary it runs") ;;
+  esac
   [[ ${_grp} == /* ]] || RR_WMISSING+=("rex.service control group cannot be read")
   _rr_verify_panes "${_grp}" 8>&-
   [[ ${#RR_WMISSING[@]} -eq 0 ]]
@@ -1073,10 +1112,11 @@ rex_restart_main() {
     return 4
   fi
   _rr_refuse_pending || return 4
-  if ! _rex_server_stale; then
+  if ! _rr_restart_due; then
     _rr_not_stale_exit
     return $?
   fi
+  _rex_server_stale || printf 'rex-restart: the unit file of rex.service changed after it started; a restart applies it\n'
   if ! _rr_inventory_read || ! _rr_classify || ! _rr_print_inventory; then
     printf 'rex-restart: cannot list Rex sessions; restarted nothing\n' >&2
     return 4

@@ -8,7 +8,7 @@ Personal development environment bootstrapping system for macOS and Linux (Ubunt
 
 ## Layout
 
-Tracked top-level dirs: `bin/` (operator tools), `lib/` (shell libraries), `config/` (`profiles.sh`, git-ignored `local.sh`, `hook_repos.sh`, `repo-sessions.sh`), `scripts/`, `tests/`, `docs/`, `.config/` (`.zshrc.d/`), `.github/` (workflows), `.claude/`, `powershell/`, `LaunchAgents/`, `keys/`, `manifests/`, `pyenv.d/`, `.ssh/`, `.vscode/`, `.warp/`; `pyenv.d/rehash/*.bash` is installed as a copy into `${PYENV_ROOT}/pyenv.d/rehash/`, never symlinked, so edits need a reinstall; regenerate with `git ls-files | awk -F/ 'NF>1{print $1}' | sort -u`, never from memory. → `dotfiles-conventions.md` § `CLAUDE.md budget: Layout directory tree`
+Tracked top-level dirs: `bin/` (operator tools), `lib/` (shell libraries), `config/` (`profiles.sh`, git-ignored `local.sh`, `hook_repos.sh`, `repo-sessions.sh`), `scripts/`, `tests/`, `docs/`, `.config/` (`.zshrc.d/`), `.github/` (workflows), `.claude/`, `powershell/`, `LaunchAgents/`, `keys/`, `pyenv.d/`, `.ssh/`, `.vscode/`, `.warp/`; `pyenv.d/rehash/*.bash` is installed as a copy into `${PYENV_ROOT}/pyenv.d/rehash/`, never symlinked, so edits need a reinstall; regenerate with `git ls-files | awk -F/ 'NF>1{print $1}' | sort -u`, never from memory. → `dotfiles-conventions.md` § `CLAUDE.md budget: Layout directory tree`
 
 ## 10-80-10 Execution Cycle
 
@@ -255,12 +255,12 @@ Rules for any new suppression:
 - Every tool `make test` depends on (e.g. pinned `uv`) must be installed in `test-shard` and `test-macos-shard`; a CI-file assertion for that must parse per job and honour `working-directory:`, never grep the whole workflow.
 - `secret-scan` (gitleaks over recent commits) blocks auto-merge: a deliberate deviation from `ci.md`'s advisory clause, since a leaked credential must not auto-merge.
 - `uv-lock-refresh.yml` (Monday 06:00 UTC and `workflow_dispatch`, master only) runs `scripts/refresh-uv-lock.sh` and opens or updates the `chore/uv-lock-refresh` PR with `GITHUB_TOKEN` (closing it when master already holds the resolution); that PR gets no CI until the operator runs `gh pr close chore/uv-lock-refresh && gh pr reopen chore/uv-lock-refresh`, the gate holds it as a bot PR, and it is merged by hand; failures open the `uv.lock refresh failed` issue, which the next success closes. Spec: `docs/superpowers/specs/2026-11-08-uv-lock-refresh-design.md`. A change whose release is younger than 14 days (Renovate's `minimumReleaseAge`) is held at its newest release at least 14 days old, or at master's version, and listed under "Held by the 14-day cooldown" (ADR-0057; spec `docs/superpowers/specs/2026-11-09-uv-lock-refresh-cooldown-design.md`).
-- `auto-merge` needs `[test, lint-macos, test-macos, powershell, secret-scan, renderings-install]` and `scripts/auto-merge-gate.sh` (run from the PR's **base** commit); it holds a bot PR (`author.is_bot`, ai-config ADR-0085) without `automerge-ok`, a `uv.lock` change without `pyproject.toml` and a truncated file list, and merges by PR number with `--match-head-commit`. Every job in `needs:` is a gate with no advisory tier (no `continue-on-error`; `always()` is only the `if:` of the `test-macos` and `test` aggregation gates, which fail on any shard result other than success). It skips drafts (job `if:` on `draft == false`) and merges through `scripts/auto-merge-merge.sh`, read from the base commit like the gate, which retries only `base branch policy prohibits the merge` (3 attempts, 30 s apart, `AUTO_MERGE_RETRY_DELAY`); a base without the script falls back to one direct merge.
-- Every job declares `timeout-minutes` (a hung `powershell` once held auto-merge for GitHub's 360-minute default): `test-shard` 30, `test` 10, `test-macos-shard` 30, `test-macos` 10, `powershell` 5, 10 for `lint-macos`, `secret-scan`, `renderings-install`, `auto-merge` and `pr-title-lint.yml`; nothing asserts these values. → `dotfiles-bats-test-infrastructure.md` § `Testing: CI workflow jobs`
+- `auto-merge` needs `[test, lint-macos, test-macos, powershell, powershell-windows, secret-scan, renderings-install]` and `scripts/auto-merge-gate.sh` (run from the PR's **base** commit); it holds a bot PR (`author.is_bot`, ai-config ADR-0085) without `automerge-ok`, a `uv.lock` change without `pyproject.toml` and a truncated file list, and merges by PR number with `--match-head-commit`. Every job in `needs:` is a gate with no advisory tier (no `continue-on-error`; `always()` is only the `if:` of the `test-macos` and `test` aggregation gates, which fail on any shard result other than success). It skips drafts (job `if:` on `draft == false`) and merges through `scripts/auto-merge-merge.sh`, read from the base commit like the gate, which retries only `base branch policy prohibits the merge` (3 attempts, 30 s apart, `AUTO_MERGE_RETRY_DELAY`); a base without the script falls back to one direct merge.
+- Every job declares `timeout-minutes` (a hung `powershell` once held auto-merge for GitHub's 360-minute default): `test-shard` 30, `test` 10, `test-macos-shard` 30, `test-macos` 10, `powershell` 5, 10 for `powershell-windows`, `lint-macos`, `secret-scan`, `renderings-install`, `auto-merge` and `pr-title-lint.yml`; nothing asserts these values. → `dotfiles-bats-test-infrastructure.md` § `Testing: CI workflow jobs`
 
 CI requirements:
 
-- `lint-macos` and `test-macos-shard` run on `macos-latest`, `test-macos` on `ubuntu-latest`, `powershell` on `ubuntu-24.04` (Microsoft's 26.04 repo has no `powershell` package; `tests/scripts/ci_runner_pins.bats` pins it), and every other job (`test-shard`, `test`, `renderings-install`) on `ubuntu-latest`; every job sets `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true`
+- `lint-macos` and `test-macos-shard` run on `macos-latest`, `test-macos` on `ubuntu-latest`, `powershell-windows` on `windows-2025`, `powershell` on `ubuntu-24.04` (Microsoft's 26.04 signing key is not vendored yet; `tests/scripts/ci_runner_pins.bats` pins it), and every other job on `ubuntu-latest`; every job sets `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true`
 
 ### Testing Rules
 
@@ -288,15 +288,14 @@ Prerequisites (one-time):
 
 ```bash
 brew install --cask powershell
-pwsh -Command "Install-Module Pester -Force -Scope CurrentUser -MinimumVersion 5.0"
-pwsh -Command "Install-Module PSScriptAnalyzer -Force -Scope CurrentUser"
+pwsh -File powershell/install-test-modules.ps1   # the pinned Pester and PSScriptAnalyzer
 ```
 
 ### Coverage
 
 #### PowerShell
 
-- Floor 90%; `make test` and CI fail below it. Scope: `setup_windows.ps1` only (`run-tests.ps1`, `run-lint.ps1` and the top-level `if ($IsWindows)` dispatcher are excluded as glue; `$IsWindows` cannot be overridden in tests).
+- Floor 90%; `make test` and CI fail below it. Scope: the five scripts in `run-tests.ps1`'s `CodeCoverage.Path` (the runners are glue; tests set the platform with `Invoke-Main -OnWindows`).
 - Re-measure: `cd powershell && make test` prints `Coverage: <N>%` and writes `coverage.xml`. → `dotfiles-bash-coverage.md` § `Testing: PowerShell coverage scope`
 
 #### Bash
@@ -529,7 +528,7 @@ pwsh -Command "Install-Module PSScriptAnalyzer -Force -Scope CurrentUser"
 - `install_cargo_tools` judges pins by whether the binary runs (`--help`), repairs with `--force`, also runs under `-t update --brew-only`, and refuses cargo below `CARGO_MIN_VER` (rc 2); first runs compile for tens of minutes; raise `CARGO_MIN_VER` in `lib/constants.sh` in the same change as a `CARGO_TOOLS` pin bump that needs a newer cargo. → `dotfiles-conventions.md` § `CLAUDE.md relocation: Linux workstation brew PATH, cargo tools and tfenv`
 - In `_install_ubuntu_tfenv` the `[[ ! -x "${_root}/bin/tfenv" ]]` guard must return before the symlink loop; the `rm -rf ${_root}` remedy belongs in the WARN, not doctor. → `dotfiles-conventions.md` § `CLAUDE.md relocation: Linux workstation brew PATH, cargo tools and tfenv`
 - `_install_ubuntu_tfenv` never replaces a regular file or foreign symlink at `/usr/local/bin/{tfenv,terraform}` and installs `TERRAFORM_VER` only when `~/.tfenv/version` is absent; preserve both. → `dotfiles-conventions.md` § `CLAUDE.md relocation: Linux workstation brew PATH, cargo tools and tfenv`
-- `check-versions` does not check tflint/tfsec; its crates.io requests need `-A "dotfiles check-versions (bjackson@pobox.com)"` or they 403. → `dotfiles-conventions.md` § `CLAUDE.md relocation: Linux workstation brew PATH, cargo tools and tfenv`
+- `check-versions` does not check tflint/tfsec; its crates.io requests need a User-Agent that names a contact (the repo URL) or they 403. → `dotfiles-conventions.md` § `CLAUDE.md relocation: Linux workstation brew PATH, cargo tools and tfenv`
 - Reference only (macOS `/usr/local/bin` symlink limits, `update_rust` resolution, `CARGO_MIN_VER` rationale) → `dotfiles-conventions.md` § `CLAUDE.md relocation: Linux workstation brew PATH, cargo tools and tfenv`
 
 ## Dependency Automation

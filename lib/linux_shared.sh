@@ -123,6 +123,7 @@ _snap_available() {
 }
 
 update_snap_packages() {
+  log_info "Refreshing snaps: nothing more is printed until every download is done, which can take 20 minutes"
   sudo snap refresh || { log_error "snap refresh failed"; return 1; }
   log_info "Updated snap packages"
 }

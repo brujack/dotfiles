@@ -392,7 +392,13 @@ setup_vim_plugins() {
     chmod 770 "${HOME}"/.vim/autoload
   fi
   if [[ ! -f ${HOME}/.vim/autoload/plug.vim ]]; then
-    curl --proto '=https' --proto-redir '=https' -fLo "${HOME}"/.vim/autoload/plug.vim --create-dirs https://raw.githubusercontent.com/junegunn/vim-plug/master/plug.vim
+    # Moved into place only when complete: this file is never fetched again once it exists.
+    local _plug="${HOME}/.vim/autoload/plug.vim"
+    if ! curl --proto '=https' --proto-redir '=https' -fLo "${_plug}.part" --create-dirs https://raw.githubusercontent.com/junegunn/vim-plug/master/plug.vim; then
+      rm -f "${_plug}.part"
+      return 1
+    fi
+    mv -f "${_plug}.part" "${_plug}"
   fi
 }
 

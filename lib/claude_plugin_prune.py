@@ -2,7 +2,7 @@
 """Prune redundant project/local records from Claude's installed_plugins.json.
 
 A project or local record is removed when either holds: its plugin also has a
-user-scope record that is at least as new (see the design spec, section "Record
+user-scope record that is at least as new, or a later version (see the design spec, section "Record
 prune"), or its projectPath is an absolute path that no longer exists. A plugin
 key whose records are all removed is dropped from the map; a key that was
 already an empty list is left as is.
@@ -18,6 +18,7 @@ import argparse
 import collections
 import json
 import os
+import re
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -58,6 +59,16 @@ def path_gone(record):
     return False
 
 
+def dotted(version):
+    """(4, 0, 1) for "4.0.1", without trailing zeros; None for anything else (a commit id)."""
+    if not _nonempty_str(version) or not re.fullmatch(r"[0-9]+(\.[0-9]+)+", version):
+        return None
+    parts = [int(p) for p in version.split(".")]
+    while parts and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
 def should_remove(record, user_record):
     """True when a project/local record is redundant or its project directory is gone."""
     if record.get("scope") not in _PRUNABLE_SCOPES:
@@ -69,6 +80,10 @@ def should_remove(record, user_record):
     # Equal versions decide first: no timestamp is read.
     mine_v, user_v = record.get("version"), user_record.get("version")
     if _nonempty_str(mine_v) and _nonempty_str(user_v) and mine_v == user_v:
+        return True
+    # An older version is stale however late its record was written.
+    mine_d, user_d = dotted(mine_v), dotted(user_v)
+    if mine_d is not None and user_d is not None and mine_d < user_d:
         return True
     mine = parse_ts(record.get("lastUpdated"))
     theirs = parse_ts(user_record.get("lastUpdated"))

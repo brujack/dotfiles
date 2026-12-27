@@ -159,8 +159,8 @@ load_mocks() {
   export _LOGINCTL_BIN="${REPO_ROOT}/tests/mocks/loginctl"
   export _TMUX_BIN="/usr/bin/false"
   export _SYSTEMD_USER_DIR="${BATS_TEST_TMPDIR:-/nonexistent}/systemd-user"
-  export REPO_SESSIONS_FILE="${BATS_TEST_TMPDIR:-/nonexistent}/repo-sessions-empty.sh"
-  [[ -z "${BATS_TEST_TMPDIR:-}" ]] || : > "${REPO_SESSIONS_FILE}"
+  export REPO_SESSIONS_FILE="${BATS_TEST_TMPDIR:-/nonexistent}/repo-sessions-other-host.sh"
+  [[ -z "${BATS_TEST_TMPDIR:-}" ]] || printf 'declare -A REPO_SESSIONS=([no-such-host]="x")\n' > "${REPO_SESSIONS_FILE}"
   # claude and workstation have a real /sys/module/nvidia/version, so an unset
   # seam would read the live driver version and make results machine-dependent.
   export _NVIDIA_MODULE_VERSION_FILE="${BATS_TEST_TMPDIR:-/nonexistent}/no-nvidia-version"
@@ -406,15 +406,6 @@ EOF
 # Source setup_env.sh — the sourcing guard prevents main body execution
 load_setup_env() {
   source "${REPO_ROOT}/setup_env.sh"
-  # shellcheck disable=SC2317 # NOT dead: setup_env.sh's own
-  # `[[ "${BASH_SOURCE[0]}" != "${0}" ]] && return 0` guard always returns
-  # true here (this call is always a `source`), so control returns to this
-  # point every time. shellcheck only reports this when it follows
-  # setup_env.sh's body (e.g. `shellcheck -x`, or when setup_env.sh is also
-  # passed on the command line) — it can't resolve the guard's BASH_SOURCE
-  # condition statically, so it treats setup_env.sh's own unconditional
-  # trailing `exit 0` as making everything after this `source` unreachable.
-  export BATS_VER  # export so mock scripts can reference it
 }
 
 # _brewfile_required_taps -- every non-core tap the real Brewfile needs: its

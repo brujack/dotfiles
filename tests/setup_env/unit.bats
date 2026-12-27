@@ -260,10 +260,6 @@ _aws_key_make_fixture() {
 
 # ── version constants ────────────────────────────────────────────────────────
 
-@test "BATS_VER is set and non-empty" {
-  [ -n "${BATS_VER}" ]
-}
-
 @test "GO_VER is set and non-empty" {
   [ -n "${GO_VER}" ]
 }
@@ -359,10 +355,6 @@ _aws_key_make_fixture() {
 
 @test "TERRAFORM_VER matches semver pattern" {
   [[ "${TERRAFORM_VER}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-}
-
-@test "BATS_VER matches semver pattern" {
-  [[ "${BATS_VER}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 }
 
 # ── usage ────────────────────────────────────────────────────────────────────
@@ -2823,6 +2815,32 @@ STUB
   [ "$status" -eq 1 ]
   [[ "$output" == *"[FAIL]"*"inotify"*"${_SYSCTL_CONF} missing; next boot: kernel default"* ]]
   [[ "$output" == *", 1 failed"* ]]
+}
+
+@test "_doctor_check_rex_server: only a binary it could read and found current is a PASS for it" {
+  export LINUX=1 HAS_DEVTOOLS=1
+  export _REX_BIN="${BATS_TEST_TMPDIR}/rex-bin" _REX_PROC_ROOT="${BATS_TEST_TMPDIR}/rex-proc"
+  export _REX_SYSTEMCTL_BIN="${REPO_ROOT}/tests/stubs/rex-restart-systemctl" MOCK_RR_SHOW="${BATS_TEST_TMPDIR}/show"
+  printf '#!/usr/bin/env bash\n' > "${_REX_BIN}"
+  /bin/chmod +x "${_REX_BIN}"
+  mkdir -p "${_REX_PROC_ROOT}/4242"
+  printf 'ActiveState=active\nMainPID=4242\n' > "${MOCK_RR_SHOW}"
+  run _doctor_check_rex_server
+  [[ "$output" == *"WARN"*"cannot read which binary"* ]]
+  ln -s /usr/bin/rex "${_REX_PROC_ROOT}/4242/exe"
+  run _doctor_check_rex_server
+  [[ "$output" == *"PASS"*"runs the installed binary"* ]]
+  MOCK_RR_NEED_RELOAD=yes run _doctor_check_rex_server
+  [[ "$output" == *"WARN"*"unit file of rex.service changed"* ]]
+  printf 'ActiveState=inactive\nMainPID=0\n' > "${MOCK_RR_SHOW}"
+  run _doctor_check_rex_server
+  [[ "$output" == *"PASS"*"no rex server is running"* ]]
+  # systemd keeps the last start time of a stopped service; its unit file may be newer.
+  : > "${BATS_TEST_TMPDIR}/rex.service"
+  printf 'ActiveState=inactive\nMainPID=0\nActiveEnterTimestamp=@1000\nFragmentPath=%s\n' "${BATS_TEST_TMPDIR}/rex.service" > "${MOCK_RR_SHOW}"
+  MOCK_RR_NEED_RELOAD=yes run _doctor_check_rex_server
+  [[ "$output" == *"PASS"*"no rex server is running"* ]]
+  [[ "$output" != *"WARN"* ]]
 }
 
 @test "run_doctor runs the real rex server check and its WARN reaches the output" {

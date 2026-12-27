@@ -9,7 +9,6 @@ setup() {
   load_setup_env
   load_mocks
   export MOCK_CALLS_FILE="${BATS_TEST_TMPDIR}/mock_calls"
-  export MOCK_BATS_VER="${BATS_VER}"
   # This file's run_* invocations call _dotfiles_run_tmpdir_setup. bats sets
   # BATS_TEST_TMPDIR but leaves TMPDIR at the system temp dir, so without this
   # each invocation leaks a real dotfiles-run.* dir there.
@@ -20,7 +19,6 @@ teardown() {
   local _root_paths=0
   assert_no_real_root_paths || _root_paths=1
   rm -f "${MOCK_CALLS_FILE:-}"
-  rm -rf "/tmp/bats-core-${BATS_VER}" "/tmp/bats.tar.gz"
   return "${_root_paths}"
 }
 

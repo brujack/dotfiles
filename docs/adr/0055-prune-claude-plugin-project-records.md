@@ -56,7 +56,8 @@ record copies the current user version.
    record's `lastUpdated` is at or after the record's own. When versions differ and either timestamp
    is missing or unparsable, the record is kept. Timestamps parse with `%Y-%m-%dT%H:%M:%S.%fZ`
    (2,516 of 2,516 values match), because `datetime.fromisoformat` rejects the trailing `Z` before
-   Python 3.11 and the Studio's `/usr/bin/python3` is 3.9.
+   Python 3.11 and the Studio's `/usr/bin/python3` is 3.9. (Added 2026-12-26: when both versions
+   are dotted numbers and the record's is the lower one, it goes whatever its timestamp says.)
 5. **The downgrade this prevents.** The old unscoped update left project records newer than their user
    record. Measured in the dotfiles checkout: `caveman` project 4.0.1 against user 2.7.0, `firecrawl`
    2.3.0 against 1.0.9, `context-mode` 2.1.0 against 2.0.0. Pruning those would let the next session
