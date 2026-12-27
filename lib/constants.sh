@@ -131,7 +131,7 @@ PACKER_VER="1.16.3"
 # read by lib/developer.sh:_ensure_pyenv_python, lib/developer.sh:setup_ansible, lib/developer.sh:recreate_python_venv, lib/helpers.sh:_doctor_check_versions, lib/workflows.sh:run_check_versions
 PYTHON_VER="3.14.11"
 # read by lib/developer.sh:install_ruby, lib/helpers.sh:_doctor_check_versions, lib/workflows.sh:run_check_versions, .config/.zshrc.d/5_general.zsh
-RUBY_VER="4.0.7"
+RUBY_VER="4.0.10"
 # read by lib/workflows.sh:run_check_versions and
 # lib/linux_ubuntu.sh:_install_ubuntu_shellcheck, which also builds the anchored
 # skip-check version regex from this same value (^version: <ver>$). Asserted
@@ -140,12 +140,12 @@ RUBY_VER="4.0.7"
 # pre-1.0 and moves its severity assignments between releases. Ubuntu's apt
 # package is whatever the distro ships -- 0.9.0 on 24.04, 0.11.0 on 26.04 -- so
 # this is pinned rather than listed in ubuntu_common_packages.txt.
-SHELLCHECK_VER="0.11.0"
+SHELLCHECK_VER="0.12.0"
 # read by lib/linux_ubuntu.sh:_release_asset_sha and _install_ubuntu_shellcheck
-SHELLCHECK_SHA256_AMD64="8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
-SHELLCHECK_SHA256_ARM64="12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588"
+SHELLCHECK_SHA256_AMD64="28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754"
+SHELLCHECK_SHA256_ARM64="ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491"
 # read by scripts/refresh-sha256-pins.sh
-SHELLCHECK_SHA256_FOR_VER="0.11.0"
+SHELLCHECK_SHA256_FOR_VER="0.12.0"
 # uv is pinned by release asset, not by an amd64/arm64 pair: Linux x86_64 and macOS arm64 are
 # the only platforms with a pin (no Linux arm64 pin).
 # read by scripts/refresh-sha256-pins.sh and tests/scripts/refresh_sha256_pins.bats

@@ -2200,9 +2200,9 @@ _stub_refresher_fail() {
   _stub_refresher_ok
   cp "${_TEST_CONSTANTS_PATH}" "${BATS_TEST_TMPDIR}/constants_before.sh"
   # A "y" on stdin would be accepted if a prompt were issued.
-  run _prompt_version_update "shellcheck" "SHELLCHECK_VER" "0.11.0" "0.12.0" <<< "y"
+  run _prompt_version_update "shellcheck" "SHELLCHECK_VER" "9.9.0" "9.10.0" <<< "y"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"shellcheck: bump by hand: SHELLCHECK_VER, scripts/refresh-sha256-pins.sh shellcheck, and the three SC_VER/SC_SHA256 sites in .github/workflows/ci.yml (darwin hash: gh api repos/koalaman/shellcheck/releases/tags/v<ver> --jq '.assets[]|select(.name|test(\"darwin.aarch64.tar.xz\"))|.digest|ltrimstr(\"sha256:\")'; the two linux SC_SHA256 values are SHELLCHECK_SHA256_AMD64 after the refresh)"* ]]
+  [[ "$output" == *"shellcheck: bump by hand: SHELLCHECK_VER, scripts/refresh-sha256-pins.sh shellcheck, and the SC_VER/SC_SHA256 sites in .github/workflows/ci.yml (darwin hash: gh api repos/koalaman/shellcheck/releases/tags/v<ver> --jq '.assets[]|select(.name|test(\"darwin.aarch64.tar.xz\"))|.digest|ltrimstr(\"sha256:\")'; the linux SC_SHA256 is SHELLCHECK_SHA256_AMD64 after the refresh)"* ]]
   [[ "$output" != *"[y/N]"* ]]
   [[ "$output" != *"Updated"* ]]
   cmp "${_TEST_CONSTANTS_PATH}" "${BATS_TEST_TMPDIR}/constants_before.sh"

@@ -2117,10 +2117,10 @@ _prompt_version_update() {
       "${_tool}" "${_steps}" "${_pinned}"
     return 0
   fi
-  # NOTE: the shellcheck pin cannot be bumped from here: its pins also live in three places in
+  # NOTE: the shellcheck pin cannot be bumped from here: its pins also live in
   # ci.yml, which this tool does not edit. Say so before any prompt.
   if [[ "${_tool}" == "shellcheck" ]]; then
-    printf '  shellcheck: bump by hand: SHELLCHECK_VER, scripts/refresh-sha256-pins.sh shellcheck, and the three SC_VER/SC_SHA256 sites in .github/workflows/ci.yml (darwin hash: gh api repos/koalaman/shellcheck/releases/tags/v<ver> --jq %s; the two linux SC_SHA256 values are SHELLCHECK_SHA256_AMD64 after the refresh)\n' \
+    printf '  shellcheck: bump by hand: SHELLCHECK_VER, scripts/refresh-sha256-pins.sh shellcheck, and the SC_VER/SC_SHA256 sites in .github/workflows/ci.yml (darwin hash: gh api repos/koalaman/shellcheck/releases/tags/v<ver> --jq %s; the linux SC_SHA256 is SHELLCHECK_SHA256_AMD64 after the refresh)\n' \
       "'.assets[]|select(.name|test(\"darwin.aarch64.tar.xz\"))|.digest|ltrimstr(\"sha256:\")'"
     return 0
   fi

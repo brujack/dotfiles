@@ -49,8 +49,8 @@ jobs:
 
       - name: Install shellcheck (pinned)
         env:
-          SC_VER: "0.11.0"
-          SC_SHA256: "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
+          SC_VER: "0.12.0"
+          SC_SHA256: "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754"
         run: |
           curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors -o /tmp/sc.tar.xz \
             "https://github.com/koalaman/shellcheck/releases/download/v${SC_VER}/shellcheck-v${SC_VER}.linux.x86_64.tar.xz"
@@ -269,8 +269,8 @@ jobs:
 
       - name: Install shellcheck (pinned)
         env:
-          SC_VER: "0.11.0"
-          SC_SHA256: "56affdd8de5527894dca6dc3d7e0a99a873b0f004d7aabc30ae407d3f48b0a79"
+          SC_VER: "0.12.0"
+          SC_SHA256: "4ea9ce683eb2a3350fb87940161b0c2c15e5d98dff3f410860401c9c9664c11a"
         run: |
           curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors -o /tmp/sc.tar.xz \
             "https://github.com/koalaman/shellcheck/releases/download/v${SC_VER}/shellcheck-v${SC_VER}.darwin.aarch64.tar.xz"

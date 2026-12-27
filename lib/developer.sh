@@ -562,7 +562,7 @@ _prune_versions_below_ruby_ver() {
 # five old rbenv rubies 18 GB on workstation (2026-12-24).
 # On macOS chruby gives each ruby its own folder in ~/.gem/ruby. Two older-looking ones belong to
 # rubies in use and stay: `gem install --user-install` names its folder after the ruby series, so
-# RUBY_VER 4.0.7 uses 4.0.0; and 2.6.0 is macOS's own ruby. On Linux a ruby's gems are inside its
+# RUBY_VER 4.0.10 uses 4.0.0; and 2.6.0 is macOS's own ruby. On Linux a ruby's gems are inside its
 # rbenv folder.
 # Always returns 0: a folder that cannot be removed is a WARN in the update summary, never a
 # failed update.
