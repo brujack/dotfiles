@@ -30,7 +30,7 @@ setup() {
   # three unstubbed run_doctor tests below (Doctor Report header, PROFILE,
   # HAS_GUI) would otherwise drive _doctor_check_dev_tools for real -- up to
   # five 10s-timeout process spawns per run against whatever
-  # pwsh/tflint/zig/terraform/tfsec happen to be installed there (tdd.md
+  # pwsh/tflint/zig/tofu/tfsec happen to be installed there (tdd.md
   # E2). Mirrors doctor_dev_tools.bats' own setup().
   unset LINUX HAS_DEVTOOLS
   # run_doctor calls _doctor_check_git_hooks, which reads the repos under
@@ -351,10 +351,6 @@ _aws_key_make_fixture() {
   "
   [ "$status" -eq 0 ]
   [ "$output" = "1" ]
-}
-
-@test "TERRAFORM_VER matches semver pattern" {
-  [[ "${TERRAFORM_VER}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 }
 
 # ── usage ────────────────────────────────────────────────────────────────────

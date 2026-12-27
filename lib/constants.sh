@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2034 # file-wide: these constants are consumed after `source`, and by three different classes of consumer — lib/*.sh, .config/.zshrc.d/*.zsh, and tests/. Each one's actual consumer is named on its own line below; where that line says a constant is read only by a test, that is the whole truth about it and not an oversight. An earlier version of this line claimed every constant was read by another lib/*.sh file, which the TERRAFORM_VER annotation 54 lines down directly contradicts.
+# shellcheck disable=SC2034 # file-wide: these constants are consumed after `source`, and by three different classes of consumer — lib/*.sh, .config/.zshrc.d/*.zsh, and tests/. Each one's actual consumer is named on its own line below; where that line says a constant is read only by a test, that is the whole truth about it and not an oversight. An earlier version of this line claimed every constant was read by another lib/*.sh file, which the ELAN_VER annotation 54 lines down directly contradicts.
 # This is a version-pin/URL/directory-location file, so the linter cannot
 # see the cross-file `source` usage above (a directive placed before the
 # first real command in a file applies file-wide, per the linter's own
@@ -187,12 +187,6 @@ TFSEC_SHA256_ARM64="7b872b0e8f398abebc21ab78f6c0535029ff649f0d18f0f3454a01bece30
 SESSION_MANAGER_PLUGIN_VER="1.2.936.0"
 SESSION_MANAGER_PLUGIN_SHA256_AMD64="f042771a760edf8397c05bcd163179b60016ef2c374cab8df3d9da91e5da6200"
 SESSION_MANAGER_PLUGIN_SHA256_ARM64="487b4480f4f15855f2fe92c83688e727adabd8eba13b89b7e919318cb3c6ca35"
-# read by lib/linux_ubuntu.sh:_install_ubuntu_tfenv, tests/setup_env/unit.bats semver check --
-# but only seeds the FIRST install: _install_ubuntu_tfenv gates `tfenv install`/`tfenv use`
-# on `[[ ! -f "${_root}/version" ]]`, so on an already-provisioned box a bump here is a
-# silent no-op -- deliberately, per the design ("if it exists, the operator chose a version,
-# so leave it").
-TERRAFORM_VER="1.16.5"
 # read by lib/linux_ubuntu.sh:_install_ubuntu_hashicorp, lib/workflows.sh:run_check_versions
 VAGRANT_VER="2.4.9"
 # read by lib/linux_ubuntu.sh:_install_ubuntu_gui_tools

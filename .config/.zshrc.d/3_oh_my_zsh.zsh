@@ -50,10 +50,10 @@ export HISTIGNORE="ls:cd:cd -:pwd:exit:date:* --help";
 # Example format: plugins=(rails git textmate ruby lighthouse)
 # Add wisely, as too many plugins slow down shell startup.
 if [[ ${MACOS} ]]; then
-  plugins=(ansible aws brew docker fzf git git-prompt helm history-substring-search kubectl macos python terraform vscode pyenv zsh-autosuggestions)
+  plugins=(ansible aws brew docker fzf git git-prompt helm history-substring-search kubectl macos opentofu python vscode pyenv zsh-autosuggestions)
 fi
 if [[ ${UBUNTU} ]]; then
-  plugins=(ansible aws brew docker fzf git git-prompt helm history-substring-search kubectl python terraform ubuntu vscode pyenv zsh-autosuggestions)
+  plugins=(ansible aws brew docker fzf git git-prompt helm history-substring-search kubectl opentofu python ubuntu vscode pyenv zsh-autosuggestions)
 fi
 # Agent shells (Claude Code sets CLAUDECODE=1; any non-empty value counts, so
 # a changed value fails closed) get no git plugin: its ~200

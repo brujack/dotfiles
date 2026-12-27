@@ -247,7 +247,7 @@ if [[ "${1:-}" == "--list-sources" ]]; then
 fi
 
 # Regex for case branch labels — stored in variable to avoid zsh parse error on | inside inline character class
-# Matches: brew), mas), OK), *), oh-my-zsh|tpm|tfenv|zsh-autosuggestions), -h | --help),
+# Matches: brew), mas), OK), *), oh-my-zsh|tpm|zsh-autosuggestions), -h | --help),
 # sync | check) ;; (an empty-body arm — the trailing ;; is part of the label line and
 # carries no command, so xtrace never emits it either; a label followed by a REAL
 # command before the ;; is deliberately excluded from this pattern and still counts).

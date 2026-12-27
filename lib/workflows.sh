@@ -1472,7 +1472,6 @@ run_update() {
       fi
     fi
 
-    _update_git_pull "tfenv" "${HOME}/.tfenv"
     _update_git_pull "oh-my-zsh" "${HOME}/.oh-my-zsh"
     _update_git_pull "tpm" "${HOME}/.tmux/plugins/tpm"
     if [[ -f ${HOME}/bin/cht.sh ]] || [[ -f ${HOME}/.zsh.d/_cht ]]; then
@@ -1510,7 +1509,6 @@ run_update() {
     fi
     _update_git_pull "zsh-autosuggestions" "${HOME}/.oh-my-zsh/custom/plugins/zsh-autosuggestions"
   else
-    _update_skip "tfenv" "flag not set"
     _update_skip "oh-my-zsh" "flag not set"
     _update_skip "tpm" "flag not set"
     _update_skip "cheat.sh" "flag not set"
@@ -2148,9 +2146,6 @@ _prompt_version_update() {
         _update_version_pin "${_tool}" "${_var}" "${_pinned}" "${_latest}"
         printf "  Updated %s → %s\n" "${_var}" "${_latest}"
         printf "  %s: update this pin's old values in the tests too (git grep -lF %s tests)\n" "${_tool}" "${_pinned}"
-        if [[ "${_tool}" == "terraform" ]]; then
-          printf "  terraform: this seeds new machines only; where ~/.tfenv/version exists, run tfenv install %s && tfenv use %s\n" "${_latest}" "${_latest}"
-        fi
         ;;
     esac
   fi
@@ -2400,7 +2395,6 @@ run_check_versions() {
   _run_cv_pinned_release "elan"       "${ELAN_VER}"       "leanprover/elan"     "ELAN_VER"
   _run_cv_pinned_release "tflint"     "${TFLINT_VER}"     "terraform-linters/tflint" "TFLINT_VER"
   _run_cv_pinned_release "tfsec"      "${TFSEC_VER}"      "aquasecurity/tfsec"  "TFSEC_VER"
-  _run_cv_pinned_release "terraform"  "${TERRAFORM_VER}"  "hashicorp/terraform" "TERRAFORM_VER"
   _run_cv_pinned_release "session-manager-plugin" "${SESSION_MANAGER_PLUGIN_VER}" "aws/session-manager-plugin" "SESSION_MANAGER_PLUGIN_VER"
   _run_cv_npm "@upstash/context7-mcp" "${CONTEXT7_MCP_VER}"   "CONTEXT7_MCP_VER"
   _run_cv_npm "exa-mcp-server"        "${EXA_MCP_SERVER_VER}" "EXA_MCP_SERVER_VER"

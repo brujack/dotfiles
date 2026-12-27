@@ -42,7 +42,6 @@ setup() {
   export _GO_INSTALL_ROOT="${_SEAM}/go-root"
   export _DL_BIN_DIR="${_SEAM}/dl-bin"
   export _RELEASE_BIN_DIR="${_SEAM}/release-bin"
-  export _TFENV_LINK_DIR="${_SEAM}/tfenv-links"
   export _OVERRIDE_NVIDIA_KEYRING="${_SEAM}/nvidia.gpg"
   export _OVERRIDE_NVIDIA_LIST="${_SEAM}/nvidia.list"
   export _APT_SOURCES_DIR="${_SEAM}/apt-sources"
@@ -220,21 +219,6 @@ _release_shadows() {
 
 # ── _TFENV_LINK_DIR ──────────────────────────────────────────────────────────
 
-@test "_install_ubuntu_tfenv: links under /usr/local/bin, never _TFENV_LINK_DIR, outside bats" {
-  export HAS_DEVTOOLS=1
-  export _TFENV_ROOT="${_WORK}/tfenv-root"
-  mkdir -p "${_TFENV_ROOT}/bin"
-  printf '#!/usr/bin/env bash\nexit 0\n' > "${_TFENV_ROOT}/bin/tfenv"
-  chmod +x "${_TFENV_ROOT}/bin/tfenv"
-  printf '1.0.0\n' > "${_TFENV_ROOT}/version"
-  ln() { _rec "ln $*"; return 0; }
-  BATS_TEST_TMPDIR='' run _install_ubuntu_tfenv
-  # A host that already links /usr/local/bin/tfenv gets a warning naming it
-  # instead of an ln call; either way the production path is the one named.
-  { cat "${MOCK_CALLS_FILE}"; printf '%s\n' "${output}"; } | grep -qF "/usr/local/bin/tfenv"
-  _assert_seam_unused
-}
-
 # ── NVIDIA keyring and list ──────────────────────────────────────────────────
 
 @test "_install_ubuntu_nvidia: _OVERRIDE_NVIDIA_KEYRING and _OVERRIDE_NVIDIA_LIST are ignored outside bats" {
@@ -297,7 +281,6 @@ _release_shadows() {
   _install_ubuntu_tflint() { return 0; }
   _install_ubuntu_tfsec() { return 0; }
   _install_ubuntu_session_manager_plugin() { return 0; }
-  _install_ubuntu_tfenv() { return 0; }
   check_and_install_nala() { return 0; }
   BATS_TEST_TMPDIR='' run _install_ubuntu_misc
   grep -qF "sudo mkdir -p /etc/apt/keyrings" "${MOCK_CALLS_FILE}"

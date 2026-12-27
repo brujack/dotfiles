@@ -109,7 +109,7 @@ load_mocks() {
     # directories _HASHICORP_SOURCE_DIR and _APT_KEYRINGS_DIR name below.
     mkdir -p "${BATS_TEST_TMPDIR}/sysctl.d" "${BATS_TEST_TMPDIR}/run-systemd" \
       "${BATS_TEST_TMPDIR}/tmp-mount.d" "${BATS_TEST_TMPDIR}/hashicorp-source" \
-      "${BATS_TEST_TMPDIR}/apt-keyrings" "${BATS_TEST_TMPDIR}/tfenv-links" \
+      "${BATS_TEST_TMPDIR}/apt-keyrings" \
       "${BATS_TEST_TMPDIR}/release-bin" "${BATS_TEST_TMPDIR}/etc-ssh/sshd_config.d"
     export _SYSCTL_CONF="${BATS_TEST_TMPDIR}/sysctl.d/90-dotfiles-inotify.conf"
     export _INOTIFY_PROC="${BATS_TEST_TMPDIR}/inotify_max_user_instances"
@@ -203,11 +203,8 @@ load_mocks() {
   export _REX_CODESIGN_BIN="${BATS_TEST_TMPDIR:-/nonexistent}/no-rex-codesign"
   export _REX_SPCTL_BIN="${BATS_TEST_TMPDIR:-/nonexistent}/no-rex-spctl"
   export _REX_DITTO_BIN="${BATS_TEST_TMPDIR:-/nonexistent}/no-rex-ditto"
-  # The tfenv symlinks and the pinned release binaries land in /usr/local/bin by
-  # default, through `ln` and `install` (pass-through mocks) or `sudo` (exec-ing).
-  # Both seams are honoured only under bats; a CI runner has no real tfenv link
-  # there, so an unset seam attempts the write where `claude` skips it.
-  export _TFENV_LINK_DIR="${BATS_TEST_TMPDIR:-/nonexistent}/tfenv-links"
+  # The pinned release binaries land in /usr/local/bin by default, through `install`
+  # (a pass-through mock) or `sudo` (exec-ing). The seam is honoured only under bats.
   export _RELEASE_BIN_DIR="${BATS_TEST_TMPDIR:-/nonexistent}/release-bin"
   # _install_ubuntu_nvidia reads and replaces these through sudo (`sudo rm -f
   # <keyring>.new`), which the exec-ing mock runs for real; tests of the nvidia

@@ -5109,7 +5109,6 @@ _gui_env() {
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
   _install_ubuntu_session_manager_plugin() { :; }
-  _install_ubuntu_tfenv() { :; }
   run _install_ubuntu_misc
   [ "$status" -eq 0 ]
   local _yq_url
@@ -5156,7 +5155,6 @@ _gui_env() {
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
   _install_ubuntu_session_manager_plugin() { :; }
-  _install_ubuntu_tfenv() { :; }
   run _install_ubuntu_misc
   [ "$status" -eq 0 ]
   grep -q "apt install dotnet-sdk-10.0" "${MOCK_CALLS_FILE}"
@@ -5177,7 +5175,6 @@ _gui_env() {
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
   _install_ubuntu_session_manager_plugin() { :; }
-  _install_ubuntu_tfenv() { :; }
   # nala install failure is now fatal for misc; keep this test about dotnet only.
   check_and_install_nala() { return 0; }
   run _install_ubuntu_misc
@@ -5195,7 +5192,6 @@ _gui_env() {
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
   _install_ubuntu_session_manager_plugin() { :; }
-  _install_ubuntu_tfenv() { :; }
   run _install_ubuntu_misc
   [ "$status" -eq 0 ]
   # The package is named `tofu`, not `opentofu`: that repo's amd64 index
@@ -5218,7 +5214,6 @@ _gui_env() {
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
   _install_ubuntu_session_manager_plugin() { :; }
-  _install_ubuntu_tfenv() { :; }
   run _install_ubuntu_misc
   [ "$status" -eq 0 ]
   grep -q "opentofu-archive-keyring.gpg" "${MOCK_CALLS_FILE}"
@@ -5234,7 +5229,6 @@ _gui_env() {
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
   _install_ubuntu_session_manager_plugin() { :; }
-  _install_ubuntu_tfenv() { :; }
   run _install_ubuntu_misc
   [ "$status" -eq 0 ]
   grep -qF "sudo mkdir -p ${_APT_KEYRINGS_DIR}" "${MOCK_CALLS_FILE}"
@@ -5249,7 +5243,6 @@ _gui_env() {
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
   _install_ubuntu_session_manager_plugin() { :; }
-  _install_ubuntu_tfenv() { :; }
   local _tofudir="${BATS_TEST_TMPDIR}/tofubin"
   mkdir -p "${_tofudir}"
   printf '#!/usr/bin/env bash\nexit 0\n' > "${_tofudir}/tofu"
@@ -5260,7 +5253,7 @@ _gui_env() {
   [ "$status" -ne 0 ]
 }
 
-# HAS_DEVTOOLS misc with seamed fetch targets. The dotnet/tflint/tfsec/tfenv
+# HAS_DEVTOOLS misc with seamed fetch targets. The dotnet/tflint/tfsec
 # members are stubbed: they are advisory and have their own coverage.
 _misc_env() {
   export YQ_VER="4.40.5"
@@ -5271,7 +5264,6 @@ _misc_env() {
   _install_ubuntu_tflint() { :; }
   _install_ubuntu_tfsec() { :; }
   _install_ubuntu_session_manager_plugin() { :; }
-  _install_ubuntu_tfenv() { :; }
   export MOCK_WGET_FILE="${BATS_TEST_TMPDIR}/fetched-body"
   printf 'body' > "${MOCK_WGET_FILE}"
   _pin_fetched YQ "${MOCK_WGET_FILE}"

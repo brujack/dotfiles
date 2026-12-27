@@ -2636,92 +2636,10 @@ _install_ubuntu_session_manager_plugin() {
     "${_sha}" deb "^${SESSION_MANAGER_PLUGIN_VER//./\\.}$"
 }
 
-# terraform on the Mac and on `workstation` comes from tfenv, not a static
-# binary: /usr/local/bin/terraform is a symlink into ~/.tfenv/bin, and
-# run_update already `git pull`s ~/.tfenv. _install_pinned_release_binary is
-# NOT used here -- installing a standalone terraform binary would silently
-# replace that symlink with a regular file and orphan tfenv underneath it.
-#
-# tfenv-install verifies its download against HashiCorp's SHA256SUMS, which is
-# a same-origin check only: it skips PGP verification unless gpg or keybase is
-# configured (measured on workstation, libexec/tfenv-install:318-376). That is
-# weaker than the in-repo sha256 pins _install_pinned_release_binary uses for
-# tflint/tfsec above, and is accepted because it matches how terraform already
-# arrives on the Mac and on workstation.
-_install_ubuntu_tfenv() {
-  [[ -n ${HAS_DEVTOOLS} ]] || return 0
-
-  local _root="${_TFENV_ROOT:-${HOME}/.tfenv}"
-  local _links
-  _links="$(_bats_seam "${_TFENV_LINK_DIR:-}" /usr/local/bin)"
-  # _TFENV_REPO_URL is a test seam honoured only under bats, so an exported value
-  # cannot redirect the real clone; `--` keeps a value starting with `-` from
-  # being read as a git option (`--upload-pack=` runs a command).
-  local _repo="https://github.com/tfutils/tfenv.git"
-  if [[ -n ${BATS_TEST_TMPDIR:-} && -n ${_TFENV_REPO_URL:-} ]]; then
-    _repo="${_TFENV_REPO_URL}"
-  fi
-
-  if [[ ! -d "${_root}" ]]; then
-    if ! git clone -- "${_repo}" "${_root}"; then
-      log_warn "tfenv clone into ${_root} failed; skipping"
-      return 0
-    fi
-  elif [[ ! -x "${_root}/bin/tfenv" ]]; then
-    # ${_root} exists but is not a usable checkout -- an interrupted clone
-    # (git self-cleans on an ordinary error exit but not on
-    # SIGINT/SIGTERM/timeout/OOM), a stray mkdir, or a damaged checkout. Do
-    # NOT re-clone: `git clone` into a non-empty directory fails, so it
-    # would not self-heal, and do not auto-delete the directory either --
-    # destroying an operator's directory is their call, not ours. Warning
-    # and returning before the symlink loop below is what keeps this state
-    # from becoming permanent: the loop's own `-L` branch treats an
-    # already-correct dangling symlink as done and repairs nothing on every
-    # subsequent run, which is what running this while ${_root} is broken
-    # would otherwise plant.
-    log_warn "${_root} exists but has no usable tfenv entry point; run 'rm -rf ${_root}' and retry"
-    return 0
-  fi
-
-  local _name _target _link
-  for _name in tfenv terraform; do
-    _target="${_root}/bin/${_name}"
-    _link="${_links}/${_name}"
-    if [[ -L "${_link}" ]]; then
-      if [[ "$(readlink "${_link}")" != "${_target}" ]]; then
-        log_warn "${_link} is a symlink to $(readlink "${_link}"), not ${_target}; leaving it"
-      fi
-      continue
-    fi
-    if [[ -e "${_link}" ]]; then
-      log_warn "${_link} already exists and is not a tfenv symlink; leaving it"
-      continue
-    fi
-    if [[ -w "${_links}" ]]; then
-      ln -s "${_target}" "${_link}" || log_warn "linking ${_link} failed; skipping"
-    else
-      sudo ln -s "${_target}" "${_link}" || log_warn "linking ${_link} failed; skipping"
-    fi
-  done
-
-  if [[ ! -f "${_root}/version" ]]; then
-    if ! "${_root}/bin/tfenv" install "${TERRAFORM_VER}"; then
-      log_warn "tfenv install ${TERRAFORM_VER} failed; skipping"
-      return 0
-    fi
-    if ! "${_root}/bin/tfenv" use "${TERRAFORM_VER}"; then
-      log_warn "tfenv use ${TERRAFORM_VER} failed; skipping"
-      return 0
-    fi
-  fi
-
-  return 0
-}
-
 _install_ubuntu_misc() {
   # rc 1 when yq, opentofu or the nala install failed; each is
   # named in a warning and the rest are still attempted. dotnet, tflint, tfsec,
-  # session-manager-plugin, tfenv and nala autoremove are advisory.
+  # session-manager-plugin and nala autoremove are advisory.
   local _misc_rc=0
   if [[ -n ${HAS_DEVTOOLS} ]]; then
     printf "Installing yq\\n"
@@ -2778,7 +2696,7 @@ _install_ubuntu_misc() {
     fi
   fi
 
-  # The shellcheck, tflint, tfsec and tfenv installs self-gate on HAS_DEVTOOLS and session-manager-plugin on HAS_AWS; the uv install is gated by this caller. All are advisory.
+  # The shellcheck, tflint and tfsec installs self-gate on HAS_DEVTOOLS and session-manager-plugin on HAS_AWS; the uv install is gated by this caller. All are advisory.
   _install_ubuntu_shellcheck || log_warn "shellcheck install failed; skipping"
   if [[ -n ${HAS_DEVTOOLS} ]]; then
     _install_ubuntu_uv_pinned || log_warn "pinned uv install failed; skipping"
@@ -2786,11 +2704,6 @@ _install_ubuntu_misc() {
   _install_ubuntu_tflint || log_warn "tflint install failed; skipping"
   _install_ubuntu_tfsec || log_warn "tfsec install failed; skipping"
   _install_ubuntu_session_manager_plugin || log_warn "session-manager-plugin install failed; skipping"
-  # _install_ubuntu_tfenv always returns 0 (every failure warns internally
-  # and returns 0, unlike tflint/tfsec's helper), so this `||` cannot fire
-  # today. Kept for parity with the two lines above and as a guard if that
-  # contract ever changes.
-  _install_ubuntu_tfenv || log_warn "tfenv install failed; skipping"
 
   check_and_install_nala || {
     log_warn "misc: nala: install failed"
