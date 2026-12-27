@@ -605,27 +605,50 @@ _remedy_one_line() {
 
 @test "_apt_signer_remedy: nvidia.github.io names the keyring file to remove" {
   _remedy_one_line nvidia.github.io
-  [[ "$output" == *"/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg"* ]]
+  [[ "$output" == *"NVIDIA_CONTAINER_GPG_FPR"*"first"*"sudo rm /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg"* ]]
   [[ "$output" == *"-t developer"* ]]
 }
 
 @test "_apt_signer_remedy: packages.cloud.google.com names the source list to remove" {
   _remedy_one_line packages.cloud.google.com
-  [[ "$output" == *"/etc/apt/sources.list.d/google-cloud-sdk.list"* ]]
+  [[ "$output" == *"GOOGLE_CLOUD_GPG_FPR"*"first"*"sudo rm /etc/apt/sources.list.d/google-cloud-sdk.list"* ]]
   [[ "$output" == *"-t developer"* ]]
 }
 
 @test "_apt_signer_remedy: packages.opentofu.org stages, shows the fingerprint, then moves into place" {
   _remedy_one_line packages.opentofu.org
   [[ "$output" == *"mktemp -d"* ]]
-  [[ "$output" == *"gpg --show-keys"* ]]
+  [[ "$output" == *'--show-keys "$d/ring"'* ]]
   [[ "$output" == *".gpg.new"* ]]
   [[ "$output" == *"/etc/apt/keyrings/opentofu-archive-keyring.gpg"* ]]
   # Quoted "$d/ring" proves $d stayed literal in the printed text.
   [[ "$output" == *'"$d/ring"'* ]]
   [[ "$output" == *"OPENTOFU_GPG_FPR"* ]]
-  [[ "$output" == *"--dearmor"* ]]
+  [[ "$output" == *"--export ${OPENTOFU_GPG_FPR}"* ]]
   [[ "$output" == *"packages.opentofu.org/opentofu/tofu/gpgkey"* ]]
+}
+
+# Runs the printed staging command as an operator would, against a file that holds the
+# pinned key and then another one: only the pinned key may reach the staged ring.
+@test "_apt_signer_remedy: the opentofu staging command keeps only the pinned key" {
+  local _sys="/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin" _gpg _cmd _d="${BATS_TEST_TMPDIR}/remedy"
+  _gpg="$(PATH="${_sys}" command -v gpg)" || skip "gpg not installed"
+  mkdir -p "${_d}/bin" "${_d}/tmp"
+  ln -s "${_gpg}" "${_d}/bin/gpg"
+  cat "${REPO_ROOT}/keys/microsoft.asc" "${REPO_ROOT}/keys/hashicorp.asc" > "${_d}/two.asc"
+  printf '#!/usr/bin/env bash\nwhile (($#)); do [[ $1 == -o ]] && cat "%s" > "$2"; shift; done\n' "${_d}/two.asc" > "${_d}/bin/curl"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s"\n' "${_d}/tmp" > "${_d}/bin/mktemp"
+  /bin/chmod 755 "${_d}/bin/curl" "${_d}/bin/mktemp"
+  /bin/chmod 700 "${_d}/tmp"
+  OPENTOFU_GPG_FPR="${MS_GPG_FPR}" _remedy_one_line packages.opentofu.org
+  _cmd="${output#*\`}"
+  _cmd="${_cmd%%\`*}"
+  [[ "${_cmd}" == d=* && "${_cmd}" != *sudo* ]]
+  PATH="${_d}/bin:${_sys}" run bash -c "${_cmd}"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"${MS_GPG_FPR}"* ]]
+  [[ "$output" != *"${HASHICORP_GPG_FPR}"* ]]
+  [ "$("${_gpg}" --homedir "${_d}/tmp" --batch --with-colons --show-keys "${_d}/tmp/ring" | grep -c '^pub:')" -eq 1 ]
 }
 
 @test "_apt_signer_remedy: packages.microsoft.com points at MS_GPG_FPR" {

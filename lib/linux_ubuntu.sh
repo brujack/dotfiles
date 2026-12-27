@@ -1821,7 +1821,7 @@ _install_apt_keyring() {
   case $? in
     0) ;;
     1) _stage="refused: ${_url} does not serve the pinned key ${_fpr} (it serves: $(_imported_fprs "${_gpg}" "${_dir}/home")). If the vendor announced a new key, verify it and change the pin in lib/constants.sh" ;;
-    *) _stage="refused: no usable key could be read from ${_url}" ;;
+    *) _stage="refused: no usable key could be read from ${_url}, or gpg is missing or failed" ;;
   esac
   if [[ -z ${_stage} ]] && ! sudo install -m 0644 "${_src}" "${_ring}.new"; then
     _stage="install failed"
