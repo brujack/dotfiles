@@ -12,6 +12,7 @@ setup() {
 }
 
 teardown() {
+  [[ -z "${SHORT_TMP:-}" ]] || rm -rf "${SHORT_TMP}"
   assert_no_real_root_paths || return 1
   rm -f "${MOCK_CALLS_FILE:-}"
 }
@@ -628,13 +629,21 @@ _remedy_one_line() {
   [[ "$output" == *"packages.opentofu.org/opentofu/tofu/gpgkey"* ]]
 }
 
+# A short directory, as an operator's own mktemp gives: gpg 2.5 fails an import when the
+# homedir is too long for its agent's socket name (about 104 bytes on macOS).
+_short_tmp() {
+  SHORT_TMP="$(mktemp -d /tmp/apt-gpg.XXXXXX)"
+}
+
 # Runs the printed staging command as an operator would, against a file that holds the
 # pinned key and then another one: only the pinned key may reach the staged ring.
 @test "_apt_signer_remedy: the opentofu staging command keeps only the pinned key" {
-  local _sys="/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin" _gpg _cmd _d="${BATS_TEST_TMPDIR}/remedy"
+  local _sys="/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin" _gpg _cmd _d
   _gpg="$(PATH="${_sys}" command -v gpg)" || skip "gpg not installed"
+  _short_tmp
+  _d="${SHORT_TMP}"
   mkdir -p "${_d}/bin" "${_d}/tmp"
-  ln -s "${_gpg}" "${_d}/bin/gpg"
+  /bin/ln -s "${_gpg}" "${_d}/bin/gpg"
   cat "${REPO_ROOT}/keys/microsoft.asc" "${REPO_ROOT}/keys/hashicorp.asc" > "${_d}/two.asc"
   printf '#!/usr/bin/env bash\nwhile (($#)); do [[ $1 == -o ]] && cat "%s" > "$2"; shift; done\n' "${_d}/two.asc" > "${_d}/bin/curl"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s"\n' "${_d}/tmp" > "${_d}/bin/mktemp"
@@ -654,10 +663,12 @@ _remedy_one_line() {
 # A vendor's new key is not the pinned one, so the staged ring is empty: following the
 # text to its end must leave the installed keyring as it was.
 @test "_apt_signer_remedy: the opentofu install command never installs an empty ring" {
-  local _sys="/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin" _gpg _stage _install _d="${BATS_TEST_TMPDIR}/remedy" _key _want
+  local _sys="/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin" _gpg _stage _install _d _key _want
   _gpg="$(PATH="${_sys}" command -v gpg)" || skip "gpg not installed"
+  _short_tmp
+  _d="${SHORT_TMP}"
   mkdir -p "${_d}/bin" "${_d}/etc"
-  ln -s "${_gpg}" "${_d}/bin/gpg"
+  /bin/ln -s "${_gpg}" "${_d}/bin/gpg"
   printf '#!/usr/bin/env bash\nwhile (($#)); do [[ $1 == -o ]] && cat "${SERVED_KEY}" > "$2"; shift; done\n' > "${_d}/bin/curl"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s"\n' "${_d}/tmp" > "${_d}/bin/mktemp"
   printf '#!/usr/bin/env bash\nexec "$@"\n' > "${_d}/bin/sudo"

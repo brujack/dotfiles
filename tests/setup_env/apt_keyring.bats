@@ -30,11 +30,16 @@ setup() {
 }
 
 teardown() {
+  [[ -z "${SHORT_TMP:-}" ]] || rm -rf "${SHORT_TMP}"
   assert_no_real_root_paths || return 1
 }
 
-# The real gpg, resolved with the mocks directory stripped from PATH.
+# The real gpg, resolved with the mocks directory stripped from PATH. It works in a short
+# directory, as in production: gpg 2.5 fails an import when the homedir is too long for
+# its agent's socket name (about 104 bytes on macOS), and a bats directory there is.
 _use_real_gpg() {
+  SHORT_TMP="$(mktemp -d /tmp/apt-gpg.XXXXXX)" || return 1
+  export _APT_KEY_TMP_ROOT="${SHORT_TMP}"
   _APT_KEY_GPG_BIN="$(PATH="$(printf '%s' "${PATH}" | tr ':' '\n' | grep -v 'tests/mocks' | tr '\n' ':' | sed 's/:$//')" command -v gpg)"
   export _APT_KEY_GPG_BIN="${_APT_KEY_GPG_BIN:-/nonexistent/gpg}"
 }
