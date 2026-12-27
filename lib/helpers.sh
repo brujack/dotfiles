@@ -345,6 +345,21 @@ _resolve_npm() {
   return 1
 }
 
+# _npm_jscpd_starts NPM -- rc 0 when the jscpd in NPM's global prefix starts. Its program
+# is an optional npm package: when that fails to install, `npm install` and `npm ls` still
+# exit 0 and only running jscpd shows it. By prefix, so another jscpd on PATH cannot answer.
+_npm_jscpd_starts() {
+  local _prefix
+  _prefix="$("$1" prefix -g 2> /dev/null)"
+  if [[ -z "${_prefix}" ]]; then
+    printf 'npm prefix -g named no folder, so jscpd could not be checked\n'
+    return 1
+  fi
+  "${_prefix}/bin/jscpd" --version < /dev/null > /dev/null && return 0
+  printf 'jscpd does not start: %s\n' "${_prefix}/bin/jscpd"
+  return 1
+}
+
 # uv_sync_venv UV_BIN PYTHON_BIN VENV_PATH
 # Installs VENV_PATH from the committed lock. One definition rather than three:
 # every call site needs the identical --frozen/--project/--group set and differs

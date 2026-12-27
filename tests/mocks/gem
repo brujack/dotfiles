@@ -5,6 +5,10 @@ case "$1" in
     printf "%s\n" "${MOCK_GEM_LIST_OUTPUT:-}"
     exit "${MOCK_GEM_LIST_EXIT:-0}"
     ;;
+  outdated)
+    printf "%s\n" "${MOCK_GEM_OUTDATED_OUTPUT:-}"
+    exit "${MOCK_GEM_OUTDATED_EXIT:-0}"
+    ;;
   *)
     exit "${MOCK_GEM_EXIT:-0}"
     ;;

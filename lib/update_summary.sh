@@ -114,6 +114,16 @@ _update_mas_outdated() {
   printf '%s\n' "${_out}" | sed -E 's/^ *[0-9]+ +//; s/ +\([^()]*\)$//'
 }
 
+# _update_gem_outdated -- names from `gem outdated` ("<name> (<old> < <new>)"), from the
+# same ruby as update_gems, failing when gem does. gem update exits 0 when a gem fails
+# to install, and even lists it under "Gems updated".
+_update_gem_outdated() {
+  local _out
+  declare -f _ruby_gem_path_prefix > /dev/null || return 1
+  _out="$(PATH="$(_ruby_gem_path_prefix)${PATH}" gem outdated 2> /dev/null)" || return 1
+  printf '%s\n' "${_out}" | sed -nE 's/^([^ ]+) \([^ ]+ < [^ ]+\)$/\1/p'
+}
+
 # _update_softwareupdate_labels -- pending update labels, one per line. Fails only
 # when softwareupdate -l fails; no pending update is an empty, successful list.
 _update_softwareupdate_labels() {
@@ -434,6 +444,9 @@ _update_record_end() {
       else
         _result="${_UPDATE_NO_CHANGE_LIST}"
       fi
+      local _gems_left
+      _gems_left="$(_update_still_outdated _update_gem_outdated)"
+      [[ -n "${_gems_left}" ]] && _result="${_result}; ${_gems_left}"
       ;;
     pwsh-modules)
       _result="$(_update_pwsh_modules_result "${_DOTFILES_RUN_TMPDIR}/err_pwsh-modules")"

@@ -2172,6 +2172,19 @@ _npm_fixture() {
   [[ "$output" == *"_NPM_BIN"* ]]
 }
 
+@test "_npm_jscpd_starts: 1 when npm names no prefix or it holds no jscpd" {
+  local _npm="${BATS_TEST_TMPDIR}/fxnpm"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "${_npm}"
+  chmod +x "${_npm}"
+  run _npm_jscpd_starts "${_npm}"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"npm prefix -g"* ]]
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s"\n' "${BATS_TEST_TMPDIR}/empty" > "${_npm}"
+  run _npm_jscpd_starts "${_npm}"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"${BATS_TEST_TMPDIR}/empty/bin/jscpd"* ]]
+}
+
 @test "_npm_default_candidates: empty under bats, the Homebrew list outside it" {
   # Pure: prints paths, never runs npm, so it needs no npm on the host.
   run _npm_default_candidates /x/intel-npm
