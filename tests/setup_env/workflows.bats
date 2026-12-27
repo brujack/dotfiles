@@ -2208,6 +2208,43 @@ _stub_refresher_fail() {
   cmp "${_TEST_CONSTANTS_PATH}" "${BATS_TEST_TMPDIR}/constants_before.sh"
 }
 
+@test "_prompt_version_update on y for terraform says that provisioned machines keep their version" {
+  setup_constants_copy
+  export _OVERRIDE_CONSTANTS_PATH="${_TEST_CONSTANTS_PATH}"
+  run _prompt_version_update "terraform" "TERRAFORM_VER" "${TERRAFORM_VER}" "99.0.0" <<< "y"
+  [ "$status" -eq 0 ]
+  grep -Fqx 'TERRAFORM_VER="99.0.0"' "${_TEST_CONSTANTS_PATH}"
+  [[ "$output" == *"tfenv install 99.0.0 && tfenv use 99.0.0"* ]]
+  run _prompt_version_update "json2yaml" "JSON2YAML_VER" "${JSON2YAML_VER}" "99.0.0" <<< "y"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"tfenv"* ]]
+  [[ "$output" == *"git grep -lF ${JSON2YAML_VER} tests"* ]]
+}
+
+# Their pins live in more places than one version line, so writing only that line would
+# leave a wrong checksum or a second copy behind.
+@test "_prompt_version_update names the hand steps for uv, elan, tflint, tfsec and others, never prompts, changes nothing" {
+  setup_constants_copy
+  export _OVERRIDE_CONSTANTS_PATH="${_TEST_CONSTANTS_PATH}"
+  cp "${_TEST_CONSTANTS_PATH}" "${BATS_TEST_TMPDIR}/constants_before.sh"
+  local _tool _var _needle
+  while IFS='|' read -r _tool _var _needle; do
+    run _prompt_version_update "${_tool}" "${_var}" "${!_var}" "99.0.0" <<< "y"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"${_tool}: bump by hand: ${_var}"*"${_needle}"*"git grep -lF ${!_var} tests"* ]] || { echo "${_tool}: ${output}"; return 1; }
+    [[ "$output" != *"[y/N]"* ]]
+    cmp "${_TEST_CONSTANTS_PATH}" "${BATS_TEST_TMPDIR}/constants_before.sh"
+  done << 'ROWS'
+uv|UV_VER|uv-lock-refresh.yml
+elan|ELAN_VER|refresh-sha256-pins.sh elan
+tflint|TFLINT_VER|TFLINT_SHA256_
+tfsec|TFSEC_VER|tfsec_checksums.txt
+session-manager-plugin|SESSION_MANAGER_PLUGIN_VER|.deb.sig
+firecrawl-cli|FIRECRAWL_CLI_VER|powershell/setup_windows.ps1
+jscpd|JSCPD_VER|ai-config
+ROWS
+}
+
 # ── _fetch_github_latest ─────────────────────────────────────────────────────
 
 @test "_fetch_github_latest extracts version and strips v prefix" {
@@ -4482,8 +4519,8 @@ _stub_cv_callees() {
   [ "$(grep -c '^_check_cv_oh_my_zsh$' "${BATS_TEST_TMPDIR}/rec")" -eq 0 ]
   [ "$(grep -c '^_check_cv_homebrew_install$' "${BATS_TEST_TMPDIR}/rec")" -eq 1 ]
   [ "$(grep -c '^_check_one_cargo_version$' "${BATS_TEST_TMPDIR}/rec")" -eq 1 ]
-  [[ "$output" == *"7 not checked"* ]]
-  [[ "$output" == *"the 7 checks that send it were not run"* ]]
+  [[ "$output" == *"13 not checked"* ]]
+  [[ "$output" == *"the 13 checks that send it were not run"* ]]
   [ "$(printf '%s\n' "$output" | grep -c 'GITHUB_TOKEN')" -eq 1 ]
   # WARN sits after the last check line and before the summary line.
   local _warn_ln _last_check_ln _summary_ln
@@ -4494,14 +4531,14 @@ _stub_cv_callees() {
   [ "${_warn_ln}" -lt "${_summary_ln}" ]
 }
 
-@test "run_check_versions runs one version check, six pinned-release checks and two feed checks with a valid token" {
+@test "run_check_versions runs one version check, twelve pinned-release checks and two feed checks with a valid token" {
   _stub_cv_callees
   export GITHUB_TOKEN="ok-tok"
   _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
   [ "$status" -eq 0 ]
   [ "$(grep -c '^_check_one_version$' "${BATS_TEST_TMPDIR}/rec")" -eq 1 ]
-  [ "$(grep -c '^_check_one_pinned_release$' "${BATS_TEST_TMPDIR}/rec")" -eq 6 ]
+  [ "$(grep -c '^_check_one_pinned_release$' "${BATS_TEST_TMPDIR}/rec")" -eq 12 ]
   [ "$(grep -c '^_check_one_pin_version$' "${BATS_TEST_TMPDIR}/rec")" -eq 2 ]
   [[ "$output" != *"not checked"* ]]
 }
@@ -4562,6 +4599,82 @@ _stub_cv_callees() {
   grep -Fqx "gitleaks GITLEAKS_VER ${GITLEAKS_VER} 99.0.0" "${BATS_TEST_TMPDIR}/prompts"
 }
 
+# A pin that nothing compares with upstream goes stale unseen, so a new *_VER is either
+# checked or named here with its reason.
+@test "run_check_versions covers every version pin except the named ones" {
+  local _exempt="CARGO_MIN_VER KUBERNETES_VER NVIDIA_DRIVER_VER OH_MY_ZSH_VER RUSTUP_VER VIRTUALBOX_VER ZSH_VER"
+  _outdated_stub() { printf '  [OUTDATED] %s pinned=1 latest=99.0.0\n' "$1"; }
+  _check_one_version() { _outdated_stub "$1"; }
+  _check_one_pinned_release() { _outdated_stub "$1"; }
+  _check_one_pin_version() { _outdated_stub "$1"; }
+  _check_one_installed_pin() { _outdated_stub "$1"; }
+  _check_one_npm_version() { _outdated_stub "$1"; }
+  _check_one_cargo_version() { printf '  [OK] %s\n' "$1"; }
+  _check_cv_homebrew_install() { :; }
+  _prompt_version_update() {
+    # The variable handed over must hold the pin that was compared.
+    [[ "${!2}" == "$3" ]] || printf 'MISMATCH-%s\n' "$2" >> "${BATS_TEST_TMPDIR}/vars"
+    printf '%s\n' "$2" >> "${BATS_TEST_TMPDIR}/vars"
+  }
+  export UPDATE_VERSIONS=1
+  run run_check_versions
+  { cat "${BATS_TEST_TMPDIR}/vars"; tr ' ' '\n' <<< "${_exempt}"; } | LC_ALL=C sort > "${BATS_TEST_TMPDIR}/have"
+  sed -nE 's/^(readonly )?([A-Z0-9_]+_VER)=.*/\2/p' "${REPO_ROOT}/lib/constants.sh" | grep -v '_FOR_VER$' | LC_ALL=C sort > "${BATS_TEST_TMPDIR}/want"
+  [ "$(wc -l < "${BATS_TEST_TMPDIR}/want")" -gt 20 ]
+  diff "${BATS_TEST_TMPDIR}/want" "${BATS_TEST_TMPDIR}/have"
+}
+
+# Each project is asked once, about its own pin: a mistyped name would only ever warn, and
+# a swapped pin would let --update write one version over another.
+@test "run_check_versions asks the right project about each pin added on 2026-12-27" {
+  _stub_cv_callees
+  _check_one_pinned_release() { printf '%s %s %s\n' "$1" "$3" "$2" >> "${BATS_TEST_TMPDIR}/asked"; }
+  _check_one_npm_version() { printf '%s %s\n' "$1" "$2" >> "${BATS_TEST_TMPDIR}/asked"; }
+  _check_one_installed_pin() { :; }
+  run run_check_versions
+  local _want
+  for _want in "uv astral-sh/uv ${UV_VER}" "elan leanprover/elan ${ELAN_VER}" \
+    "tflint terraform-linters/tflint ${TFLINT_VER}" "tfsec aquasecurity/tfsec ${TFSEC_VER}" \
+    "terraform hashicorp/terraform ${TERRAFORM_VER}" \
+    "session-manager-plugin aws/session-manager-plugin ${SESSION_MANAGER_PLUGIN_VER}" \
+    "@upstash/context7-mcp ${CONTEXT7_MCP_VER}" "exa-mcp-server ${EXA_MCP_SERVER_VER}" \
+    "firecrawl-cli ${FIRECRAWL_CLI_VER}" "firecrawl-mcp ${FIRECRAWL_MCP_VER}" \
+    "jscpd ${JSCPD_VER}" "json2yaml ${JSON2YAML_VER}"; do
+    [ "$(grep -Fxc "${_want}" "${BATS_TEST_TMPDIR}/asked")" -eq 1 ] || { echo "missing: ${_want}"; return 1; }
+  done
+}
+
+@test "_check_one_pinned_release compares a four-part version" {
+  _fetch_github_latest() { printf '1.2.1000.0'; }
+  run _check_one_pinned_release "session-manager-plugin" "1.2.936.0" "some/repo"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"[OUTDATED]"* ]]
+}
+
+# ── _check_one_npm_version ───────────────────────────────────────────────────
+
+@test "_check_one_npm_version compares the pin with npm's latest tag, not another tag" {
+  export MOCK_CURL_STDOUT='{"beta":"9.0.0-beta.3","canary":"8.0.0","latest":"1.10.0"}'
+  run _check_one_npm_version "@upstash/context7-mcp" "1.9.0"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"[OUTDATED]"*"context7-mcp"*"pinned=1.9.0"*"latest=1.10.0"* ]]
+  grep -q '^curl .*https://registry.npmjs.org/-/package/@upstash/context7-mcp/dist-tags' "${MOCK_CALLS_FILE}"
+  run _check_one_npm_version "jscpd" "1.10.0"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[OK]"*"jscpd"* ]]
+}
+
+@test "_check_one_npm_version warns, never OUTDATED, on no answer, no latest tag or a pre-release" {
+  local _body
+  for _body in '' '{"beta":"9.0.0"}' '{"latest":"2.0.0-rc.1"}'; do
+    export MOCK_CURL_STDOUT="${_body}"
+    run _check_one_npm_version "jscpd" "1.0.0"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[WARN]"*"jscpd"* ]]
+    [[ "$output" != *"OUTDATED"* ]]
+  done
+}
+
 # ── run_check_versions summary counting ──────────────────────────────────────
 
 @test "run_check_versions counts skipped tools in summary" {
@@ -4569,7 +4682,7 @@ _stub_cv_callees() {
   _check_one_pinned_release() { printf "  [SKIP]     %-12s not installed\n" "$1"; }
   _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
-  [[ "$output" == *"7 skipped"* ]]
+  [[ "$output" == *"13 skipped"* ]]
 }
 
 @test "run_check_versions counts warned tools in summary" {
@@ -4583,12 +4696,14 @@ _stub_cv_callees() {
   # the pinned-release checks. Was 17 until _check_cv_oh_my_zsh was deleted on
   # 2026-10-08 (oh-my-zsh has no releases; the endpoint returned 404 every run).
   # Was 9 until the cargo loop was added to run_check_versions on 2026-09-17.
+  # Was 18 until six pinned-release checks (uv, elan, tflint, tfsec, terraform,
+  # session-manager-plugin) and six npm checks were added on 2026-12-27 = 30 total.
   # Was 8 + 2 = 10 until zsh was dropped from the _run_cv_check list on 2026-09-12.
   _check_one_version() { printf "  [WARN]     %-12s could not fetch latest version\n" "$1"; }
   _check_one_pinned_release() { printf "  [WARN]     %-12s could not fetch latest version\n" "$1"; }
   _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
-  [[ "$output" == *"18 warnings"* ]]
+  [[ "$output" == *"30 warnings"* ]]
 }
 
 @test "run_check_versions counts OK tools in summary" {
@@ -4597,7 +4712,7 @@ _stub_cv_callees() {
   _check_one_pin_version() { printf "  [OK]       %-12s\n" "$1"; }
   _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
-  [[ "$output" == *"9 OK"* ]]
+  [[ "$output" == *"15 OK"* ]]
 }
 
 @test "run_check_versions counts outdated tools and returns non-zero" {
@@ -4606,7 +4721,7 @@ _stub_cv_callees() {
   _check_one_pin_version() { printf "  [OUTDATED] %-12s\n" "$1"; return 1; }
   _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
-  [[ "$output" == *"9 outdated"* ]]
+  [[ "$output" == *"15 outdated"* ]]
   [ "$status" -ne 0 ]
 }
 

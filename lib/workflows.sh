@@ -1913,6 +1913,27 @@ _check_one_pinned_release() {
     return 0
   fi
   _latest="${_latest#"${_latest%%[0-9]*}"}"
+  _report_pin_vs_latest "${_tool}" "${_pinned}" "${_latest}"
+}
+
+# _check_one_npm_version <package> <pinned> -- compares an npm pin with the
+# registry's "latest" tag, the version a bare npm install takes. The packages are not
+# asked themselves: exa-mcp-server --version starts a server instead of answering.
+_check_one_npm_version() {
+  local _package="$1" _pinned="$2" _tool="${1##*/}" _latest
+  _latest=$(curl -sf --max-time 10 "https://registry.npmjs.org/-/package/${_package}/dist-tags" 2>/dev/null \
+    | grep -oE '"latest": *"[^"]*"' | cut -d'"' -f4)
+  if [[ -z "${_latest}" ]]; then
+    printf "  [WARN]     %-12s could not fetch latest version\n" "${_tool}"
+    return 0
+  fi
+  _report_pin_vs_latest "${_tool}" "${_pinned}" "${_latest}"
+}
+
+# _report_pin_vs_latest <tool> <pinned> <latest> -- prints the verdict line; rc 1
+# only for OUTDATED.
+_report_pin_vs_latest() {
+  local _tool="$1" _pinned="$2" _latest="$3"
 
   if [[ ! "${_latest}" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
     printf "  [WARN]     %-12s could not parse latest version\n" "${_tool}"
@@ -2075,9 +2096,29 @@ _update_apt_version_pin() {
   printf "  if it reports %s not found in apt.releases.hashicorp.com, HashiCorp has not published it to apt yet: wait and re-run\n" "${_latest}"
 }
 
+# _hand_bump_steps <tool> -- prints what a bump of <tool> edits, for a pin that has a
+# checksum or a second copy this tool does not write; rc 1 for any other tool.
+_hand_bump_steps() {
+  case "$1" in
+    uv) printf 'UV_VER, scripts/refresh-sha256-pins.sh uv, and the UV_VER/UV_SHA256 sites in .github/workflows/ci.yml and uv-lock-refresh.yml' ;;
+    elan) printf 'ELAN_VER, then scripts/refresh-sha256-pins.sh elan' ;;
+    tflint) printf 'TFLINT_VER and its TFLINT_SHA256_* pins in lib/constants.sh (hashes: checksums.txt of the release)' ;;
+    tfsec) printf 'TFSEC_VER and its TFSEC_SHA256_* pins in lib/constants.sh (hashes: tfsec_checksums.txt of the release)' ;;
+    session-manager-plugin) printf 'SESSION_MANAGER_PLUGIN_VER and its hashes, after checking each .deb against its .deb.sig (steps beside the pin in lib/constants.sh)' ;;
+    firecrawl-cli) printf '%s' "FIRECRAWL_CLI_VER and \$FirecrawlCliVersion in powershell/setup_windows.ps1" ;;
+    jscpd) printf 'JSCPD_VER together with _JSCPD_VERSION_EXPECTED in ai-config .claude/scripts/duplication_checker.py' ;;
+    *) return 1 ;;
+  esac
+}
+
 _prompt_version_update() {
   local _tool="$1" _var="$2" _pinned="$3" _latest="$4"
-  local _reply
+  local _reply _steps
+  if _steps="$(_hand_bump_steps "${_tool}")"; then
+    printf '  %s: bump by hand: %s; then this pin'\''s old values in the tests (git grep -lF %s tests)\n' \
+      "${_tool}" "${_steps}" "${_pinned}"
+    return 0
+  fi
   # NOTE: the shellcheck pin cannot be bumped from here: its pins also live in three places in
   # ci.yml, which this tool does not edit. Say so before any prompt.
   if [[ "${_tool}" == "shellcheck" ]]; then
@@ -2106,6 +2147,10 @@ _prompt_version_update() {
       *)
         _update_version_pin "${_tool}" "${_var}" "${_pinned}" "${_latest}"
         printf "  Updated %s → %s\n" "${_var}" "${_latest}"
+        printf "  %s: update this pin's old values in the tests too (git grep -lF %s tests)\n" "${_tool}" "${_pinned}"
+        if [[ "${_tool}" == "terraform" ]]; then
+          printf "  terraform: this seeds new machines only; where ~/.tfenv/version exists, run tfenv install %s && tfenv use %s\n" "${_latest}" "${_latest}"
+        fi
         ;;
     esac
   fi
@@ -2322,6 +2367,11 @@ run_check_versions() {
       "$(_check_one_pinned_release "${_tool}" "${_pinned}" "${_repo}" 2>&1)"
   }
 
+  # No GITHUB_TOKEN is sent to npm, so a refused token does not stop these.
+  _run_cv_npm() {
+    _tally_cv_out "${1##*/}" "$2" "$3" "$(_check_one_npm_version "$1" "$2" 2>&1)"
+  }
+
   _run_cv_pin_check() {
     _tally_cv_out "$1" "$2" "$3" "$(_check_one_pin_version "$1" "$2" 2>&1)"
   }
@@ -2346,6 +2396,18 @@ run_check_versions() {
   # ~/.local/share/dotfiles/pinned, and CI downloads and verifies it.
   _run_cv_pinned_release "gitleaks"   "${GITLEAKS_VER}"   "gitleaks/gitleaks"   "GITLEAKS_VER"
   _run_cv_pinned_release "kind"       "${KIND_VER}"       "kubernetes-sigs/kind" "KIND_VER"
+  _run_cv_pinned_release "uv"         "${UV_VER}"         "astral-sh/uv"        "UV_VER"
+  _run_cv_pinned_release "elan"       "${ELAN_VER}"       "leanprover/elan"     "ELAN_VER"
+  _run_cv_pinned_release "tflint"     "${TFLINT_VER}"     "terraform-linters/tflint" "TFLINT_VER"
+  _run_cv_pinned_release "tfsec"      "${TFSEC_VER}"      "aquasecurity/tfsec"  "TFSEC_VER"
+  _run_cv_pinned_release "terraform"  "${TERRAFORM_VER}"  "hashicorp/terraform" "TERRAFORM_VER"
+  _run_cv_pinned_release "session-manager-plugin" "${SESSION_MANAGER_PLUGIN_VER}" "aws/session-manager-plugin" "SESSION_MANAGER_PLUGIN_VER"
+  _run_cv_npm "@upstash/context7-mcp" "${CONTEXT7_MCP_VER}"   "CONTEXT7_MCP_VER"
+  _run_cv_npm "exa-mcp-server"        "${EXA_MCP_SERVER_VER}" "EXA_MCP_SERVER_VER"
+  _run_cv_npm "firecrawl-cli"         "${FIRECRAWL_CLI_VER}"  "FIRECRAWL_CLI_VER"
+  _run_cv_npm "firecrawl-mcp"         "${FIRECRAWL_MCP_VER}"  "FIRECRAWL_MCP_VER"
+  _run_cv_npm "jscpd"                 "${JSCPD_VER}"          "JSCPD_VER"
+  _run_cv_npm "json2yaml"             "${JSON2YAML_VER}"      "JSON2YAML_VER"
   _check_cv_homebrew_install
   _tally_cv_out "zizmor" "${ZIZMOR_VER}" "ZIZMOR_VER" \
     "$(_check_one_installed_pin "zizmor" "${ZIZMOR_VER}" "zizmor --version" 2>&1)"

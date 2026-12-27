@@ -51,7 +51,8 @@ Alternatives rejected:
   `brew uninstall tflint` while the keg is present; nothing removes it automatically.
 - **Updates follow the pin, not Homebrew.** `-t update` no longer upgrades tflint on a Mac. A new
   version means bumping `TFLINT_VER` and all four sha256 pins together, then re-running setup.
-  `check-versions` still does not check tflint.
+  `check-versions` still does not check tflint. (Since 2026-12-27 it does, and `--update` prints
+  the steps of a bump.)
 - **One more root write on Apple Silicon Macs.** The binary goes into root-owned `/usr/local/bin`
   through sudo, as it already does on Linux; where the directory is user-writable, no sudo is used.
 
