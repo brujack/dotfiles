@@ -379,6 +379,7 @@ rexml (3.5.2 < 3.5.3)"
 
 @test "_update_gem_outdated asks the ruby update_gems updates, not PATH's gem" {
   unset MACOS
+  export LINUX=1 UBUNTU=1
   export HOME="${BATS_TEST_TMPDIR}/home" MOCK_GEM_OUTDATED_OUTPUT="from-path (1.0 < 2.0)"
   mkdir -p "${HOME}/.rbenv/shims"
   printf '#!/usr/bin/env bash\n[[ "$1" == outdated ]] && echo "from-rbenv (1.0 < 2.0)"\n' > "${HOME}/.rbenv/shims/gem"
