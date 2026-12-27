@@ -322,7 +322,7 @@ _apt_not_upgraded() {
 _apt_signer_remedy() {
   case "$1" in
     download.docker.com | pkgs.k8s.io | prod-cdn.packages.k8s.io | pkg.cloudflareclient.com | download.virtualbox.org | cli.github.com)
-      printf '%s\n' "re-run ./setup_env.sh -t developer (it re-fetches this key); if this line persists after that run, the publisher's own key is at fault, so refresh it by hand"
+      printf '%s\n' "re-run ./setup_env.sh -t developer (it re-fetches this key and accepts only the pinned one); if that run reports a different key, verify the publisher's new key and change its _GPG_FPR pin in lib/constants.sh"
       ;;
     nvidia.github.io)
       printf '%s\n' 'sudo rm /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg, then re-run ./setup_env.sh -t developer'
@@ -334,7 +334,7 @@ _apt_signer_remedy() {
       # Two steps because the installer re-fetches only when tofu is absent; staging
       # keeps a failed or non-key download away from the live keyring.
       # shellcheck disable=SC2016 # the text is shown to the operator to paste; $d must stay literal
-      printf '%s\n' 'Stage and show: `d=$(mktemp -d) && curl --proto "=https" --proto-redir "=https" -fsSL -o "$d/key" https://packages.opentofu.org/opentofu/tofu/gpgkey && gpg --batch --dearmor -o "$d/ring" "$d/key" && gpg --show-keys "$d/ring" && echo "$d"`. Compare the printed fingerprint with OpenTofu'"'"'s published key. Then install: `sudo install -m 0644 "$d/ring" /etc/apt/keyrings/opentofu-archive-keyring.gpg.new && sudo mv -f /etc/apt/keyrings/opentofu-archive-keyring.gpg.new /etc/apt/keyrings/opentofu-archive-keyring.gpg && rm -rf "$d"`'
+      printf '%s\n' 'Stage and show: `d=$(mktemp -d) && curl --proto "=https" --proto-redir "=https" -fsSL -o "$d/key" https://packages.opentofu.org/opentofu/tofu/gpgkey && gpg --batch --dearmor -o "$d/ring" "$d/key" && gpg --show-keys "$d/ring" && echo "$d"`. Compare the printed fingerprint with OPENTOFU_GPG_FPR in lib/constants.sh. Then install: `sudo install -m 0644 "$d/ring" /etc/apt/keyrings/opentofu-archive-keyring.gpg.new && sudo mv -f /etc/apt/keyrings/opentofu-archive-keyring.gpg.new /etc/apt/keyrings/opentofu-archive-keyring.gpg && rm -rf "$d"`'
       ;;
     packages.microsoft.com)
       printf '%s\n' "verify Microsoft's new key, replace keys/microsoft.asc and bump MS_GPG_FPR in lib/constants.sh"

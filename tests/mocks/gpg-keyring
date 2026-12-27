@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Mock gpg for _install_apt_keyring (reached only through _APT_KEY_GPG_BIN).
+# --import records that the homedir holds a key; --export <fpr> writes a stand-in
+# keyring naming <fpr>; --show-keys lists the fingerprint named in the file.
+# MOCK_GPG_HAS_FPR=<fpr> makes the imported file hold only that key, so --export of
+# any other fingerprint writes nothing, as real gpg does. Unset, it agrees with every
+# fingerprint: a test about the pin itself sets it or uses the real gpg.
+# MOCK_GPG_IMPORT_EXIT=<n> and MOCK_GPG_EXPORT_EXIT=<n> fail those calls.
+printf 'gpg-keyring %s\n' "$*" >> "${MOCK_CALLS_FILE:-/tmp/mock_calls}"
+_home="" _mode="" _arg=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --homedir) _home="$2"; shift ;;
+    --import | --list-keys | --export | --show-keys) _mode="$1" ;;
+    -*) ;;
+    *) _arg="$1" ;;
+  esac
+  shift
+done
+case "${_mode}" in
+  --import)
+    cat > "${_home}/imported"
+    exit "${MOCK_GPG_IMPORT_EXIT:-0}"
+    ;;
+  --export)
+    if [[ -e "${_home}/imported" && "${MOCK_GPG_HAS_FPR:-${_arg}}" == "${_arg}" ]]; then
+      printf 'mock-keyring %s\n' "${_arg}"
+    fi
+    exit "${MOCK_GPG_EXPORT_EXIT:-0}"
+    ;;
+  --show-keys)
+    printf 'pub:u:4096:1:AAAA:1:::::\nfpr:::::::::%s:\n' "$(sed 's/^mock-keyring //' "${_arg}")"
+    ;;
+  --list-keys)
+    printf 'pub:u:4096:1:AAAA:1:::::\nfpr:::::::::%s:\n' "${MOCK_GPG_HAS_FPR:-unknown}"
+    ;;
+esac

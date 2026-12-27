@@ -459,6 +459,8 @@ for _a in "$@"; do
 done
 case " $* " in
   *" --show-keys "*) printf 'pub:u:255:22:AAAA:1:::::\nfpr:::::::::%s:\n' "${STUB_FPR:-0}" ;;
+  *" --import "*) cat > /dev/null ;;
+  *" --export "*) printf 'exported\n' ;;
   *" --dearmor "*) if [[ -n ${_out} ]]; then cat > "${_out}"; else cat; fi ;;
   *) exit 1 ;;
 esac
@@ -569,16 +571,16 @@ _load_real_apt_keyring() {
 @test "_install_apt_keyring: _APT_KEY_GPG_BIN is honoured under bats" {
   _make_gpg_stub
   _load_real_apt_keyring
-  _APT_KEY_GPG_BIN="${_SEAM}/gpg-stub" run _install_apt_keyring https://example.invalid/k "${_WORK}/ring" armored
+  STUB_FPR="0123456789ABCDEF0123456789ABCDEF01234567" _APT_KEY_GPG_BIN="${_SEAM}/gpg-stub" run _install_apt_keyring https://example.invalid/k "${_WORK}/ring" "0123456789ABCDEF0123456789ABCDEF01234567"
   [ "${status}" -eq 0 ]
   command grep -q '^SEAM-GPG ' "${MOCK_CALLS_FILE}"
 }
 
-@test "_install_apt_keyring: _APT_KEY_GPG_BIN is ignored outside bats, real gpg converts" {
+@test "_install_apt_keyring: _APT_KEY_GPG_BIN is ignored outside bats, real gpg decides" {
   _need_real_gpg
   _make_gpg_stub
   _load_real_apt_keyring
-  _APT_KEY_GPG_BIN="${_SEAM}/gpg-stub" BATS_TEST_TMPDIR='' run _install_apt_keyring https://example.invalid/k "${_WORK}/ring" armored
+  STUB_FPR="0123456789ABCDEF0123456789ABCDEF01234567" _APT_KEY_GPG_BIN="${_SEAM}/gpg-stub" BATS_TEST_TMPDIR='' run _install_apt_keyring https://example.invalid/k "${_WORK}/ring" "0123456789ABCDEF0123456789ABCDEF01234567"
   [ "${status}" -ne 0 ]
   run ! command grep -q '^SEAM-GPG ' "${MOCK_CALLS_FILE}"
   run ! command grep -q '^sudo install ' "${MOCK_CALLS_FILE}"

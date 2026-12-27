@@ -579,10 +579,10 @@ _remedy_one_line() {
   [[ "$output" != *$'\n'* ]]
 }
 
-@test "_apt_signer_remedy: download.docker.com says re-run -t developer and blames the publisher on persistence" {
+@test "_apt_signer_remedy: download.docker.com says re-run -t developer and names the pin to change" {
   _remedy_one_line download.docker.com
   [[ "$output" == *"-t developer"* ]]
-  [[ "$output" == *"publisher's own key"* ]]
+  [[ "$output" == *"_GPG_FPR pin in lib/constants.sh"* ]]
 }
 
 @test "_apt_signer_remedy: every re-fetch host shares the docker remedy" {
@@ -623,7 +623,7 @@ _remedy_one_line() {
   [[ "$output" == *"/etc/apt/keyrings/opentofu-archive-keyring.gpg"* ]]
   # Quoted "$d/ring" proves $d stayed literal in the printed text.
   [[ "$output" == *'"$d/ring"'* ]]
-  [[ "$output" == *"OpenTofu's"* ]]
+  [[ "$output" == *"OPENTOFU_GPG_FPR"* ]]
   [[ "$output" == *"--dearmor"* ]]
   [[ "$output" == *"packages.opentofu.org/opentofu/tofu/gpgkey"* ]]
 }

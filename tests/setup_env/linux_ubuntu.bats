@@ -110,8 +110,8 @@ setup() {
   # _install_ubuntu_docker and _install_ubuntu_nvidia fetch keyrings through
   # _install_apt_keyring and write a docker source list; tests/mocks/sudo execs
   # real commands, so these keep every write under the test tmpdir. The gpg stub
-  # writes its -o target, which tests/mocks/gpg does not.
-  export _APT_KEY_GPG_BIN="${REPO_ROOT}/tests/mocks/gpg-dearmor"
+  # holds whatever fingerprint it is asked for unless MOCK_GPG_HAS_FPR names one.
+  export _APT_KEY_GPG_BIN="${REPO_ROOT}/tests/mocks/gpg-keyring"
   export _DOCKER_KEYRING="${BATS_TEST_TMPDIR}/docker-keyrings/docker.asc"
   export _DOCKER_SOURCES_LIST="${BATS_TEST_TMPDIR}/docker.list"
   # There is no usermod mock, and the real one would run against the invoking
@@ -2830,7 +2830,7 @@ STUB
   _docker_fetch_ok
   run _install_ubuntu_docker
   [ "$status" -eq 0 ]
-  [ "$(cat "${_DOCKER_KEYRING}")" = "docker-key-body" ]
+  [ "$(cat "${_DOCKER_KEYRING}")" = "mock-keyring ${DOCKER_GPG_FPR}" ]
   grep -q "signed-by=${_DOCKER_KEYRING}" "${_DOCKER_SOURCES_LIST}"
   grep -q "apt install docker-ce" "${MOCK_CALLS_FILE}"
   grep -q "usermod -a -G docker bruce" "${MOCK_CALLS_FILE}"

@@ -29,6 +29,8 @@ which truncates the live keyring when curl fails.
 - Go uses the same throwaway directory and stamp. The tree is chowned to root before the
   swap, every move checks that its destination is absent, the old tree is restored if the new
   one cannot be moved in, and a damaged `go` or `go.old` is removed rather than kept.
+- (Since 2026-12-27 the function also takes the vendor's primary fingerprint, exports only that
+  key from a throwaway homedir and refuses any other; pins are the `*_GPG_FPR` in `lib/constants.sh`.)
 - apt keyrings go through `_install_apt_keyring`: fetch to a file, dearmor unprivileged,
   stage 0644 to `<keyring>.new`, rename. `_write_apt_source_list` writes a source only beside
   a non-empty keyring.
