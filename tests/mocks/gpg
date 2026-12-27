@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Mock gpg for testing
-printf "gpg %s\n" "$*" >> "${MOCK_CALLS_FILE}"
+printf "gpg %s\n" "$*" >> "${MOCK_CALLS_FILE:-/tmp/mock_calls}"
 # Handle stdin: drain it only for the stdin forms this repo's callers use,
 # --dearmor/--enarmor with no file operand, or a "-" operand. Real gpg also
 # reads stdin for other operand-less commands (--import, --verify); add them

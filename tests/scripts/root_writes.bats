@@ -199,6 +199,16 @@ _lacks_line() {
   _has_line "${ROOT}/beside"
 }
 
+@test "check --require-sudo fails without sudo, even over a clean tree" {
+  _arm
+  run --separate-stderr bash "${SCRIPT}" check "${MARKER}" --require-sudo
+  [ "${status}" -eq 1 ]
+  [[ "${stderr}" == *"sudo -n does not work"* ]]
+  run bash "${SCRIPT}" check "${MARKER}" --require
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"usage"* ]]
+}
+
 @test "check without sudo passes with an unreadable directory and no hit" {
   [[ ${EUID} -ne 0 ]] || skip "root reads any directory, so nothing is unreadable"
   mkdir "${ROOT}/locked"
@@ -301,7 +311,7 @@ _lacks_line() {
 @test "an unknown subcommand exits 2 with the usage line" {
   run bash "${SCRIPT}" frobnicate
   [ "${status}" -eq 2 ]
-  [[ "${output}" == *"usage: root-writes.sh mark|check <marker>"* ]]
+  [[ "${output}" == *"usage: root-writes.sh mark <marker> | check <marker>"* ]]
 }
 
 @test "check fails on a root that exists but cannot be resolved" {

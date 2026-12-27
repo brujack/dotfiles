@@ -4809,6 +4809,24 @@ _stub_cv_callees() {
   [[ "${output}" == *"venv snapshot:"* ]]
 }
 
+@test "run_update pip uses the ansible venv's python even when pyenv answers with another" {
+  # A snapshot of another interpreter is no rollback for the venv, and its pip check
+  # says nothing about it.
+  export MACOS=1
+  unset LINUX UBUNTU
+  export UPDATE_PIP=1 HAS_DEVTOOLS=1
+  unset UPDATE_BREW UPDATE_CLAUDE UPDATE_GEMS UPDATE_MAS UPDATE_PKGS
+  export MOCK_PYENV_WHICH_STDOUT="${BATS_TEST_DIRNAME}/../mocks/python"
+  export MOCK_PYTHON_FREEZE_OUTPUT="from-the-fallback==1.0"
+  local _bin="${HOME}/.pyenv/versions/ansible/bin"
+  mkdir -p "${_bin}"
+  printf '#!/usr/bin/env bash\n[[ "$*" != *freeze* ]] || echo "from-the-venv==1.0"\n' > "${_bin}/python"
+  chmod +x "${_bin}/python"
+  run run_update
+  command grep -qx 'from-the-venv==1.0' "${HOME}"/.local/share/dotfiles/venv-snapshots/ansible-*.txt
+  command grep -q -- "--python ${_bin}/python" "${MOCK_CALLS_FILE}"
+}
+
 @test "run_update keeps only the newest 10 venv snapshots" {
   export MACOS=1
   unset LINUX UBUNTU

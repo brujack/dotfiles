@@ -540,7 +540,7 @@ _update_record_end() {
         _npm_diff=$(_update_diff_lines "${_DOTFILES_RUN_TMPDIR}/pre_npm" "${_DOTFILES_RUN_TMPDIR}/post_npm")
         _npm_count=$(printf '%s' "${_npm_diff}" | grep -c . || true)
         if [[ ${_npm_count} -gt 0 ]]; then
-          _result="${_npm_count} package(s) ($(printf '%s' "${_npm_diff}" | sed 's/^[├└]── //' | _update_join))"
+          _result="${_npm_count} package(s) ($(printf '%s' "${_npm_diff}" | sed -E 's/^(├|└)── //' | _update_join))"
         else
           _result="no changes"
         fi
@@ -630,11 +630,12 @@ _update_record_end() {
       if _dry_run_active; then
         _result="dry run: install skipped"
       else
-        _result="updated"
+        _result="checked"
       fi
       ;;
     *)
-      _result="updated"
+      # Nothing here measures what changed, so the row does not claim that anything did.
+      _result="ran"
       ;;
   esac
 

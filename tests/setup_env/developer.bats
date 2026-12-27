@@ -79,6 +79,23 @@ teardown() {
   [ ! -s "${HOME}/.vim/autoload/plug.vim" ]
 }
 
+@test "setup_vim_plugins: a cut-off download leaves no plug.vim, so the next run fetches again" {
+  # curl writes what it got and fails; a plug.vim left behind would never be replaced.
+  curl() {
+    local _out="" _prev="" _a
+    for _a in "$@"; do
+      [[ "${_prev}" == -*o ]] && _out="${_a}"
+      _prev="${_a}"
+    done
+    printf 'half a file' > "${_out}"
+    return 18
+  }
+  run setup_vim_plugins
+  [ "$status" -ne 0 ]
+  [ ! -e "${HOME}/.vim/autoload/plug.vim" ]
+  [ -z "$(ls -A "${HOME}/.vim/autoload")" ]
+}
+
 # ── update_aws_cli ───────────────────────────────────────────────────────────
 
 @test "update_aws_cli: returns 1 when curl fails on macOS" {

@@ -260,10 +260,6 @@ _aws_key_make_fixture() {
 
 # ── version constants ────────────────────────────────────────────────────────
 
-@test "BATS_VER is set and non-empty" {
-  [ -n "${BATS_VER}" ]
-}
-
 @test "GO_VER is set and non-empty" {
   [ -n "${GO_VER}" ]
 }
@@ -359,10 +355,6 @@ _aws_key_make_fixture() {
 
 @test "TERRAFORM_VER matches semver pattern" {
   [[ "${TERRAFORM_VER}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-}
-
-@test "BATS_VER matches semver pattern" {
-  [[ "${BATS_VER}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 }
 
 # ── usage ────────────────────────────────────────────────────────────────────

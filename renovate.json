@@ -28,17 +28,13 @@
     "`make sync-requirements-ci` reverts. The declaration is pyproject.toml.",
     "",
     "pinDigests implements ADR-0006. Was 0 of 6 refs pinned, all actions/checkout@v6; #240 made it",
-    "6 of 6 on Renovate's first real run here. It pins currently-unpinned refs rather than only preventing new drift, which is what made that a one-PR fix rather than a review obligation.",
-    "",
-    "npm manages one dependency, json2yaml, which no lib/, scripts/ or Makefile line invokes --",
-    "enabled so the dead dependency surfaces as a PR rather than rotting silently."
+    "6 of 6 on Renovate's first real run here. It pins currently-unpinned refs rather than only preventing new drift, which is what made that a one-PR fix rather than a review obligation."
   ],
   "extends": [
     "config:recommended"
   ],
   "enabledManagers": [
     "github-actions",
-    "npm",
     "pep621"
   ],
   "pinDigests": true,

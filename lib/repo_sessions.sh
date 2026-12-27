@@ -11,18 +11,23 @@ _repo_sessions_repo_root() {
     printf '%s/%s' "${PERSONAL_GITREPOS}" "${DOTFILES}"
 }
 
+# _repo_sessions_list: path of the session list.
+_repo_sessions_list() {
+    printf '%s' "${REPO_SESSIONS_FILE:-$(_repo_sessions_repo_root)/config/repo-sessions.sh}"
+}
+
 # Prints this host's REPO_SESSIONS entry (space-separated dirs), or nothing when the
-# list is unreadable or has no entry for the host. The list is sourced in a subshell,
-# as bin/repo-session does, so its variables stay out of this shell.
+# host has none. rc 1 when the list cannot be read or sourced: a broken list is not a
+# host without an entry. The list is sourced in a subshell, as bin/repo-session does,
+# so its variables stay out of this shell.
 _repo_sessions_entry() {
-    local _list="${REPO_SESSIONS_FILE:-$(_repo_sessions_repo_root)/config/repo-sessions.sh}"
-    local _host="${_REPO_SESSION_HOST:-$(hostname -s)}"
-    [[ -r "${_list}" ]] || return 0
+    local _list _host="${_REPO_SESSION_HOST:-$(hostname -s)}"
+    _list="$(_repo_sessions_list)"
+    [[ -r "${_list}" ]] || return 1
     (
         # shellcheck source=/dev/null # path is a runtime seam, not statically known
         source "${_list}" && printf '%s' "${REPO_SESSIONS[${_host}]-}"
-    ) 2> /dev/null
-    return 0
+    ) 2> /dev/null || return 1
 }
 
 # _repo_sessions_link <src> <dest> <label>: mkdir the parent, then safe_link.
@@ -170,12 +175,16 @@ _repo_sessions_install_linux() {
 }
 
 install_repo_sessions() {
-    local _root
+    local _root _entry
     _root="$(_repo_sessions_repo_root)"
     if [[ -n "${MACOS:-}" ]]; then
         _repo_sessions_install_macos "${_root}" || return 1
     elif [[ -n "${LINUX:-}" ]]; then
-        [[ -n "$(_repo_sessions_entry)" ]] || return 0
+        _entry="$(_repo_sessions_entry)" || {
+            log_warn "repo-sessions: cannot read the session list $(_repo_sessions_list)"
+            return 1
+        }
+        [[ -n "${_entry}" ]] || return 0
         _repo_sessions_install_linux "${_root}" || return 1
     fi
     return 0
@@ -185,8 +194,8 @@ install_repo_sessions() {
 # subshell like _repo_sessions_entry; an unreadable list prints `tmux` (the caller has
 # already returned for a host with no entry). The value is NOT validated here.
 _repo_sessions_backend() {
-    local _list="${REPO_SESSIONS_FILE:-$(_repo_sessions_repo_root)/config/repo-sessions.sh}"
-    local _host="${_REPO_SESSION_HOST:-$(hostname -s)}"
+    local _list _host="${_REPO_SESSION_HOST:-$(hostname -s)}"
+    _list="$(_repo_sessions_list)"
     [[ -r "${_list}" ]] || { printf 'tmux'; return 0; }
     (
         declare -A REPO_SESSIONS REPO_SESSION_BACKEND
@@ -344,7 +353,11 @@ _doctor_check_repo_sessions() {
     local _tmux="${_TMUX_BIN:-tmux}"
     local -a _dirs
     # Hosts without an entry have no sessions by design: silent, not PASS.
-    _entry="$(_repo_sessions_entry)"
+    _entry="$(_repo_sessions_entry)" || {
+        printf '\nRepo sessions:\n'
+        doctor_fail "repo-sessions" "cannot read the session list $(_repo_sessions_list)"
+        return 0
+    }
     [[ -n "${_entry}" ]] || return 0
     # setup_env.sh sources lib/claude_live.sh from the running tree; never load a second copy.
     if ! declare -F claude_live_pids > /dev/null; then

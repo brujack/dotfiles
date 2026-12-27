@@ -252,3 +252,30 @@ echo hi
   chmod 644 "${FIXTURE}/.git/index"
   [ "${status}" -ne 0 ]
 }
+
+# _fd9_lines <file>...: lines that open, redirect or close file descriptor 9.
+_fd9_lines() {
+  command grep -nE '(^|[^0-9A-Za-z_$&])9(>|<)|[<>]&9([^0-9]|$)' "$@" /dev/null
+}
+
+@test "no tracked shell script uses file descriptor 9, the coverage tracer's own" {
+  # A script that opens fd 9 steals the trace and fails only in CI (dotfiles#566).
+  local -a _files=()
+  local _f
+  while IFS= read -r _f; do
+    case "${_f}" in
+      scripts/bash-tracer.sh | scripts/run-bash-coverage.sh) ;;
+      *) _files+=("${REPO_ROOT}/${_f}") ;;
+    esac
+  done < <(cd "${REPO_ROOT}" && PATH="${CLEAN_PATH}" bash "${SCRIPT}")
+  [ "${#_files[@]}" -gt 50 ]
+  run _fd9_lines "${_files[@]}"
+  [ -z "${output}" ]
+  # The scan sees each form it is meant to refuse, and not its neighbours.
+  printf '%s\n' 'exec 9>lock' 'flock 9< x' 'echo hi >&9' 'exec 9>&-' > "${BATS_TEST_TMPDIR}/bad"
+  printf '%s\n' 'exec 19>lock' 'x=9' 'echo 2>&1' 'echo "$9>x"' > "${BATS_TEST_TMPDIR}/good"
+  run _fd9_lines "${BATS_TEST_TMPDIR}/bad"
+  [ "${#lines[@]}" -eq 4 ]
+  run _fd9_lines "${BATS_TEST_TMPDIR}/good"
+  [ -z "${output}" ]
+}

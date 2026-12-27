@@ -12,12 +12,6 @@ for ((i=0; i<${#args[@]}; i++)); do
     break
   fi
 done
-if [[ -n "${target}" ]] && [[ -n "${MOCK_BATS_VER}" ]]; then
-  mkdir -p "${target}/bats-core-${MOCK_BATS_VER}"
-  printf '#!/usr/bin/env bash\nprintf "bats installed\n"\n' \
-    > "${target}/bats-core-${MOCK_BATS_VER}/install.sh"
-  chmod +x "${target}/bats-core-${MOCK_BATS_VER}/install.sh"
-fi
 # Create directories/files for shellcheck extraction (from -xf filename.tar)
 # Look for files matching shellcheck pattern in args
 for arg in "${args[@]}"; do

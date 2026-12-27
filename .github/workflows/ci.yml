@@ -109,7 +109,7 @@ jobs:
           set +e
           make bash-coverage < /dev/null
           rc=$?
-          bash scripts/root-writes.sh check "${RUNNER_TEMP}/root-writes.marker"
+          bash scripts/root-writes.sh check "${RUNNER_TEMP}/root-writes.marker" --require-sudo
           check_rc=$?
           if [ "${rc}" -ne 0 ]; then
             exit "${rc}"
@@ -328,7 +328,7 @@ jobs:
           rc=$?
           bash scripts/ci-suite-report.sh /tmp/make-test.log --files "shard-${{ matrix.shard }}.files"
           report_rc=$?
-          bash scripts/root-writes.sh check "${RUNNER_TEMP}/root-writes.marker"
+          bash scripts/root-writes.sh check "${RUNNER_TEMP}/root-writes.marker" --require-sudo
           check_rc=$?
           if [ "${rc}" -ne 0 ]; then
             printf 'make exited %d\n' "${rc}" >&2

@@ -1184,10 +1184,10 @@ _nv_reboot_count() {
 
 # ── _update_record_end default case ──────────────────────────────────────────
 
-@test "_update_record_end: default case reports updated for untracked section" {
+@test "_update_record_end: default case claims no change it did not measure" {
   _update_record_end "cheat.sh" 0
   grep -q "OK" "${_DOTFILES_RUN_TMPDIR}/status_cheat.sh"
-  grep -q "updated" "${_DOTFILES_RUN_TMPDIR}/result_cheat.sh"
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/result_cheat.sh")" = "ran" ]
 }
 
 @test "_update_record_end brew: reports cask-only update when formulae unchanged" {
@@ -1393,13 +1393,13 @@ _stub_run_update_neighbours() {
   [ "$(cat "${_DOTFILES_RUN_TMPDIR}/result_git-hooks")" = "dry run: install skipped" ]
 }
 
-@test "_update_record_end git-hooks without DRY_RUN records updated" {
+@test "_update_record_end git-hooks without DRY_RUN records checked" {
   # bats inherits the caller's environment; a DRY_RUN exported by the
   # invoking shell would otherwise turn this into a second dry-run case.
   unset DRY_RUN
   _update_record_end "git-hooks" 0
   [ "$(cat "${_DOTFILES_RUN_TMPDIR}/status_git-hooks")" = "OK" ]
-  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/result_git-hooks")" = "updated" ]
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/result_git-hooks")" = "checked" ]
 }
 
 # ── _update_record_start legacy-rsync ─────────────────────────────────────────

@@ -1266,6 +1266,9 @@ run_update() {
 
       pyenv shell ansible 2>/dev/null || true
       PYTHON="$(pyenv which python 2>/dev/null || command -v python3)"
+      # The venv's own python when there is one: if pyenv cannot resolve it, the fallback
+      # above is another interpreter, whose freeze is no rollback for this venv.
+      [[ -x "${PYENV_ROOT}/versions/ansible/bin/python" ]] && PYTHON="${PYENV_ROOT}/versions/ansible/bin/python"
 
       # Skip the section rather than returning: a `return 1` here aborts the
       # whole of run_update, which means no brewfile drift check, no summary,
