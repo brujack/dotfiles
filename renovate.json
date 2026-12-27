@@ -39,7 +39,7 @@
   ],
   "pinDigests": true,
   "schedule": [
-    "before 5am on monday"
+    "at any time"
   ],
   "labels": [
     "renovate"

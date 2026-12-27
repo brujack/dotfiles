@@ -14,7 +14,7 @@ name: uv-lock-refresh
 
 on:
   schedule:
-    # Monday 06:00 UTC, after Renovate's "before 5am on monday" window.
+    # Monday 06:00 UTC, before the working week.
     - cron: "0 6 * * 1"
   workflow_dispatch:
 
