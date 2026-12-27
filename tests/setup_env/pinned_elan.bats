@@ -79,11 +79,11 @@ _make_installed_elan() {
 
 # ── pins and _elan_pinned_asset ──────────────────────────────────────────────
 
-@test "constants: the elan pins are the verified 4.4.0 digests" {
-  [[ "${ELAN_VER}" == "4.4.0" ]]
-  [[ "${ELAN_SHA256_LINUX_AMD64}" == "0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2" ]]
-  [[ "${ELAN_SHA256_DARWIN_ARM64}" == "27af24edeace839730e8c9119783f12d5f694327d4771605021ca09db1ab0a87" ]]
-  [[ "${ELAN_SHA256_FOR_VER}" == "4.4.0" ]]
+@test "constants: the elan pins are the verified 4.5.0 digests" {
+  [[ "${ELAN_VER}" == "4.5.0" ]]
+  [[ "${ELAN_SHA256_LINUX_AMD64}" == "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4" ]]
+  [[ "${ELAN_SHA256_DARWIN_ARM64}" == "168e74a381e01c4d6d322f04dc72ab08fec416cbfb3aaa7805f209231f61acf6" ]]
+  [[ "${ELAN_SHA256_FOR_VER}" == "4.5.0" ]]
 }
 
 @test "_elan_pinned_asset: Linux x86_64 prints the gnu stem and digest" {
@@ -118,19 +118,19 @@ _make_installed_elan() {
   done
 }
 
-@test "install_elan_pinned: an installed elan 4.4.0 skips with no curl and no elan-init run" {
+@test "install_elan_pinned: an installed elan 4.5.0 skips with no curl and no elan-init run" {
   _install_fixture_setup
-  _make_installed_elan "elan 4.4.0 (abc 2026-11-18)"
+  _make_installed_elan "elan 4.5.0 (abc 2026-11-30)"
   _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_elan_pinned
-  [[ "${output}" == *"elan 4.4.0 already installed"* ]]
+  [[ "${output}" == *"elan 4.5.0 already installed"* ]]
   [[ ! -s "${_CURL_LOG}" ]]
   [[ ! -e "${_ARGV_FILE}" ]]
 }
 
-@test "install_elan_pinned: near-miss versions 4.4.01 and 4.3.0 each install" {
+@test "install_elan_pinned: near-miss versions 4.5.01 and 4.3.0 each install" {
   local _v
   _install_fixture_setup
-  for _v in "elan 4.4.01 (x)" "elan 4.3.0 (x)"; do
+  for _v in "elan 4.5.01 (x)" "elan 4.3.0 (x)"; do
     rm -f "${_ARGV_FILE}"
     : > "${_CURL_LOG}"
     _make_installed_elan "${_v}"
@@ -138,7 +138,7 @@ _make_installed_elan() {
     [[ -s "${_CURL_LOG}" ]]
     [[ -e "${_ARGV_FILE}" ]]
     run "${_ELAN_BIN}" --version
-    [[ "${output}" == "elan 4.4.0 (stub)" ]]
+    [[ "${output}" == "elan 4.5.0 (stub)" ]]
   done
 }
 
@@ -146,9 +146,9 @@ _make_installed_elan() {
   _install_fixture_setup
   _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_elan_pinned
   run "${_ELAN_BIN}" --version
-  [[ "${output}" == "elan 4.4.0 (stub)" ]]
+  [[ "${output}" == "elan 4.5.0 (stub)" ]]
   [[ "$(cat "${_ARGV_FILE}")" == "-y --no-modify-path --default-toolchain none" ]]
-  grep -qF "https://github.com/leanprover/elan/releases/download/v4.4.0/elan-x86_64-unknown-linux-gnu.tar.gz" "${_CURL_LOG}"
+  grep -qF "https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz" "${_CURL_LOG}"
 }
 
 @test "install_elan_pinned: Darwin arm64 uses the aarch64-apple-darwin asset" {
@@ -184,7 +184,7 @@ _make_installed_elan() {
   _install_fixture_setup
   printf 'nobin' > "${_MODE_FILE}"
   _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -1 install_elan_pinned
-  [[ "${output}" == *"elan: ~/.elan/bin/elan does not report elan 4.4.0 after install"* ]]
+  [[ "${output}" == *"elan: ~/.elan/bin/elan does not report elan 4.5.0 after install"* ]]
 }
 
 @test "install_elan_pinned: no elan-init staging directory is left after a successful install" {
@@ -195,9 +195,9 @@ _make_installed_elan() {
 
 @test "install_elan_pinned: a planted copy under pinned/ is never executed" {
   _install_fixture_setup
-  local _planted="${HOME}/.local/share/dotfiles/pinned/elan-4.4.0"
+  local _planted="${HOME}/.local/share/dotfiles/pinned/elan-4.5.0"
   mkdir -p "${_planted}"
-  printf '#!/usr/bin/env bash\nif [[ "${1:-}" == "--version" ]]; then printf "elan-init 4.4.0 (planted)\\n"; exit 0; fi\ntouch "%s/planted.marker"\n' \
+  printf '#!/usr/bin/env bash\nif [[ "${1:-}" == "--version" ]]; then printf "elan-init 4.5.0 (planted)\\n"; exit 0; fi\ntouch "%s/planted.marker"\n' \
     "${BATS_TEST_TMPDIR}" > "${_planted}/elan-init"
   chmod +x "${_planted}/elan-init"
   _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_elan_pinned
@@ -211,7 +211,7 @@ _make_installed_elan() {
   # Empty BATS_TEST_TMPDIR for the call only; the override digest matches the
   # fixture, so only the in-repo constants digest can refuse it.
   BATS_TEST_TMPDIR='' _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -1 install_elan_pinned
-  grep -qF "https://github.com/leanprover/elan/releases/download/v4.4.0/elan-x86_64-unknown-linux-gnu.tar.gz" "${_CURL_LOG}"
+  grep -qF "https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz" "${_CURL_LOG}"
   run ! grep -qF "evil.tar.gz" "${_CURL_LOG}"
 }
 
@@ -227,7 +227,7 @@ _make_installed_elan() {
   export ELAN_HOME="${BATS_TEST_TMPDIR}/elsewhere"
   _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_elan_pinned
   run "${_ELAN_BIN}" --version
-  [[ "${output}" == "elan 4.4.0 (stub)" ]]
+  [[ "${output}" == "elan 4.5.0 (stub)" ]]
   [[ ! -e "${ELAN_HOME}" ]]
 }
 
@@ -246,7 +246,7 @@ _make_installed_elan() {
   _make_installed_elan "elan 4.3.0 (x)"
   printf 'nobin' > "${_MODE_FILE}"
   _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -1 install_elan_pinned
-  [[ "${output}" == *"elan: ~/.elan/bin/elan does not report elan 4.4.0 after install"* ]]
+  [[ "${output}" == *"elan: ~/.elan/bin/elan does not report elan 4.5.0 after install"* ]]
 }
 
 @test "install_elan_pinned: the default staging root is TMPDIR and is left empty of elan-init dirs" {
@@ -257,7 +257,7 @@ _make_installed_elan() {
   _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_elan_pinned
   [[ -s "${_CURL_LOG}" ]]
   run "${_ELAN_BIN}" --version
-  [[ "${output}" == "elan 4.4.0 (stub)" ]]
+  [[ "${output}" == "elan 4.5.0 (stub)" ]]
   # elan-init ran from a staging dir under TMPDIR, not the real /tmp
   [[ "$(cat "${BATS_TEST_TMPDIR}/elan-init.pwd")" == "${TMPDIR}/elan-init."* ]]
   [[ -z "$(find "${TMPDIR}" -maxdepth 1 -name 'elan-init.*')" ]]
@@ -422,10 +422,10 @@ _elan_installer_calls() {
   [[ ! -s "${_CURL_LOG}" ]]
 }
 
-@test "install_elan_pinned: an installed elan 4.4.0 is not current when ELAN_VER is 9.8.7" {
+@test "install_elan_pinned: an installed elan 4.5.0 is not current when ELAN_VER is 9.8.7" {
   export ELAN_VER=9.8.7
   _install_fixture_setup
-  _make_installed_elan "elan 4.4.0 (stub)"
+  _make_installed_elan "elan 4.5.0 (stub)"
   _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_elan_pinned
   [[ -s "${_CURL_LOG}" ]]
   run "${_ELAN_BIN}" --version

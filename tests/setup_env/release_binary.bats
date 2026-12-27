@@ -772,7 +772,7 @@ SHIM
   _install_pinned_release_binary() { printf '%s\n' "$*" >> "${MOCK_CALLS_FILE}"; }
   run _install_ubuntu_tflint
   [ "$status" -eq 0 ]
-  grep -qF 'tflint 0.64.0 https://github.com/terraform-linters/tflint/releases/download/v0.64.0/tflint_linux_amd64.zip cca9d13e2e1d7a2c627af60ff899a3c9b74212899416aeb96ec764d2ef954537 zip ^TFLint version 0\.64\.0$' "${MOCK_CALLS_FILE}"
+  grep -qF 'tflint 0.66.0 https://github.com/terraform-linters/tflint/releases/download/v0.66.0/tflint_linux_amd64.zip 22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e zip ^TFLint version 0\.66\.0$' "${MOCK_CALLS_FILE}"
 }
 
 @test "_install_ubuntu_tflint: passes the pinned arm64 sha and URL" {
@@ -781,7 +781,7 @@ SHIM
   _install_pinned_release_binary() { printf '%s\n' "$*" >> "${MOCK_CALLS_FILE}"; }
   run _install_ubuntu_tflint
   [ "$status" -eq 0 ]
-  grep -qF "tflint_linux_arm64.zip 560da89aacf59389d4eb029730dd5b109b7288096c32f2726a0d9e783a5ea8eb" "${MOCK_CALLS_FILE}"
+  grep -qF "tflint_linux_arm64.zip 1105a0a5ddee7cdac7957a3475571a946b839192ea1bc0c722c6c4686001067e" "${MOCK_CALLS_FILE}"
 }
 
 @test "_install_ubuntu_tfsec: passes the pinned amd64 raw URL, sha, kind and version regex" {

@@ -2950,7 +2950,7 @@ assert_all_npm_globals_pinned() {
     }
   done <<'CASES'
 1|npm install -g @upstash/context7-mcp
-0|npm install -g @upstash/context7-mcp@4.4.4
+0|npm install -g @upstash/context7-mcp@4.9.9
 1|npm install -g jscpd
 1|npm install -g jscpd@
 0|npm install -g jscpd@5.4.1
@@ -2967,10 +2967,10 @@ CASES
   # bats then emits no `not ok` line at all, so the failing assertion is invisible.
   [ "$status" -eq 0 ]
   grep -q "npm install -g jscpd@5.4.1" "${MOCK_CALLS_FILE}"
-  grep -q "npm install -g firecrawl-cli@1.26.3" "${MOCK_CALLS_FILE}"
-  grep -q "npm install -g exa-mcp-server@3.4.2" "${MOCK_CALLS_FILE}"
-  grep -q "npm install -g firecrawl-mcp@3.38.0" "${MOCK_CALLS_FILE}"
-  grep -q "npm install -g @upstash/context7-mcp@4.4.4" "${MOCK_CALLS_FILE}"
+  grep -q "npm install -g firecrawl-cli@1.30.0" "${MOCK_CALLS_FILE}"
+  grep -q "npm install -g exa-mcp-server@3.5.2" "${MOCK_CALLS_FILE}"
+  grep -q "npm install -g firecrawl-mcp@3.43.1" "${MOCK_CALLS_FILE}"
+  grep -q "npm install -g @upstash/context7-mcp@4.9.9" "${MOCK_CALLS_FILE}"
 }
 
 @test "run_developer_or_ansible leaves no unpinned npm global install" {
@@ -4178,10 +4178,10 @@ _claude_only_env() {
   # first package literally follows "npm install -g " — the others sit
   # further along the same line. Anchor at line start instead so dropping -g
   # (which would still leave the version pins intact) is still caught.
-  grep -qE '^npm install -g .*firecrawl-cli@1\.26\.3' "${MOCK_CALLS_FILE}"
-  grep -qE '^npm install -g .*exa-mcp-server@3\.4\.2' "${MOCK_CALLS_FILE}"
-  grep -qE '^npm install -g .*firecrawl-mcp@3\.38\.0' "${MOCK_CALLS_FILE}"
-  grep -qE '^npm install -g .*@upstash/context7-mcp@4\.4\.4' "${MOCK_CALLS_FILE}"
+  grep -qE '^npm install -g .*firecrawl-cli@1\.30\.0' "${MOCK_CALLS_FILE}"
+  grep -qE '^npm install -g .*exa-mcp-server@3\.5\.2' "${MOCK_CALLS_FILE}"
+  grep -qE '^npm install -g .*firecrawl-mcp@3\.43\.1' "${MOCK_CALLS_FILE}"
+  grep -qE '^npm install -g .*@upstash/context7-mcp@4\.9\.9' "${MOCK_CALLS_FILE}"
   assert_all_npm_globals_pinned "${MOCK_CALLS_FILE}"
 }
 

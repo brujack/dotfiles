@@ -26,7 +26,7 @@ param(
 
 # Copy of FIRECRAWL_CLI_VER in lib/constants.sh (this script cannot source it);
 # tests/scripts/windows_npm_pins.bats fails if the two differ.
-$FirecrawlCliVersion = '1.26.3'
+$FirecrawlCliVersion = '1.30.0'
 
 # Win32-OpenSSH MSI for cruncher's sshd. The version, URL and sha256 describe one release asset
 # and are bumped together; the sha256 is verified before msiexec runs.

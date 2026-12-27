@@ -1111,11 +1111,11 @@ SHIM
   [ ! -e "${_RELEASE_BIN_DIR}/tflint" ]
 }
 
-@test "constants: darwin tflint pins are 64 lowercase hex and equal the v0.64.0 release digests" {
+@test "constants: darwin tflint pins are 64 lowercase hex and equal the v0.66.0 release digests" {
   [[ ${TFLINT_SHA256_DARWIN_ARM64} =~ ^[0-9a-f]{64}$ ]]
   [[ ${TFLINT_SHA256_DARWIN_AMD64} =~ ^[0-9a-f]{64}$ ]]
-  [ "${TFLINT_SHA256_DARWIN_ARM64}" = "2496e9cb3d24992d553b45e7c87a0fdc9449ca975233876247a9bfeda857e6c0" ]
-  [ "${TFLINT_SHA256_DARWIN_AMD64}" = "0f3a9fd17526014646a2dfc3f9122f7b4161abe3d6b0f0f03f9014483ddf4d19" ]
+  [ "${TFLINT_SHA256_DARWIN_ARM64}" = "859b26af07ead7e65cee7eec9d050b2e2571dc28395b7a39191cae088cd67803" ]
+  [ "${TFLINT_SHA256_DARWIN_AMD64}" = "e2d98b60adb2602a252ee9efb036e237edf13c8fda91f4d513d3357e1a01a889" ]
 }
 
 @test "install_macos_casks: runs _install_macos_tflint after rex when HAS_DEVTOOLS is set" {
