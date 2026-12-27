@@ -1061,7 +1061,7 @@ _doctor_check_dev_tools() {
   local _timeout_bin
   _timeout_bin="$(_doctor_resolve_timeout)"
 
-  local _tool _bin _args _rc
+  local _tool _bin _args _rc _repair
   for _tool in pwsh tflint zig tofu tfsec session-manager-plugin; do
     case "${_tool}" in
       pwsh) _args="-NoProfile -Command exit" ;;
@@ -1071,6 +1071,9 @@ _doctor_check_dev_tools() {
       tfsec) _args="--version" ;;
       session-manager-plugin) _args="--version" ;;
     esac
+    # The setup run installs tofu only when it is absent, so it cannot repair one.
+    _repair="setup_env.sh -t developer"
+    [[ "${_tool}" == "tofu" ]] && _repair="sudo apt-get install --reinstall tofu"
 
     _bin="$(command -v "${_tool}" 2>/dev/null)"
     if [[ -z "${_bin}" ]]; then
@@ -1090,7 +1093,7 @@ _doctor_check_dev_tools() {
     if [[ ${_rc} -eq 0 ]]; then
       doctor_pass "${_tool}"
     else
-      doctor_warn "${_tool}" "does not run (rc ${_rc}) — setup_env.sh -t developer"
+      doctor_warn "${_tool}" "does not run (rc ${_rc}) — ${_repair}"
     fi
   done
 }

@@ -5060,7 +5060,7 @@ _pinned_uv_installer_calls() {
   install_uv_pinned() { touch "${_fn_marker}"; }
   local _saved="${BATS_TEST_TMPDIR}"
   # Emptying BATS_TEST_TMPDIR disables EVERY bats-gated seam for this run
-  # (_TERRAFORM_SKILL_REPO, _TFENV_REPO_URL, _FETCHED_*, the hashicorp seams),
+  # (_TERRAFORM_SKILL_REPO, _FETCHED_*, the hashicorp seams),
   # not only the uv one. Safe only because _pinned_uv_full_run mocks the rest of
   # run_update; if a section this run reaches gains a bats-gated seam, stub it.
   # The exit status is irrelevant here: only which installer ran is asserted.

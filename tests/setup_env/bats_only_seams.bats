@@ -217,8 +217,6 @@ _release_shadows() {
   _assert_seam_unused
 }
 
-# ── _TFENV_LINK_DIR ──────────────────────────────────────────────────────────
-
 # ── NVIDIA keyring and list ──────────────────────────────────────────────────
 
 @test "_install_ubuntu_nvidia: _OVERRIDE_NVIDIA_KEYRING and _OVERRIDE_NVIDIA_LIST are ignored outside bats" {

@@ -430,7 +430,6 @@ pwsh -File powershell/install-test-modules.ps1   # the pinned Pester and PSScrip
 
 - Drive tflint/tfsec via `_TFLINT_URL`/`_TFLINT_SHA256`/`_TFSEC_URL`/`_TFSEC_SHA256` with a local fixture URL and a deliberately wrong checksum; never mock `sha256sum`. → `dotfiles-test-seams.md` § `CLAUDE.md relocation: tflint and tfsec seams`
 
-
 - Set `DOTFILES_PS_MODULES` to a fixture in Pester files using `Remove-OldModuleVersion`; `load_mocks` stubs `_PWSH_MODULES_UPDATER`, else a `run_update` test whose `HOME` holds a module installs real ones. → `dotfiles-test-seams.md` § `pwsh modules seam`
 
 - Point `_TERRAFORM_SKILL_REPO` at a local `file://` bare repo in any test that reaches `install_terraform_skill`'s real clone (default is the GitHub URL). → `dotfiles-test-seams.md` § `terraform-skill repo seam`
