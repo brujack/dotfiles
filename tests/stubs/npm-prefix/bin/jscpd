@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# The jscpd that tests/mocks/npm's global prefix holds.
+printf "jscpd %s\n" "$*" >> "${MOCK_CALLS_FILE:-/tmp/mock_calls}"
+printf "jscpd 0.0.0\n"

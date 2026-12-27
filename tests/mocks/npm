@@ -6,6 +6,10 @@ fi
 # MOCK_NPM_LIST_EXIT: exit code after printing the listing, as real npm does on
 # peer-dependency warnings (MOCK_NPM_EXIT fails before printing anything).
 case "$1" in
+  prefix)
+    # Holds a bin/jscpd that runs, so an update's check of it passes by default.
+    printf "%s\n" "${MOCK_NPM_PREFIX:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../stubs/npm-prefix" && pwd)}"
+    ;;
   list)
     printf "%s\n" "${MOCK_NPM_LIST_OUTPUT:-}"
     exit "${MOCK_NPM_LIST_EXIT:-0}"

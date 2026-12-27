@@ -358,6 +358,44 @@ firefox 124.0"
   grep -q "no changes" "${_DOTFILES_RUN_TMPDIR}/result_gems"
 }
 
+@test "_update_record_end names a gem that gem update left outdated" {
+  # gem update exits 0 and says "Gems updated: x" for a gem that failed to build.
+  export MOCK_GEM_LIST_OUTPUT="rexml (3.5.2)"
+  _update_record_start "gems"
+  export MOCK_GEM_OUTDATED_OUTPUT="did_you_mean (2.0.0 < 2.0.1)
+The io-wait gem is deprecated; all functionality ships with Ruby 3.2 and higher.
+rexml (3.5.2 < 3.5.3)"
+  _update_record_end "gems" 0
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/status_gems")" = "OK" ]
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/result_gems")" = "no changes; still outdated: 2 (did_you_mean, rexml)" ]
+}
+
+@test "_update_record_end adds nothing to the gems row when no gem is outdated" {
+  export MOCK_GEM_LIST_OUTPUT="rexml (3.5.2)"
+  _update_record_start "gems"
+  _update_record_end "gems" 0
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/result_gems")" = "no changes" ]
+}
+
+@test "_update_gem_outdated asks the ruby update_gems updates, not PATH's gem" {
+  unset MACOS
+  export LINUX=1 UBUNTU=1
+  export HOME="${BATS_TEST_TMPDIR}/home" MOCK_GEM_OUTDATED_OUTPUT="from-path (1.0 < 2.0)"
+  mkdir -p "${HOME}/.rbenv/shims"
+  printf '#!/usr/bin/env bash\n[[ "$1" == outdated ]] && echo "from-rbenv (1.0 < 2.0)"\n' > "${HOME}/.rbenv/shims/gem"
+  chmod +x "${HOME}/.rbenv/shims/gem"
+  run _update_gem_outdated
+  [ "$status" -eq 0 ]
+  [ "$output" = "from-rbenv" ]
+}
+
+@test "_update_record_end says the gem outdated check failed rather than omitting it" {
+  export MOCK_GEM_LIST_OUTPUT="rexml (3.5.2)" MOCK_GEM_OUTDATED_EXIT=1
+  _update_record_start "gems"
+  _update_record_end "gems" 0
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/result_gems")" = "no changes; still-outdated check failed" ]
+}
+
 @test "_update_record_end shows mas app names and versions in result" {
   printf "==> Updated Slack (4.40)\n" > "${_DOTFILES_RUN_TMPDIR}/err_mas"
   _update_record_end "mas" 0

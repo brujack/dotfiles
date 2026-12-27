@@ -4173,6 +4173,39 @@ _claude_only_env() {
   assert_all_npm_globals_pinned "${MOCK_CALLS_FILE}"
 }
 
+@test "run_update records npm failure when the installed jscpd does not start" {
+  # jscpd's program is an optional npm package; npm install and npm ls both exit 0
+  # without it, and jscpd then exits 1. A working jscpd sits on PATH as a decoy.
+  export MACOS=1
+  unset LINUX UBUNTU
+  export UPDATE_CLAUDE=1
+  unset UPDATE_BREW UPDATE_PIP UPDATE_GEMS UPDATE_MAS UPDATE_PKGS
+  export MOCK_NPM_PREFIX="${BATS_TEST_TMPDIR}/npm-prefix"
+  mkdir -p "${MOCK_NPM_PREFIX}/bin"
+  printf '#!/usr/bin/env bash\nprintf "jscpd: Platform package not installed\\n" >&2\nexit 1\n' \
+    > "${MOCK_NPM_PREFIX}/bin/jscpd"
+  chmod +x "${MOCK_NPM_PREFIX}/bin/jscpd"
+  export PATH="${REPO_ROOT}/tests/stubs/npm-prefix/bin:${PATH}"
+  # Not `run`: _DOTFILES_RUN_TMPDIR must reach this shell (see the next test).
+  local _rc=0
+  run_update || _rc=$?
+  [ "${_rc}" -ne 0 ]
+  command grep -q '^npm install -g .*jscpd@' "${MOCK_CALLS_FILE}"
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/status_npm")" = "FAIL" ]
+  command grep -q 'Platform package not installed' "${_DOTFILES_RUN_TMPDIR}/err_npm"
+  command grep -q 'jscpd does not start' "${_DOTFILES_RUN_TMPDIR}/err_npm"
+}
+
+@test "run_update records npm OK when the installed jscpd starts" {
+  export MACOS=1
+  unset LINUX UBUNTU
+  export UPDATE_CLAUDE=1
+  unset UPDATE_BREW UPDATE_PIP UPDATE_GEMS UPDATE_MAS UPDATE_PKGS
+  run_update
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/status_npm")" = "OK" ]
+  command grep -qx 'jscpd --version' "${MOCK_CALLS_FILE}"
+}
+
 @test "run_update records npm failure — PIPESTATUS carries npm's exit, not tee's" {
   export MACOS=1
   unset LINUX UBUNTU
@@ -4966,7 +4999,9 @@ _make_fixture_npm() {
   FX_NPM="${BATS_TEST_TMPDIR}/fxnpm/npm"
   FX_NPM_LOG="${BATS_TEST_TMPDIR}/fxnpm.log"
   mkdir -p "${FX_NPM%/*}"
-  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\nexit "${FX_NPM_EXIT:-0}"\n' "${FX_NPM_LOG}" > "${FX_NPM}"
+  # prefix always succeeds, so FX_NPM_EXIT shows up as the install's own failure only.
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n[ "$1" = prefix ] && { echo "%s"; exit 0; }\nexit "${FX_NPM_EXIT:-0}"\n' \
+    "${FX_NPM_LOG}" "${REPO_ROOT}/tests/stubs/npm-prefix" > "${FX_NPM}"
   chmod +x "${FX_NPM}"
   export _NPM_BIN="${FX_NPM}"
 }

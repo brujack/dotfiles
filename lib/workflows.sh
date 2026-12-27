@@ -1181,7 +1181,11 @@ run_update() {
         "firecrawl-mcp@${FIRECRAWL_MCP_VER}" \
         "@upstash/context7-mcp@${CONTEXT7_MCP_VER}" 2>&1 \
         | tee "${_DOTFILES_RUN_TMPDIR}/err_npm"
-      _update_record_end "npm" "${PIPESTATUS[0]}"
+      local _npm_rc="${PIPESTATUS[0]}"
+      if [[ ${_npm_rc} -eq 0 ]]; then
+        _npm_jscpd_starts "${_npm_bin}" >> "${_DOTFILES_RUN_TMPDIR}/err_npm" 2>&1 || _npm_rc=1
+      fi
+      _update_record_end "npm" "${_npm_rc}"
     else
       # The resolver's remedy is in err_npm, which the summary prints for a FAIL.
       _update_record_end "npm" 1
