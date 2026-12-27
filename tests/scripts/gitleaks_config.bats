@@ -18,6 +18,8 @@ setup() {
   FPR="$(bash -c 'source "$1"; printf "%s" "${REX_GPG_FPR}"' _ "${REPO_ROOT}/lib/constants.sh")"
   # A pattern here would widen the one allowlisted regex.
   [[ ${FPR} =~ ^[0-9A-F]{40}$ ]]
+  # Cloudflare's apt signing key, spelled out so that a changed pin cannot widen this.
+  CF_FPR="C068A2B5771775193CBE1F2F6E2DD2174FA1C3BA"
   EXPECTED='<title>
 [extend]
 useDefault = true
@@ -28,6 +30,7 @@ commits = [
 ]
 regexes = [
 <REX_GPG_FPR>
+<CLOUDFLARE_GPG_FPR>
 ]'
 }
 
@@ -39,6 +42,7 @@ config_shape() {
   local _line _last="" _word
   local _note='# .*[0-9]{4}-[0-9]{2}-[0-9]{2}'
   local _commit="^  \"[0-9a-f]{40}\", ${_note}" _regex="^  '''\\^${FPR}\\\$''', ${_note}"
+  local _cf_regex="^  '''\\^${CF_FPR}\\\$''', ${_note}"
   while IFS= read -r _line || [[ -n ${_line} ]]; do
     # A comment holding a carriage return is kept: a parser may end the comment there.
     [[ ${_line} != *$'\r'* && ${_line} =~ ^[[:blank:]]*(#|$) ]] && continue
@@ -51,6 +55,8 @@ config_shape() {
       _word='<commits>'
     elif [[ ${_line} =~ ${_regex} ]]; then
       _word='<REX_GPG_FPR>'
+    elif [[ ${_line} =~ ${_cf_regex} ]]; then
+      _word='<CLOUDFLARE_GPG_FPR>'
     fi
     [[ ${_word} == '<commits>' && ${_last} == "${_word}" ]] || printf '%s\n' "${_word}"
     _last="${_word}"
@@ -73,7 +79,7 @@ refused() {
   fi
 }
 
-@test ".gitleaks.toml holds only the default rules, dated commits and the anchored REX_GPG_FPR" {
+@test ".gitleaks.toml holds only the default rules, dated commits and two anchored key fingerprints" {
   run config_shape "${CFG}"
   [ "${output}" = "${EXPECTED}" ]
 }
@@ -110,6 +116,10 @@ refused() {
   refused "fingerprint without a date" 'added 2026-11-28' 'added' || return 1
   refused "no start anchor" "${_key}" "'''${FPR}\$'''," || return 1
   refused "no end anchor" "${_key}" "'''^${FPR}'''," || return 1
+  _key="'''^${CF_FPR}\$''',"
+  refused "second fingerprint without a date" 'added 2026-12-27' 'added' || return 1
+  refused "second fingerprint, no start anchor" "${_key}" "'''${CF_FPR}\$'''," || return 1
+  refused "second fingerprint, no end anchor" "${_key}" "'''^${CF_FPR}'''," || return 1
 }
 
 @test "a string opened on a known line, or an unterminated last line, is refused" {

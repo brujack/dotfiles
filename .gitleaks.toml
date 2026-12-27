@@ -18,4 +18,7 @@ commits = [
 # rex spec. Anchored to the exact value so it suppresses nothing else.
 regexes = [
   '''^E28636AC71905C6DDE40C1EDFAA6B80F641307A7$''', # public key fingerprint, added 2026-11-28
+  # Same case: Cloudflare's apt signing key, which the cloudflare-api-key rule takes
+  # for a token because both are 40 hexadecimal characters.
+  '''^C068A2B5771775193CBE1F2F6E2DD2174FA1C3BA$''', # public key fingerprint, added 2026-12-27
 ]
