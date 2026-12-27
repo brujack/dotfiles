@@ -63,8 +63,8 @@ jobs:
 
       - name: Install uv (pinned)
         env:
-          UV_VER: "0.13.0"
-          UV_SHA256: "1468ebd5a5541121837c5a2817b9972ba6090fa6caa3d142620850a47fb75154"
+          UV_VER: "0.13.15"
+          UV_SHA256: "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab"
         run: |
           {
             curl -fsSL --retry 8 --retry-delay 15 --retry-all-errors -o /tmp/uv.tar.gz \

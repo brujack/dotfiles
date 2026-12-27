@@ -41,21 +41,21 @@ _make_stub() {
   export PINNED_UV_BIN="${BATS_TEST_TMPDIR}/uv"
   _make_stub "${PINNED_UV_BIN}" "uv 0.13.9"
   run -1 --separate-stderr resolve_pinned_uv
-  [[ "${stderr}" == *"pinned uv at ${PINNED_UV_BIN} reports uv 0.13.9, expected uv 0.13.0"* ]]
+  [[ "${stderr}" == *"pinned uv at ${PINNED_UV_BIN} reports uv 0.13.9, expected uv 0.13.15"* ]]
   [[ -z "${output}" ]]
 }
 
-@test "resolve_pinned_uv: rejects uv 0.13.01" {
+@test "resolve_pinned_uv: rejects uv 0.13.151" {
   export PINNED_UV_BIN="${BATS_TEST_TMPDIR}/uv"
-  _make_stub "${PINNED_UV_BIN}" "uv 0.13.01"
+  _make_stub "${PINNED_UV_BIN}" "uv 0.13.151"
   run -1 --separate-stderr resolve_pinned_uv
-  [[ "${stderr}" == *"reports uv 0.13.01"* ]]
+  [[ "${stderr}" == *"reports uv 0.13.151"* ]]
   [[ -z "${output}" ]]
 }
 
 @test "resolve_pinned_uv: empty UV_VER returns 1" {
   export PINNED_UV_BIN="${BATS_TEST_TMPDIR}/uv"
-  _make_stub "${PINNED_UV_BIN}" "uv 0.13.0"
+  _make_stub "${PINNED_UV_BIN}" "uv 0.13.15"
   # shellcheck disable=SC2034 # read by resolve_pinned_uv and _uv_pinned_version_regex in lib/helpers.sh
   UV_VER=""
   run -1 --separate-stderr resolve_pinned_uv
@@ -64,14 +64,14 @@ _make_stub() {
 
 @test "resolve_pinned_uv: matching version prints exactly the path" {
   export PINNED_UV_BIN="${BATS_TEST_TMPDIR}/uv"
-  _make_stub "${PINNED_UV_BIN}" "uv 0.13.0 (x86_64-unknown-linux-gnu)"
+  _make_stub "${PINNED_UV_BIN}" "uv 0.13.15 (x86_64-unknown-linux-gnu)"
   run -0 resolve_pinned_uv
   [[ "${output}" == "${PINNED_UV_BIN}" ]]
 }
 
 @test "resolve_pinned_uv: default path is under HOME when PINNED_UV_BIN is unset" {
-  local _p="${HOME}/.local/share/dotfiles/pinned/uv-0.13.0/uv"
-  _make_stub "${_p}" "uv 0.13.0 (x)"
+  local _p="${HOME}/.local/share/dotfiles/pinned/uv-0.13.15/uv"
+  _make_stub "${_p}" "uv 0.13.15 (x)"
   run -0 resolve_pinned_uv
   [[ "${output}" == "${_p}" ]]
 }
@@ -80,32 +80,32 @@ _make_stub() {
 # PINNED_UV_BIN="${PINNED_UV_BIN}" through env, so an unset value arrives
 # empty there. It must fall back to the default, not be taken as a path.
 @test "resolve_pinned_uv: an empty PINNED_UV_BIN falls back to the default path" {
-  local _p="${HOME}/.local/share/dotfiles/pinned/uv-0.13.0/uv"
-  _make_stub "${_p}" "uv 0.13.0 (x)"
+  local _p="${HOME}/.local/share/dotfiles/pinned/uv-0.13.15/uv"
+  _make_stub "${_p}" "uv 0.13.15 (x)"
   PINNED_UV_BIN="" run -0 resolve_pinned_uv
   [[ "${output}" == "${_p}" ]]
 }
 
 @test "resolve_pinned_uv: never consults PATH" {
   local _bin="${BATS_TEST_TMPDIR}/pathbin"
-  _make_stub "${_bin}/uv" "uv 0.13.0"
+  _make_stub "${_bin}/uv" "uv 0.13.15"
   PATH="${_bin}:${PATH}" run -2 --separate-stderr resolve_pinned_uv
-  [[ "${stderr}" == *"not found at ${HOME}/.local/share/dotfiles/pinned/uv-0.13.0/uv"* ]]
+  [[ "${stderr}" == *"not found at ${HOME}/.local/share/dotfiles/pinned/uv-0.13.15/uv"* ]]
 }
 
 @test "_uv_pinned_version_regex: prints the anchored escaped pattern" {
   run -0 _uv_pinned_version_regex
-  [[ "${output}" == '^uv 0\.13\.0( |$)' ]]
+  [[ "${output}" == '^uv 0\.13\.15( |$)' ]]
 }
 
 @test "_uv_pinned_asset: Linux x86_64" {
   run -0 _uv_pinned_asset Linux x86_64
-  [[ "${output}" == "uv-x86_64-unknown-linux-gnu 1468ebd5a5541121837c5a2817b9972ba6090fa6caa3d142620850a47fb75154" ]]
+  [[ "${output}" == "uv-x86_64-unknown-linux-gnu 0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab" ]]
 }
 
 @test "_uv_pinned_asset: Darwin arm64" {
   run -0 _uv_pinned_asset Darwin arm64
-  [[ "${output}" == "uv-aarch64-apple-darwin a9c1b29002cf3c83f07fa9cd8a887a3be0107d90e23189721221e7257db8e3d6" ]]
+  [[ "${output}" == "uv-aarch64-apple-darwin fd5de59c5e2bb987ee79ecfc4176973a0ad0befa8a8833e2dbf09a17678a6c21" ]]
 }
 
 @test "_uv_pinned_asset: unsupported platforms return 1 with empty stdout" {
@@ -122,15 +122,15 @@ _make_stub() {
   [[ "${output}" == '^uv 1\.2\.3( |$)' ]]
 }
 
-@test "resolve_pinned_uv: follows UV_VER, accepting its version and rejecting 0.13.0" {
+@test "resolve_pinned_uv: follows UV_VER, accepting its version and rejecting 0.13.15" {
   # shellcheck disable=SC2034 # read by resolve_pinned_uv in lib/helpers.sh
   UV_VER="1.2.3"
   export PINNED_UV_BIN="${BATS_TEST_TMPDIR}/uv"
   _make_stub "${PINNED_UV_BIN}" "uv 1.2.3"
   run -0 resolve_pinned_uv
-  _make_stub "${PINNED_UV_BIN}" "uv 0.13.0"
+  _make_stub "${PINNED_UV_BIN}" "uv 0.13.15"
   run -1 --separate-stderr resolve_pinned_uv
-  [[ "${stderr}" == *"reports uv 0.13.0, expected uv 1.2.3"* ]]
+  [[ "${stderr}" == *"reports uv 0.13.15, expected uv 1.2.3"* ]]
 }
 
 @test "resolve_pinned_uv: a directory at the path is not executable" {
@@ -145,27 +145,27 @@ _make_stub() {
   printf '#!/usr/bin/env bash\n' > "${PINNED_UV_BIN}"
   chmod +x "${PINNED_UV_BIN}"
   run -1 --separate-stderr resolve_pinned_uv
-  [[ "${stderr}" == *"reports (no output), expected uv 0.13.0"* ]]
+  [[ "${stderr}" == *"reports (no output), expected uv 0.13.15"* ]]
 }
 
 @test "resolve_pinned_uv: right version but non-zero exit is a mismatch" {
   export PINNED_UV_BIN="${BATS_TEST_TMPDIR}/uv"
-  printf '#!/usr/bin/env bash\nprintf "uv 0.13.0\\n"\nexit 3\n' > "${PINNED_UV_BIN}"
+  printf '#!/usr/bin/env bash\nprintf "uv 0.13.15\\n"\nexit 3\n' > "${PINNED_UV_BIN}"
   chmod +x "${PINNED_UV_BIN}"
   run -1 --separate-stderr resolve_pinned_uv
-  [[ "${stderr}" == *"reports uv 0.13.0 (exit 3), expected uv 0.13.0"* ]]
+  [[ "${stderr}" == *"reports uv 0.13.15 (exit 3), expected uv 0.13.15"* ]]
 }
 
-@test "resolve_pinned_uv: rejects uv 0.13.0.1" {
+@test "resolve_pinned_uv: rejects uv 0.13.15.1" {
   export PINNED_UV_BIN="${BATS_TEST_TMPDIR}/uv"
-  _make_stub "${PINNED_UV_BIN}" "uv 0.13.0.1"
+  _make_stub "${PINNED_UV_BIN}" "uv 0.13.15.1"
   run -1 --separate-stderr resolve_pinned_uv
-  [[ "${stderr}" == *"reports uv 0.13.0.1"* ]]
+  [[ "${stderr}" == *"reports uv 0.13.15.1"* ]]
 }
 
 @test "resolve_pinned_uv: unset UV_VER returns 1" {
   export PINNED_UV_BIN="${BATS_TEST_TMPDIR}/uv"
-  _make_stub "${PINNED_UV_BIN}" "uv 0.13.0"
+  _make_stub "${PINNED_UV_BIN}" "uv 0.13.15"
   unset UV_VER
   run -1 --separate-stderr resolve_pinned_uv
   [[ "${stderr}" == *"UV_VER is not set; source lib/constants.sh"* ]]
@@ -182,8 +182,8 @@ _make_stub() {
 _install_fixture_setup() {
   local _payload="${BATS_TEST_TMPDIR}/payload/pkg" _tar="${BATS_TEST_TMPDIR}/uv-fixture.tar.gz"
   mkdir -p "${_payload}"
-  printf '#!/usr/bin/env bash\nprintf "uv 0.13.0 (test)\\n"\n' > "${_payload}/uv"
-  printf '#!/usr/bin/env bash\nprintf "uvx 0.13.0 (test)\\n"\n' > "${_payload}/uvx"
+  printf '#!/usr/bin/env bash\nprintf "uv 0.13.15 (test)\\n"\n' > "${_payload}/uv"
+  printf '#!/usr/bin/env bash\nprintf "uvx 0.13.15 (test)\\n"\n' > "${_payload}/uvx"
   chmod +x "${_payload}/uv" "${_payload}/uvx"
   (cd "${BATS_TEST_TMPDIR}/payload" && tar -czf "${_tar}" pkg)
   export _UV_PINNED_SHA256
@@ -206,7 +206,7 @@ SHIM
   export PATH="${_shim}:${PATH}"
   export _RELEASE_TMP_ROOT="${BATS_TEST_TMPDIR}/tmp-root"
   mkdir -p "${_RELEASE_TMP_ROOT}"
-  _PINNED_DIR="${HOME}/.local/share/dotfiles/pinned/uv-0.13.0"
+  _PINNED_DIR="${HOME}/.local/share/dotfiles/pinned/uv-0.13.15"
 }
 
 @test "install_uv_pinned: Linux x86_64 installs the versioned pinned uv" {
@@ -214,7 +214,7 @@ SHIM
   _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_uv_pinned
   [ -x "${_PINNED_DIR}/uv" ]
   run "${_PINNED_DIR}/uv" --version
-  [[ "${output}" == "uv 0.13.0 (test)" ]]
+  [[ "${output}" == "uv 0.13.15 (test)" ]]
   grep -qF "uv-x86_64-unknown-linux-gnu.tar.gz" "${_CURL_LOG}"
   [ ! -e "${_PINNED_DIR}/uvx" ]
 }
@@ -262,7 +262,7 @@ SHIM
   _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_uv_pinned
   : > "${_CURL_LOG}"
   _OVERRIDE_PLATFORM=Linux _UNAME_M=x86_64 run -0 install_uv_pinned
-  [[ "${output}" == *"uv 0.13.0 already installed"* ]]
+  [[ "${output}" == *"uv 0.13.15 already installed"* ]]
   [ ! -s "${_CURL_LOG}" ]
 }
 
@@ -383,7 +383,7 @@ _stub_misc_steps() {
     # Empty BATS_TEST_TMPDIR for the call only; the override digest matches the
     # fixture, so only the in-repo constants digest can refuse it.
     BATS_TEST_TMPDIR='' _OVERRIDE_PLATFORM="${_os}" _UNAME_M="${_m}" run -1 install_uv_pinned
-    grep -qF "https://github.com/astral-sh/uv/releases/download/0.13.0/${_asset}.tar.gz" "${_CURL_LOG}"
+    grep -qF "https://github.com/astral-sh/uv/releases/download/0.13.15/${_asset}.tar.gz" "${_CURL_LOG}"
     run ! grep -qF "evil.tar.gz" "${_CURL_LOG}"
     [ ! -e "${_PINNED_DIR}/uv" ]
   done
@@ -428,7 +428,7 @@ _make_target() {
     for _r in unset 0 1; do
       _make_target "${_r}" "${_t}"
       [ "${status}" -ne 0 ] || { printf '%s REQUIRE_TOOLS=%s: rc 0\n%s\n' "${_t}" "${_r}" "${output}"; return 1; }
-      [[ "${output}" == *"reports uv 0.13.9, expected uv 0.13.0"* ]] \
+      [[ "${output}" == *"reports uv 0.13.9, expected uv 0.13.15"* ]] \
         || { printf '%s REQUIRE_TOOLS=%s: wrong message\n%s\n' "${_t}" "${_r}" "${output}"; return 1; }
     done
   done
@@ -442,7 +442,7 @@ _recording_uv() {
   cat > "${PINNED_UV_BIN}" << STUB
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "${_UV_CALLS}"
-case "\$1" in --version) printf 'uv 0.13.0\n' ;; esac
+case "\$1" in --version) printf 'uv 0.13.15\n' ;; esac
 STUB
   chmod +x "${PINNED_UV_BIN}"
 }
@@ -477,7 +477,7 @@ STUB
     make --no-print-directory -C "${REPO_ROOT}" install-pinned-uv
   [ "${status}" -eq 0 ] || { printf '%s\n' "${output}"; return 1; }
   [ -x "${_PINNED_DIR}/uv" ]
-  [ -x "${HOME}/.local/share/dotfiles/pinned/uv-0.13.0/uv" ]
+  [ -x "${HOME}/.local/share/dotfiles/pinned/uv-0.13.15/uv" ]
 }
 
 @test "make install-pinned-uv: sources lib/macos.sh only on Darwin" {
