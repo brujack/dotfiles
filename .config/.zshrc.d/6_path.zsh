@@ -59,8 +59,8 @@ if [[ ${LINUX} ]]; then
     path+=('/home/linuxbrew/.linuxbrew/sbin')
   fi
 
-  # GNU coreutils ahead of uutils on 26.04. uutils' `sort -u` collates `py.test`
-  # and `pytest` as equal and drops one, so pyenv-versions leaves no `pytest`
+  # GNU coreutils ahead of uutils on 26.04. uutils' `sort -u` before 0.10.0 collated `py.test`
+  # and `pytest` as equal and dropped one, so pyenv-versions left no `pytest`
   # shim. PREPEND, never `path+=` -- every other entry in this block appends,
   # which lands behind /usr/bin (index 10 on claude) and would be inert while
   # still reading as correct. `typeset -U path` at the top of this file handles

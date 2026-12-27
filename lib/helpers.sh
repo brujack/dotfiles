@@ -1899,8 +1899,8 @@ _doctor_check_flatpak_gl() {
 }
 
 _doctor_check_gnu_coreutils() {
-  # 26.04 ships uutils, whose `sort -u` collates py.test and pytest as equal and
-  # drops one, leaving pyenv with no pytest shim. Earlier Ubuntu and macOS ship
+  # 26.04 ships uutils, whose `sort -u` before 0.10.0 collated py.test and pytest as equal
+  # and dropped one, leaving pyenv with no pytest shim. Earlier Ubuntu and macOS ship
   # GNU already, so there is nothing here to check on them. Measured 2026-09-15
   # against uutils coreutils on Ubuntu 26.04.
   [[ -n ${RESOLUTE} ]] || return 0

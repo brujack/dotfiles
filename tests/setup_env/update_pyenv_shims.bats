@@ -211,14 +211,13 @@ _path_without_pyenv() {
   grep -q 'disappeared' "${_DOTFILES_RUN_TMPDIR}/result_pyenv-shims"
 }
 
-@test "pyenv-shims: rehashes and checks the SAME root the hook was installed into, not a hardcoded HOME/.pyenv" {
+@test "pyenv-shims: rehashes and checks the SAME root the venv lives in, not a hardcoded HOME/.pyenv" {
   # P1 regression pin. Deliberately does NOT set _OVERRIDE_PYENV_ROOT --
   # that wins in every resolution call the dotfiles helpers make and would
   # mask this bug entirely, since it is never touched by the mutation
   # below. The bug lived in a hardcoded `export PYENV_ROOT="$HOME/.pyenv"`
   # that silently retargeted every call AFTER it (PATH, the rehash, the
-  # missing-shim check) at a root the hook was never installed into and
-  # this fixture's venv never lived in.
+  # missing-shim check) at a root this fixture's venv never lived in.
   #
   # pyenv itself is placed ONLY inside the fixture root's own bin/. PATH is
   # rewritten via _path_without_pyenv (git/ledger/etc. mocks preserved --
