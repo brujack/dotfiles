@@ -12,9 +12,8 @@
     <string>__DETECTOR__</string>
   </array>
 
-  <!-- Monday 09:07 local. Renovate's shared preset schedules "before 5am on
-       monday", so 09:07 is after it has raised whatever it will raise. Off the
-       hour deliberately -- :00 is where every scheduler in the world lands. -->
+  <!-- Monday 09:07 local, at the start of the working week. Off the hour
+       deliberately: :00 is where every scheduler in the world lands. -->
   <key>StartCalendarInterval</key>
   <dict>
     <key>Weekday</key><integer>1</integer>
