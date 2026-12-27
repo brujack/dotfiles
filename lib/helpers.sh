@@ -540,7 +540,7 @@ Types:
   update     : Does a system update of packages including brew packages
                Flags: --brew-only, --pip-only, --gems-only, --mas-only, --claude-only
   doctor     : Active health checks: symlinks, tools, credential dir permissions, version drift. Exits non-zero on failure
-  check-versions : Compare pinned tool versions in lib/constants.sh against latest GitHub releases
+  check-versions : Compare pinned tool versions in lib/constants.sh against the latest upstream releases
                Flags: --update
 Options:
   --dry-run       : Suppress outbound writes (git push, rsync --delete, state-ledger
@@ -555,7 +555,7 @@ Options:
   --mas-only      : (update only) Update Mac App Store apps only
   --pkgs-only     : (update only) Update Linux system packages only (apt/snap)
   --claude-only   : (update only) Update Claude plugins only
-  --update        : (check-versions only) Interactively prompt to update outdated version pins in lib/constants.sh (homebrew-install is report-only and is not prompted)
+  --update        : (check-versions only) Interactively prompt to update outdated version pins in lib/constants.sh (homebrew-install and cargo pins are report-only; some tools print hand steps instead)
   --prune         : (setup_user and setup) Let the authorized_keys step remove keys outside keys/ssh
   --stage         : (ssh-harden only) Stage to run: keys, pin or users
   --venv-name     : (recreate-venv only) Name of the pyenv virtualenv to recreate (default: ansible)

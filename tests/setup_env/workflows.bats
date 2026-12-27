@@ -2208,6 +2208,18 @@ _stub_refresher_fail() {
   cmp "${_TEST_CONSTANTS_PATH}" "${BATS_TEST_TMPDIR}/constants_before.sh"
 }
 
+@test "_prompt_version_update on y for terraform says that provisioned machines keep their version" {
+  setup_constants_copy
+  export _OVERRIDE_CONSTANTS_PATH="${_TEST_CONSTANTS_PATH}"
+  run _prompt_version_update "terraform" "TERRAFORM_VER" "${TERRAFORM_VER}" "99.0.0" <<< "y"
+  [ "$status" -eq 0 ]
+  grep -Fqx 'TERRAFORM_VER="99.0.0"' "${_TEST_CONSTANTS_PATH}"
+  [[ "$output" == *"tfenv install 99.0.0 && tfenv use 99.0.0"* ]]
+  run _prompt_version_update "json2yaml" "JSON2YAML_VER" "${JSON2YAML_VER}" "99.0.0" <<< "y"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"tfenv"* ]]
+}
+
 # Their pins live in more places than one version line, so writing only that line would
 # leave a wrong checksum or a second copy behind.
 @test "_prompt_version_update names the hand steps for uv, elan, tflint, tfsec and others, never prompts, changes nothing" {
@@ -2218,14 +2230,14 @@ _stub_refresher_fail() {
   while IFS='|' read -r _tool _var _needle; do
     run _prompt_version_update "${_tool}" "${_var}" "${!_var}" "99.0.0" <<< "y"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"${_tool}: bump by hand: ${_var}"*"${_needle}"* ]] || { echo "${_tool}: ${output}"; return 1; }
+    [[ "$output" == *"${_tool}: bump by hand: ${_var}"*"${_needle}"*"git grep -lF ${!_var} tests"* ]] || { echo "${_tool}: ${output}"; return 1; }
     [[ "$output" != *"[y/N]"* ]]
     cmp "${_TEST_CONSTANTS_PATH}" "${BATS_TEST_TMPDIR}/constants_before.sh"
   done << 'ROWS'
 uv|UV_VER|uv-lock-refresh.yml
 elan|ELAN_VER|refresh-sha256-pins.sh elan
 tflint|TFLINT_VER|TFLINT_SHA256_
-tfsec|TFSEC_VER|TFSEC_SHA256_
+tfsec|TFSEC_VER|tfsec_checksums.txt
 session-manager-plugin|SESSION_MANAGER_PLUGIN_VER|.deb.sig
 firecrawl-cli|FIRECRAWL_CLI_VER|powershell/setup_windows.ps1
 jscpd|JSCPD_VER|ai-config
@@ -4611,18 +4623,22 @@ _stub_cv_callees() {
   diff "${BATS_TEST_TMPDIR}/want" "${BATS_TEST_TMPDIR}/have"
 }
 
-# Each repo and package name is asked exactly once: a mistyped one would only ever warn.
+# Each project is asked once, about its own pin: a mistyped name would only ever warn, and
+# a swapped pin would let --update write one version over another.
 @test "run_check_versions asks the right project about each pin added on 2026-12-27" {
   _stub_cv_callees
-  _check_one_pinned_release() { printf '%s %s\n' "$1" "$3" >> "${BATS_TEST_TMPDIR}/asked"; }
-  _check_one_npm_version() { printf '%s\n' "$1" >> "${BATS_TEST_TMPDIR}/asked"; }
+  _check_one_pinned_release() { printf '%s %s %s\n' "$1" "$3" "$2" >> "${BATS_TEST_TMPDIR}/asked"; }
+  _check_one_npm_version() { printf '%s %s\n' "$1" "$2" >> "${BATS_TEST_TMPDIR}/asked"; }
   _check_one_installed_pin() { :; }
   run run_check_versions
   local _want
-  for _want in "uv astral-sh/uv" "elan leanprover/elan" "tflint terraform-linters/tflint" \
-    "tfsec aquasecurity/tfsec" "terraform hashicorp/terraform" \
-    "session-manager-plugin aws/session-manager-plugin" "@upstash/context7-mcp" \
-    "exa-mcp-server" "firecrawl-cli" "firecrawl-mcp" "jscpd" "json2yaml"; do
+  for _want in "uv astral-sh/uv ${UV_VER}" "elan leanprover/elan ${ELAN_VER}" \
+    "tflint terraform-linters/tflint ${TFLINT_VER}" "tfsec aquasecurity/tfsec ${TFSEC_VER}" \
+    "terraform hashicorp/terraform ${TERRAFORM_VER}" \
+    "session-manager-plugin aws/session-manager-plugin ${SESSION_MANAGER_PLUGIN_VER}" \
+    "@upstash/context7-mcp ${CONTEXT7_MCP_VER}" "exa-mcp-server ${EXA_MCP_SERVER_VER}" \
+    "firecrawl-cli ${FIRECRAWL_CLI_VER}" "firecrawl-mcp ${FIRECRAWL_MCP_VER}" \
+    "jscpd ${JSCPD_VER}" "json2yaml ${JSON2YAML_VER}"; do
     [ "$(grep -Fxc "${_want}" "${BATS_TEST_TMPDIR}/asked")" -eq 1 ] || { echo "missing: ${_want}"; return 1; }
   done
 }

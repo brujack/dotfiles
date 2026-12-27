@@ -2103,7 +2103,7 @@ _hand_bump_steps() {
     uv) printf 'UV_VER, scripts/refresh-sha256-pins.sh uv, and the UV_VER/UV_SHA256 sites in .github/workflows/ci.yml and uv-lock-refresh.yml' ;;
     elan) printf 'ELAN_VER, then scripts/refresh-sha256-pins.sh elan' ;;
     tflint) printf 'TFLINT_VER and its TFLINT_SHA256_* pins in lib/constants.sh (hashes: checksums.txt of the release)' ;;
-    tfsec) printf 'TFSEC_VER and its TFSEC_SHA256_* pins in lib/constants.sh (hashes: checksums.txt of the release)' ;;
+    tfsec) printf 'TFSEC_VER and its TFSEC_SHA256_* pins in lib/constants.sh (hashes: tfsec_checksums.txt of the release)' ;;
     session-manager-plugin) printf 'SESSION_MANAGER_PLUGIN_VER and its hashes, after checking each .deb against its .deb.sig (steps beside the pin in lib/constants.sh)' ;;
     firecrawl-cli) printf '%s' "FIRECRAWL_CLI_VER and \$FirecrawlCliVersion in powershell/setup_windows.ps1" ;;
     jscpd) printf 'JSCPD_VER together with _JSCPD_VERSION_EXPECTED in ai-config .claude/scripts/duplication_checker.py' ;;
@@ -2115,7 +2115,8 @@ _prompt_version_update() {
   local _tool="$1" _var="$2" _pinned="$3" _latest="$4"
   local _reply _steps
   if _steps="$(_hand_bump_steps "${_tool}")"; then
-    printf '  %s: bump by hand: %s\n' "${_tool}" "${_steps}"
+    printf '  %s: bump by hand: %s; then the old values in the tests that git grep -lF %s tests lists\n' \
+      "${_tool}" "${_steps}" "${_pinned}"
     return 0
   fi
   # NOTE: the shellcheck pin cannot be bumped from here: its pins also live in three places in
@@ -2146,6 +2147,9 @@ _prompt_version_update() {
       *)
         _update_version_pin "${_tool}" "${_var}" "${_pinned}" "${_latest}"
         printf "  Updated %s → %s\n" "${_var}" "${_latest}"
+        if [[ "${_tool}" == "terraform" ]]; then
+          printf "  terraform: this seeds new machines only; where ~/.tfenv/version exists, run tfenv install %s && tfenv use %s\n" "${_latest}" "${_latest}"
+        fi
         ;;
     esac
   fi
