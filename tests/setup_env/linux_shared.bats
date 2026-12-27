@@ -698,9 +698,9 @@ ${_install}"
   done
 }
 
-@test "_apt_signer_remedy: packages.microsoft.com points at MS_GPG_FPR" {
+@test "_apt_signer_remedy: packages.microsoft.com names both keys and pins" {
   _remedy_one_line packages.microsoft.com
-  [[ "$output" == *"MS_GPG_FPR"* ]]
+  [[ "$output" == *"keys/microsoft.asc and MS_GPG_FPR "*"keys/microsoft-2025.asc and MS_2025_GPG_FPR "* ]]
   [[ "$output" == *"keys/microsoft.asc"* ]]
 }
 

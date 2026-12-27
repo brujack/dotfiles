@@ -605,8 +605,8 @@ _ms_verify_deb() {
 
 _install_ubuntu_powershell() {
   # Judge by whether pwsh RUNS, not merely resolves -- a box whose first
-  # attempt hit the resolute gap below downloaded and dpkg -i'd the WRONG
-  # config, leaving a `pwsh` that resolves via `command -v` but is absent or
+  # attempt installed another release's config or an incomplete package is
+  # left with a `pwsh` that resolves via `command -v` but is absent or
   # broken. A presence-only guard would loop forever on that box.
   # A running pwsh is not enough on its own: if the Microsoft keyring or source
   # was deleted after install, apt update fails on that source and only the
