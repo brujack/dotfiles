@@ -131,7 +131,7 @@ PACKER_VER="1.16.3"
 # read by lib/developer.sh:_ensure_pyenv_python, lib/developer.sh:setup_ansible, lib/developer.sh:recreate_python_venv, lib/helpers.sh:_doctor_check_versions, lib/workflows.sh:run_check_versions
 PYTHON_VER="3.14.11"
 # read by lib/developer.sh:install_ruby, lib/helpers.sh:_doctor_check_versions, lib/workflows.sh:run_check_versions, .config/.zshrc.d/5_general.zsh
-RUBY_VER="4.0.7"
+RUBY_VER="4.0.10"
 # read by lib/workflows.sh:run_check_versions and
 # lib/linux_ubuntu.sh:_install_ubuntu_shellcheck, which also builds the anchored
 # skip-check version regex from this same value (^version: <ver>$). Asserted
