@@ -34,14 +34,14 @@ GITLEAKS_SHA256_FOR_VER="8.30.1"
 # `./setup_env.sh -t check-versions` compares them with the npm registry's latest tag.
 # See docs/superpowers/plans/2026-07-29-npm-global-pinning.md.
 # read by lib/workflows.sh:_require_npm_pins and run_developer_or_ansible
-CONTEXT7_MCP_VER="4.4.4"
+CONTEXT7_MCP_VER="4.9.9"
 # read by lib/workflows.sh:_require_npm_pins and run_developer_or_ansible
-EXA_MCP_SERVER_VER="3.4.2"
+EXA_MCP_SERVER_VER="3.5.2"
 # read by lib/workflows.sh:_require_npm_pins and run_developer_or_ansible
 # also copied into powershell/setup_windows.ps1 ($FirecrawlCliVersion); tests/scripts/windows_npm_pins.bats fails on drift
-FIRECRAWL_CLI_VER="1.26.3"
+FIRECRAWL_CLI_VER="1.30.0"
 # read by lib/workflows.sh:_require_npm_pins and run_developer_or_ansible
-FIRECRAWL_MCP_VER="3.38.0"
+FIRECRAWL_MCP_VER="3.43.1"
 # read by lib/workflows.sh:_require_npm_pins and run_developer_or_ansible
 # ai-config pins the same version (_JSCPD_VERSION_EXPECTED in .claude/scripts/duplication_checker.py)
 # for its duplication gate: message the ai-config session before a bump so both pins land together.
@@ -65,13 +65,13 @@ _LINUX_ARCH="${_LINUX_ARCH/aarch64/arm64}"
 # another. Both the .linux-amd64 and .linux-arm64 tarballs must be published
 # for the pinned release; _fetch_go_latest checks that before --update writes
 # the pin. --update writes the two GO_SHA256_* pins in the same edit.
-GO_DOWNLOAD_FILENAME="go1.27.2.linux-${_LINUX_ARCH}.tar.gz"
+GO_DOWNLOAD_FILENAME="go1.27.5.linux-${_LINUX_ARCH}.tar.gz"
 # read by lib/linux_ubuntu.sh:_install_ubuntu_go
 GO_DOWNLOAD_URL="https://go.dev/dl/${GO_DOWNLOAD_FILENAME}"
 # read by lib/linux_ubuntu.sh:_install_go_from_tarball; written by
 # lib/workflows.sh:_update_go_pin in the same edit as GO_DOWNLOAD_FILENAME
-GO_SHA256_AMD64="ecbadb99091a3f46e31f5f934b068b1864eafa7995211b39eaddf76996045fe5"
-GO_SHA256_ARM64="94f3e30b8e374bc285e7dadc11e0865726b9bc6e85b841ccceaabc0214c6b7c8"
+GO_SHA256_AMD64="174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
+GO_SHA256_ARM64="6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb"
 # read by lib/linux_ubuntu.sh:_install_rustup_rs
 RUSTUP_VER="1.29.1"
 # rustup publishes under KERNEL arch names (x86_64/aarch64), not the Debian/GitHub
@@ -91,21 +91,21 @@ RUSTUP_INIT_SHA256_AARCH64="15f6e4ce9f583b929c996c91562bad6d4454f3281de858b02cdf
 # is keg-only, so none of these is on PATH unless an rc file puts it there.
 # read by lib/developer.sh:_resolve_rustup, _rustup_is_brew_build
 RUSTUP_BREW_KEGS="/opt/homebrew/opt/rustup/bin /usr/local/opt/rustup/bin /home/linuxbrew/.linuxbrew/opt/rustup/bin"
-# Oldest cargo that can build every CARGO_TOOLS pin: cargo-semver-checks 0.51.0
-# declares rust-version 1.93, the highest of the eight (crates.io, 2026-10-11).
+# Oldest cargo that can build every CARGO_TOOLS pin: cargo-deny 0.22.3
+# declares rust-version 1.95, the highest of the eight (crates.io, 2026-12-27).
 # Raise it when a pin bump needs a newer cargo.
 # read by lib/developer.sh:install_cargo_tools
-CARGO_MIN_VER="1.93.0"
+CARGO_MIN_VER="1.95.0"
 # read by lib/developer.sh:install_cargo_tools, lib/workflows.sh:run_check_versions
 CARGO_TOOLS=(
-  "cargo-audit@0.22.2"          # consumer: etch-cli Makefile; math scripts/sbom-sign.sh
-  "cargo-deny@0.20.2"           # consumer: etch-cli Makefile
+  "cargo-audit@0.23.0"          # consumer: etch-cli Makefile; math scripts/sbom-sign.sh
+  "cargo-deny@0.22.3"           # consumer: etch-cli Makefile
   "cargo-insta@1.49.0"          # consumer: etch-cli Makefile
-  "cargo-machete@0.9.2"         # consumer: etch-cli Makefile
+  "cargo-machete@0.10.1"        # consumer: etch-cli Makefile
   "cargo-mutants@27.1.0"        # consumer: math *-rs/Makefile; etch-cli Makefile; mutation-pr skill
-  "cargo-semver-checks@0.51.0"  # consumer: etch-cli Makefile
-  "cargo-tarpaulin@0.37.5"      # consumer: per-crate coverage gate; DoD coverage evidence
-  "cargo-zigbuild@0.23.4"       # consumer: etch-cli Makefile
+  "cargo-semver-checks@0.52.0"  # consumer: etch-cli Makefile
+  "cargo-tarpaulin@0.38.1"      # consumer: per-crate coverage gate; DoD coverage evidence
+  "cargo-zigbuild@0.25.0"       # consumer: etch-cli Makefile
 )
 # read by lib/linux_ubuntu.sh:_install_ubuntu_nvidia
 # Ubuntu's own repo ships nvidia-driver-<ver>-open (615.71.09-0ubuntu0.26.04.2 on resolute),
@@ -127,9 +127,9 @@ KIND_SHA256_ARM64="20022bee6cfcd5086cb7234d218e3454e6090022f2a8f55d1fa7fcf42c386
 # read by scripts/refresh-sha256-pins.sh and lib/linux_ubuntu.sh:_install_fetched_binary
 KIND_SHA256_FOR_VER="0.33.0"
 # read by lib/linux_ubuntu.sh:_install_ubuntu_hashicorp, lib/workflows.sh:run_check_versions
-PACKER_VER="1.16.1"
+PACKER_VER="1.16.3"
 # read by lib/developer.sh:_ensure_pyenv_python, lib/developer.sh:setup_ansible, lib/developer.sh:recreate_python_venv, lib/helpers.sh:_doctor_check_versions, lib/workflows.sh:run_check_versions
-PYTHON_VER="3.14.8"
+PYTHON_VER="3.14.11"
 # read by lib/developer.sh:install_ruby, lib/helpers.sh:_doctor_check_versions, lib/workflows.sh:run_check_versions, .config/.zshrc.d/5_general.zsh
 RUBY_VER="4.0.7"
 # read by lib/workflows.sh:run_check_versions and
@@ -158,20 +158,20 @@ UV_SHA256_DARWIN_ARM64="a9c1b29002cf3c83f07fa9cd8a887a3be0107d90e23189721221e725
 UV_SHA256_FOR_VER="0.13.0"
 # elan (Lean toolchain manager) is pinned like uv: Linux x86_64 and macOS arm64 only.
 # read by lib/helpers.sh:install_elan_pinned and scripts/refresh-sha256-pins.sh
-ELAN_VER="4.4.0"
+ELAN_VER="4.5.0"
 # read by lib/helpers.sh:_elan_pinned_asset and scripts/refresh-sha256-pins.sh
-ELAN_SHA256_LINUX_AMD64="0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2"
+ELAN_SHA256_LINUX_AMD64="797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4"
 # read by lib/helpers.sh:_elan_pinned_asset and scripts/refresh-sha256-pins.sh
-ELAN_SHA256_DARWIN_ARM64="27af24edeace839730e8c9119783f12d5f694327d4771605021ca09db1ab0a87"
+ELAN_SHA256_DARWIN_ARM64="168e74a381e01c4d6d322f04dc72ab08fec416cbfb3aaa7805f209231f61acf6"
 # read by scripts/refresh-sha256-pins.sh
-ELAN_SHA256_FOR_VER="4.4.0"
+ELAN_SHA256_FOR_VER="4.5.0"
 # read by lib/linux_ubuntu.sh:_install_ubuntu_tflint and lib/macos.sh:_install_macos_tflint,
 # which also build the anchored skip-check version regex from this same value (^TFLint version <ver>$)
-TFLINT_VER="0.64.0"
-TFLINT_SHA256_AMD64="cca9d13e2e1d7a2c627af60ff899a3c9b74212899416aeb96ec764d2ef954537"
-TFLINT_SHA256_ARM64="560da89aacf59389d4eb029730dd5b109b7288096c32f2726a0d9e783a5ea8eb"
-TFLINT_SHA256_DARWIN_AMD64="0f3a9fd17526014646a2dfc3f9122f7b4161abe3d6b0f0f03f9014483ddf4d19"
-TFLINT_SHA256_DARWIN_ARM64="2496e9cb3d24992d553b45e7c87a0fdc9449ca975233876247a9bfeda857e6c0"
+TFLINT_VER="0.66.0"
+TFLINT_SHA256_AMD64="22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e"
+TFLINT_SHA256_ARM64="1105a0a5ddee7cdac7957a3475571a946b839192ea1bc0c722c6c4686001067e"
+TFLINT_SHA256_DARWIN_AMD64="e2d98b60adb2602a252ee9efb036e237edf13c8fda91f4d513d3357e1a01a889"
+TFLINT_SHA256_DARWIN_ARM64="859b26af07ead7e65cee7eec9d050b2e2571dc28395b7a39191cae088cd67803"
 # read by lib/linux_ubuntu.sh:_install_ubuntu_tfsec, which also builds the
 # anchored skip-check version regex from this same value (^v<ver>$)
 TFSEC_VER="1.28.14"
@@ -197,13 +197,13 @@ TERRAFORM_VER="1.16.5"
 VAGRANT_VER="2.4.9"
 # read by lib/linux_ubuntu.sh:_install_ubuntu_gui_tools
 VIRTUALBOX_VER="virtualbox-7.2"
-YQ_VER="4.54.1"
+YQ_VER="4.55.1"
 # read by lib/linux_ubuntu.sh:_release_asset_sha
-YQ_SHA256_AMD64="8e34fc298390875de416e6a4afcb8cabeceb25d9aa8506c1a2f9353cf702ea5f"
+YQ_SHA256_AMD64="6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9"
 # read by lib/linux_ubuntu.sh:_release_asset_sha
-YQ_SHA256_ARM64="189088da0c6429ec5178dfaab1a114805f6cab0b61b165ab236efedf1d57a71b"
+YQ_SHA256_ARM64="69d0349df0e6b6bcedc7261d4672c09169505fbbbce277e4a20dcec8ee7580e9"
 # read by scripts/refresh-sha256-pins.sh and lib/linux_ubuntu.sh:_install_fetched_binary
-YQ_SHA256_FOR_VER="4.54.1"
+YQ_SHA256_FOR_VER="4.55.1"
 # read by lib/helpers.sh:_doctor_check_versions, lib/workflows.sh:run_check_versions
 # Prefix-matched by lib/helpers.sh:_doctor_check_one_version, so this must be a
 # prefix of every zsh the fleet ships: apt gives 5.9 on 24.04 and 26.04, brew
@@ -376,4 +376,4 @@ OH_MY_ZSH_VER="master"
 # Homebrew install script commit SHA — content-addressable; avoids HEAD which can change
 # check: ./setup_env.sh -t check-versions (report-only — update manually after reviewing the diff URL)
 # read by lib/macos.sh:install_homebrew, lib/workflows.sh:_check_cv_homebrew_install, scripts/bootstrap_linux.sh, scripts/bootstrap_mac.sh
-HOMEBREW_INSTALL_SHA="09c62fc577ec170172b0a184060f141a2c622dc1"
+HOMEBREW_INSTALL_SHA="d17e74230425aaad45f4c5da9c7d563744cb9b80"

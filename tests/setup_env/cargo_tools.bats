@@ -48,14 +48,14 @@ teardown() {
 # trigger an install call of their own.
 _cargo_list_fixture() {
   local -A _pins=(
-    [cargo-audit]="0.22.2"
-    [cargo-deny]="0.20.2"
+    [cargo-audit]="0.23.0"
+    [cargo-deny]="0.22.3"
     [cargo-insta]="1.49.0"
-    [cargo-machete]="0.9.2"
+    [cargo-machete]="0.10.1"
     [cargo-mutants]="27.1.0"
-    [cargo-semver-checks]="0.51.0"
-    [cargo-tarpaulin]="0.37.5"
-    [cargo-zigbuild]="0.23.4"
+    [cargo-semver-checks]="0.52.0"
+    [cargo-tarpaulin]="0.38.1"
+    [cargo-zigbuild]="0.25.0"
   )
   local _override _crate _version
   for _override in "$@"; do
@@ -200,7 +200,7 @@ cargo-denylist v9.9.9:
 @test "_cargo_tool_state: ok when at the pin and --help exits 0" {
   local _list
   _list="$(_cargo_list_fixture)"
-  run _cargo_tool_state "${_CARGO_BIN}" "cargo-audit" "0.22.2" "${_list}"
+  run _cargo_tool_state "${_CARGO_BIN}" "cargo-audit" "0.23.0" "${_list}"
   [ "$status" -eq 0 ]
   [ "$output" == "ok" ]
 }
@@ -236,7 +236,7 @@ cargo-denylist v9.9.9:
   local _list
   _list="$(_cargo_list_fixture)"
   export MOCK_CARGO_HELP_EXIT_audit=7
-  run _cargo_tool_state "${_CARGO_BIN}" "cargo-audit" "0.22.2" "${_list}"
+  run _cargo_tool_state "${_CARGO_BIN}" "cargo-audit" "0.23.0" "${_list}"
   [ "$status" -eq 0 ]
   [ "$output" == "broken" ]
 }
@@ -350,8 +350,8 @@ cargo-denylist v9.9.9:
   MOCK_CARGO_LIST="$(_cargo_list_fixture)"
   run install_cargo_tools
   [ "$status" -eq 0 ]
-  [[ "$output" == *"cargo tools: cargo-audit 0.22.2 ok"* ]]
-  [[ "$output" == *"cargo tools: cargo-tarpaulin 0.37.5 ok"* ]]
+  [[ "$output" == *"cargo tools: cargo-audit 0.23.0 ok"* ]]
+  [[ "$output" == *"cargo tools: cargo-tarpaulin 0.38.1 ok"* ]]
   refute_grep "install --locked" "${MOCK_CALLS_FILE}"
 }
 
@@ -368,7 +368,7 @@ cargo-denylist v9.9.9:
   cd "${BATS_TEST_TMPDIR}/pinned-repo"
   run install_cargo_tools
   [ "$status" -eq 0 ]
-  [[ "$output" == *"cargo tools: cargo-audit 0.22.2 ok"* ]]
+  [[ "$output" == *"cargo tools: cargo-audit 0.23.0 ok"* ]]
   [[ "$output" != *"could not read cargo version"* ]]
   refute_grep "install --locked" "${MOCK_CALLS_FILE}"
   install_cargo_tools > /dev/null 2>&1
@@ -400,7 +400,7 @@ cargo-denylist v9.9.9:
   MOCK_CARGO_LIST="$(_cargo_list_fixture "cargo-audit=ABSENT")"
   run install_cargo_tools
   [ "$status" -eq 0 ]
-  grep -qF "cargo install --locked cargo-audit@0.22.2" "${MOCK_CALLS_FILE}"
+  grep -qF "cargo install --locked cargo-audit@0.23.0" "${MOCK_CALLS_FILE}"
   refute_grep "install --locked --force cargo-audit" "${MOCK_CALLS_FILE}"
 }
 
@@ -410,7 +410,7 @@ cargo-denylist v9.9.9:
   MOCK_CARGO_LIST="$(_cargo_list_fixture "cargo-audit=0.20.0")"
   run install_cargo_tools
   [ "$status" -eq 0 ]
-  grep -qF "cargo install --locked cargo-audit@0.22.2" "${MOCK_CALLS_FILE}"
+  grep -qF "cargo install --locked cargo-audit@0.23.0" "${MOCK_CALLS_FILE}"
   refute_grep "install --locked --force cargo-audit" "${MOCK_CALLS_FILE}"
 }
 
@@ -431,7 +431,7 @@ cargo-denylist v9.9.9:
   export MOCK_CARGO_HELP_EXIT_audit=7
   run install_cargo_tools
   [ "$status" -eq 0 ]
-  grep -qF "cargo install --locked --force cargo-audit@0.22.2" "${MOCK_CALLS_FILE}"
+  grep -qF "cargo install --locked --force cargo-audit@0.23.0" "${MOCK_CALLS_FILE}"
 }
 
 @test "install_cargo_tools: returns 2 and names the failed crate on stderr, not stdout, when an install fails" {
@@ -473,7 +473,7 @@ cargo-denylist v9.9.9:
   MOCK_CARGO_LIST="$(_cargo_list_fixture "cargo-audit=ABSENT")"
   run install_cargo_tools
   [ "$status" -eq 0 ]
-  grep -qF "cargo install --locked cargo-audit@0.22.2" "${MOCK_CALLS_FILE}"
+  grep -qF "cargo install --locked cargo-audit@0.23.0" "${MOCK_CALLS_FILE}"
 }
 
 @test "install_cargo_tools: an unreadable cargo version proceeds to install and says so" {
@@ -484,7 +484,7 @@ cargo-denylist v9.9.9:
   run --separate-stderr install_cargo_tools
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"could not read cargo version"* ]]
-  grep -qF "cargo install --locked cargo-audit@0.22.2" "${MOCK_CALLS_FILE}"
+  grep -qF "cargo install --locked cargo-audit@0.23.0" "${MOCK_CALLS_FILE}"
 }
 
 # _build_pkg_config OS [stub]: runs install_cargo_tools with two crates absent, on OS (LINUX or
@@ -545,8 +545,8 @@ _build_pkg_config() {
   [ "$status" -eq 0 ]
 
   local _tarpaulin_env _audit_env
-  _tarpaulin_env="$(grep -A1 -F "cargo install --locked cargo-tarpaulin@0.37.5" "${MOCK_CALLS_FILE}" | tail -1)"
-  _audit_env="$(grep -A1 -F "cargo install --locked cargo-audit@0.22.2" "${MOCK_CALLS_FILE}" | tail -1)"
+  _tarpaulin_env="$(grep -A1 -F "cargo install --locked cargo-tarpaulin@0.38.1" "${MOCK_CALLS_FILE}" | tail -1)"
+  _audit_env="$(grep -A1 -F "cargo install --locked cargo-audit@0.23.0" "${MOCK_CALLS_FILE}" | tail -1)"
 
   [ "${_tarpaulin_env}" == "cargo-env LIBGIT2_NO_PKG_CONFIG=1" ]
   [ "${_audit_env}" == "cargo-env LIBGIT2_NO_PKG_CONFIG=" ]
