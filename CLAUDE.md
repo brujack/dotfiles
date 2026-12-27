@@ -46,7 +46,7 @@ When web research (web-research skill) or context-mode fetches produce findings 
 - The `ai-config` update section runs just before `claude`, full runs only (never `--claude-only`), so plugin reconcile reads fresh settings. → `dotfiles-conventions.md` § `CLAUDE.md relocation: setup_env.sh workflow catalog`
 - Run `nala full-upgrade` with `--no-update` after the verb (apt was just refreshed). → `dotfiles-conventions.md` § `CLAUDE.md relocation: setup_env.sh workflow catalog`
 - On a provisioned host run `./setup_env.sh -t doctor`, paste each remedy line one at a time (a sudo prompt can swallow the next), then re-run it. → `dotfiles-conventions.md` § `CLAUDE.md relocation: setup_env.sh workflow catalog`
-- `check-versions` exits 1 if outdated and 2 (taking precedence) when `GITHUB_TOKEN` contains a line break; `--update` for kind/yq/gitleaks refreshes `*_VER` and digests via `scripts/refresh-sha256-pins.sh`, every other checksummed pin (shellcheck, uv, elan, tflint and more) prints its hand steps. → `dotfiles-conventions.md` § `CLAUDE.md relocation: setup_env.sh workflow catalog`
+- `check-versions` exits 1 if outdated and 2 (taking precedence) when `GITHUB_TOKEN` contains a line break; `--update` for kind/yq/gitleaks refreshes `*_VER` and digests via `scripts/refresh-sha256-pins.sh`, `go` its own digests; shellcheck, uv, elan, tflint, tfsec and session-manager-plugin print hand steps. → `dotfiles-conventions.md` § `CLAUDE.md relocation: setup_env.sh workflow catalog`
 - Reference only (workflow flags and descriptions, doctor inventory, update internals, signal handling, flatpak and apt signer checks, go/python3/packer pin writers) → `dotfiles-conventions.md` § `CLAUDE.md relocation: setup_env.sh workflow catalog`
 
 **Options:**

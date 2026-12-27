@@ -2218,6 +2218,7 @@ _stub_refresher_fail() {
   run _prompt_version_update "json2yaml" "JSON2YAML_VER" "${JSON2YAML_VER}" "99.0.0" <<< "y"
   [ "$status" -eq 0 ]
   [[ "$output" != *"tfenv"* ]]
+  [[ "$output" == *"git grep -lF ${JSON2YAML_VER} tests"* ]]
 }
 
 # Their pins live in more places than one version line, so writing only that line would

@@ -2115,7 +2115,7 @@ _prompt_version_update() {
   local _tool="$1" _var="$2" _pinned="$3" _latest="$4"
   local _reply _steps
   if _steps="$(_hand_bump_steps "${_tool}")"; then
-    printf '  %s: bump by hand: %s; then the old values in the tests that git grep -lF %s tests lists\n' \
+    printf '  %s: bump by hand: %s; then this pin'\''s old values in the tests (git grep -lF %s tests)\n' \
       "${_tool}" "${_steps}" "${_pinned}"
     return 0
   fi
@@ -2147,6 +2147,7 @@ _prompt_version_update() {
       *)
         _update_version_pin "${_tool}" "${_var}" "${_pinned}" "${_latest}"
         printf "  Updated %s → %s\n" "${_var}" "${_latest}"
+        printf "  %s: update this pin's old values in the tests too (git grep -lF %s tests)\n" "${_tool}" "${_pinned}"
         if [[ "${_tool}" == "terraform" ]]; then
           printf "  terraform: this seeds new machines only; where ~/.tfenv/version exists, run tfenv install %s && tfenv use %s\n" "${_latest}" "${_latest}"
         fi
