@@ -5,10 +5,8 @@
 #
 # See docs/superpowers/specs/2026-09-17-claude-provisioning-gaps-design.md,
 # Part 2: doctor verifies the OUTCOME (every ansible venv binary has a
-# shim), not the mechanism (install_pyenv_rehash_hook, Part 1) -- so it also
-# catches a future pyenv upgrade silently retiring that hook, which would
-# bring the uutils `sort -u` collation defect back with no signal until a
-# gate breaks.
+# shim), not a mechanism, so it catches any cause, such as the uutils
+# `sort -u` defect ADR-0032 records.
 
 setup() {
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
@@ -114,9 +112,9 @@ _make_venv_bin() {
   [ "$output" = "python" ]
 }
 
-# P2: the check must mirror the rehash hook's `shopt -s dotglob`, or a
-# dot-prefixed venv entry the hook shims is invisible here.
-@test "_pyenv_missing_shims includes a dot-prefixed venv entry, mirroring the rehash hook's dotglob" {
+# P2: pyenv-versions --executables sets dotglob, so a dot-prefixed venv entry
+# gets a shim, and one without a shim is missing.
+@test "_pyenv_missing_shims includes a dot-prefixed venv entry, as pyenv's own list does" {
   local _root="${BATS_TEST_TMPDIR}/pyenv_root"
   _make_venv_bin "${_root}"
   : > "${_root}/versions/ansible/bin/.hidden-tool"

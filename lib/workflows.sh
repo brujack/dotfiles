@@ -619,13 +619,6 @@ run_setup_user() {
   install_security_alert_agent || log_warn "security alert cadence agent not installed — see above"
   install_repo_sessions || log_warn "repo sessions not installed — see above"
   install_rex_config || log_warn "rex config not installed — see above"
-  # A no-op when ~/.pyenv/versions does not exist yet (install_pyenv_rehash_hook's
-  # own guard), which is true here on a fresh host -- setup_user runs before pyenv
-  # creates versions/. Called anyway so it is a no-op the FIRST time and installs
-  # the hook on every re-run once pyenv exists, rather than depending solely on
-  # setup_ansible/recreate_python_venv to have installed it by the time a rehash
-  # runs outside those two call sites.
-  install_pyenv_rehash_hook || log_warn "pyenv rehash hook not installed — see above"
 
   _ledger_write_run_entry "setup_user" 0 || true
 }
@@ -1338,14 +1331,10 @@ run_update() {
   fi
 
   # ── pyenv-shims ────────────────────────────────────────────────────────────
-  # brew upgrade pyenv (macOS/Linux) is what can retire
-  # install_pyenv_rehash_hook's fix for the uutils sort -u collation defect
-  # (see pyenv.d/rehash/), and that happens inside -t update -- so this
-  # section runs whenever brew or pip might have run, not only at
-  # setup_user time. (pyenv update itself runs only inside
-  # _ensure_pyenv_python, lib/developer.sh, reached from setup_ansible and
-  # recreate_python_venv -- not by -t update. The brew half alone is why this
-  # section belongs here.)
+  # Reports a venv command with no shim. It once caught uutils sort dropping
+  # pytest from pyenv's own list (ADR-0032), and a brew upgrade of pyenv or an apt
+  # upgrade of coreutils can bring such a defect back, so this section runs
+  # whenever brew or pip might have run.
   if [[ ${_run_all} -eq 1 ]] || [[ -n ${UPDATE_BREW:-} ]] || [[ -n ${UPDATE_PIP:-} ]]; then
     local _pyenv_shims_bin
     _pyenv_shims_bin="$(_pyenv_ansible_venv_bin)"
@@ -1354,14 +1343,8 @@ run_update() {
     else
       _update_record_start "pyenv-shims"
 
-      install_pyenv_rehash_hook || log_warn "pyenv rehash hook not installed — see above"
-
-      # Resolved ONCE and reused for both the export and the PATH prepend.
-      # Exporting PYENV_ROOT from its own independent expansion of the same
-      # override chain let the hook install above and the rehash below
-      # target different roots whenever _OVERRIDE_PYENV_ROOT/PYENV_ROOT
-      # disagreed -- latent on this fleet only because PYENV_ROOT happens
-      # to equal $HOME/.pyenv everywhere it's set. Also resolved
+      # Resolved ONCE and reused for both the export and the PATH prepend, so
+      # they cannot name different roots. Also resolved
       # independently of the pip block above: under --brew-only the pip
       # block never runs, so its own PATH prepend / PYENV_ROOT export
       # cannot be relied on here.

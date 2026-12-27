@@ -41,8 +41,7 @@ setup() {
   # pyenv-shims section resolves _OVERRIDE_PYENV_ROOT, then PYENV_ROOT,
   # then HOME as its fallback chain -- same shape as the HAS_AWS fix above.
   # Left set, any test that reaches _run_all or UPDATE_BREW/UPDATE_PIP would
-  # find the operator's REAL ansible venv (versions/ansible/bin) and have
-  # install_pyenv_rehash_hook write into the real ~/.pyenv/pyenv.d/rehash/.
+  # find the operator's REAL ansible venv (versions/ansible/bin).
   # Unset here so the fallback lands on the redirected HOME below instead,
   # where no venv exists and the section is a no-op SKIP by default.
   unset PYENV_ROOT
@@ -804,31 +803,6 @@ _cheat_su_curl() {
   [ "$status" -eq 0 ]
   [[ "$output" != *"gitleaks install failed"* ]]
   [ -f "${_marker}" ]
-}
-
-# ── run_setup_user: install_pyenv_rehash_hook wiring ──────────────────────────
-#
-# Advisory, like install_renovate_held_agent/install_ledger_drift_agent
-# above: a machine that cannot install the rehash hook must still complete
-# setup_user.
-
-@test "run_setup_user calls install_pyenv_rehash_hook" {
-  export MACOS=1
-  unset LINUX UBUNTU
-  local _marker="${BATS_TEST_TMPDIR}/pyenv_rehash_hook.ran"
-  install_pyenv_rehash_hook() { touch "${_marker}"; return 0; }
-  run run_setup_user
-  [ "$status" -eq 0 ]
-  [ -f "${_marker}" ]
-}
-
-@test "run_setup_user returns 0 when install_pyenv_rehash_hook fails" {
-  export MACOS=1
-  unset LINUX UBUNTU
-  install_pyenv_rehash_hook() { return 1; }
-  run run_setup_user
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"pyenv rehash hook not installed"* ]]
 }
 
 @test "setup_env.sh passes bash -n with the git_hooks.sh source line" {

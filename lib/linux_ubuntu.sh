@@ -1658,8 +1658,8 @@ _install_ubuntu_brew_packages() {
   # reinstalling on every run.
   brew_install_cask codex || _failed+=(codex)
 
-  # Ubuntu 26.04 ships uutils coreutils. Its `sort -u` collates `py.test` and
-  # `pytest` as equal under UTF-8 and drops one, so pyenv's `versions` command
+  # Ubuntu 26.04 ships uutils coreutils. Before 0.10.0 its `sort -u` collated `py.test` and
+  # `pytest` as equal under UTF-8 and dropped one, so pyenv's `versions` command
   # (`libexec/pyenv-versions`), which pipes its name list through `sort`, emits
   # no `pytest` shim and every bare-`pytest` Makefile target breaks. apt cannot
   # make GNU the provider -- build-essential pins coreutils-from-uutils by name

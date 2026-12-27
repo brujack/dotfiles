@@ -1899,8 +1899,8 @@ _doctor_check_flatpak_gl() {
 }
 
 _doctor_check_gnu_coreutils() {
-  # 26.04 ships uutils, whose `sort -u` collates py.test and pytest as equal and
-  # drops one, leaving pyenv with no pytest shim. Earlier Ubuntu and macOS ship
+  # 26.04 ships uutils, whose `sort -u` before 0.10.0 collated py.test and pytest as equal
+  # and dropped one, leaving pyenv with no pytest shim. Earlier Ubuntu and macOS ship
   # GNU already, so there is nothing here to check on them. Measured 2026-09-15
   # against uutils coreutils on Ubuntu 26.04.
   [[ -n ${RESOLUTE} ]] || return 0
@@ -2193,11 +2193,9 @@ _pyenv_ansible_venv_bin() {
   printf '%s' "${_root}/versions/ansible/bin"
 }
 
-# Every basename in the ansible venv's bin/, one per line, exactly as
-# pyenv's own rehash hook would see them: it turns nullglob AND dotglob ON
-# before its glob (pyenv.d/rehash/dotfiles-register-all-executables.bash)
-# -- a dot-prefixed venv entry it shims would otherwise be invisible here
-# -- and restores both via shopt -p/eval, never leaving them set, since
+# Every basename in the ansible venv's bin/, one per line, as pyenv's own rehash
+# sees them: pyenv-versions --executables turns nullglob AND dotglob on, so a
+# dot-prefixed entry gets a shim too. Both are restored, never left set, since
 # this runs inside run_doctor, in the same shell as every later doctor
 # check. `-e || -L` treats a DANGLING symlink as present: `-e` alone
 # follows the link and reports false for a broken one, which would drop it
@@ -2804,35 +2802,6 @@ install_terraform_skill() {
     log_info "Cloning terraform-skill into ${_cursor_skill_dir}"
     "${_git[@]}" clone --depth=1 -- "${_skill_repo}" "${_cursor_skill_dir}" || return 1
   fi
-}
-
-install_pyenv_rehash_hook() {
-  local _root="${_OVERRIDE_PYENV_ROOT:-${PYENV_ROOT:-${HOME}/.pyenv}}"
-
-  # A host with no pyenv installed gets no pyenv.d state.
-  [[ -d "${_root}/versions" ]] || return 0
-
-  local _src="${DOTFILES_REPO_ROOT}/pyenv.d/rehash/dotfiles-register-all-executables.bash"
-  [[ -f "${_src}" ]] || { log_error "pyenv rehash hook source missing: ${_src}"; return 1; }
-  local _dst="${_root}/pyenv.d/rehash/dotfiles-register-all-executables.bash"
-
-  mkdir -p "${_root}/pyenv.d/rehash" || return 1
-
-  # A pre-existing symlink is replaced, not written through: it may point at
-  # the source itself (install refuses) and it is the dangling-link hazard below.
-  [[ -L "${_dst}" ]] && rm -f "${_dst}"
-
-  # A directory at the destination can't be a hook; `install` would write
-  # inside it and report success for a file pyenv will never source.
-  [[ -d "${_dst}" ]] && { log_error "pyenv rehash hook destination is a directory: ${_dst}"; return 1; }
-
-  if [[ -f "${_dst}" ]] && cmp -s "${_src}" "${_dst}"; then
-    return 0
-  fi
-
-  # Always a regular-file copy, never a symlink: a dangling symlink here
-  # makes every `pyenv rehash` exit 1 silently (source fails under set -e).
-  install -m 0644 "${_src}" "${_dst}" || return 1
 }
 
 # Makes the ansible venv pyenv's global version. Without ${PYENV_ROOT}/version,

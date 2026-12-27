@@ -4,13 +4,8 @@
 # _UPDATE_SECTION_ORDER entry (lib/update_summary.sh).
 #
 # See docs/superpowers/specs/2026-09-17-claude-provisioning-gaps-design.md,
-# Part 2: brew upgrade pyenv (macOS/Linux) is what can retire
-# install_pyenv_rehash_hook's fix for the uutils sort -u collation defect,
-# and that happens inside -t update -- so the check has to run in the same
-# command that can break it, not only at setup_user time. (pyenv update
-# itself runs only inside setup_ansible, lib/developer.sh, reached by
-# -t developer/-t ansible -- not by -t update. The brew half alone is why
-# this section belongs here.) The section runs whenever brew or pip might
+# Part 2: a brew upgrade of pyenv or an apt upgrade of coreutils can lose a
+# shim (ADR-0032), and that happens inside -t update, so the check runs there. The section runs whenever brew or pip might
 # have run (_run_all || UPDATE_BREW || UPDATE_PIP), and resolves pyenv
 # itself rather than relying on the pip block's exports, because under
 # --brew-only the pip block never runs at all.
@@ -97,25 +92,6 @@ _path_without_pyenv() {
     _out="${_out}:${_dir}"
   done < <(printf '%s' "${PATH}" | tr ':' '\n')
   printf '%s' "${_out}"
-}
-
-# ── (a) call order: hook install before pyenv rehash ──────────────────────
-
-@test "pyenv-shims: installs the rehash hook before running pyenv rehash" {
-  _make_venv_bin
-  : > "${_OVERRIDE_PYENV_ROOT}/versions/ansible/bin/pytest"
-  : > "${_OVERRIDE_PYENV_ROOT}/shims/pytest"
-  export UPDATE_PIP=1
-  # A presence-only assertion (both lines appear in MOCK_CALLS_FILE) passes
-  # on the broken order too -- assert relative line position instead.
-  install_pyenv_rehash_hook() { printf 'hook-install\n' >> "${MOCK_CALLS_FILE}"; }
-  run_update
-  local _hook_line _rehash_line
-  _hook_line="$(grep -n '^hook-install$' "${MOCK_CALLS_FILE}" | head -1 | cut -d: -f1)"
-  _rehash_line="$(grep -n '^pyenv rehash$' "${MOCK_CALLS_FILE}" | head -1 | cut -d: -f1)"
-  [ -n "${_hook_line}" ]
-  [ -n "${_rehash_line}" ]
-  [ "${_hook_line}" -lt "${_rehash_line}" ]
 }
 
 # ── (b) a failing rehash is non-fatal ──────────────────────────────────────
@@ -235,14 +211,13 @@ _path_without_pyenv() {
   grep -q 'disappeared' "${_DOTFILES_RUN_TMPDIR}/result_pyenv-shims"
 }
 
-@test "pyenv-shims: rehashes and checks the SAME root the hook was installed into, not a hardcoded HOME/.pyenv" {
+@test "pyenv-shims: rehashes and checks the SAME root the venv lives in, not a hardcoded HOME/.pyenv" {
   # P1 regression pin. Deliberately does NOT set _OVERRIDE_PYENV_ROOT --
   # that wins in every resolution call the dotfiles helpers make and would
   # mask this bug entirely, since it is never touched by the mutation
   # below. The bug lived in a hardcoded `export PYENV_ROOT="$HOME/.pyenv"`
   # that silently retargeted every call AFTER it (PATH, the rehash, the
-  # missing-shim check) at a root the hook was never installed into and
-  # this fixture's venv never lived in.
+  # missing-shim check) at a root this fixture's venv never lived in.
   #
   # pyenv itself is placed ONLY inside the fixture root's own bin/. PATH is
   # rewritten via _path_without_pyenv (git/ledger/etc. mocks preserved --

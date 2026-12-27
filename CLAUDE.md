@@ -8,7 +8,7 @@ Personal development environment bootstrapping system for macOS and Linux (Ubunt
 
 ## Layout
 
-Tracked top-level dirs: `bin/` (operator tools), `lib/` (shell libraries), `config/` (`profiles.sh`, git-ignored `local.sh`, `hook_repos.sh`, `repo-sessions.sh`), `scripts/`, `tests/`, `docs/`, `.config/` (`.zshrc.d/`), `.github/` (workflows), `.claude/`, `powershell/`, `LaunchAgents/`, `keys/`, `pyenv.d/`, `.ssh/`, `.vscode/`, `.warp/`; `pyenv.d/rehash/*.bash` is installed as a copy into `${PYENV_ROOT}/pyenv.d/rehash/`, never symlinked, so edits need a reinstall; regenerate with `git ls-files | awk -F/ 'NF>1{print $1}' | sort -u`, never from memory. → `dotfiles-conventions.md` § `CLAUDE.md budget: Layout directory tree`
+Tracked top-level dirs: `bin/` (operator tools), `lib/` (shell libraries), `config/` (`profiles.sh`, git-ignored `local.sh`, `hook_repos.sh`, `repo-sessions.sh`), `scripts/`, `tests/`, `docs/`, `.config/` (`.zshrc.d/`), `.github/` (workflows), `.claude/`, `powershell/`, `LaunchAgents/`, `keys/`, `.ssh/`, `.vscode/`, `.warp/`; regenerate with `git ls-files | awk -F/ 'NF>1{print $1}' | sort -u`, never from memory. → `dotfiles-conventions.md` § `CLAUDE.md budget: Layout directory tree`
 
 ## 10-80-10 Execution Cycle
 
@@ -402,7 +402,7 @@ pwsh -File powershell/install-test-modules.ps1   # the pinned Pester and PSScrip
 
 - POST to `${NTFY_URL}/${NTFY_WEEKLY_TOPIC:-${NTFY_TOPIC}}` with auth (never bare `${NTFY_URL}`); credentials on stdin via `curl -K -`, never `-u`; refuse a credential with a newline (never escape); run the detector under `env -u NTFY_URL -u NTFY_USER -u NTFY_PASSWORD`, redact every message before POST, keep the heartbeat as a second silent-when-clean channel. → `dotfiles-test-seams.md` § `CLAUDE.md relocation: cadence ntfy delivery rules`
 
-- Set `_OVERRIDE_PYENV_ROOT` in every test touching shim counting or the pyenv-rehash hook install (`PYENV_ROOT` outranks a fixture `HOME`). → `dotfiles-test-seams.md` § `CLAUDE.md relocation: pyenv root override seam`
+- Set `_OVERRIDE_PYENV_ROOT` in every test touching shim counting or `ensure_pyenv_global_ansible` (`PYENV_ROOT` outranks a fixture `HOME`). → `dotfiles-test-seams.md` § `CLAUDE.md relocation: pyenv root override seam`
 
 - `load_mocks` exports `_CARGO_BIN` to a recording mock (else a real `~/.cargo/bin/cargo` compiles all eight `CARGO_TOOLS`); a test of the other resolution branches unsets it and isolates itself.
 - `load_mocks` exports `_OVERRIDE_RUSTUP_BREW_KEGS` to a nonexistent dir (else `update_rust` runs a real `rustup update`); keg-branch tests point it at a fixture. → `dotfiles-test-seams.md` § `CLAUDE.md relocation: cargo and rustup keg default exports`

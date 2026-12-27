@@ -4,7 +4,8 @@
 **Status:** Accepted
 
 **Amended by [ADR-0032](0032-pyenv-rehash-hook.md):** this ADR's `PATH` fix reaches
-interactive zsh only. ADR-0032 adds a tracked pyenv rehash hook for the four actors that
+interactive zsh only. ADR-0032 added a tracked pyenv rehash hook (retired 2026-12-26: uutils
+0.10.0 no longer drops the entry) for the four actors that
 call `pyenv rehash` without ever sourcing `6_path.zsh` — login zsh's own `pyenv init
 --path`, `lib/developer.sh`'s two rehash call sites, `ssh claude '<cmd>'`, and pyenv's
 own `install`/`virtualenv` subcommands.
