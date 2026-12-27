@@ -1766,7 +1766,9 @@ _doctor_check_conffile_dist() {
 # _dpkg_missing_conffiles <pkg> -- prints each conffile dpkg lists for <pkg>
 # that is absent on disk, one per line; prints nothing when the package is not
 # installed or every conffile is there. An "obsolete" conffile is skipped (the
-# package no longer ships it), and a dangling symlink counts as present.
+# package no longer ships it), and a dangling symlink counts as present. One under
+# /etc/debsig is skipped too, since apt never reads it: Microsoft's 26.04 package lists a policy there that
+# it does not ship, and no reinstall can create it.
 # Shared by _doctor_check_dpkg_state and _install_ubuntu_powershell's guard so
 # the two cannot disagree about what "intact" means.
 # Seams: _DPKG_QUERY_BIN (default dpkg-query); _DPKG_CONFFILE_ROOT, a prefix for
@@ -1775,7 +1777,7 @@ _dpkg_missing_conffiles() {
   local _pkg="$1" _list _path _sum _flag
   _list="$("${_DPKG_QUERY_BIN:-dpkg-query}" -W -f="\${Conffiles}\n" "${_pkg}" 2>/dev/null)" || return 0
   while read -r _path _sum _flag; do
-    [[ -n "${_path}" && "${_flag}" != obsolete ]] || continue
+    [[ -n "${_path}" && "${_flag}" != obsolete && "${_path}" != /etc/debsig/* ]] || continue
     [[ -e "${_DPKG_CONFFILE_ROOT:-}${_path}" || -L "${_DPKG_CONFFILE_ROOT:-}${_path}" ]] \
       || printf '%s\n' "${_path}"
   done <<< "${_list}"

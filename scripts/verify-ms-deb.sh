@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Verify packages-microsoft-prod.deb's debsig origin signature against the
-# vendored Microsoft key before `dpkg -i` installs Microsoft's apt signing key
+# vendored Microsoft keys before `dpkg -i` installs Microsoft's apt signing key
 # as root. CI's powershell job calls this; setup_env.sh's own install path calls
 # the same lib/linux_ubuntu.sh:_ms_verify_deb directly. The .deb is never
 # sha256-pinned: Microsoft rewrites it in place per release, the signature does
@@ -31,7 +31,7 @@ main() {
     return 1
   fi
   _ms_verify_deb "${_deb}" || return 1
-  printf "%s: signature verified against the Microsoft key %s\n" "$(basename "${_deb}")" "${MS_GPG_FPR}"
+  printf "%s: signature verified against a pinned Microsoft key\n" "$(basename "${_deb}")"
 }
 
 main "$@"

@@ -338,7 +338,7 @@ _apt_signer_remedy() {
       printf 'Stage and show: `d=$(mktemp -d) && curl --proto "=https" --proto-redir "=https" -fsSL -o "$d/key" https://packages.opentofu.org/opentofu/tofu/gpgkey && gpg --homedir "$d" --batch --import "$d/key" && gpg --homedir "$d" --batch --export %s > "$d/ring" && gpg --homedir "$d" --batch --show-keys "$d/ring" && echo "$d"`. It must list one key, %s (OPENTOFU_GPG_FPR). If it lists none, stop: if OpenTofu announced a new key, verify it, change that pin in lib/constants.sh and stage again with the new fingerprint after --export. Otherwise install: `[ -s "$d/ring" ] && sudo install -m 0644 "$d/ring" /etc/apt/keyrings/opentofu-archive-keyring.gpg.new && sudo mv -f /etc/apt/keyrings/opentofu-archive-keyring.gpg.new /etc/apt/keyrings/opentofu-archive-keyring.gpg && rm -rf "$d"`\n' "${OPENTOFU_GPG_FPR}" "${OPENTOFU_GPG_FPR}"
       ;;
     packages.microsoft.com)
-      printf '%s\n' "verify Microsoft's new key, replace keys/microsoft.asc and bump MS_GPG_FPR in lib/constants.sh"
+      printf '%s\n' "verify Microsoft's new key, then replace the file and pin of the one it succeeds: keys/microsoft.asc and MS_GPG_FPR (Edge, Ubuntu 24.04 and older) or keys/microsoft-2025.asc and MS_2025_GPG_FPR (Ubuntu 26.04)"
       ;;
     download.opensuse.org)
       printf '%s\n' "verify the albert OBS key's new fingerprint and bump ALBERT_GPG_FPR in lib/constants.sh"

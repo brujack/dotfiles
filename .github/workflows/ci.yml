@@ -394,9 +394,7 @@ jobs:
         run: bash scripts/ci-shard-gate.sh shard-lists
 
   powershell:
-    # Pinned: packages.microsoft.com/ubuntu/26.04 has no powershell package, and
-    # ubuntu-latest became 26.04 on 2026-10-23. Unpin once it does.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 5 # p90 60s, measured 2026-08-27
     permissions:
       contents: write
@@ -411,7 +409,7 @@ jobs:
           source /etc/os-release
           curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors -O "https://packages.microsoft.com/config/ubuntu/${VERSION_ID}/packages-microsoft-prod.deb"
           # The .deb installs Microsoft's apt signing key as root: verify its
-          # debsig signature against the vendored key first (never a sha256
+          # debsig signature against the vendored keys first (never a sha256
           # pin; Microsoft rewrites the file in place per release).
           bash scripts/verify-ms-deb.sh packages-microsoft-prod.deb
           sudo dpkg -i packages-microsoft-prod.deb

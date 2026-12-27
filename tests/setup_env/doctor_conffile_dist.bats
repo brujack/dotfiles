@@ -182,6 +182,23 @@ _real_dpkg_query() { PATH="$(printf '%s' "${PATH}" | tr ':' '\n' | grep -v 'test
   [ "$output" = "/usr/share/keyrings/microsoft-prod.gpg" ]
 }
 
+# dpkg's own list after a fresh install of Microsoft's 26.04 package (measured in an
+# ubuntu:26.04 container, 2026-12-27): it names a debsig policy the package does not ship,
+# so no reinstall can create it. The apt files beside it are still judged.
+@test "_dpkg_missing_conffiles ignores the debsig policy Microsoft's 26.04 package lists but does not ship" {
+  export _DPKG_CONFFILE_ROOT="${BATS_TEST_TMPDIR}/root"
+  mkdir -p "${_DPKG_CONFFILE_ROOT}/etc/apt/sources.list.d" "${_DPKG_CONFFILE_ROOT}/usr/share/keyrings"
+  : > "${_DPKG_CONFFILE_ROOT}/etc/apt/sources.list.d/microsoft-prod.list"
+  : > "${_DPKG_CONFFILE_ROOT}/usr/share/keyrings/microsoft-prod.gpg"
+  _dpkg_conffiles ' /etc/apt/sources.list.d/microsoft-prod.list 20728d05db9663e4802e1898dfc7b2db\n /etc/debsig/policies/EB3E94ADBE1229CF/microsoft.pol newconffile\n /usr/share/keyrings/microsoft-prod.gpg 9d87c5b1452d86e009dc83d5bd7998d2\n'
+  run _dpkg_missing_conffiles packages-microsoft-prod
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  rm "${_DPKG_CONFFILE_ROOT}/usr/share/keyrings/microsoft-prod.gpg"
+  run _dpkg_missing_conffiles packages-microsoft-prod
+  [ "$output" = "/usr/share/keyrings/microsoft-prod.gpg" ]
+}
+
 @test "_dpkg_missing_conffiles prints nothing for a package that is not installed" {
   unset STUB_DPKG_CONFFILES
   run _dpkg_missing_conffiles packages-microsoft-prod

@@ -224,6 +224,12 @@ AWSCLI_GPG_FPR="FB5DB77FD5C118B80511ADA8A6310ACC4672475C"
 # 2026-09-29 against two keyrings apt installed on claude by separate routes.
 # read by lib/linux_ubuntu.sh:_ms_verify_deb
 MS_GPG_FPR="BC528686B50D79E339D3721CEB3E94ADBE1229CF"
+# Microsoft Corporation - General GPG Signer <gpgsign@microsoft.com>, vendored as
+# keys/microsoft-2025.asc. It signs the .deb and apt index of 26.04 and other releases
+# from 2025 on; the key above keeps signing the older ones. Checked 2026-12-27: named by
+# Microsoft's own GitHub code (microsoft/Oryx) and equal to a web archive copy of 2025-07.
+# read by lib/linux_ubuntu.sh:_ms_verify_deb
+MS_2025_GPG_FPR="AA86F75E427A19DD33346403EE4D7792F748182B"
 # home:manuelschneid3r OBS Project <home:manuelschneid3r@build.opensuse.org>, primary
 # key; the key is fetched, so this pin is what gates it.
 # read by lib/linux_ubuntu.sh:_install_ubuntu_albert

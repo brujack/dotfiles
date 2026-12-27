@@ -693,6 +693,23 @@ _ms_require_gnu_ar() {
   [ "$status" -eq 0 ]
 }
 
+# Microsoft signs the packages of releases from 2025 on with its newer key.
+@test "_ms_verify_deb accepts the real 26.04 .deb, signed by the 2025 key" {
+  _ms_require_gnu_ar
+  _ms_fixture="${BATS_TEST_DIRNAME}/../fixtures/packages-microsoft-prod-26.04.deb"
+  run _ms_verify_deb "${_ms_fixture}"
+  [ "$status" -eq 0 ]
+  # The 2025 key is what verifies it, and a change to the data still fails.
+  _MS_KEY_PATH="${REPO_ROOT}/keys/microsoft.asc" run _ms_verify_deb "${_ms_fixture}"
+  [ "$status" -eq 1 ]
+  _ms_unpack
+  printf 'X' >> "${BATS_TEST_TMPDIR}/m/data.tar.gz"
+  _ms_rebuild_deb "${BATS_TEST_TMPDIR}/tampered.deb" debian-binary control.tar.gz data.tar.gz _gpgorigin
+  run _ms_verify_deb "${BATS_TEST_TMPDIR}/tampered.deb"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"did not verify"* ]]
+}
+
 @test "_ms_verify_deb rejects a .deb whose data was changed after signing" {
   _ms_require_gnu_ar
   _ms_unpack
@@ -812,13 +829,19 @@ _ms_require_gnu_ar() {
   [[ "$output" == *"gpg not found"* ]]
 }
 
-@test "the vendored Microsoft key has the pinned fingerprint" {
+@test "each vendored Microsoft key file holds exactly its pinned key" {
   # Derived from the key file by real gpg, independently of the constant it is
   # checked against: a key swap without a pin bump must go red.
-  local _fpr
-  _fpr="$("${_MS_GPG_BIN}" --show-keys --with-colons "${REPO_ROOT}/keys/microsoft.asc" 2>/dev/null | awk -F: '/^fpr/{print $10; exit}')"
-  [ -n "${_fpr}" ]
-  [ "${_fpr}" = "${MS_GPG_FPR}" ]
+  local _file _want _fprs
+  while read -r _file _want; do
+    _fprs="$("${_MS_GPG_BIN}" --show-keys --with-colons "${REPO_ROOT}/keys/${_file}" 2>/dev/null | awk -F: '/^fpr/{print $10}')"
+    [ "${_fprs}" = "${_want}" ] || { echo "${_file}: ${_fprs}"; return 1; }
+  done << ROWS
+microsoft.asc ${MS_GPG_FPR}
+microsoft-2025.asc ${MS_2025_GPG_FPR}
+ROWS
+  # Hand-typed from the 2026-12-27 check, so a slip in constants.sh shows.
+  [ "${MS_2025_GPG_FPR}" = "AA86F75E427A19DD33346403EE4D7792F748182B" ]
 }
 
 @test "_install_ubuntu_powershell does not dpkg -i a .deb that fails verification" {
@@ -5358,18 +5381,14 @@ _misc_env() {
 
 # ── Ubuntu 26.04 (resolute) provisioning gaps, both measured on `claude` ─────
 
-@test "_install_ubuntu_powershell: RESOLUTE pins the Microsoft config to 24.04" {
+@test "_install_ubuntu_powershell: RESOLUTE uses Microsoft's own 26.04 config" {
   export RESOLUTE=1
-  # The harness default is 24.04, which would make this assertion match the
-  # DEFAULT rather than the fix. Force the mock to report resolute so unfixed
-  # code builds a 26.04 URL and this test can actually go red.
+  # The harness default is 24.04: the mock has to report the release under test.
   export MOCK_LSB_RELEASE_RS="26.04"
   run _install_ubuntu_powershell
   [ "$status" -eq 1 ] # post-install probe fails: the stub pwsh never runs
-  # packages.microsoft.com/config/ubuntu/26.04 exists (HTTP 200) and its
-  # resolute dist carries ZERO powershell packages, measured 2026-09-12;
-  # 24.04/noble carries 54. So the config URL, not the dist, is what falls back.
-  grep -qE "wget.*config/ubuntu/24\.04/packages-microsoft-prod\.deb" "${MOCK_CALLS_FILE}"
+  # The 24.04 fallback ended when the resolute dist got powershell (7.7.1, 2026-12-27).
+  grep -qE "wget.*config/ubuntu/26\.04/packages-microsoft-prod\.deb" "${MOCK_CALLS_FILE}"
 }
 
 @test "_install_ubuntu_powershell: non-RESOLUTE keeps the lsb_release version" {
