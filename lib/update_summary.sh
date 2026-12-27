@@ -116,7 +116,8 @@ _update_mas_outdated() {
 
 # _update_gem_outdated -- names from `gem outdated` ("<name> (<old> < <new>)"), from the
 # same ruby as update_gems, failing when gem does. gem update exits 0 when a gem fails
-# to install, and even lists it under "Gems updated".
+# to install, and even lists it under "Gems updated". An unreachable gem source reads as
+# nothing outdated here (gem outdated exits 0), but gem update has then already failed.
 _update_gem_outdated() {
   local _out
   declare -f _ruby_gem_path_prefix > /dev/null || return 1
