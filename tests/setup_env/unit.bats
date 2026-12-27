@@ -2817,6 +2817,26 @@ STUB
   [[ "$output" == *", 1 failed"* ]]
 }
 
+@test "_doctor_check_rex_server: only a binary it could read and found current is a PASS for it" {
+  export LINUX=1 HAS_DEVTOOLS=1
+  export _REX_BIN="${BATS_TEST_TMPDIR}/rex-bin" _REX_PROC_ROOT="${BATS_TEST_TMPDIR}/rex-proc"
+  export _REX_SYSTEMCTL_BIN="${REPO_ROOT}/tests/stubs/rex-restart-systemctl" MOCK_RR_SHOW="${BATS_TEST_TMPDIR}/show"
+  printf '#!/usr/bin/env bash\n' > "${_REX_BIN}"
+  /bin/chmod +x "${_REX_BIN}"
+  mkdir -p "${_REX_PROC_ROOT}/4242"
+  printf 'ActiveState=active\nMainPID=4242\n' > "${MOCK_RR_SHOW}"
+  run _doctor_check_rex_server
+  [[ "$output" == *"WARN"*"cannot read which binary"* ]]
+  ln -s /usr/bin/rex "${_REX_PROC_ROOT}/4242/exe"
+  run _doctor_check_rex_server
+  [[ "$output" == *"PASS"*"runs the installed binary"* ]]
+  MOCK_RR_NEED_RELOAD=yes run _doctor_check_rex_server
+  [[ "$output" == *"WARN"*"unit file of rex.service changed"* ]]
+  printf 'ActiveState=inactive\nMainPID=0\n' > "${MOCK_RR_SHOW}"
+  run _doctor_check_rex_server
+  [[ "$output" == *"PASS"*"no rex server is running"* ]]
+}
+
 @test "run_doctor runs the real rex server check and its WARN reaches the output" {
   export LINUX=1 HAS_DEVTOOLS=1
   export _REX_BIN="${BATS_TEST_TMPDIR}/rex-bin"

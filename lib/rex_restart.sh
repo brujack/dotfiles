@@ -49,14 +49,34 @@ _rex_server_stale() {
   [[ ${_exe} == *" (deleted)" ]]
 }
 
-# _rr_restart_due: rc 0 when a restart would change something: the server is stale, or its unit
-# file changed on disk, which a running service picks up only at a restart.
-_rr_restart_due() {
-  local _sc
-  _rex_server_stale && return 0
+# _rr_unit_changed: rc 0 when rex.service runs under an older unit file than the one on disk:
+# systemd has not read the file again yet, or the file changed after the service started.
+# NeedDaemonReload alone is not enough: any daemon-reload clears it and restarts nothing.
+# ctime, not mtime: a package puts its file in place with the time it was built.
+_rr_unit_changed() {
+  local _sc _show _line _start="" _paths="" _f _ctime
   _sc="$(_rr_seam "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
-  _rr_service_active &&
-    [[ "$("${_sc}" --user show rex.service -p NeedDaemonReload 2> /dev/null)" == "NeedDaemonReload=yes" ]]
+  [[ "$("${_sc}" --user show rex.service -p NeedDaemonReload 2> /dev/null)" == "NeedDaemonReload=yes" ]] && return 0
+  _show="$("${_sc}" --user show rex.service --timestamp=unix -p FragmentPath -p DropInPaths -p ActiveEnterTimestamp 2> /dev/null)" || return 1
+  while IFS= read -r _line; do
+    case ${_line} in
+      FragmentPath=* | DropInPaths=*) _paths+=" ${_line#*=}" ;;
+      ActiveEnterTimestamp=@*) _start="${_line#*=@}" ;;
+    esac
+  done <<< "${_show}"
+  [[ ${_start} =~ ^[0-9]+$ ]] || return 1
+  # shellcheck disable=SC2086 # deliberate word split: systemd lists the drop-ins separated by spaces
+  for _f in ${_paths}; do
+    _ctime="$(stat -L -c %Z "${_f}" 2> /dev/null)" || continue
+    [[ ${_ctime} =~ ^[0-9]+$ ]] && ((_ctime > _start)) && return 0
+  done
+  return 1
+}
+
+# _rr_restart_due: rc 0 when a restart would change something: a newer binary or unit file.
+_rr_restart_due() {
+  _rex_server_stale && return 0
+  _rr_service_active && _rr_unit_changed
 }
 
 # The warning text for a stale Rex server, shared by the install step and -t doctor.
@@ -619,7 +639,14 @@ _rr_cancel() {
 
 # _rr_not_stale_exit: the exit status when rex.service no longer runs a deleted binary.
 _rr_not_stale_exit() {
+  local _stale=0
+  _rex_server_stale || _stale=$?
   if _rr_service_active; then
+    if [[ ${_stale} -eq 2 ]]; then
+      printf 'rex-restart: cannot read which binary rex.service runs; restarted nothing\n' >&2
+      RR_RESULT="cannot read which binary rex.service runs; restarted nothing"
+      return 4
+    fi
     printf 'rex-restart: rex.service already runs the installed build; nothing to do\n'
     RR_RESULT="rex.service already runs the installed build; nothing to do"
     return 0
@@ -1088,6 +1115,7 @@ rex_restart_main() {
     _rr_not_stale_exit
     return $?
   fi
+  _rex_server_stale || printf 'rex-restart: the unit file of rex.service changed after it started; a restart applies it\n'
   if ! _rr_inventory_read || ! _rr_classify || ! _rr_print_inventory; then
     printf 'rex-restart: cannot list Rex sessions; restarted nothing\n' >&2
     return 4

@@ -121,6 +121,7 @@ class OlderVersionTest(unittest.TestCase):
         self.check("1.2.0", "1.2", False)
         self.check("c9308d8f85c0", "13.0", False)
         self.check("1.0-beta", "2.0", False)
+        self.check("2.0", "1234567", False)
 
 
 class PathGoneTest(Base):

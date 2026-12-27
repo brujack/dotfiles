@@ -61,7 +61,7 @@ def path_gone(record):
 
 def dotted(version):
     """(4, 0, 1) for "4.0.1", without trailing zeros; None for anything else (a commit id)."""
-    if not _nonempty_str(version) or not re.fullmatch(r"[0-9]+(\.[0-9]+)*", version):
+    if not _nonempty_str(version) or not re.fullmatch(r"[0-9]+(\.[0-9]+)+", version):
         return None
     parts = [int(p) for p in version.split(".")]
     while parts and parts[-1] == 0:
