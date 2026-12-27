@@ -808,7 +808,7 @@ SHIM
   [ "$status" -eq 0 ]
   # The whole argv, not a substring: the arch SPELLING is the part most likely
   # to be wrong, since shellcheck publishes x86_64 while _LINUX_ARCH says amd64.
-  grep -qF 'shellcheck 0.11.0 https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198 tarxz ^version: 0\.11\.0$' "${MOCK_CALLS_FILE}"
+  grep -qF 'shellcheck 0.12.0 https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754 tarxz ^version: 0\.12\.0$' "${MOCK_CALLS_FILE}"
 }
 
 @test "_install_ubuntu_shellcheck: passes the pinned arm64 sha and the aarch64 URL" {
@@ -817,7 +817,7 @@ SHIM
   _install_pinned_release_binary() { printf '%s\n' "$*" >> "${MOCK_CALLS_FILE}"; }
   run _install_ubuntu_shellcheck
   [ "$status" -eq 0 ]
-  grep -qF "shellcheck-v0.11.0.linux.aarch64.tar.xz 12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588" "${MOCK_CALLS_FILE}"
+  grep -qF "shellcheck-v0.12.0.linux.aarch64.tar.xz ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491" "${MOCK_CALLS_FILE}"
   # arm64 must NOT reuse the amd64 spelling or digest
   refute_grep 'x86_64' "${MOCK_CALLS_FILE}"
 }
