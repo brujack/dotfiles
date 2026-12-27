@@ -650,7 +650,7 @@ install_github_cli_linux() {
     local _rc=0
     sudo mkdir -p "$(dirname "${_keyring}")"
     # _install_apt_keyring never truncates an existing keyring on a failed fetch.
-    _install_apt_keyring https://cli.github.com/packages/githubcli-archive-keyring.gpg "${_keyring}" binary || {
+    _install_apt_keyring https://cli.github.com/packages/githubcli-archive-keyring.gpg "${_keyring}" "${GH_CLI_GPG_FPR}" || {
       log_warn "github cli: keyring: install failed"
       _rc=1
     }

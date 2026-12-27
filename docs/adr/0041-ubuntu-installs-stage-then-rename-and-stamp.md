@@ -32,6 +32,9 @@ which truncates the live keyring when curl fails.
 - apt keyrings go through `_install_apt_keyring`: fetch to a file, dearmor unprivileged,
   stage 0644 to `<keyring>.new`, rename. `_write_apt_source_list` writes a source only beside
   a non-empty keyring.
+  Update 2026-12-27: `_install_apt_keyring` takes the vendor's primary fingerprint
+  (`*_GPG_FPR` in `lib/constants.sh`), exports only that key from a throwaway homedir in
+  place of the dearmor step, and refuses any other.
 - `apt update` failure is a warning, given once by the base step; the `apt install` after it
   is the check. powershell and nvidia keep treating their own `apt update` as a failure.
 - docker returns 3 when `docker-ce`, `docker-ce-cli`, `containerd.io` or `daemon.json` fails

@@ -237,6 +237,39 @@ AWSCLI_APPLE_TEAM_ID="94KV3E626L"
 # read by lib/linux_ubuntu.sh:_install_ubuntu_hashicorp
 HASHICORP_GPG_FPR="D55C0D1AC78A8D8126CB631CFC9CA96ACA026560"
 
+# Primary keys of the vendors' apt repositories, each fetched at install time and
+# accepted only for its fingerprint here (lib/linux_ubuntu.sh:_install_apt_keyring). A
+# renewed expiry keeps the fingerprint; a new key needs a new pin. Compared 2026-12-27:
+# every one equalled the key installed on claude and workstation and the one its site
+# served, and the second source is named per key.
+# Docker's docs site (2018) and archived copies of the key (2022, 2025).
+# read by lib/linux_ubuntu.sh:_install_ubuntu_docker
+DOCKER_GPG_FPR="9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
+# Quoted by users in kubernetes/release#3840 (2024).
+# read by lib/linux_ubuntu.sh:_install_ubuntu_k8s_tools
+KUBERNETES_GPG_FPR="DE15B14486CD377B9E876E1A234654DA9A296436"
+# No independent source found, only a public key server: this pin stops a later swap,
+# it does not prove the key was genuine on that day.
+# read by lib/linux_ubuntu.sh:_install_ubuntu_nvidia
+NVIDIA_CONTAINER_GPG_FPR="C95B321B61E88C1809C4F759DDCAE044F796ECB0"
+# Archived copies of the key (2024, 2025).
+# read by lib/linux_ubuntu.sh:_install_ubuntu_cloud_tools
+CLOUDFLARE_GPG_FPR="C068A2B5771775193CBE1F2F6E2DD2174FA1C3BA"
+# Archived copies of the key (2024, 2025).
+# read by lib/linux_ubuntu.sh:_install_ubuntu_cloud_tools
+GOOGLE_CLOUD_GPG_FPR="35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3"
+# Published on virtualbox.org, the site that also serves the key, so as weak as NVIDIA's.
+# read by lib/linux_ubuntu.sh:_install_ubuntu_gui_tools
+VIRTUALBOX_GPG_FPR="B9F8D658297AF3EFC18D5CDFA2F683C52980AECF"
+# The packagecloud key that signs the repository, not OpenTofu's release key; its
+# signing subkey 70DF59811A8B9109 is named in opentofu/opentofu#1744 (2024).
+# read by lib/linux_ubuntu.sh:_install_ubuntu_misc
+OPENTOFU_GPG_FPR="F4AF70F66EAC4337EEECC97407D3DFCD4C61499F"
+# GitHub's install guide (cli/cli docs/install_linux.md). The served file also holds the
+# key that expired 2026-09-05, which is not installed any more.
+# read by lib/developer.sh:install_github_cli_linux
+GH_CLI_GPG_FPR="7F38BBB59D064DBCB3D84D725612B36462313325"
+
 # Superlogical Package Signing <hello@superlogical.com>, primary key (rsa4096, expires 2036-09-15).
 # The key is fetched from REX_KEY_URL at install time and accepted only when its primary
 # fingerprint is this one; no key file is committed. The `rex-archive-keyring` package may

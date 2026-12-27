@@ -20,6 +20,7 @@ setup() {
   mkdir -p "${BATS_TEST_TMPDIR}/apt/sources.list.d" "${BATS_TEST_TMPDIR}/apt-key-tmp"
   export _APT_KEY_TMP_ROOT="${BATS_TEST_TMPDIR}/apt-key-tmp"
   export MOCK_CURL_STDOUT='fake-gh-keyring-bytes'
+  export _APT_KEY_GPG_BIN="${REPO_ROOT}/tests/mocks/gpg-keyring"
   # load_setup_env sources real detect_env(), which sets HAS_AWS=1 for real
   # on this box's actual profile (mac_workstation) -- nothing about that is
   # test fixture. run_update's aws section now performs real signature
@@ -1454,7 +1455,7 @@ _guard_verdict() {
   export LINUX=1 UBUNTU=1
   run install_github_cli_linux
   [ "${status}" -eq 0 ]
-  [ "$(cat "${_GH_CLI_KEYRING}")" = "fake-gh-keyring-bytes" ]
+  [ "$(cat "${_GH_CLI_KEYRING}")" = "mock-keyring ${GH_CLI_GPG_FPR}" ]
   grep -qF "signed-by=${_GH_CLI_KEYRING}] https://cli.github.com/packages stable main" "${_GH_CLI_SOURCES_LIST}"
 }
 
@@ -1483,7 +1484,7 @@ _guard_verdict() {
   export MOCK_TEE_EXIT=1
   run install_github_cli_linux
   [ "${status}" -eq 1 ]
-  [ "$(cat "${_GH_CLI_KEYRING}")" = "${MOCK_CURL_STDOUT}" ]
+  [ "$(cat "${_GH_CLI_KEYRING}")" = "mock-keyring ${GH_CLI_GPG_FPR}" ]
   [[ "${output}" == *"github cli: source list: source list write failed"* ]]
   grep -q "apt install.* gh" "${MOCK_CALLS_FILE}"
 }

@@ -1006,7 +1006,7 @@ _install_ubuntu_nvidia() {
   _list="$(_bats_seam "${_OVERRIDE_NVIDIA_LIST:-}" /etc/apt/sources.list.d/nvidia-container-toolkit.list)"
 
   if [[ ! -f ${_keyring} ]]; then
-    _install_apt_keyring "${NVIDIA_CONTAINER_GPGKEY_URL}" "${_keyring}" armored || {
+    _install_apt_keyring "${NVIDIA_CONTAINER_GPGKEY_URL}" "${_keyring}" "${NVIDIA_CONTAINER_GPG_FPR}" || {
       log_warn "nvidia: keyring: install failed"
       return 1
     }
@@ -1111,7 +1111,7 @@ _install_ubuntu_docker() {
   fi
   # A keyring or source failure does not stop the installs below: apt is the
   # authoritative check on whether the repo is usable.
-  _install_apt_keyring https://download.docker.com/linux/ubuntu/gpg "${_keyring}" binary || {
+  _install_apt_keyring https://download.docker.com/linux/ubuntu/gpg "${_keyring}" "${DOCKER_GPG_FPR}" || {
     log_warn "docker: keyring: install failed"
     _other=1
   }
@@ -1224,7 +1224,7 @@ _install_ubuntu_k8s_tools() {
 
   # Advisory: the keyring helper's own install reports a real failure.
   sudo mkdir -p "$(dirname "${_keyring}")" || log_warn "k8s_tools: kubectl: keyring directory could not be created"
-  _install_apt_keyring "https://pkgs.k8s.io/core:/stable:/${KUBERNETES_VER}/deb/Release.key" "${_keyring}" armored || {
+  _install_apt_keyring "https://pkgs.k8s.io/core:/stable:/${KUBERNETES_VER}/deb/Release.key" "${_keyring}" "${KUBERNETES_GPG_FPR}" || {
     log_warn "k8s_tools: kubectl: keyring install failed"
     _k8s_rc=1
   }
@@ -1523,7 +1523,7 @@ _install_ubuntu_cloud_tools() {
     local _cf_sources
     _cf_sources="$(_bats_seam "${_CF_SOURCES_LIST:-}" "${_sources}/cloudflare-client.list")"
     _ring="${_keyrings}/cloudflare-warp-archive-keyring.gpg"
-    _install_apt_keyring "https://pkg.cloudflareclient.com/pubkey.gpg" "${_ring}" armored || {
+    _install_apt_keyring "https://pkg.cloudflareclient.com/pubkey.gpg" "${_ring}" "${CLOUDFLARE_GPG_FPR}" || {
       log_warn "cloud_tools: cloudflared: keyring install failed"
       _cloud_rc=1
     }
@@ -1566,7 +1566,7 @@ _install_ubuntu_cloud_tools() {
   _ring="${_keyrings}/cloud.google.gpg"
   _list="${_sources}/google-cloud-sdk.list"
   if [[ ! -f ${_list} ]]; then
-    _install_apt_keyring "https://packages.cloud.google.com/apt/doc/apt-key.gpg" "${_ring}" armored || {
+    _install_apt_keyring "https://packages.cloud.google.com/apt/doc/apt-key.gpg" "${_ring}" "${GOOGLE_CLOUD_GPG_FPR}" || {
       log_warn "cloud_tools: gcloud: keyring install failed"
       _cloud_rc=1
     }
@@ -1705,11 +1705,12 @@ _is_system_az_path() {
 # 2 when the listing failed or showed no usable primary key (gpg missing, junk
 # input, a pub: record with no fpr: record after it, or an empty homedir
 # argument). <home> is a throwaway gpg homedir the caller owns and removes; an
-# empty one would make gpg use the operator's ~/.gnupg.
+# empty one would make gpg use the operator's ~/.gnupg. [gpg] is the program a caller
+# with its own seam already resolved.
 _keyring_has_pinned_fpr() {
-  local _ring="$1" _fpr="$2" _home="$3" _listing _rc _pubs _primary _gpg
+  local _ring="$1" _fpr="$2" _home="$3" _gpg="${4:-}" _listing _rc _pubs _primary
   [[ -n ${_home} ]] || return 2
-  _gpg="$(_bats_seam "${_MS_GPG_BIN:-}" gpg)"
+  [[ -n ${_gpg} ]] || _gpg="$(_bats_seam "${_MS_GPG_BIN:-}" gpg)"
   _listing="$("${_gpg}" --homedir "${_home}" --batch --show-keys --with-colons "${_ring}" 2> /dev/null)"
   _rc=$?
   [[ ${_rc} -eq 0 ]] || return 2
@@ -1761,25 +1762,51 @@ _build_pinned_keyring() {
   return "${_rc}"
 }
 
-# Fetch a key to a file, convert it in a throwaway dir as the invoking user (a
-# root-run gpg writes a umask-dependent 0600 file apt cannot read), then install
-# it 0644 to <keyring>.new and rename over <keyring>. A piped fetch cannot be
-# checked (the consumer's status masks curl's), and a stale .new from an
-# interrupted run would pass the non-empty check, so it is removed first. Any
-# failure leaves the existing <keyring> untouched and no .new behind.
-# Usage: _install_apt_keyring <url> <keyring> <armored|binary>
+# Write only the pinned key of <key_file> to <out>: armored when <out> ends in .asc
+# (apt reads the format from the extension), else binary. Exporting it from an empty
+# homedir drops every other key, so the result does not depend on gpg --show-keys
+# listing all that apt would trust: it lists one key of an armored block followed by a
+# binary one. --export also matches a subkey's fingerprint and then writes that
+# subkey's primary, so the export itself is checked last.
+# Returns 0; 1 the file does not hold the pinned key; 2 no usable key was read.
+_export_pinned_key() {
+  local _gpg="$1" _key="$2" _out="$3" _fpr="$4" _home="$5" _armor=()
+  [[ ${_out} == *.asc ]] && _armor=(--armor)
+  "${_gpg}" --homedir "${_home}" --batch --no-autostart --quiet --import < "${_key}" 2> /dev/null || return 2
+  "${_gpg}" --homedir "${_home}" --batch --no-autostart ${_armor[@]+"${_armor[@]}"} --export "${_fpr}" > "${_out}" 2> /dev/null || return 2
+  [[ -s ${_out} ]] || return 1
+  _keyring_has_pinned_fpr "${_out}" "${_fpr}" "${_home}" "${_gpg}"
+}
+
+# Primary fingerprints imported into <home>, space-separated, for a refusal message.
+_imported_fprs() {
+  "$1" --homedir "$2" --batch --no-autostart --with-colons --list-keys 2> /dev/null \
+    | awk -F: '/^pub:/{p=1;next} p&&/^fpr:/{printf "%s%s", s, $10; s=" "; p=0}'
+}
+
+# Fetch a vendor's apt key and install it only when it is the pinned one. The key is
+# extracted in a throwaway dir as the invoking user, then installed 0644 to
+# <keyring>.new and renamed over <keyring>. A piped fetch cannot be checked (the
+# consumer's status masks curl's). Any failure leaves the existing <keyring> untouched
+# and no .new behind.
+# Usage: _install_apt_keyring <url> <keyring> <primary fingerprint>
+# The fingerprint must be 40 upper-case hex digits: gpg --export with an empty name
+# exports every key, and a word would match a user ID.
 # Returns 0 installed; 1 on bad arguments or any failed stage (named in a warning).
 # gpg is _APT_KEY_GPG_BIN (default gpg), honoured only under bats (_bats_seam):
 # it produces the keyring `sudo install` places. No EXIT/RETURN trap, for the reason
 # given above _build_pinned_keyring.
 _install_apt_keyring() {
-  local _url="$1" _ring="$2" _kind="$3" _dir _src _stage="" _gpg
+  local _url="$1" _ring="$2" _fpr="${3:-}" _dir _src _stage="" _gpg
   [[ -n ${_url} && -n ${_ring} ]] || return 1
+  if [[ ! ${_fpr} =~ ^[0-9A-F]{40}$ ]]; then
+    log_warn "${_ring}: no pinned fingerprint given for ${_url}; key not fetched"
+    return 1
+  fi
   _gpg="$(_bats_seam "${_APT_KEY_GPG_BIN:-}" gpg)"
-  [[ ${_kind} == "armored" || ${_kind} == "binary" ]] || return 1
   _dir="$(mktemp -d "${_APT_KEY_TMP_ROOT:-${TMPDIR:-/tmp}}/apt-key.XXXXXXXX")" || return 1
-  if ! sudo rm -f "${_ring}.new"; then
-    log_warn "${_ring}: stale .new could not be removed"
+  if ! mkdir -m 700 "${_dir}/home" || ! sudo rm -f "${_ring}.new"; then
+    log_warn "${_ring}: stale .new could not be removed, or no temporary directory"
     rm -rf "${_dir}"
     return 1
   fi
@@ -1788,28 +1815,25 @@ _install_apt_keyring() {
     rm -rf "${_dir}"
     return 1
   fi
-  _src="${_dir}/key"
-  if [[ ${_kind} == "armored" ]]; then
-    _src="${_dir}/ring"
-    "${_gpg}" --batch --yes --dearmor -o "${_src}" < "${_dir}/key" || _stage="conversion"
-  fi
-  if [[ -z ${_stage} && ! -s ${_src} ]]; then
-    _stage="conversion"
-  fi
+  _src="${_dir}/ring"
+  [[ ${_ring} == *.asc ]] && _src="${_dir}/ring.asc"
+  _export_pinned_key "${_gpg}" "${_dir}/key" "${_src}" "${_fpr}" "${_dir}/home"
+  case $? in
+    0) ;;
+    1) _stage="refused: ${_url} does not serve the pinned key ${_fpr} (it serves: $(_imported_fprs "${_gpg}" "${_dir}/home")). If the vendor announced a new key, verify it and change the pin in lib/constants.sh" ;;
+    *) _stage="refused: no usable key could be read from ${_url}, or gpg is missing or failed" ;;
+  esac
   if [[ -z ${_stage} ]] && ! sudo install -m 0644 "${_src}" "${_ring}.new"; then
-    _stage="install"
+    _stage="install failed"
   fi
   if [[ -z ${_stage} ]] && ! sudo mv -f "${_ring}.new" "${_ring}"; then
-    _stage="rename"
-  fi
-  if [[ -n ${_stage} ]]; then
-    log_warn "${_ring}: key ${_stage} failed"
-    sudo rm -f "${_ring}.new"
-    rm -rf "${_dir}"
-    return 1
+    _stage="rename failed"
   fi
   rm -rf "${_dir}"
-  return 0
+  [[ -z ${_stage} ]] && return 0
+  log_warn "${_ring}: key ${_stage}"
+  sudo rm -f "${_ring}.new"
+  return 1
 }
 
 # Print the GitHub release asset URL for a tool at its pinned *_VER.
@@ -2299,7 +2323,7 @@ _install_ubuntu_gui_tools() {
   if [[ -n ${HAS_DEVTOOLS} ]]; then
     printf "Installing Virtualbox\\n"
     _ring="${_keyrings}/oracle-virtualbox-2016.gpg"
-    _install_apt_keyring "https://www.virtualbox.org/download/oracle_vbox_2016.asc" "${_ring}" armored || {
+    _install_apt_keyring "https://www.virtualbox.org/download/oracle_vbox_2016.asc" "${_ring}" "${VIRTUALBOX_GPG_FPR}" || {
       log_warn "gui_tools: virtualbox: keyring install failed"
       _gui_rc=1
     }
@@ -2727,7 +2751,7 @@ _install_ubuntu_misc() {
       # Advisory: if the directory cannot be made, the keyring install below
       # fails and names the cause.
       sudo mkdir -p "${_tofu_keyrings}" || :
-      _install_apt_keyring https://packages.opentofu.org/opentofu/tofu/gpgkey "${_tofu_ring}" armored || {
+      _install_apt_keyring https://packages.opentofu.org/opentofu/tofu/gpgkey "${_tofu_ring}" "${OPENTOFU_GPG_FPR}" || {
         log_warn "misc: opentofu: keyring install failed"
         _misc_rc=1
       }

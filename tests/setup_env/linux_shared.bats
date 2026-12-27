@@ -12,6 +12,7 @@ setup() {
 }
 
 teardown() {
+  [[ -z "${SHORT_TMP:-}" ]] || rm -rf "${SHORT_TMP}"
   assert_no_real_root_paths || return 1
   rm -f "${MOCK_CALLS_FILE:-}"
 }
@@ -579,10 +580,10 @@ _remedy_one_line() {
   [[ "$output" != *$'\n'* ]]
 }
 
-@test "_apt_signer_remedy: download.docker.com says re-run -t developer and blames the publisher on persistence" {
+@test "_apt_signer_remedy: download.docker.com says re-run -t developer and names the pin to change" {
   _remedy_one_line download.docker.com
   [[ "$output" == *"-t developer"* ]]
-  [[ "$output" == *"publisher's own key"* ]]
+  [[ "$output" == *"_GPG_FPR pin in lib/constants.sh"* ]]
 }
 
 @test "_apt_signer_remedy: every re-fetch host shares the docker remedy" {
@@ -605,27 +606,96 @@ _remedy_one_line() {
 
 @test "_apt_signer_remedy: nvidia.github.io names the keyring file to remove" {
   _remedy_one_line nvidia.github.io
-  [[ "$output" == *"/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg"* ]]
+  [[ "$output" == *"NVIDIA_CONTAINER_GPG_FPR"*"first"*"sudo rm /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg"* ]]
   [[ "$output" == *"-t developer"* ]]
 }
 
 @test "_apt_signer_remedy: packages.cloud.google.com names the source list to remove" {
   _remedy_one_line packages.cloud.google.com
-  [[ "$output" == *"/etc/apt/sources.list.d/google-cloud-sdk.list"* ]]
+  [[ "$output" == *"GOOGLE_CLOUD_GPG_FPR"*"first"*"sudo rm /etc/apt/sources.list.d/google-cloud-sdk.list"* ]]
   [[ "$output" == *"-t developer"* ]]
 }
 
 @test "_apt_signer_remedy: packages.opentofu.org stages, shows the fingerprint, then moves into place" {
   _remedy_one_line packages.opentofu.org
   [[ "$output" == *"mktemp -d"* ]]
-  [[ "$output" == *"gpg --show-keys"* ]]
+  [[ "$output" == *'--show-keys "$d/ring"'* ]]
   [[ "$output" == *".gpg.new"* ]]
   [[ "$output" == *"/etc/apt/keyrings/opentofu-archive-keyring.gpg"* ]]
   # Quoted "$d/ring" proves $d stayed literal in the printed text.
   [[ "$output" == *'"$d/ring"'* ]]
-  [[ "$output" == *"OpenTofu's"* ]]
-  [[ "$output" == *"--dearmor"* ]]
+  [[ "$output" == *"OPENTOFU_GPG_FPR"* ]]
+  [[ "$output" == *"--export ${OPENTOFU_GPG_FPR}"* ]]
   [[ "$output" == *"packages.opentofu.org/opentofu/tofu/gpgkey"* ]]
+}
+
+# A short directory, as an operator's own mktemp gives: gpg 2.5 fails an import when the
+# homedir is too long for its agent's socket name (about 104 bytes on macOS).
+_short_tmp() {
+  SHORT_TMP="$(mktemp -d /tmp/apt-gpg.XXXXXX)"
+}
+
+# Runs the printed staging command as an operator would, against a file that holds the
+# pinned key and then another one: only the pinned key may reach the staged ring.
+@test "_apt_signer_remedy: the opentofu staging command keeps only the pinned key" {
+  local _sys="/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin" _gpg _cmd _d
+  _gpg="$(PATH="${_sys}" command -v gpg)" || skip "gpg not installed"
+  _short_tmp
+  _d="${SHORT_TMP}"
+  mkdir -p "${_d}/bin" "${_d}/tmp"
+  /bin/ln -s "${_gpg}" "${_d}/bin/gpg"
+  cat "${REPO_ROOT}/keys/microsoft.asc" "${REPO_ROOT}/keys/hashicorp.asc" > "${_d}/two.asc"
+  printf '#!/usr/bin/env bash\nwhile (($#)); do [[ $1 == -o ]] && cat "%s" > "$2"; shift; done\n' "${_d}/two.asc" > "${_d}/bin/curl"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s"\n' "${_d}/tmp" > "${_d}/bin/mktemp"
+  /bin/chmod 755 "${_d}/bin/curl" "${_d}/bin/mktemp"
+  /bin/chmod 700 "${_d}/tmp"
+  OPENTOFU_GPG_FPR="${MS_GPG_FPR}" _remedy_one_line packages.opentofu.org
+  _cmd="${output#*\`}"
+  _cmd="${_cmd%%\`*}"
+  [[ "${_cmd}" == d=* && "${_cmd}" != *sudo* ]]
+  PATH="${_d}/bin:${_sys}" run bash -c "${_cmd}"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"${MS_GPG_FPR}"* ]]
+  [[ "$output" != *"${HASHICORP_GPG_FPR}"* ]]
+  [ "$("${_gpg}" --homedir "${_d}/tmp" --batch --with-colons --show-keys "${_d}/tmp/ring" | grep -c '^pub:')" -eq 1 ]
+}
+
+# A vendor's new key is not the pinned one, so the staged ring is empty: following the
+# text to its end must leave the installed keyring as it was.
+@test "_apt_signer_remedy: the opentofu install command never installs an empty ring" {
+  local _sys="/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin" _gpg _stage _install _d _key _want
+  _gpg="$(PATH="${_sys}" command -v gpg)" || skip "gpg not installed"
+  _short_tmp
+  _d="${SHORT_TMP}"
+  mkdir -p "${_d}/bin" "${_d}/etc"
+  /bin/ln -s "${_gpg}" "${_d}/bin/gpg"
+  printf '#!/usr/bin/env bash\nwhile (($#)); do [[ $1 == -o ]] && cat "${SERVED_KEY}" > "$2"; shift; done\n' > "${_d}/bin/curl"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s"\n' "${_d}/tmp" > "${_d}/bin/mktemp"
+  printf '#!/usr/bin/env bash\nexec "$@"\n' > "${_d}/bin/sudo"
+  /bin/chmod 755 "${_d}/bin/curl" "${_d}/bin/mktemp" "${_d}/bin/sudo"
+  OPENTOFU_GPG_FPR="${MS_GPG_FPR}" _remedy_one_line packages.opentofu.org
+  _stage="${output#*\`}"
+  _stage="${_stage%%\`*}"
+  _install="${output%\`*}"
+  _install="${_install##*\`}"
+  # Every path the install command writes is moved into the fixture before it runs.
+  _install="${_install//\/etc\/apt\/keyrings/${_d}/etc}"
+  [[ "${_install}" == *"sudo install"* && "${_install}" != *" /etc/"* ]]
+  # The matching key is the positive control: the same commands do replace the ring.
+  for _key in hashicorp microsoft; do
+    rm -rf "${_d:?}/tmp"
+    mkdir -m 700 "${_d}/tmp"
+    printf 'working-ring' > "${_d}/etc/opentofu-archive-keyring.gpg"
+    SERVED_KEY="${REPO_ROOT}/keys/${_key}.asc" PATH="${_d}/bin:${_sys}" run bash -c "${_stage}
+${_install}"
+    _want=unchanged
+    [[ "$(head -c 12 "${_d}/etc/opentofu-archive-keyring.gpg" | tr -d '\0')" == "working-ring" ]] || _want=replaced
+    [ -s "${_d}/etc/opentofu-archive-keyring.gpg" ]
+    case "${_key}" in
+      hashicorp) [ "${_want}" = "unchanged" ] ;;
+      microsoft) [ "${_want}" = "replaced" ] ;;
+    esac
+  done
 }
 
 @test "_apt_signer_remedy: packages.microsoft.com points at MS_GPG_FPR" {

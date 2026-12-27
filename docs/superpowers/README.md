@@ -302,7 +302,6 @@ None open.
 
 | --- | --- |
 | `run_update` is 626 lines, ~6x the Google guide's rewrite signal | **Re-measured 2026-10-22:** `run_update` is now 626 lines (`lib/workflows.sh:run_update`; first measured at 386). Surfaced by `maintainability-review` during dotfiles#251 Phase 3 and deliberately not fixed there: the branch grew the function but decomposing it is a spec-sized refactor. Nothing enforces a threshold — the function-length scanner was deleted under ADR-0056 — and 22 of 166 tracked functions already exceed it, so this is a standing condition rather than a regression. `run_setup_user` is 136. Sibling rows already exist for `install_git_hooks_all_repos` and `_ledger_write_run_entry`; a decomposition spec should probably take all four together rather than one at a time. |
-| gh CLI apt key is not fingerprint-pinned | `install_github_cli_linux` fetches `githubcli-archive-keyring.gpg` over HTTPS and trusts it on first use; edge, microsoft-prod and albert pin a primary fingerprint via `_build_pinned_keyring`. Not new risk (the old `wget | tee`was the same); raised by`security-review` on the gh-cli-keyring branch, 2026-10-21. |
 
 ### P3 — docs
 

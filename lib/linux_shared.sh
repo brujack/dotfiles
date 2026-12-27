@@ -316,25 +316,26 @@ _apt_not_upgraded() {
 # update summary can tell the operator what to do instead of just that it broke.
 # The nvidia, gcloud and opentofu arms track their install-time key-fetch guards in
 # _install_ubuntu_nvidia, _install_ubuntu_cloud_tools and _install_ubuntu_misc. The
-# first arm (re-run -t developer) assumes those fetches stay unconditional. The
-# microsoft and albert arms depend on the MS_GPG_FPR and ALBERT_GPG_FPR pins. Change
-# any of those and the matching arm changes with it.
+# first arm (re-run -t developer) assumes those fetches stay unconditional. Every arm
+# but the last depends on a *_GPG_FPR pin in lib/constants.sh, because the installers
+# refuse any other key. Change any of those and the matching arm changes with it.
 _apt_signer_remedy() {
   case "$1" in
     download.docker.com | pkgs.k8s.io | prod-cdn.packages.k8s.io | pkg.cloudflareclient.com | download.virtualbox.org | cli.github.com)
-      printf '%s\n' "re-run ./setup_env.sh -t developer (it re-fetches this key); if this line persists after that run, the publisher's own key is at fault, so refresh it by hand"
+      printf '%s\n' "re-run ./setup_env.sh -t developer (it re-fetches this key and accepts only the pinned one); if that run reports a different key, verify the publisher's new key and change its _GPG_FPR pin in lib/constants.sh"
       ;;
     nvidia.github.io)
-      printf '%s\n' 'sudo rm /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg, then re-run ./setup_env.sh -t developer'
+      printf '%s\n' 'if NVIDIA announced a new key, verify it and change NVIDIA_CONTAINER_GPG_FPR in lib/constants.sh first; then sudo rm /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg and re-run ./setup_env.sh -t developer'
       ;;
     packages.cloud.google.com)
-      printf '%s\n' 'sudo rm /etc/apt/sources.list.d/google-cloud-sdk.list, then re-run ./setup_env.sh -t developer'
+      printf '%s\n' 'if Google announced a new key, verify it and change GOOGLE_CLOUD_GPG_FPR in lib/constants.sh first; then sudo rm /etc/apt/sources.list.d/google-cloud-sdk.list and re-run ./setup_env.sh -t developer'
       ;;
     packages.opentofu.org)
       # Two steps because the installer re-fetches only when tofu is absent; staging
-      # keeps a failed or non-key download away from the live keyring.
+      # keeps a failed download away from the live keyring, and exporting the pinned key
+      # drops any other key the file holds, as _install_apt_keyring does.
       # shellcheck disable=SC2016 # the text is shown to the operator to paste; $d must stay literal
-      printf '%s\n' 'Stage and show: `d=$(mktemp -d) && curl --proto "=https" --proto-redir "=https" -fsSL -o "$d/key" https://packages.opentofu.org/opentofu/tofu/gpgkey && gpg --batch --dearmor -o "$d/ring" "$d/key" && gpg --show-keys "$d/ring" && echo "$d"`. Compare the printed fingerprint with OpenTofu'"'"'s published key. Then install: `sudo install -m 0644 "$d/ring" /etc/apt/keyrings/opentofu-archive-keyring.gpg.new && sudo mv -f /etc/apt/keyrings/opentofu-archive-keyring.gpg.new /etc/apt/keyrings/opentofu-archive-keyring.gpg && rm -rf "$d"`'
+      printf 'Stage and show: `d=$(mktemp -d) && curl --proto "=https" --proto-redir "=https" -fsSL -o "$d/key" https://packages.opentofu.org/opentofu/tofu/gpgkey && gpg --homedir "$d" --batch --import "$d/key" && gpg --homedir "$d" --batch --export %s > "$d/ring" && gpg --homedir "$d" --batch --show-keys "$d/ring" && echo "$d"`. It must list one key, %s (OPENTOFU_GPG_FPR). If it lists none, stop: if OpenTofu announced a new key, verify it, change that pin in lib/constants.sh and stage again with the new fingerprint after --export. Otherwise install: `[ -s "$d/ring" ] && sudo install -m 0644 "$d/ring" /etc/apt/keyrings/opentofu-archive-keyring.gpg.new && sudo mv -f /etc/apt/keyrings/opentofu-archive-keyring.gpg.new /etc/apt/keyrings/opentofu-archive-keyring.gpg && rm -rf "$d"`\n' "${OPENTOFU_GPG_FPR}" "${OPENTOFU_GPG_FPR}"
       ;;
     packages.microsoft.com)
       printf '%s\n' "verify Microsoft's new key, replace keys/microsoft.asc and bump MS_GPG_FPR in lib/constants.sh"

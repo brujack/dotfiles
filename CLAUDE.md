@@ -419,7 +419,7 @@ pwsh -File powershell/install-test-modules.ps1   # the pinned Pester and PSScrip
 - Set `_GO_INSTALL_ROOT` at setup scope (default `/usr/local`; unset, a go test replaces the real `/usr/local/go`) and pair it with a per-test `_GO_BIN` stub; `_GO_SHA256` replaces the per-arch pin and `sha256sum` is never mocked. → `dotfiles-test-seams.md` § `CLAUDE.md relocation: go install seams`
 
 - `_APT_KEY_GPG_BIN` (`lib/linux_ubuntu.sh:_install_apt_keyring`)
-  - Default `gpg`; tests point it at `tests/mocks/gpg-dearmor`, because `tests/mocks/gpg` never writes its `-o` target and an empty keyring counts as a failed fetch.
+  - Tests point it at `tests/mocks/gpg-keyring`, which agrees with any fingerprint unless `MOCK_GPG_HAS_FPR` is set. Every fetched apt key is pinned (`*_GPG_FPR`); never add one without.
 
 - `_DOCKER_KEYRING`/`_DOCKER_SOURCES_LIST` (`lib/linux_ubuntu.sh:_install_ubuntu_docker`)
   - Defaults `/etc/apt/keyrings/docker.asc` and `/etc/apt/sources.list.d/docker.list`; set both at setup scope so the sudo mock cannot write the real `/etc/apt`.
