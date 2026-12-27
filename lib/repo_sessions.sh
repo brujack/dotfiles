@@ -17,8 +17,8 @@ _repo_sessions_list() {
 }
 
 # Prints this host's REPO_SESSIONS entry (space-separated dirs), or nothing when the
-# host has none. rc 1 when the list cannot be read or sourced: a broken list is not a
-# host without an entry. The list is sourced in a subshell, as bin/repo-session does,
+# host has none. rc 1 when the list cannot be read or sourced, or names no host at all: a
+# broken list is not a host without an entry. The list is sourced in a subshell, as bin/repo-session does,
 # so its variables stay out of this shell.
 _repo_sessions_entry() {
     local _list _host="${_REPO_SESSION_HOST:-$(hostname -s)}"
@@ -26,7 +26,7 @@ _repo_sessions_entry() {
     [[ -r "${_list}" ]] || return 1
     (
         # shellcheck source=/dev/null # path is a runtime seam, not statically known
-        source "${_list}" && printf '%s' "${REPO_SESSIONS[${_host}]-}"
+        source "${_list}" && ((${#REPO_SESSIONS[@]} > 0)) && printf '%s' "${REPO_SESSIONS[${_host}]-}"
     ) 2> /dev/null || return 1
 }
 

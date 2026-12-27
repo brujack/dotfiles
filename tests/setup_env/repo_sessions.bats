@@ -250,6 +250,17 @@ _settings() { grep -vE '^[[:space:]]*(#|$)' "$1"; }
   [ ! -e "${HOME}/.local/bin" ]
 }
 
+@test "install: a list that names no host at all is broken too" {
+  export LINUX=1 REPO_SESSIONS_FILE="${BATS_TEST_TMPDIR}/typo.sh"
+  local _body
+  for _body in '' 'declare -A REPO_SESSION=([claude]="dotfiles")'; do
+    printf '%s\n' "${_body}" > "${REPO_SESSIONS_FILE}"
+    run install_repo_sessions
+    [ "$status" -eq 1 ]
+    [[ "${output}" == *"cannot read the session list"* ]]
+  done
+}
+
 @test "install: neither macOS nor Linux gets nothing" {
   run install_repo_sessions
   [ "$status" -eq 0 ]

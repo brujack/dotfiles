@@ -190,7 +190,7 @@ _update_ok() {
 # (1) an advisory check section that bypasses _update_record_end entirely,
 # same as _update_ok; and (2) a timed section using the rc-2-means-partial-
 # success shape -- _update_record_end "SECTION" 0 first (so the section's
-# own case-arm result, or the default "updated", is recorded), then this
+# own case-arm result, or the default "ran", is recorded), then this
 # call overwrites the status to WARN. brew-drift is shape (1); every other
 # caller is shape (2). The call sites are the list, not this comment:
 # git grep -n '_update_warn ' lib/
