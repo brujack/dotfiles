@@ -49,12 +49,13 @@ _rex_server_stale() {
   [[ ${_exe} == *" (deleted)" ]]
 }
 
-# _rr_unit_changed: rc 0 when rex.service runs under an older unit file than the one on disk:
+# _rr_unit_changed: rc 0 when a running rex.service runs under an older unit file than the one on disk:
 # systemd has not read the file again yet, or the file changed after the service started.
 # NeedDaemonReload alone is not enough: any daemon-reload clears it and restarts nothing.
 # ctime, not mtime: a package puts its file in place with the time it was built.
 _rr_unit_changed() {
   local _sc _show _line _start="" _paths="" _f _ctime
+  _rr_service_active || return 1
   _sc="$(_rr_seam "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
   [[ "$("${_sc}" --user show rex.service -p NeedDaemonReload 2> /dev/null)" == "NeedDaemonReload=yes" ]] && return 0
   _show="$("${_sc}" --user show rex.service --timestamp=unix -p FragmentPath -p DropInPaths -p ActiveEnterTimestamp 2> /dev/null)" || return 1
@@ -76,7 +77,7 @@ _rr_unit_changed() {
 # _rr_restart_due: rc 0 when a restart would change something: a newer binary or unit file.
 _rr_restart_due() {
   _rex_server_stale && return 0
-  _rr_service_active && _rr_unit_changed
+  _rr_unit_changed
 }
 
 # The warning text for a stale Rex server, shared by the install step and -t doctor.

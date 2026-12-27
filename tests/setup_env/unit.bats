@@ -2835,6 +2835,12 @@ STUB
   printf 'ActiveState=inactive\nMainPID=0\n' > "${MOCK_RR_SHOW}"
   run _doctor_check_rex_server
   [[ "$output" == *"PASS"*"no rex server is running"* ]]
+  # systemd keeps the last start time of a stopped service; its unit file may be newer.
+  : > "${BATS_TEST_TMPDIR}/rex.service"
+  printf 'ActiveState=inactive\nMainPID=0\nActiveEnterTimestamp=@1000\nFragmentPath=%s\n' "${BATS_TEST_TMPDIR}/rex.service" > "${MOCK_RR_SHOW}"
+  MOCK_RR_NEED_RELOAD=yes run _doctor_check_rex_server
+  [[ "$output" == *"PASS"*"no rex server is running"* ]]
+  [[ "$output" != *"WARN"* ]]
 }
 
 @test "run_doctor runs the real rex server check and its WARN reaches the output" {

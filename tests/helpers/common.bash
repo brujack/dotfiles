@@ -159,8 +159,8 @@ load_mocks() {
   export _LOGINCTL_BIN="${REPO_ROOT}/tests/mocks/loginctl"
   export _TMUX_BIN="/usr/bin/false"
   export _SYSTEMD_USER_DIR="${BATS_TEST_TMPDIR:-/nonexistent}/systemd-user"
-  export REPO_SESSIONS_FILE="${BATS_TEST_TMPDIR:-/nonexistent}/repo-sessions-empty.sh"
-  [[ -z "${BATS_TEST_TMPDIR:-}" ]] || : > "${REPO_SESSIONS_FILE}"
+  export REPO_SESSIONS_FILE="${BATS_TEST_TMPDIR:-/nonexistent}/repo-sessions-other-host.sh"
+  [[ -z "${BATS_TEST_TMPDIR:-}" ]] || printf 'declare -A REPO_SESSIONS=([no-such-host]="x")\n' > "${REPO_SESSIONS_FILE}"
   # claude and workstation have a real /sys/module/nvidia/version, so an unset
   # seam would read the live driver version and make results machine-dependent.
   export _NVIDIA_MODULE_VERSION_FILE="${BATS_TEST_TMPDIR:-/nonexistent}/no-nvidia-version"

@@ -1071,7 +1071,7 @@ _healthy() {
   [ "${_l[1]}" = "${REPO_ROOT}/tests/stubs/systemctl-stub" ]
   [ "${_l[2]}" = "/usr/bin/false" ]
   [ "${_l[3]}" = "${BATS_TEST_TMPDIR}/lm/systemd-user" ]
-  [ "${_l[4]}" = "${BATS_TEST_TMPDIR}/lm/repo-sessions-empty.sh" ]
+  [ "${_l[4]}" = "${BATS_TEST_TMPDIR}/lm/repo-sessions-other-host.sh" ]
   [ -f "${_l[4]}" ]
   [ ! -s "${_l[4]}" ]
 }
