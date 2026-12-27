@@ -378,7 +378,7 @@ _input_env_fixture() {
   local_sha=$(_commit_file "a.sh" "echo 1" "feat: a")
   _write_make_input_env_mock
   # Kept on purpose, and the proof that the record is not simply empty.
-  export JOBS=7 LC_ALL=C.UTF-8 TZ=UTC
+  export JOBS=7 LC_ALL=C.UTF-8 TZ=UTC REQUIRE_TOOLS=1 PINNED_UV_BIN=/fixture/uv
   # Each of these can narrow or redirect make, or hides a test that needs CI's
   # bare environment: fleet shells export the last four, CI exports none.
   export MAKEFLAGS="BATS_FILES_FROM=${BATS_TEST_TMPDIR}/narrow.files" MFLAGS="-j8" MAKELEVEL=2
@@ -390,6 +390,8 @@ _assert_make_env_is_the_short_list() {
   local _names
   command grep -qxF 'env JOBS=7' "${MOCK_CALLS_FILE}"
   command grep -qxF 'env LC_ALL=C.UTF-8' "${MOCK_CALLS_FILE}"
+  command grep -qxF 'env REQUIRE_TOOLS=1' "${MOCK_CALLS_FILE}"
+  command grep -qxF 'env PINNED_UV_BIN=/fixture/uv' "${MOCK_CALLS_FILE}"
   command grep -qxF "env HOME=${HOME}" "${MOCK_CALLS_FILE}"
   command grep -qxF "env TMPDIR=${TMPDIR}" "${MOCK_CALLS_FILE}"
   command grep -q '^env PATH=' "${MOCK_CALLS_FILE}"
