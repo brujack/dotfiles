@@ -2268,7 +2268,7 @@ _check_cv_homebrew_install() {
 _check_one_cargo_version() {
   local _crate="$1" _pinned="$2"
   local _json
-  _json=$(curl -sf --max-time 10 -A "dotfiles check-versions (bjackson@pobox.com)" \
+  _json=$(curl -sf --max-time 10 -A "dotfiles check-versions (https://github.com/brujack/dotfiles)" \
     "${_CRATES_API:-https://crates.io/api/v1/crates}/${_crate}" 2>/dev/null)
   if [[ -z "${_json}" ]]; then
     printf "  [WARN]     %-20s could not fetch latest version\n" "${_crate}"

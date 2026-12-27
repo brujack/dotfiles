@@ -229,6 +229,15 @@ run_rr_ans() {
   [ ! -s "${MOCK_REX_LOG}" ]
 }
 
+@test "rex-restart goes on to list sessions when only the unit file changed" {
+  ln -sfn /usr/bin/rex "${_REX_PROC_ROOT}/4242/exe"
+  export MOCK_RR_NEED_RELOAD=yes MOCK_REX_LS_EXIT=1
+  run_rr
+  [ "${status}" -eq 4 ]
+  [[ "${output}" != *"nothing to do"* ]]
+  [[ "${output}" == *"cannot list Rex sessions"* ]]
+}
+
 @test "rex-restart checks a pending unit before the stale check" {
   set_show inactive 0
   export MOCK_RR_UNITS="rex-restart-9.service loaded active running x"
@@ -1236,6 +1245,27 @@ status_seq() {
   [ "$(restart_calls)" -eq 0 ]
 }
 
+@test "rex-restart worker: a changed unit file is a reason to restart a current server" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  ln -sfn /usr/bin/rex "${_REX_PROC_ROOT}/4242/exe"
+  MOCK_RR_NEED_RELOAD=yes run_worker
+  [ "${status}" -eq 0 ]
+  [ "$(reload_calls)" -eq 1 ]
+  [ "$(restart_calls)" -eq 1 ]
+}
+
+@test "_rex_server_stale tells a current binary from one it cannot read" {
+  source "${REPO_ROOT}/lib/rex_restart.sh"
+  run _rex_server_stale
+  [ "${status}" -eq 0 ]
+  ln -sfn /usr/bin/rex "${_REX_PROC_ROOT}/4242/exe"
+  run _rex_server_stale
+  [ "${status}" -eq 1 ]
+  rm -f "${_REX_PROC_ROOT}/4242/exe"
+  run _rex_server_stale
+  [ "${status}" -eq 2 ]
+}
+
 @test "rex-restart worker: an inactive rex.service is refused with exit 4" {
   set_show inactive 0
   run_worker
@@ -2238,6 +2268,15 @@ WRAP
   run_worker
   [ "${status}" -eq 5 ]
   [[ "${output}" == *"rex-restart: missing: rex.service control group cannot be read"* ]]
+}
+
+@test "rex-restart verify: a binary link it cannot read is missing, never a confirmed build" {
+  add_pane u1 100 101 claude '{"records":[{"state":"done","owner":101}]}' "${TRUSTED}"
+  rm -f "${_REX_PROC_ROOT}/5252/exe"
+  run_worker
+  [ "${status}" -eq 5 ]
+  [[ "${output}" == *"rex-restart: missing: rex.service: cannot read which binary it runs"* ]]
+  [[ "${output}" != *"runs the installed build"* ]]
 }
 
 # --- second review round: stops report like failures, drain and anchor pins ---------------

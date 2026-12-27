@@ -102,6 +102,27 @@ class Base(unittest.TestCase):
         return P.prune(**args)
 
 
+class OlderVersionTest(unittest.TestCase):
+    """An older project record goes even when it was written later than the user one."""
+
+    def check(self, mine, user, expected):
+        got = P.should_remove(
+            rec("project", mine, NEW, projectPath="relative"), rec("user", user)
+        )
+        self.assertEqual(got, expected, (mine, user))
+
+    def test_strictly_older_dotted_version_goes(self):
+        self.check("2.7.0", "4.0.1", True)
+        self.check("2.9", "2.10", True)
+        self.check("1.2", "1.2.1", True)
+
+    def test_newer_or_unparsable_version_is_judged_by_its_timestamp(self):
+        self.check("4.0.1", "2.7.0", False)
+        self.check("1.2.0", "1.2", False)
+        self.check("c9308d8f85c0", "13.0", False)
+        self.check("1.0-beta", "2.0", False)
+
+
 class PathGoneTest(Base):
     def test_key_missing_not_gone(self):
         self.assertFalse(P.path_gone({}))

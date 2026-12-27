@@ -174,6 +174,12 @@ EOF
 
 # ── update_snap_packages ─────────────────────────────────────────────────────
 
+@test "update_snap_packages: says first that a long silence is normal" {
+  run update_snap_packages
+  [ "$status" -eq 0 ]
+  [[ "${lines[0]}" == *"nothing more is printed until"* ]]
+}
+
 @test "update_snap_packages: propagates a failing snap refresh" {
   export UBUNTU=1
   export MOCK_SNAP_EXIT=1

@@ -28,25 +28,35 @@ _rr_bin() {
 }
 
 # Rc 0 when the user rex.service is active and its main process runs a binary dpkg
-# has since replaced (its /proc/<pid>/exe link reads "... (deleted)"); 1 otherwise,
-# including when there is no server, no user manager or an unreadable link. Never
-# restarts anything. Seams (honoured only under bats): _REX_SYSTEMCTL_BIN, _REX_PROC_ROOT.
+# has since replaced (its /proc/<pid>/exe link reads "... (deleted)"); 1 when it runs the
+# installed one; 2 when that cannot be told: no server, no user manager or an unreadable
+# link. Never restarts anything. Seams (honoured only under bats): _REX_SYSTEMCTL_BIN, _REX_PROC_ROOT.
 # Read by _install_ubuntu_rex, the -t doctor Rex check and bin/rex-restart.
 _rex_server_stale() {
   local _sc _proc _show _line _state="" _pid="" _exe
   _sc="$(_rr_seam "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
   _proc="$(_rr_seam "${_REX_PROC_ROOT:-}" /proc)"
-  _show="$("${_sc}" --user show rex.service -p ActiveState -p MainPID 2> /dev/null)" || return 1
+  _show="$("${_sc}" --user show rex.service -p ActiveState -p MainPID 2> /dev/null)" || return 2
   while IFS= read -r _line; do
     case ${_line} in
       ActiveState=*) _state="${_line#ActiveState=}" ;;
       MainPID=*) _pid="${_line#MainPID=}" ;;
     esac
   done <<< "${_show}"
-  [[ ${_state} == active ]] || return 1
-  [[ ${_pid} =~ ^[0-9]+$ ]] && ((_pid > 0)) || return 1
-  _exe="$(readlink "${_proc}/${_pid}/exe" 2> /dev/null)" || return 1
+  [[ ${_state} == active ]] || return 2
+  [[ ${_pid} =~ ^[0-9]+$ ]] && ((_pid > 0)) || return 2
+  _exe="$(readlink "${_proc}/${_pid}/exe" 2> /dev/null)" || return 2
   [[ ${_exe} == *" (deleted)" ]]
+}
+
+# _rr_restart_due: rc 0 when a restart would change something: the server is stale, or its unit
+# file changed on disk, which a running service picks up only at a restart.
+_rr_restart_due() {
+  local _sc
+  _rex_server_stale && return 0
+  _sc="$(_rr_seam "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
+  _rr_service_active &&
+    [[ "$("${_sc}" --user show rex.service -p NeedDaemonReload 2> /dev/null)" == "NeedDaemonReload=yes" ]]
 }
 
 # The warning text for a stale Rex server, shared by the install step and -t doctor.
@@ -626,7 +636,7 @@ _rr_worker_run() {
   _sleep="$(_rr_seam "${_REX_RESTART_SLEEP:-}" "${RR_POLL}")"
   RR_KNOWN_ACTIVE=0 RR_NOTICED=""
   # fd 8 is closed for every child of the worker: the lock outlives none of them.
-  _rex_server_stale 8>&- || {
+  _rr_restart_due 8>&- || {
     _rr_not_stale_exit 8>&-
     return $?
   }
@@ -648,7 +658,7 @@ _rr_worker_run() {
       _rr_poll_once 0 8>&-
       _rc=$?
       _rr_log_busy_change "${_start}"
-      _rex_server_stale 8>&- || {
+      _rr_restart_due 8>&- || {
         _rr_not_stale_exit 8>&-
         return $?
       }
@@ -908,7 +918,7 @@ _rr_verify_panes() {
 # _rr_verify_collect: one look at the restarted unit (R16) into the working arrays RR_W*. rc 0
 # when nothing is missing. Rex is called only while ActiveState reads active.
 _rr_verify_collect() {
-  local _sc _show _line _state="" _result="" _nrestarts="" _grp=""
+  local _sc _show _line _state="" _result="" _nrestarts="" _grp="" _stale=0
   _sc="$(_rr_bin "${_REX_SYSTEMCTL_BIN:-}" systemctl)"
   RR_WMISSING=() RR_WOK=() RR_WRESUME=()
   RR_WSTATE=""
@@ -929,11 +939,12 @@ _rr_verify_collect() {
     return 1
   fi
   _rr_verify_sessions 8>&-
-  if _rex_server_stale 8>&-; then
-    RR_WMISSING+=("rex.service still runs the replaced binary")
-  else
-    RR_WOK+=("rex.service runs the installed build")
-  fi
+  _rex_server_stale 8>&- || _stale=$?
+  case ${_stale} in
+    0) RR_WMISSING+=("rex.service still runs the replaced binary") ;;
+    1) RR_WOK+=("rex.service runs the installed build") ;;
+    *) RR_WMISSING+=("rex.service: cannot read which binary it runs") ;;
+  esac
   [[ ${_grp} == /* ]] || RR_WMISSING+=("rex.service control group cannot be read")
   _rr_verify_panes "${_grp}" 8>&-
   [[ ${#RR_WMISSING[@]} -eq 0 ]]
@@ -1073,7 +1084,7 @@ rex_restart_main() {
     return 4
   fi
   _rr_refuse_pending || return 4
-  if ! _rex_server_stale; then
+  if ! _rr_restart_due; then
     _rr_not_stale_exit
     return $?
   fi
