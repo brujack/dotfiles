@@ -169,7 +169,7 @@ STUB
   local _tofu_line
   _tofu_line="$(printf '%s\n' "$output" | grep 'tofu')"
   [[ "${_tofu_line}" == *"[WARN]"* ]]
-  [[ "${_tofu_line}" == *"tofu: does not run (rc 124) — sudo apt-get install --reinstall tofu"* ]]
+  [[ "${_tofu_line}" == *"tofu: does not run (rc 124) — reinstall the apt package tofu"* ]]
 }
 
 # ── never FAILs ──────────────────────────────────────────────────────────────
@@ -324,7 +324,7 @@ STUB
   [ "$status" -eq 0 ]
   local _tofu_line
   _tofu_line="$(printf '%s\n' "$output" | grep 'tofu')"
-  [[ "${_tofu_line}" == *"tofu: does not run (rc 124) — sudo apt-get install --reinstall tofu"* ]]
+  [[ "${_tofu_line}" == *"tofu: does not run (rc 124) — reinstall the apt package tofu"* ]]
 }
 
 @test "_doctor_check_dev_tools prefers timeout on PATH over the gtimeout fallback" {

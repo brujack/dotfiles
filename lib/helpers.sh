@@ -1073,7 +1073,7 @@ _doctor_check_dev_tools() {
     esac
     # The setup run installs tofu only when it is absent, so it cannot repair one.
     _repair="setup_env.sh -t developer"
-    [[ "${_tool}" == "tofu" ]] && _repair="sudo apt-get install --reinstall tofu"
+    [[ "${_tool}" == "tofu" ]] && _repair="reinstall the apt package tofu"
 
     _bin="$(command -v "${_tool}" 2>/dev/null)"
     if [[ -z "${_bin}" ]]; then
