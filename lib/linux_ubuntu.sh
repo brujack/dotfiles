@@ -521,18 +521,24 @@ _pwsh_probe_runs() {
 
 # _ms_verify_deb <deb> -- 0 when the .deb's debsig origin signature
 # (_gpgorigin, over debian-binary + control.tar.gz + data.tar.gz) verifies
-# against the vendored Microsoft key with the pinned fingerprint, else 1.
+# against one of the two vendored Microsoft keys with its pinned fingerprint, else 1.
+# Microsoft signs releases up to 24.04 with the older key and 26.04 with the 2025 one.
 # packages-microsoft-prod.deb is installed as root, and Microsoft rewrites it
 # in place per release, so a sha256 pin cannot work; the signature can.
 # Seams (honoured only under bats): _MS_GPG_BIN, _MS_AR_BIN, _MS_KEY_PATH
-# (defaults gpg, ar, the vendored key). Mirrors lib/developer.sh:_aws_verify_zip.
+# (defaults gpg, ar, both vendored keys). Mirrors lib/developer.sh:_aws_verify_zip.
 _ms_verify_deb() {
-  local _deb="$1" _gpg _ar _key
+  local _deb="$1" _gpg _ar _key _keys
   # Verifier seams: honoured only under bats, so an exported variable cannot
   # swap in a verifier that always says "good" ahead of a root dpkg -i.
   _gpg="$(_bats_seam "${_MS_GPG_BIN:-}" gpg)"
   _ar="$(_bats_seam "${_MS_AR_BIN:-}" ar)"
-  _key="$(_bats_seam "${_MS_KEY_PATH:-}" "${DOTFILES_REPO_ROOT}/keys/microsoft.asc")"
+  _key="$(_bats_seam "${_MS_KEY_PATH:-}" "")"
+  if [[ -n "${_key}" ]]; then
+    _keys=("${_key}")
+  else
+    _keys=("${DOTFILES_REPO_ROOT}/keys/microsoft.asc" "${DOTFILES_REPO_ROOT}/keys/microsoft-2025.asc")
+  fi
   command -v "${_gpg}" > /dev/null 2>&1 || {
     log_error "gpg not found; cannot verify packages-microsoft-prod.deb"
     return 1
@@ -577,8 +583,10 @@ _ms_verify_deb() {
       log_error "could not extract packages-microsoft-prod.deb; not installing"
       exit 1
     }
-    "${_gpg}" --homedir "${_ring}" --batch --import "${_key}" \
-      > /dev/null 2>&1 || { log_error "could not import ${_key}"; exit 1; }
+    for _key in "${_keys[@]}"; do
+      "${_gpg}" --homedir "${_ring}" --batch --import "${_key}" \
+        > /dev/null 2>&1 || { log_error "could not import ${_key}"; exit 1; }
+    done
     "${_gpg}" --homedir "${_ring}" --batch --status-fd 1 \
       --verify "${_ring}/deb/_gpgorigin" "${_ring}/signed" > "${_ring}/status" 2> /dev/null
     # Reject before accepting: VALIDSIG is emitted for a revoked or expired key
@@ -587,8 +595,8 @@ _ms_verify_deb() {
       log_error "packages-microsoft-prod.deb: Microsoft key revoked or expired; not installing"
       exit 1
     fi
-    if ! grep -q "^\[GNUPG:\] VALIDSIG ${MS_GPG_FPR} " "${_ring}/status"; then
-      log_error "packages-microsoft-prod.deb signature did not verify against the Microsoft key; not installing"
+    if ! grep -qE "^\[GNUPG:\] VALIDSIG (${MS_GPG_FPR:?}|${MS_2025_GPG_FPR:?}) " "${_ring}/status"; then
+      log_error "packages-microsoft-prod.deb signature did not verify against a pinned Microsoft key; not installing"
       exit 1
     fi
     exit 0
@@ -610,13 +618,7 @@ _install_ubuntu_powershell() {
   fi
 
   printf "Installing powershell Ubuntu\\n"
-  # Microsoft publishes a 26.04 config (HTTP 200) whose `resolute` dist carries
-  # ZERO powershell packages -- measured 2026-09-12, against 54 in 24.04/noble.
-  # So `apt install powershell` fails with "Unable to locate package" even
-  # though every step before it succeeded. Unlike the WARP case
-  # the fallback belongs on the CONFIG url, not on a dist codename.
   local _ms_rel="${_MS_CONFIG_REL:-$(lsb_release -rs)}"
-  [[ -n "${RESOLUTE:-}" ]] && _ms_rel="24.04"
 
   # Independent of any pre-existing .deb: a box whose first attempt failed
   # (see above) left a stale/wrong .deb behind, and only a fresh download and

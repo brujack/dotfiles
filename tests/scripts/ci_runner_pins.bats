@@ -1,11 +1,8 @@
 #!/usr/bin/env bats
 # Runner-image pins in .github/workflows/ci.yml.
 #
-# ubuntu-latest moved from 24.04 to 26.04 on 2026-10-23, and Microsoft's
-# packages.microsoft.com/ubuntu/26.04 repository ships no `powershell` package,
-# so the powershell job failed `apt-get install -y powershell` with exit 100
-# and held auto-merge on every PR. The job is pinned to ubuntu-24.04 until
-# that repository carries the package.
+# The powershell job was pinned to ubuntu-24.04 from 2026-10-23, when ubuntu-latest
+# became 26.04, until Microsoft's 26.04 repository carried `powershell` (2026-12-27).
 
 setup() {
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
@@ -20,10 +17,10 @@ _runs_on() {
   ' "${WF}"
 }
 
-@test "powershell job is pinned to ubuntu-24.04" {
+@test "powershell job runs on ubuntu-latest like the other Linux jobs" {
   run _runs_on powershell
   [ "$status" -eq 0 ]
-  [ "$output" = "ubuntu-24.04" ]
+  [ "$output" = "ubuntu-latest" ]
 }
 
 @test "_runs_on reads a job's runs-on, not a neighbour's" {
