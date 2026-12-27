@@ -1072,8 +1072,10 @@ _healthy() {
   [ "${_l[2]}" = "/usr/bin/false" ]
   [ "${_l[3]}" = "${BATS_TEST_TMPDIR}/lm/systemd-user" ]
   [ "${_l[4]}" = "${BATS_TEST_TMPDIR}/lm/repo-sessions-other-host.sh" ]
-  [ -f "${_l[4]}" ]
-  [ ! -s "${_l[4]}" ]
+  # A valid list, so nothing calls it broken, and without this host.
+  run env REPO_SESSIONS_FILE="${_l[4]}" _REPO_SESSION_HOST=claude bash -c 'source "$1" && _repo_sessions_entry' _ "${REPO_ROOT}/lib/repo_sessions.sh"
+  [ "$status" -eq 0 ]
+  [ -z "${output}" ]
 }
 
 @test "call site: run_setup_user calls install_repo_sessions" {
