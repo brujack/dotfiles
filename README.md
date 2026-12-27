@@ -441,8 +441,6 @@ dotfiles/
 │   ├── update_summary.sh     # Update run tracking and summary reporting
 │   ├── launch_agents.sh      # Weekly cadence agents + their doctor heartbeat check
 │   └── workflows.sh          # Top-level workflow functions dispatched by setup_env.sh
-├── pyenv.d/
-│   └── rehash/               # pyenv rehash hooks, copied into ${PYENV_ROOT}/pyenv.d (see docs/adr/0032)
 ├── LaunchAgents/
 │   └── cadence.plist.template # One template, both weekly agents (see docs/adr/0024)
 ├── scripts/

@@ -12,7 +12,7 @@ setup() {
   # setup_ansible's always-run block resolves the pyenv root as
   # _OVERRIDE_PYENV_ROOT, then PYENV_ROOT, then HOME. A developer shell exports
   # the real PYENV_ROOT, so without this every skip-path test would write the
-  # operator's real ~/.pyenv/version and pyenv.d/. Tests that need the root
+  # operator's real ~/.pyenv/version. Tests that need the root
   # under the fixture HOME unset the override themselves (_epp_setup does).
   unset PYENV_ROOT
   export _OVERRIDE_PYENV_ROOT="${BATS_TEST_TMPDIR}/pyenv-root"
@@ -967,51 +967,23 @@ _clone_fails_for() {
   fi
 }
 
-# ── install_pyenv_rehash_hook wiring: setup_ansible / recreate_python_venv ──
-#
-# A fresh host runs -t setup_user before pyenv creates versions/, so
-# install_pyenv_rehash_hook's own [[ -d "${_root}/versions" ]] guard skips
-# there. The FIRST rehash that can see the venv's console scripts is the one
-# right after uv_sync_venv -- so the install must land strictly before that
-# rehash, not merely somewhere in the function. A presence-only assertion
-# (both lines appear in MOCK_CALLS_FILE) passes on the broken order too, so
-# these assert relative line position via grep -n.
+# ── pyenv rehash wiring: setup_ansible / recreate_python_venv ──
 
-@test "setup_ansible: installs the pyenv rehash hook before pyenv rehash" {
-  export LINUX=1; unset MACOS
-  export HAS_DEVTOOLS=1
-  install_pyenv_rehash_hook() { printf 'hook-install\n' >> "${MOCK_CALLS_FILE}"; }
-  run setup_ansible
-  [ "${status}" -eq 0 ]
-  local _hook_line _rehash_line
-  _hook_line="$(grep -n '^hook-install$' "${MOCK_CALLS_FILE}" | head -1 | cut -d: -f1)"
-  _rehash_line="$(grep -n '^pyenv rehash$' "${MOCK_CALLS_FILE}" | head -1 | cut -d: -f1)"
-  [ -n "${_hook_line}" ]
-  [ -n "${_rehash_line}" ]
-  [ "${_hook_line}" -lt "${_rehash_line}" ]
-}
-
-@test "setup_ansible: installs the hook when the ansible venv is already correct" {
+@test "setup_ansible: rehashes when the ansible venv is already correct" {
   export LINUX=1; unset MACOS
   export HAS_DEVTOOLS=1
   # Drive BOTH skip paths at once -- the interpreter version already exists and
   # versions/ansible already points where setup_ansible would point it. That is
   # the ordinary state of a provisioned box, and it is the state every other
   # setup_ansible test in this file avoids: they all exercise the create path.
-  #
-  # Measured 2026-09-18 on claude and workstation: `-t developer` returned 0 and
-  # left ~/.pyenv/pyenv.d/rehash/ absent, because the hook install sat INSIDE the
-  # venv-creation block. So the headline fix of #282 could not reach an
-  # already-provisioned machine at all.
   mkdir -p "${HOME}/.pyenv/versions/${PYTHON_VER}/envs/ansible"
   # setup_ansible now requires an executable interpreter, not just the directory.
   _epp_fixture_python
   ln -sfn "${HOME}/.pyenv/versions/${PYTHON_VER}/envs/ansible" \
     "${HOME}/.pyenv/versions/ansible"
-  install_pyenv_rehash_hook() { printf 'hook-install\n' >> "${MOCK_CALLS_FILE}"; }
   run setup_ansible
   [ "${status}" -eq 0 ]
-  grep -q '^hook-install$' "${MOCK_CALLS_FILE}"
+  grep -q '^pyenv rehash$' "${MOCK_CALLS_FILE}"
   # Positive control for the premise: if the create path had run, this test
   # would pass for the old reason and prove nothing about the skip path.
   refute_grep '^pyenv virtualenv ' "${MOCK_CALLS_FILE}"
@@ -1063,11 +1035,11 @@ _clone_fails_for() {
   grep -q '^pyenv rehash$' "${MOCK_CALLS_FILE}"
 }
 
-@test "setup_ansible: skips the hook and rehash when pyenv is unresolvable" {
+@test "setup_ansible: skips the rehash when pyenv is unresolvable" {
   export LINUX=1; unset MACOS
   export HAS_DEVTOOLS=1
   # Same already-provisioned fixture as the test above, so the two form a pair:
-  # that one proves the hook DOES install on the skip path, this one proves the
+  # that one proves the rehash DOES run on the skip path, this one proves the
   # guard is what decides it. Without the pair, a guard that never fires and a
   # guard that always fires look identical from the passing side.
   #
@@ -1079,17 +1051,15 @@ _clone_fails_for() {
   _epp_fixture_python
   ln -sfn "${HOME}/.pyenv/versions/${PYTHON_VER}/envs/ansible" \
     "${HOME}/.pyenv/versions/ansible"
-  # refute_grep returns true on a MISSING file, so both refutes below would be
+  # refute_grep returns true on a MISSING file, so the refutes below would be
   # vacuous if nothing had written to MOCK_CALLS_FILE yet. Today the fixture's
   # `ln -sfn` happens to hit the ln pass-through mock and create it, which is
   # luck, not construction -- touch it so the assertions stay real if the
   # fixture ever stops logging.
   : > "${MOCK_CALLS_FILE}"
   quiet_which() { return 1; }
-  install_pyenv_rehash_hook() { printf 'hook-install\n' >> "${MOCK_CALLS_FILE}"; }
   run setup_ansible
   [ "${status}" -eq 0 ]
-  refute_grep '^hook-install$' "${MOCK_CALLS_FILE}"
   refute_grep '^pyenv rehash$' "${MOCK_CALLS_FILE}"
   # Positive control for the premise, matching the sibling test: with
   # quiet_which stubbed false the guard is skipped either way, so without this
@@ -1104,8 +1074,7 @@ _clone_fails_for() {
   # ends on the guarded rehash, so its rc reaches run_developer_or_ansible's
   # `setup_ansible || return 1`. Pin that deliberately: the create path has
   # always propagated, and the rc test at the create path cannot speak for this
-  # one. 7 is distinct from the hook spy's rc so a pass cannot be explained by
-  # the wrong failure leaking through.
+  # one.
   mkdir -p "${HOME}/.pyenv/versions/${PYTHON_VER}/envs/ansible"
   # setup_ansible now requires an executable interpreter, not just the directory.
   _epp_fixture_python
@@ -1116,14 +1085,12 @@ _clone_fails_for() {
   [ "${status}" -eq 7 ]
 }
 
-@test "setup_ansible: pyenv rehash still runs and its rc propagates when the hook install fails" {
+@test "setup_ansible: a failing pyenv rehash after a venv build propagates" {
   export LINUX=1; unset MACOS
   export HAS_DEVTOOLS=1
   # setup_ansible's `pyenv virtualenv` call is now checked, so a blanket
   # MOCK_PYENV_EXIT would abort the function before it reaches pyenv rehash.
-  # Shadow `pyenv` so only rehash fails, with a value distinct from the spy's
-  # rc (1) so a pass can't be explained by the hook's rc leaking through the
-  # warn-and-continue wrapper instead. The interpreter fixture keeps
+  # Shadow `pyenv` so only rehash fails, with its own value. The interpreter fixture keeps
   # _ensure_pyenv_python from installing anything.
   _epp_fixture_python
   export MOCK_PYENV_EXIT=3
@@ -1134,32 +1101,12 @@ _clone_fails_for() {
       *) return 0 ;;
     esac
   }
-  install_pyenv_rehash_hook() { return 1; }
   run setup_ansible
   [ "${status}" -eq 3 ]
   grep -q "^pyenv rehash$" "${MOCK_CALLS_FILE}"
-  # Pins the actual call site's warn text, not just "warn-and-continue
-  # happened" -- `|| true` at the call site would satisfy every assertion
-  # above (rehash still called, rc still propagates) while silently
-  # discarding the diagnostic the operator needs.
-  [[ "$output" == *"pyenv rehash hook not installed"* ]]
 }
 
-@test "recreate_python_venv: installs the pyenv rehash hook before pyenv rehash" {
-  export LINUX=1; unset MACOS
-  export MOCK_PYENV_WHICH_STDOUT="${BATS_TEST_DIRNAME}/../mocks/python"
-  install_pyenv_rehash_hook() { printf 'hook-install\n' >> "${MOCK_CALLS_FILE}"; }
-  run recreate_python_venv ansible
-  [ "${status}" -eq 0 ]
-  local _hook_line _rehash_line
-  _hook_line="$(grep -n '^hook-install$' "${MOCK_CALLS_FILE}" | head -1 | cut -d: -f1)"
-  _rehash_line="$(grep -n '^pyenv rehash$' "${MOCK_CALLS_FILE}" | head -1 | cut -d: -f1)"
-  [ -n "${_hook_line}" ]
-  [ -n "${_rehash_line}" ]
-  [ "${_hook_line}" -lt "${_rehash_line}" ]
-}
-
-@test "recreate_python_venv: pyenv rehash still runs and its rc propagates when the hook install fails" {
+@test "recreate_python_venv: a failing pyenv rehash after a venv build propagates" {
   export LINUX=1; unset MACOS
   export MOCK_PYENV_WHICH_STDOUT="${BATS_TEST_DIRNAME}/../mocks/python"
   # Unlike setup_ansible, recreate_python_venv's `pyenv virtualenv ... ||
@@ -1168,8 +1115,7 @@ _clone_fails_for() {
   # it ever reaches pyenv rehash -- the assertion under test could never be
   # reached. Shadow `pyenv` with a local function instead: every subcommand
   # but rehash succeeds (matching the real mock's logging format), and only
-  # rehash carries MOCK_PYENV_EXIT, distinct from the spy's rc (1) so a pass
-  # can't be explained by the hook's rc leaking through instead.
+  # rehash carries MOCK_PYENV_EXIT.
   _epp_fixture_python
   export MOCK_PYENV_EXIT=3
   pyenv() {
@@ -1181,50 +1127,9 @@ _clone_fails_for() {
       *) return 0 ;;
     esac
   }
-  install_pyenv_rehash_hook() { return 1; }
   run recreate_python_venv ansible
   [ "${status}" -eq 3 ]
   grep -q "^pyenv rehash$" "${MOCK_CALLS_FILE}"
-  # Pins the actual call site's warn text, not just "warn-and-continue
-  # happened" -- `|| true` at the call site would satisfy every assertion
-  # above (rehash still called, rc still propagates) while silently
-  # discarding the diagnostic the operator needs.
-  [[ "$output" == *"pyenv rehash hook not installed"* ]]
-}
-
-@test "developer.sh: install_pyenv_rehash_hook is the line immediately before pyenv rehash, at both call sites" {
-  # The two call-order tests above only assert hook-before-rehash somewhere
-  # in the function -- moving both installs to the TOP of setup_ansible /
-  # recreate_python_venv, outside the HAS_DEVTOOLS / venv-name branches
-  # entirely, still satisfies "before" while violating the spec's "directly
-  # before". Pin adjacency statically against the source instead of via a
-  # mocked run, so the check can't be defeated by relocating the call to any
-  # earlier point in the function. Line numbers are derived with grep -n at
-  # test time, never hardcoded, since this file is edited by sibling tasks.
-  local _src="${BATS_TEST_DIRNAME}/../../lib/developer.sh"
-  local _hook_lines=()
-  while IFS=: read -r _line _rest; do
-    _hook_lines+=("${_line}")
-  # Anchored to statement start: an unanchored match counts any COMMENT that
-  # names the function as a third call site, which makes the file impossible to
-  # document. The assertion below is unchanged in strength -- still exactly two
-  # real call sites, still adjacency-checked -- so relocating a call still fails.
-  done < <(grep -nE '^[[:space:]]*install_pyenv_rehash_hook' "${_src}")
-  if [ "${#_hook_lines[@]}" -ne 2 ]; then
-    printf "expected exactly 2 install_pyenv_rehash_hook call sites in %s, found %d\n" \
-      "${_src}" "${#_hook_lines[@]}" >&2
-    return 1
-  fi
-  local _hook_line _next_line _next_content
-  for _hook_line in "${_hook_lines[@]}"; do
-    _next_line=$(( _hook_line + 1 ))
-    _next_content="$(sed -n "${_next_line}p" "${_src}")"
-    if [[ "${_next_content}" != *"pyenv rehash"* ]]; then
-      printf "call site at line %s: line %s is %q, not pyenv rehash\n" \
-        "${_hook_line}" "${_next_line}" "${_next_content}" >&2
-      return 1
-    fi
-  done
 }
 
 @test "resolve_uv fails with an install remedy when uv is genuinely absent" {

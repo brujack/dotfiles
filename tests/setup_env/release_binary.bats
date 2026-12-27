@@ -900,8 +900,7 @@ SHIM
   # both wrappers are stubbed in linux_ubuntu.bats's own _install_ubuntu_misc
   # dispatcher tests, so a run-based assertion there would never see a
   # swapped `|| return 1`. Line numbers are derived with grep -n at test
-  # time, never hardcoded (Task 4's precedent, tests/setup_env/developer.bats
-  # "install_pyenv_rehash_hook is the line immediately before pyenv rehash").
+  # time, never hardcoded.
   local _src="${BATS_TEST_DIRNAME}/../../lib/linux_ubuntu.sh"
   # Derive the wrapper set from the source rather than listing it. A hardcoded
   # list silently stops covering the repo the moment a wrapper is added, and the

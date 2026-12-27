@@ -303,8 +303,7 @@ setup() {
   # Guard the guard: prove cp genuinely rewrote mtime, so a pass below isn't
   # vacuous because nothing actually changed on disk.
   #
-  # The shape check guards a different direction to the one in
-  # pyenv_rehash_hook.bats. GNU stat's -f is FILESYSTEM status, not format
+  # The shape check: GNU stat's -f is FILESYSTEM status, not format
   # (that is BSD), so the old `stat -f '%m' f || stat -c '%Y' f` order put
   # five lines of tmpfs Blocks/Inodes counters ahead of the epoch. Those
   # counters can move between two stat calls, and an INEQUALITY assertion is

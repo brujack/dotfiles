@@ -1,7 +1,7 @@
 # ADR-0032: A tracked pyenv rehash hook, installed as a copy
 
 **Date:** 2026-09-17
-**Status:** Accepted
+**Status:** Retired 2026-12-26 (hook, installer and wiring deleted). uutils coreutils 0.10.0, which Ubuntu 26.04 now ships, keeps `py.test` and `pytest` apart in `sort -u`: measured on `claude`, `workstation`, `cruncher` and a fresh `ubuntu:26.04` image, where `pyenv versions --executables` lists every command of the venv. The `pyenv-shims` update section and doctor check stay and report a missing shim, whatever causes it.
 
 ## Context
 

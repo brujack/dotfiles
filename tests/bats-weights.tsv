@@ -63,7 +63,7 @@ tests/setup_env/mocks_sudo.bats	3.0
 tests/setup_env/nvidia_driver_state.bats	8.0
 tests/setup_env/plugin_node_paths.bats	29.0
 tests/setup_env/profiles.bats	18.9
-tests/setup_env/pyenv_rehash_hook.bats	8.1
+tests/setup_env/pyenv_global.bats	2.5
 tests/setup_env/release_asset_pins.bats	5.6
 tests/setup_env/release_binary.bats	16.3
 tests/setup_env/requirements_ci.bats	8.5

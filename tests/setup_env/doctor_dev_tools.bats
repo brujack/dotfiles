@@ -430,9 +430,7 @@ STUB
   # the two call lines, or interposing another check between them, still
   # satisfies "both present". Pin the call site's adjacency against the
   # source; line numbers are derived with grep -n at test time, never
-  # hardcoded, since this file is edited by sibling tasks. Style:
-  # developer.bats' equivalent pin for install_pyenv_rehash_hook's
-  # adjacency to `pyenv rehash`.
+  # hardcoded, since this file is edited by sibling tasks.
   local _src="${BATS_TEST_DIRNAME}/../../lib/helpers.sh"
   local _tools_line
   _tools_line="$(grep -n '^  _doctor_check_tools$' "${_src}" | head -1 | cut -d: -f1)"
