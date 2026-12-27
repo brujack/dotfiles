@@ -211,7 +211,7 @@ Renderings: `requirements-ci.txt` (`test-lint`, full local/dev set), `requiremen
 - An unresolvable diff range fails closed: the suite runs and a master push is refused with a message to `git fetch` and retry. → `dotfiles-bats-test-infrastructure.md` § `Testing: pre-commit and pre-push hooks`
 
 - `scripts/pre-push` resolves repo root with `git rev-parse --show-toplevel` first, falling back to the `--git-common-dir` parent only if that fails (else it tests the shared checkout, not the worktree branch).
-- It must `unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE` before `make test`, below the range-resolution loop (which needs the git environment); without it a worktree push leaks `GIT_DIR` into fixture-building tests. → `dotfiles-bats-test-infrastructure.md` § `Testing: pre-commit and pre-push hooks`
+- `_run_suite` starts `make test` under `env -i` with a short list of kept variables, so shell exports (`LINUX`, `HAS_*`), make inputs and a worktree's `GIT_DIR` cannot reach the suite; add a name only when a tool needs it. → `dotfiles-bats-test-infrastructure.md` § `Testing: pre-commit and pre-push hooks`
 
 - Accumulate the unresolved-range and budget refusals inside the stdin loop and read them after (never exit mid-loop), before the `needs_test` early-exit.
 - Once the suite would run, every non-deletion pushed ref must be at `HEAD` of `REPO_ROOT` (read with the four `GIT_*` stripped) or the push is refused before `make test`: push a branch from its own worktree, one ref per push when refs differ.

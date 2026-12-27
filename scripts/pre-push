@@ -780,6 +780,26 @@ _say_suite_failed() {
         "${1}" "${2}" >&2
 }
 
+# _run_suite <tree> -- `make test` there, given only the variables named here, so it sees
+# what CI sees. Fleet shells export LINUX, HAS_* and more, and a test that leaned on one
+# passed here and failed only in CI (dotfiles#418, dotfiles#599). Others narrow or redirect
+# make (MAKEFLAGS, GNUMAKEFLAGS, MAKEFILES, BATS_FILES_FROM). git exports GIT_DIR into this
+# hook when a worktree is pushed, and every git fixture in the suite would inherit it.
+# A list of what to keep, not of what to drop: an unknown variable stays out.
+#   JOBS            number of parallel workers
+#   REQUIRE_TOOLS   fail rather than skip on a missing tool, as in CI
+#   PINNED_UV_BIN   the uv the lock and renderings checks use
+_run_suite() {
+    local _v
+    local -a _keep=()
+    for _v in PATH HOME USER LOGNAME SHELL TERM LANG LANGUAGE "${!LC_@}" TZ TMPDIR \
+        JOBS REQUIRE_TOOLS PINNED_UV_BIN; do
+        [[ -z "${!_v+x}" ]] || _keep+=("${_v}=${!_v}")
+    done
+    printf "Running tests locally (pre-push)...\n"
+    env -i "${_keep[@]}" make -C "${1}" test
+}
+
 # The suite tests a tree, and uncommitted edits in REPO_ROOT would change the
 # verdict about the pushed commit. A dirty tree (tracked or untracked, not
 # ignored) or an unreadable status therefore tests the commit in a clean
@@ -789,15 +809,8 @@ if _status="$(_git_stripped --no-optional-locks status --porcelain --untracked-f
     _status_ok=1
 fi
 
-# Git exports GIT_DIR into this hook's environment when the push originates
-# from a worktree (git-workflow.md's measured table); every suite below that
-# builds a git fixture would inherit it. Must stay below the range resolution
-# above, which legitimately wants the git environment.
 if [[ ${_status_ok} -eq 1 && -z "${_status}" ]]; then
-    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
-
-    printf "Running tests locally (pre-push)...\n"
-    env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u BATS_FILES_FROM make -C "${REPO_ROOT}" test
+    _run_suite "${REPO_ROOT}"
     exit $?
 fi
 
@@ -830,10 +843,8 @@ _tmp_status=0
     else
         _say_unreadable "${tree_head:0:7}" "${_tree}"
     fi
-    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
 
-    printf "Running tests locally (pre-push)...\n"
-    if env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u BATS_FILES_FROM make -C "${_tree}" test; then
+    if _run_suite "${_tree}"; then
         exit 0
     else
         _rc=$?
