@@ -71,6 +71,15 @@ teardown() {
   rm -f "${MOCK_CALLS_FILE:-}"
 }
 
+# _make_knobs NAME=VALUE... -- sets the mock's knobs in a file it reads, because the hook
+# hands make only a short list of variables and an exported knob would not arrive.
+_make_knobs() {
+  local _kv
+  for _kv in "$@"; do
+    printf '%s=%q\n' "${_kv%%=*}" "${_kv#*=}" >> "${BATS_TEST_TMPDIR}/make_knobs"
+  done
+}
+
 # The mock records its arguments. With MAKE_MOCK_RECORD_TREE=1 it also records,
 # for its -C directory, the physical path, HEAD, porcelain status (bracketed)
 # and the locked/listed worktrees of REPO_DIR as seen while it runs. With
@@ -80,6 +89,7 @@ _write_make_mock() {
   local _exit="${1:-0}"
   cat > "${MAKE_MOCK_DIR}/make" <<EOF
 #!/usr/bin/env bash
+[[ ! -f "${BATS_TEST_TMPDIR}/make_knobs" ]] || source "${BATS_TEST_TMPDIR}/make_knobs"
 printf "make %s\n" "\$*" >> "${MOCK_CALLS_FILE}"
 if [[ "\${MAKE_MOCK_RECORD_TREE:-}" == 1 && "\$1" == -C ]]; then
   _d="\$2"
@@ -352,14 +362,12 @@ _run_pre_push_leaked() {
   run ! grep -qE "^GIT_(DIR|WORK_TREE|COMMON_DIR|INDEX_FILE)=" "${MOCK_CALLS_FILE}"
 }
 
-# Mock make that records the make-input variables present in its environment,
-# plus a marker that must pass through (positive control: an empty record would
-# otherwise satisfy every "absent" assertion).
+# Mock make that records every variable name it is given, and the values the tests check.
 _write_make_input_env_mock() {
   cat > "${MAKE_MOCK_DIR}/make" <<EOF
 #!/usr/bin/env bash
 printf "make %s\n" "\$*" >> "${MOCK_CALLS_FILE}"
-env | grep -E '^(MAKEFLAGS|MFLAGS|MAKELEVEL|BATS_FILES_FROM|PREPUSH_PASSTHROUGH_MARKER)=' >> "${MOCK_CALLS_FILE}" || true
+env | sed 's/^/env /' >> "${MOCK_CALLS_FILE}"
 exit 0
 EOF
   chmod +x "${MAKE_MOCK_DIR}/make"
@@ -369,59 +377,55 @@ _input_env_fixture() {
   base_sha=$(_commit_file "README.md" "v1" "docs: v1")
   local_sha=$(_commit_file "a.sh" "echo 1" "feat: a")
   _write_make_input_env_mock
-  export PREPUSH_PASSTHROUGH_MARKER=kept
+  # Kept on purpose, and the proof that the record is not simply empty.
+  export JOBS=7 LC_ALL=C.UTF-8 TZ=UTC REQUIRE_TOOLS=1 PINNED_UV_BIN=/fixture/uv
+  # Each of these can narrow or redirect make, or hides a test that needs CI's
+  # bare environment: fleet shells export the last four, CI exports none.
+  export MAKEFLAGS="BATS_FILES_FROM=${BATS_TEST_TMPDIR}/narrow.files" MFLAGS="-j8" MAKELEVEL=2
+  export GNUMAKEFLAGS="-j8" MAKEFILES="" BATS_FILES_FROM="${BATS_TEST_TMPDIR}/narrow.files"
+  export LINUX=1 UBUNTU=1 HAS_DEVTOOLS=1 CLAUDECODE=1
 }
 
-_assert_make_inputs_stripped() {
-  local _var="${1}"
-  grep -qxF "PREPUSH_PASSTHROUGH_MARKER=kept" "${MOCK_CALLS_FILE}"
-  run ! grep -qE "^${_var}=" "${MOCK_CALLS_FILE}"
+_assert_make_env_is_the_short_list() {
+  local _names
+  command grep -qxF 'env JOBS=7' "${MOCK_CALLS_FILE}"
+  command grep -qxF 'env LC_ALL=C.UTF-8' "${MOCK_CALLS_FILE}"
+  command grep -qxF 'env REQUIRE_TOOLS=1' "${MOCK_CALLS_FILE}"
+  command grep -qxF 'env PINNED_UV_BIN=/fixture/uv' "${MOCK_CALLS_FILE}"
+  command grep -qxF "env HOME=${HOME}" "${MOCK_CALLS_FILE}"
+  command grep -qxF "env TMPDIR=${TMPDIR}" "${MOCK_CALLS_FILE}"
+  command grep -q '^env PATH=' "${MOCK_CALLS_FILE}"
+  # _ PWD SHLVL are set by the mock's own bash; __CF_USER_TEXT_ENCODING by macOS.
+  _names="$(sed -nE 's/^env ([A-Za-z_][A-Za-z_0-9]*)=.*/\1/p' "${MOCK_CALLS_FILE}" |
+    command grep -vxE '_|PWD|OLDPWD|SHLVL|__CF_USER_TEXT_ENCODING' |
+    command grep -vxE 'PATH|HOME|USER|LOGNAME|SHELL|TERM|LANG|LANGUAGE|LC_[A-Z]+|TZ|TMPDIR|JOBS|REQUIRE_TOOLS|PINNED_UV_BIN')" || true
+  [ -z "${_names}" ] || { printf 'make also received: %s\n' "${_names}" >&2; return 1; }
 }
 
-@test "pre-push in-place run strips an exported BATS_FILES_FROM from make's environment" {
+@test "pre-push in-place run hands make only the listed variables" {
   _input_env_fixture
-  export BATS_FILES_FROM="${BATS_TEST_TMPDIR}/narrow.files"
   run _run_pre_push "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${base_sha}\n"
   [ "$status" -eq 0 ]
   _assert_make_ran
-  _assert_make_inputs_stripped BATS_FILES_FROM
+  _assert_make_env_is_the_short_list
 }
 
-@test "pre-push in-place run strips an exported MAKEFLAGS from make's environment" {
+@test "pre-push clean-checkout run hands make only the listed variables" {
   _input_env_fixture
-  export MAKEFLAGS="BATS_FILES_FROM=${BATS_TEST_TMPDIR}/narrow.files"
-  export MFLAGS="-j8"
-  export MAKELEVEL=2
+  printf '%s\n' "dirty" > "${REPO_DIR}/a.sh"
+  run _run_pre_push "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${base_sha}\n"
+  [ "$status" -eq 0 ]
+  grep -qE "^make -C ${TMPDIR}/pre-push\.[^ ]+/pre-push-[0-9a-f]{7} test$" "${MOCK_CALLS_FILE}"
+  _assert_make_env_is_the_short_list
+}
+
+@test "pre-push gives make no variable that was unset, not an empty one" {
+  _input_env_fixture
+  unset JOBS TZ
   run _run_pre_push "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${base_sha}\n"
   [ "$status" -eq 0 ]
   _assert_make_ran
-  _assert_make_inputs_stripped MAKEFLAGS
-  _assert_make_inputs_stripped MFLAGS
-  _assert_make_inputs_stripped MAKELEVEL
-}
-
-@test "pre-push clean-checkout run strips an exported BATS_FILES_FROM from make's environment" {
-  _input_env_fixture
-  printf '%s\n' "dirty" > "${REPO_DIR}/a.sh"
-  export BATS_FILES_FROM="${BATS_TEST_TMPDIR}/narrow.files"
-  run _run_pre_push "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${base_sha}\n"
-  [ "$status" -eq 0 ]
-  grep -qE "^make -C ${TMPDIR}/pre-push\.[^ ]+/pre-push-[0-9a-f]{7} test$" "${MOCK_CALLS_FILE}"
-  _assert_make_inputs_stripped BATS_FILES_FROM
-}
-
-@test "pre-push clean-checkout run strips an exported MAKEFLAGS from make's environment" {
-  _input_env_fixture
-  printf '%s\n' "dirty" > "${REPO_DIR}/a.sh"
-  export MAKEFLAGS="BATS_FILES_FROM=${BATS_TEST_TMPDIR}/narrow.files"
-  export MFLAGS="-j8"
-  export MAKELEVEL=2
-  run _run_pre_push "refs/heads/feat/x ${local_sha} refs/heads/feat/x ${base_sha}\n"
-  [ "$status" -eq 0 ]
-  grep -qE "^make -C ${TMPDIR}/pre-push\.[^ ]+/pre-push-[0-9a-f]{7} test$" "${MOCK_CALLS_FILE}"
-  _assert_make_inputs_stripped MAKEFLAGS
-  _assert_make_inputs_stripped MFLAGS
-  _assert_make_inputs_stripped MAKELEVEL
+  run ! command grep -qE '^env (JOBS|TZ)=' "${MOCK_CALLS_FILE}"
 }
 
 @test "pre-push runs make test when only ubuntu_common_packages.txt changed" {
@@ -1437,7 +1441,7 @@ _dirty_fixture() {
   base_sha=$(_commit_file "README.md" "v1" "docs: v1")
   local_sha=$(_commit_file "a.sh" "echo 1" "feat: a")
   _write_make_mock "${1:-0}"
-  export MAKE_MOCK_RECORD_TREE=1
+  _make_knobs MAKE_MOCK_RECORD_TREE=1
 }
 
 _dirty_push() {
@@ -1501,7 +1505,7 @@ _assert_ran_in_repo() {
   base_sha=$(_commit_file "README.md" "v1" "docs: v1")
   local_sha=$(_commit_file "tests/x.bats" "A" "test: x")
   _write_make_mock 0
-  export MAKE_MOCK_RECORD_TREE=1 MAKE_MOCK_REQUIRE_FILE="tests/x.bats" MAKE_MOCK_REQUIRE_CONTENT="A"
+  _make_knobs MAKE_MOCK_RECORD_TREE=1 MAKE_MOCK_REQUIRE_FILE="tests/x.bats" MAKE_MOCK_REQUIRE_CONTENT="A"
   printf 'B\n' > "${REPO_DIR}/tests/x.bats"
   run _dirty_push
   [ "$status" -eq 0 ]
@@ -1534,7 +1538,7 @@ _assert_ran_in_repo() {
   base_sha=$(_commit_file "README.md" "v1" "docs: v1")
   local_sha=$(_commit_file ".gitignore" "cov/" "chore: ignore cov")
   _write_make_mock 0
-  export MAKE_MOCK_RECORD_TREE=1
+  _make_knobs MAKE_MOCK_RECORD_TREE=1
   mkdir -p "${REPO_DIR}/cov"
   printf 'x\n' > "${REPO_DIR}/cov/x"
   run _dirty_push
@@ -1568,7 +1572,7 @@ _assert_ran_in_repo() {
   base_sha=$(_commit_file "a.sh" "echo 1" "feat: a")
   local_sha=$(_commit_file "docs/a.md" "x" "docs: a")
   _write_make_mock 0
-  export MAKE_MOCK_RECORD_TREE=1
+  _make_knobs MAKE_MOCK_RECORD_TREE=1
   _dirty_edit "echo 2"
   run _dirty_push
   [ "$status" -eq 0 ]
@@ -1593,7 +1597,7 @@ _assert_ran_in_repo() {
   sha_a=$(_commit_file "a.sh" "echo 1" "feat: a")
   sha_b=$(_commit_file "a.sh" "echo 2" "feat: a2")
   _write_make_mock 0
-  export MAKE_MOCK_RECORD_TREE=1
+  _make_knobs MAKE_MOCK_RECORD_TREE=1
   wt="${BATS_TEST_TMPDIR}/wt"
   _git_clean "worktree add --quiet --detach '${wt}' ${sha_b}"
   wt="$(_canon "${wt}")"
@@ -1716,7 +1720,7 @@ _signal_case() {
   local _sig="${1}" _want="${2}" _wrapper="${BATS_TEST_TMPDIR}/wrapper.sh"
   _dirty_fixture
   _dirty_edit "echo 2"
-  export MAKE_MOCK_SIGNAL="${_sig}"
+  _make_knobs MAKE_MOCK_SIGNAL="${_sig}"
   # Slow the cleanup's worktree removal by 1 s so a hook shell that exits
   # without waiting for the subshell's cleanup returns while the temporary
   # checkout still exists; _assert_temp_gone then fails. The check relies on
@@ -1760,7 +1764,7 @@ WRAP
   [[ "${EUID}" -ne 0 ]] || skip "root ignores 0555; case needs a non-root user"
   _dirty_fixture
   _dirty_edit "echo 2"
-  export MAKE_MOCK_UNDELETABLE=1
+  _make_knobs MAKE_MOCK_UNDELETABLE=1
   run _dirty_push
   chmod -R u+w "${TMPDIR}"
   [ "$status" -eq 0 ]

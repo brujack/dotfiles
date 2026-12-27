@@ -180,7 +180,9 @@ _ubuntu_oomd() {
   mkdir -p "${HOME}/.local/bin"
   printf '#!/bin/sh\n' > "${HOME}/.local/bin/repo-session"
   chmod +x "${HOME}/.local/bin/repo-session"
-  run systemd-analyze --user verify "${UNIT_SRC}"
+  # --user needs a runtime folder; a login session exports one, the pre-push hook does not.
+  mkdir -p "${BATS_TEST_TMPDIR}/run"
+  run env XDG_RUNTIME_DIR="${BATS_TEST_TMPDIR}/run" systemd-analyze --user verify "${UNIT_SRC}"
   [ "$status" -eq 0 ]
 }
 

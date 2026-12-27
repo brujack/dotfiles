@@ -30,6 +30,8 @@ non-bats prerequisites (`lint`, `check-lock`, `check-requirements-ci`, `test-pyt
    line; a test guards the two lists against drift.
 5. **`scripts/pre-push` runs `make test` under `env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u BATS_FILES_FROM`**,
    so an exported shard list cannot narrow the local gate.
+   (Changed 2026-12-26: the hook now starts it under `env -i` with a short list of variables to keep,
+   `_run_suite` in `scripts/pre-push`, which covers these four and every other exported variable.)
 
 ## Consequences
 
