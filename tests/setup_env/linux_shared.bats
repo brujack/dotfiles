@@ -651,6 +651,42 @@ _remedy_one_line() {
   [ "$("${_gpg}" --homedir "${_d}/tmp" --batch --with-colons --show-keys "${_d}/tmp/ring" | grep -c '^pub:')" -eq 1 ]
 }
 
+# A vendor's new key is not the pinned one, so the staged ring is empty: following the
+# text to its end must leave the installed keyring as it was.
+@test "_apt_signer_remedy: the opentofu install command never installs an empty ring" {
+  local _sys="/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin" _gpg _stage _install _d="${BATS_TEST_TMPDIR}/remedy" _key _want
+  _gpg="$(PATH="${_sys}" command -v gpg)" || skip "gpg not installed"
+  mkdir -p "${_d}/bin" "${_d}/etc"
+  ln -s "${_gpg}" "${_d}/bin/gpg"
+  printf '#!/usr/bin/env bash\nwhile (($#)); do [[ $1 == -o ]] && cat "${SERVED_KEY}" > "$2"; shift; done\n' > "${_d}/bin/curl"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s"\n' "${_d}/tmp" > "${_d}/bin/mktemp"
+  printf '#!/usr/bin/env bash\nexec "$@"\n' > "${_d}/bin/sudo"
+  /bin/chmod 755 "${_d}/bin/curl" "${_d}/bin/mktemp" "${_d}/bin/sudo"
+  OPENTOFU_GPG_FPR="${MS_GPG_FPR}" _remedy_one_line packages.opentofu.org
+  _stage="${output#*\`}"
+  _stage="${_stage%%\`*}"
+  _install="${output%\`*}"
+  _install="${_install##*\`}"
+  # Every path the install command writes is moved into the fixture before it runs.
+  _install="${_install//\/etc\/apt\/keyrings/${_d}/etc}"
+  [[ "${_install}" == *"sudo install"* && "${_install}" != *" /etc/"* ]]
+  # The matching key is the positive control: the same commands do replace the ring.
+  for _key in hashicorp microsoft; do
+    rm -rf "${_d:?}/tmp"
+    mkdir -m 700 "${_d}/tmp"
+    printf 'working-ring' > "${_d}/etc/opentofu-archive-keyring.gpg"
+    SERVED_KEY="${REPO_ROOT}/keys/${_key}.asc" PATH="${_d}/bin:${_sys}" run bash -c "${_stage}
+${_install}"
+    _want=unchanged
+    [[ "$(head -c 12 "${_d}/etc/opentofu-archive-keyring.gpg" | tr -d '\0')" == "working-ring" ]] || _want=replaced
+    [ -s "${_d}/etc/opentofu-archive-keyring.gpg" ]
+    case "${_key}" in
+      hashicorp) [ "${_want}" = "unchanged" ] ;;
+      microsoft) [ "${_want}" = "replaced" ] ;;
+    esac
+  done
+}
+
 @test "_apt_signer_remedy: packages.microsoft.com points at MS_GPG_FPR" {
   _remedy_one_line packages.microsoft.com
   [[ "$output" == *"MS_GPG_FPR"* ]]
