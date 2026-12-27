@@ -4,7 +4,7 @@
 # Fixed section order for summary display
 readonly _UPDATE_SECTION_ORDER=(
   brew softwareupdate apt snap flatpak mas ai-config claude plugin-node terraform-skill npm pip pip-check pyenv-shims gems pwsh-modules
-  git-repos legacy-rsync gitleaks git-hooks aws rust cargo-tools pinned-uv elan oh-my-zsh zsh-autosuggestions tpm tfenv cheat.sh brew-drift
+  git-repos legacy-rsync gitleaks git-hooks aws rust cargo-tools pinned-uv elan oh-my-zsh zsh-autosuggestions tpm cheat.sh brew-drift
 )
 
 # _update_diff_lines PRE_FILE POST_FILE
@@ -308,9 +308,6 @@ _update_record_start() {
     tpm)
       _update_capture_sha "${_DOTFILES_RUN_TMPDIR}/pre_tpm" "${HOME}/.tmux/plugins/tpm"
       ;;
-    tfenv)
-      _update_capture_sha "${_DOTFILES_RUN_TMPDIR}/pre_tfenv" "${HOME}/.tfenv"
-      ;;
     zsh-autosuggestions)
       _update_capture_sha "${_DOTFILES_RUN_TMPDIR}/pre_zsh-autosuggestions" "${HOME}/.oh-my-zsh/custom/plugins/zsh-autosuggestions"
       ;;
@@ -465,14 +462,13 @@ _update_record_end() {
         _result="updated"
       fi
       ;;
-    oh-my-zsh|tpm|tfenv|zsh-autosuggestions)
+    oh-my-zsh|tpm|zsh-autosuggestions)
       if [[ -f "${_DOTFILES_RUN_TMPDIR}/pre_${_section}" ]]; then
         local _old_sha _git_dir
         _old_sha=$(<"${_DOTFILES_RUN_TMPDIR}/pre_${_section}")
         case "${_section}" in
           oh-my-zsh) _git_dir="${HOME}/.oh-my-zsh" ;;
           tpm) _git_dir="${HOME}/.tmux/plugins/tpm" ;;
-          tfenv) _git_dir="${HOME}/.tfenv" ;;
           zsh-autosuggestions) _git_dir="${HOME}/.oh-my-zsh/custom/plugins/zsh-autosuggestions" ;;
         esac
         local _commits _commit_count

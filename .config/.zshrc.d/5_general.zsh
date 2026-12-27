@@ -103,7 +103,7 @@ setopt share_history
 # Remove unnecessary blanks from history
 setopt hist_reduce_blanks
 
-# add in aws creds for terraform and ansible
+# add in aws creds for tofu and ansible
 export AWS_HOME=${HOME}/.aws
 
 # Google Cloud creds are not loaded here: every child of the shell would inherit

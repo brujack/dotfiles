@@ -70,7 +70,6 @@ tests/setup_env/requirements_ci.bats	8.5
 tests/setup_env/run_tmpdir_traps.bats	2.2
 tests/setup_env/sha256_helpers.bats	3.7
 tests/setup_env/shellcheck_pin.bats	2.0
-tests/setup_env/tfenv.bats	15.0
 tests/setup_env/unit.bats	176.6
 tests/setup_env/update_apt.bats	57.9
 tests/setup_env/update_claude.bats	24.4

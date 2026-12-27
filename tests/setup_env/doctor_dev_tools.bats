@@ -5,7 +5,7 @@
 # See docs/superpowers/specs/2026-09-17-claude-provisioning-gaps-design.md,
 # Part 6: doctor reports the Linux dev tools that RUN, not merely resolve --
 # each probe runs under `timeout` from ${HOME}, since a project-local
-# .terraform-version must not steer the result and a hung binary must not
+# .opentofu-version must not steer the result and a hung binary must not
 # block doctor. WARN only, never FAIL: every install it reports on is
 # advisory.
 
@@ -161,22 +161,22 @@ STUB
 @test "_doctor_check_dev_tools warns when a tool's probe hangs past the timeout" {
   export LINUX=1 HAS_DEVTOOLS=1
   export _DOCTOR_PROBE_TIMEOUT=1
-  _write_stub "terraform" "sleep 3; exit 0"
+  _write_stub "tofu" "sleep 3; exit 0"
 
   PATH="${_BIN_DIR}" run _doctor_check_dev_tools
   [ "$status" -eq 0 ]
   # GNU/uutils timeout's own exit status for a killed process is 124.
-  local _terraform_line
-  _terraform_line="$(printf '%s\n' "$output" | grep 'terraform')"
-  [[ "${_terraform_line}" == *"[WARN]"* ]]
-  [[ "${_terraform_line}" == *"terraform: does not run (rc 124) — setup_env.sh -t developer"* ]]
+  local _tofu_line
+  _tofu_line="$(printf '%s\n' "$output" | grep 'tofu')"
+  [[ "${_tofu_line}" == *"[WARN]"* ]]
+  [[ "${_tofu_line}" == *"tofu: does not run (rc 124) — reinstall the apt package tofu"* ]]
 }
 
 # ── never FAILs ──────────────────────────────────────────────────────────────
 
 @test "_doctor_check_dev_tools never fails even when every tool is absent" {
   export LINUX=1 HAS_DEVTOOLS=1
-  # No stubs at all -- pwsh, tflint, zig, terraform, tfsec and
+  # No stubs at all -- pwsh, tflint, zig, tofu, tfsec and
   # session-manager-plugin are all unresolvable.
 
   # NOT `run`: bats' `run` captures output via a command substitution
@@ -232,7 +232,7 @@ STUB
   _write_stub "pwsh" "exit 0"
   _write_stub "tflint" "exit 0"
   _write_stub "zig" "exit 0"
-  _write_stub "terraform" "exit 0"
+  _write_stub "tofu" "exit 0"
   _write_stub "tfsec" "exit 0"
   export HOME="${BATS_TEST_TMPDIR}/does-not-exist"
 
@@ -257,7 +257,7 @@ STUB
   _write_stub "pwsh" "exit 0"
   _write_stub "tflint" "exit 0"
   _write_stub "zig" "exit 0"
-  _write_stub "terraform" "exit 0"
+  _write_stub "tofu" "exit 0"
   _write_stub "tfsec" "exit 0"
   local _unreadable_home="${BATS_TEST_TMPDIR}/unreadable-home"
   mkdir -p "${_unreadable_home}"
@@ -313,18 +313,18 @@ STUB
   printf '#!/bin/bash\nexec "%s" "$@"\n' "$(readlink "${_BIN_DIR}/timeout")" > "${_fallback_dir}/gtimeout"
   chmod +x "${_fallback_dir}/gtimeout"
   ln -s "$(readlink "${_BIN_DIR}/sleep")" "${_no_timeout_dir}/sleep"
-  cat > "${_no_timeout_dir}/terraform" <<'STUB'
+  cat > "${_no_timeout_dir}/tofu" <<'STUB'
 #!/bin/bash
 sleep 3; exit 0
 STUB
-  chmod +x "${_no_timeout_dir}/terraform"
+  chmod +x "${_no_timeout_dir}/tofu"
   export _TIMEOUT_FALLBACK_PATHS="${BATS_TEST_TMPDIR}/missing/gtimeout ${_fallback_dir}/gtimeout"
 
   PATH="${_no_timeout_dir}" run _doctor_check_dev_tools
   [ "$status" -eq 0 ]
-  local _terraform_line
-  _terraform_line="$(printf '%s\n' "$output" | grep 'terraform')"
-  [[ "${_terraform_line}" == *"terraform: does not run (rc 124) — setup_env.sh -t developer"* ]]
+  local _tofu_line
+  _tofu_line="$(printf '%s\n' "$output" | grep 'tofu')"
+  [[ "${_tofu_line}" == *"tofu: does not run (rc 124) — reinstall the apt package tofu"* ]]
 }
 
 @test "_doctor_check_dev_tools prefers timeout on PATH over the gtimeout fallback" {
@@ -367,18 +367,18 @@ STUB
 # ── T2: the probe must actually run from HOME, not from the caller's cwd
 # ───────────────────────────────────────────────────────────────────────
 
-@test "_doctor_check_dev_tools ignores a project-local .terraform-version sitting in the caller's cwd" {
+@test "_doctor_check_dev_tools ignores a project-local .opentofu-version sitting in the caller's cwd" {
   export LINUX=1 HAS_DEVTOOLS=1
   # Exits 9 -- distinct from every other rc this file asserts on -- only
-  # when a .terraform-version file is present in ITS OWN cwd at run time.
+  # when a .opentofu-version file is present in ITS OWN cwd at run time.
   # HOME (this test's real, empty ${_BIN_DIR}'s sibling home dir) carries
   # no such file; the caller's bats cwd, set below, does. PASS is only
   # possible if the arm's `cd "${_probe_dir}"` actually took effect.
-  _write_stub "terraform" '[[ -f .terraform-version ]] && exit 9; exit 0'
+  _write_stub "tofu" '[[ -f .opentofu-version ]] && exit 9; exit 0'
 
   local _fixture_dir="${BATS_TEST_TMPDIR}/tf-fixture"
   mkdir -p "${_fixture_dir}"
-  : > "${_fixture_dir}/.terraform-version"
+  : > "${_fixture_dir}/.opentofu-version"
 
   local _orig_pwd="${PWD}"
   cd "${_fixture_dir}"
@@ -386,9 +386,9 @@ STUB
   cd "${_orig_pwd}"
 
   [ "$status" -eq 0 ]
-  local _terraform_line
-  _terraform_line="$(printf '%s\n' "$output" | grep 'terraform')"
-  [[ "${_terraform_line}" == *"[PASS]"* ]]
+  local _tofu_line
+  _tofu_line="$(printf '%s\n' "$output" | grep 'tofu')"
+  [[ "${_tofu_line}" == *"[PASS]"* ]]
 }
 
 # ── T3: the documented probe arguments are what actually reaches each
@@ -408,7 +408,7 @@ STUB
   _write_stub "pwsh" 'printf "pwsh %s\n" "$*" >> "${MOCK_CALLS_FILE}"; exit 0'
   _write_stub "zig" 'printf "zig %s\n" "$*" >> "${MOCK_CALLS_FILE}"; exit 0'
   _write_stub "tflint" 'printf "tflint %s\n" "$*" >> "${MOCK_CALLS_FILE}"; exit 0'
-  _write_stub "terraform" 'printf "terraform %s\n" "$*" >> "${MOCK_CALLS_FILE}"; exit 0'
+  _write_stub "tofu" 'printf "tofu %s\n" "$*" >> "${MOCK_CALLS_FILE}"; exit 0'
   _write_stub "tfsec" 'printf "tfsec %s\n" "$*" >> "${MOCK_CALLS_FILE}"; exit 0'
   _write_stub "session-manager-plugin" 'printf "session-manager-plugin %s\n" "$*" >> "${MOCK_CALLS_FILE}"; exit 0'
 
@@ -417,7 +417,7 @@ STUB
   grep -qF 'pwsh -NoProfile -Command exit' "${MOCK_CALLS_FILE}"
   grep -qF 'zig version' "${MOCK_CALLS_FILE}"
   grep -qF 'tflint --version' "${MOCK_CALLS_FILE}"
-  grep -qF 'terraform version' "${MOCK_CALLS_FILE}"
+  grep -qF 'tofu version' "${MOCK_CALLS_FILE}"
   grep -qF 'tfsec --version' "${MOCK_CALLS_FILE}"
   grep -qxF 'session-manager-plugin --version' "${MOCK_CALLS_FILE}"
 }

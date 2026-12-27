@@ -1011,13 +1011,13 @@ _doctor_check_tools() {
     fi
   fi
 }
-# Macs get pwsh/zig/terraform/tfsec from the Brewfile and tflint from
+# Macs get pwsh/zig/opentofu/tfsec from the Brewfile and tflint from
 # _install_macos_tflint (pinned release binary), so this arm is
 # Linux-only. WARN only, never FAIL -- every install it reports on is
 # advisory (setup_env.sh -t developer). Judged by whether each tool RUNS,
 # not merely resolves: a probe from ${HOME} under `timeout` so a hung binary
-# cannot block doctor and a project-local version file (e.g.
-# .terraform-version) cannot steer the result.
+# cannot block doctor and a project-local version file
+# cannot steer the result.
 _doctor_check_dev_tools() {
   if [[ -z ${LINUX} ]] || [[ -z ${HAS_DEVTOOLS} ]]; then
     return 0
@@ -1025,7 +1025,7 @@ _doctor_check_dev_tools() {
 
   # `cd ""` returns 0 and leaves cwd untouched -- an unset HOME would
   # silently probe from wherever doctor happened to be invoked, letting a
-  # project-local version file (e.g. .terraform-version) steer the result,
+  # project-local version file steer the result,
   # which is exactly the property this arm exists to prevent. An unreadable
   # HOME fails the OTHER direction: `cd` returns 1 for every tool, and six
   # healthy installs would report "does not run (rc 1)" and send the
@@ -1061,16 +1061,19 @@ _doctor_check_dev_tools() {
   local _timeout_bin
   _timeout_bin="$(_doctor_resolve_timeout)"
 
-  local _tool _bin _args _rc
-  for _tool in pwsh tflint zig terraform tfsec session-manager-plugin; do
+  local _tool _bin _args _rc _repair
+  for _tool in pwsh tflint zig tofu tfsec session-manager-plugin; do
     case "${_tool}" in
       pwsh) _args="-NoProfile -Command exit" ;;
       tflint) _args="--version" ;;
       zig) _args="version" ;;
-      terraform) _args="version" ;;
+      tofu) _args="version" ;;
       tfsec) _args="--version" ;;
       session-manager-plugin) _args="--version" ;;
     esac
+    # The setup run installs tofu only when it is absent, so it cannot repair one.
+    _repair="setup_env.sh -t developer"
+    [[ "${_tool}" == "tofu" ]] && _repair="reinstall the apt package tofu"
 
     _bin="$(command -v "${_tool}" 2>/dev/null)"
     if [[ -z "${_bin}" ]]; then
@@ -1090,7 +1093,7 @@ _doctor_check_dev_tools() {
     if [[ ${_rc} -eq 0 ]]; then
       doctor_pass "${_tool}"
     else
-      doctor_warn "${_tool}" "does not run (rc ${_rc}) — setup_env.sh -t developer"
+      doctor_warn "${_tool}" "does not run (rc ${_rc}) — ${_repair}"
     fi
   done
 }

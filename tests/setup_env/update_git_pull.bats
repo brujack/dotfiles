@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 
-# _update_git_pull (the tfenv, oh-my-zsh, tpm and zsh-autosuggestions sections of
+# _update_git_pull (the oh-my-zsh, tpm and zsh-autosuggestions sections of
 # -t update) against real git: a bare origin, the checkout under test, and a peer
 # clone that pushes upstream commits. tests/mocks/git cannot model a pull.
 
@@ -51,7 +51,6 @@ _make_decoy() {
 # Each section's directory, as run_update passes it.
 _section_dir() {
   case "$1" in
-    tfenv) printf '%s' "${HOME}/.tfenv" ;;
     oh-my-zsh) printf '%s' "${HOME}/.oh-my-zsh" ;;
     tpm) printf '%s' "${HOME}/.tmux/plugins/tpm" ;;
     zsh-autosuggestions) printf '%s' "${HOME}/.oh-my-zsh/custom/plugins/zsh-autosuggestions" ;;
@@ -72,10 +71,6 @@ _assert_gitdir_leak_contained() {
   [ "$(git -C "${DECOY}" rev-parse HEAD)" = "${DECOY_HEAD}" ]
   [ "$(cat "${_DOTFILES_RUN_TMPDIR}/status_${_section}")" = "OK" ]
   [ "$(cat "${_DOTFILES_RUN_TMPDIR}/result_${_section}")" = "1 commit(s)" ]
-}
-
-@test "test_bug_update_git_env: a leaked GIT_DIR does not redirect the tfenv pull or snapshot" {
-  _assert_gitdir_leak_contained tfenv
 }
 
 @test "test_bug_update_git_env: a leaked GIT_DIR does not redirect the oh-my-zsh pull or snapshot" {
@@ -147,10 +142,6 @@ _assert_non_clone_skipped() {
   [ "$(cat "${_DOTFILES_RUN_TMPDIR}/status_${_section}")" = "SKIP" ]
   [ "$(cat "${_DOTFILES_RUN_TMPDIR}/result_${_section}")" = "not a git checkout — reinstall to enable updates" ]
   [ "$(git -C "${HOME}" rev-parse HEAD)" = "${_home_head}" ]
-}
-
-@test "test_bug_update_git_env: a tfenv dir that is not a clone is skipped, not resolved to an ancestor" {
-  _assert_non_clone_skipped tfenv
 }
 
 @test "test_bug_update_git_env: an oh-my-zsh dir that is not a clone is skipped, not resolved to an ancestor" {

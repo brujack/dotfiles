@@ -477,7 +477,7 @@ rexml (3.5.2 < 3.5.3)"
   printf "OK\n" > "${_DOTFILES_RUN_TMPDIR}/status_brew"
   printf "2 formulae (git 2.45.0, wget 1.22.0)\n" > "${_DOTFILES_RUN_TMPDIR}/result_brew"
   local _s
-  for _s in softwareupdate mas claude pip gems oh-my-zsh tpm tfenv cheat.sh; do
+  for _s in softwareupdate mas claude pip gems oh-my-zsh tpm cheat.sh; do
     printf "SKIP\n" > "${_DOTFILES_RUN_TMPDIR}/status_${_s}"
     printf "not run\n" > "${_DOTFILES_RUN_TMPDIR}/result_${_s}"
   done
@@ -492,7 +492,7 @@ rexml (3.5.2 < 3.5.3)"
   printf "FAIL\n" > "${_DOTFILES_RUN_TMPDIR}/status_claude"
   printf "exit 1 — see output above\n" > "${_DOTFILES_RUN_TMPDIR}/result_claude"
   local _s
-  for _s in brew softwareupdate mas pip gems oh-my-zsh tpm tfenv cheat.sh; do
+  for _s in brew softwareupdate mas pip gems oh-my-zsh tpm cheat.sh; do
     printf "OK\n" > "${_DOTFILES_RUN_TMPDIR}/status_${_s}"
     printf "no changes\n" > "${_DOTFILES_RUN_TMPDIR}/result_${_s}"
   done
@@ -507,7 +507,7 @@ rexml (3.5.2 < 3.5.3)"
   printf "SKIP\n" > "${_DOTFILES_RUN_TMPDIR}/status_mas"
   printf "%s\n" "--brew-only flag set" > "${_DOTFILES_RUN_TMPDIR}/result_mas"
   local _s
-  for _s in brew softwareupdate claude pip gems oh-my-zsh tpm tfenv cheat.sh; do
+  for _s in brew softwareupdate claude pip gems oh-my-zsh tpm cheat.sh; do
     printf "OK\n" > "${_DOTFILES_RUN_TMPDIR}/status_${_s}"
     printf "no changes\n" > "${_DOTFILES_RUN_TMPDIR}/result_${_s}"
   done
@@ -526,13 +526,13 @@ rexml (3.5.2 < 3.5.3)"
   printf "SKIP\n" > "${_DOTFILES_RUN_TMPDIR}/status_mas"
   printf "not needed\n" > "${_DOTFILES_RUN_TMPDIR}/result_mas"
   local _s
-  for _s in softwareupdate pip gems oh-my-zsh tpm tfenv cheat.sh; do
+  for _s in softwareupdate pip gems oh-my-zsh tpm cheat.sh; do
     printf "OK\n" > "${_DOTFILES_RUN_TMPDIR}/status_${_s}"
     printf "no changes\n" > "${_DOTFILES_RUN_TMPDIR}/result_${_s}"
   done
   run _update_summary
   [ "$status" -eq 1 ]
-  [[ "$output" == *"8 OK"* ]]
+  [[ "$output" == *"7 OK"* ]]
   [[ "$output" == *"1 failed"* ]]
   [[ "$output" == *"1 skipped"* ]]
 }
@@ -540,7 +540,7 @@ rexml (3.5.2 < 3.5.3)"
 @test "_update_summary creates log file when missing" {
   rm -f "${UPDATE_LOG_PATH}"
   local _s
-  for _s in brew softwareupdate mas claude pip gems oh-my-zsh tpm tfenv cheat.sh; do
+  for _s in brew softwareupdate mas claude pip gems oh-my-zsh tpm cheat.sh; do
     printf "OK\n" > "${_DOTFILES_RUN_TMPDIR}/status_${_s}"
     printf "no changes\n" > "${_DOTFILES_RUN_TMPDIR}/result_${_s}"
   done
@@ -680,7 +680,7 @@ _seed_ledger() {
 @test "_update_summary appends to existing log file" {
   printf "previous run\n" > "${UPDATE_LOG_PATH}"
   local _s
-  for _s in brew softwareupdate mas claude pip gems oh-my-zsh tpm tfenv cheat.sh; do
+  for _s in brew softwareupdate mas claude pip gems oh-my-zsh tpm cheat.sh; do
     printf "OK\n" > "${_DOTFILES_RUN_TMPDIR}/status_${_s}"
     printf "no changes\n" > "${_DOTFILES_RUN_TMPDIR}/result_${_s}"
   done
@@ -694,7 +694,7 @@ _seed_ledger() {
 
 @test "_update_summary writes separator before entry in log" {
   local _s
-  for _s in brew softwareupdate mas claude pip gems oh-my-zsh tpm tfenv cheat.sh; do
+  for _s in brew softwareupdate mas claude pip gems oh-my-zsh tpm cheat.sh; do
     printf "OK\n" > "${_DOTFILES_RUN_TMPDIR}/status_${_s}"
     printf "no changes\n" > "${_DOTFILES_RUN_TMPDIR}/result_${_s}"
   done
@@ -709,7 +709,7 @@ _seed_ledger() {
   # Regression: group exit code was last-command exit (1 when _detail_output empty),
   # causing false "Could not write" warning even though the log write succeeded.
   local _s
-  for _s in brew softwareupdate mas claude pip gems oh-my-zsh tpm tfenv cheat.sh; do
+  for _s in brew softwareupdate mas claude pip gems oh-my-zsh tpm cheat.sh; do
     printf "OK\n" > "${_DOTFILES_RUN_TMPDIR}/status_${_s}"
     printf "no changes\n" > "${_DOTFILES_RUN_TMPDIR}/result_${_s}"
   done
@@ -1105,20 +1105,13 @@ _nv_reboot_count() {
   [[ "$output" != *"details:"* ]]
 }
 
-# ── _update_record_start tpm/tfenv/zsh-autosuggestions ───────────────────────
+# ── _update_record_start tpm/zsh-autosuggestions ───────────────────────
 
 @test "_update_record_start tpm: records the HEAD SHA as its pre-snapshot" {
   export HOME="${BATS_TEST_TMPDIR}"
   _update_git() { printf 'abc1234\n'; }
   _update_record_start "tpm"
   [ "$(cat "${_DOTFILES_RUN_TMPDIR}/pre_tpm")" = "abc1234" ]
-}
-
-@test "_update_record_start tfenv: records the HEAD SHA as its pre-snapshot" {
-  export HOME="${BATS_TEST_TMPDIR}"
-  _update_git() { printf 'abc1234\n'; }
-  _update_record_start "tfenv"
-  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/pre_tfenv")" = "abc1234" ]
 }
 
 @test "_update_record_start zsh-autosuggestions: records the HEAD SHA as its pre-snapshot" {
@@ -1169,12 +1162,6 @@ _nv_reboot_count() {
   _update_record_end "tpm" 0
   grep -q "OK" "${_DOTFILES_RUN_TMPDIR}/status_tpm"
   grep -q "1 commit(s)" "${_DOTFILES_RUN_TMPDIR}/result_tpm"
-}
-
-@test "_update_record_end tfenv: reports no changes when no new commits" {
-  printf "abc1234\n" > "${_DOTFILES_RUN_TMPDIR}/pre_tfenv"
-  _update_record_end "tfenv" 0
-  grep -q "no changes" "${_DOTFILES_RUN_TMPDIR}/result_tfenv"
 }
 
 @test "_update_record_end zsh-autosuggestions: reports the change list unavailable when no pre-snapshot" {
@@ -1847,8 +1834,8 @@ _unknown_result='updated; change list unavailable (snapshot failed)'
 @test "git section: an empty before-SHA is no snapshot" {
   export HOME="${BATS_TEST_TMPDIR}/home"
   _update_git() { return 0; }
-  _update_record_start "tfenv"
-  [[ ! -e "${_DOTFILES_RUN_TMPDIR}/pre_tfenv" ]]
+  _update_record_start "tpm"
+  [[ ! -e "${_DOTFILES_RUN_TMPDIR}/pre_tpm" ]]
 }
 
 @test "git section: a failed git log reads unavailable, not no changes" {

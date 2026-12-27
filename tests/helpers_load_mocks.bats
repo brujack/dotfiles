@@ -278,13 +278,9 @@ _guard_scan() {
   [[ ! -e ${_NVIDIA_LIBCUDA} && ! -L ${_NVIDIA_LIBCUDA} ]]
 }
 
-# On a CI runner nothing sits at the real /usr/local/bin/tfenv, so an unset link
-# or release-bin seam attempts a write that `claude` (which has the file) skips.
-@test "load_mocks: the tfenv link dir and release bin dir seams are fixtures under the test tmpdir" {
+@test "load_mocks: the release bin dir seam is a fixture under the test tmpdir" {
   load_mocks
-  [ "${_TFENV_LINK_DIR}" = "${BATS_TEST_TMPDIR}/tfenv-links" ]
   [ "${_RELEASE_BIN_DIR}" = "${BATS_TEST_TMPDIR}/release-bin" ]
-  [ -d "${_TFENV_LINK_DIR}" ]
   [ -d "${_RELEASE_BIN_DIR}" ]
 }
 

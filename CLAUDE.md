@@ -407,7 +407,7 @@ pwsh -File powershell/install-test-modules.ps1   # the pinned Pester and PSScrip
 - `load_mocks` exports `_CARGO_BIN` to a recording mock (else a real `~/.cargo/bin/cargo` compiles all eight `CARGO_TOOLS`); a test of the other resolution branches unsets it and isolates itself.
 - `load_mocks` exports `_OVERRIDE_RUSTUP_BREW_KEGS` to a nonexistent dir (else `update_rust` runs a real `rustup update`); keg-branch tests point it at a fixture. → `dotfiles-test-seams.md` § `CLAUDE.md relocation: cargo and rustup keg default exports`
 
-- Set `_RELEASE_BIN_DIR` (`_install_pinned_release_binary`) and `_TFENV_LINK_DIR` (`_install_ubuntu_tfenv`) to a test-owned scratch dir in every install-path test (`tests/mocks/sudo` execs real writes into `/usr/local/bin`). → `dotfiles-test-seams.md` § `CLAUDE.md relocation: release bin dir and tfenv link dir seams`
+- Set `_RELEASE_BIN_DIR` (`_install_pinned_release_binary`) to a test-owned scratch dir in every install-path test (`tests/mocks/sudo` execs real writes into `/usr/local/bin`). → `dotfiles-test-seams.md` § `CLAUDE.md relocation: release bin dir and tfenv link dir seams`
 
 - Set `_RELEASE_TMP_ROOT` when asserting `_install_pinned_release_binary` failure-path cleanup (BSD `mktemp -d` with a template ignores `TMPDIR`; the Studio's is BSD). → `dotfiles-test-seams.md` § `CLAUDE.md relocation: release tmp root seam`
 
@@ -429,8 +429,6 @@ pwsh -File powershell/install-test-modules.ps1   # the pinned Pester and PSScrip
 - `MOCK_WGET_FAIL_URL`/`MOCK_CURL_FAIL_URL`/`MOCK_APT_FAIL_SUBCMD`/`MOCK_MV_FAIL_ARGS` fail only the matching call; set `SHIM_*` variables (`SHIM_DIR` in `tests/setup_env/linux_ubuntu.bats`) per test, never at setup scope (real `usermod`/`flatpak` would run). → `dotfiles-test-seams.md` § `CLAUDE.md relocation: mock failure knobs and SHIM_DIR shims`
 
 - Drive tflint/tfsec via `_TFLINT_URL`/`_TFLINT_SHA256`/`_TFSEC_URL`/`_TFSEC_SHA256` with a local fixture URL and a deliberately wrong checksum; never mock `sha256sum`. → `dotfiles-test-seams.md` § `CLAUDE.md relocation: tflint and tfsec seams`
-
-- Isolate tfenv's clone with `_TFENV_ROOT` (not a real `~/.tfenv`) and fail it via `_TFENV_REPO_URL`, never a real network call. → `dotfiles-test-seams.md` § `CLAUDE.md relocation: tfenv root and repo url seams`
 
 - Set `DOTFILES_PS_MODULES` to a fixture in Pester files using `Remove-OldModuleVersion`; `load_mocks` stubs `_PWSH_MODULES_UPDATER`, else a `run_update` test whose `HOME` holds a module installs real ones. → `dotfiles-test-seams.md` § `pwsh modules seam`
 
@@ -526,8 +524,6 @@ pwsh -File powershell/install-test-modules.ps1   # the pinned Pester and PSScrip
 - Treat a tool path in an interactive-only rc file as gating that actor only; a hook `PATH` prepend shadows `tests/scripts/pre_push.bats`'s `make` mock, so route any hook `PATH` edit through `_OVERRIDE_GNUBIN_ARM`/`_OVERRIDE_GNUBIN_INTEL` so tests can point it at a nonexistent path. → `dotfiles-conventions.md` § `CLAUDE.md relocation: Linux workstation brew PATH, cargo tools and tfenv`
 - The linuxbrew `PATH` prefix causes false `-t doctor` version-drift FAILs; run doctor without it or via `zsh +Z -i -c`. → `dotfiles-conventions.md` § `CLAUDE.md relocation: Linux workstation brew PATH, cargo tools and tfenv`
 - `install_cargo_tools` judges pins by whether the binary runs (`--help`), repairs with `--force`, also runs under `-t update --brew-only`, and refuses cargo below `CARGO_MIN_VER` (rc 2); first runs compile for tens of minutes; raise `CARGO_MIN_VER` in `lib/constants.sh` in the same change as a `CARGO_TOOLS` pin bump that needs a newer cargo. → `dotfiles-conventions.md` § `CLAUDE.md relocation: Linux workstation brew PATH, cargo tools and tfenv`
-- In `_install_ubuntu_tfenv` the `[[ ! -x "${_root}/bin/tfenv" ]]` guard must return before the symlink loop; the `rm -rf ${_root}` remedy belongs in the WARN, not doctor. → `dotfiles-conventions.md` § `CLAUDE.md relocation: Linux workstation brew PATH, cargo tools and tfenv`
-- `_install_ubuntu_tfenv` never replaces a regular file or foreign symlink at `/usr/local/bin/{tfenv,terraform}` and installs `TERRAFORM_VER` only when `~/.tfenv/version` is absent; preserve both. → `dotfiles-conventions.md` § `CLAUDE.md relocation: Linux workstation brew PATH, cargo tools and tfenv`
 - A new `*_VER` pin needs a `check-versions` line or an entry in the exempt list of its coverage test (`tests/setup_env/workflows.bats`); the crates.io requests need a User-Agent that names a contact (the repo URL) or they 403. → `dotfiles-conventions.md` § `CLAUDE.md relocation: Linux workstation brew PATH, cargo tools and tfenv`
 - Reference only (macOS `/usr/local/bin` symlink limits, `update_rust` resolution, `CARGO_MIN_VER` rationale) → `dotfiles-conventions.md` § `CLAUDE.md relocation: Linux workstation brew PATH, cargo tools and tfenv`
 

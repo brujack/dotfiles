@@ -2208,16 +2208,12 @@ _stub_refresher_fail() {
   cmp "${_TEST_CONSTANTS_PATH}" "${BATS_TEST_TMPDIR}/constants_before.sh"
 }
 
-@test "_prompt_version_update on y for terraform says that provisioned machines keep their version" {
+@test "_prompt_version_update on y for an npm pin names the test values to update" {
   setup_constants_copy
   export _OVERRIDE_CONSTANTS_PATH="${_TEST_CONSTANTS_PATH}"
-  run _prompt_version_update "terraform" "TERRAFORM_VER" "${TERRAFORM_VER}" "99.0.0" <<< "y"
-  [ "$status" -eq 0 ]
-  grep -Fqx 'TERRAFORM_VER="99.0.0"' "${_TEST_CONSTANTS_PATH}"
-  [[ "$output" == *"tfenv install 99.0.0 && tfenv use 99.0.0"* ]]
   run _prompt_version_update "json2yaml" "JSON2YAML_VER" "${JSON2YAML_VER}" "99.0.0" <<< "y"
   [ "$status" -eq 0 ]
-  [[ "$output" != *"tfenv"* ]]
+  grep -Fqx 'JSON2YAML_VER="99.0.0"' "${_TEST_CONSTANTS_PATH}"
   [[ "$output" == *"git grep -lF ${JSON2YAML_VER} tests"* ]]
 }
 
@@ -3118,25 +3114,6 @@ CASES
 
 # ── run_update — optional git-based tools (installed paths) ──────────────────
 
-@test "run_update updates tfenv when ~/.tfenv exists" {
-  export MACOS=1
-  unset LINUX UBUNTU
-  unset UPDATE_BREW UPDATE_PIP UPDATE_GEMS UPDATE_MAS UPDATE_CLAUDE UPDATE_PKGS
-  # .git marker: the section SKIPs a directory that is not its own checkout.
-  mkdir -p "${HOME}/.tfenv/.git"
-  run run_update
-  [ "$status" -eq 0 ]
-  grep -q "^git pull$" "${MOCK_CALLS_FILE}"
-}
-
-@test "run_update skips tfenv when ~/.tfenv does not exist" {
-  export MACOS=1
-  unset LINUX UBUNTU
-  unset UPDATE_BREW UPDATE_PIP UPDATE_GEMS UPDATE_MAS UPDATE_CLAUDE UPDATE_PKGS
-  run_update
-  grep -q "SKIP" "${_DOTFILES_RUN_TMPDIR}/status_tfenv"
-}
-
 @test "run_update updates oh-my-zsh when ~/.oh-my-zsh exists" {
   export MACOS=1
   unset LINUX UBUNTU
@@ -3179,7 +3156,6 @@ CASES
   export MACOS=1
   unset LINUX UBUNTU
   unset UPDATE_BREW UPDATE_PIP UPDATE_GEMS UPDATE_MAS UPDATE_CLAUDE UPDATE_PKGS
-  mkdir -p "${HOME}/.tfenv"
   # A real .git marker is required: with the plugin directory present but no
   # .git, the section would SKIP as "not a git checkout" and this test would
   # once again prove nothing about the cd-back it exists to catch. Before
@@ -4519,8 +4495,8 @@ _stub_cv_callees() {
   [ "$(grep -c '^_check_cv_oh_my_zsh$' "${BATS_TEST_TMPDIR}/rec")" -eq 0 ]
   [ "$(grep -c '^_check_cv_homebrew_install$' "${BATS_TEST_TMPDIR}/rec")" -eq 1 ]
   [ "$(grep -c '^_check_one_cargo_version$' "${BATS_TEST_TMPDIR}/rec")" -eq 1 ]
-  [[ "$output" == *"13 not checked"* ]]
-  [[ "$output" == *"the 13 checks that send it were not run"* ]]
+  [[ "$output" == *"12 not checked"* ]]
+  [[ "$output" == *"the 12 checks that send it were not run"* ]]
   [ "$(printf '%s\n' "$output" | grep -c 'GITHUB_TOKEN')" -eq 1 ]
   # WARN sits after the last check line and before the summary line.
   local _warn_ln _last_check_ln _summary_ln
@@ -4531,14 +4507,14 @@ _stub_cv_callees() {
   [ "${_warn_ln}" -lt "${_summary_ln}" ]
 }
 
-@test "run_check_versions runs one version check, twelve pinned-release checks and two feed checks with a valid token" {
+@test "run_check_versions runs one version check, eleven pinned-release checks and two feed checks with a valid token" {
   _stub_cv_callees
   export GITHUB_TOKEN="ok-tok"
   _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
   [ "$status" -eq 0 ]
   [ "$(grep -c '^_check_one_version$' "${BATS_TEST_TMPDIR}/rec")" -eq 1 ]
-  [ "$(grep -c '^_check_one_pinned_release$' "${BATS_TEST_TMPDIR}/rec")" -eq 12 ]
+  [ "$(grep -c '^_check_one_pinned_release$' "${BATS_TEST_TMPDIR}/rec")" -eq 11 ]
   [ "$(grep -c '^_check_one_pin_version$' "${BATS_TEST_TMPDIR}/rec")" -eq 2 ]
   [[ "$output" != *"not checked"* ]]
 }
@@ -4635,7 +4611,6 @@ _stub_cv_callees() {
   local _want
   for _want in "uv astral-sh/uv ${UV_VER}" "elan leanprover/elan ${ELAN_VER}" \
     "tflint terraform-linters/tflint ${TFLINT_VER}" "tfsec aquasecurity/tfsec ${TFSEC_VER}" \
-    "terraform hashicorp/terraform ${TERRAFORM_VER}" \
     "session-manager-plugin aws/session-manager-plugin ${SESSION_MANAGER_PLUGIN_VER}" \
     "@upstash/context7-mcp ${CONTEXT7_MCP_VER}" "exa-mcp-server ${EXA_MCP_SERVER_VER}" \
     "firecrawl-cli ${FIRECRAWL_CLI_VER}" "firecrawl-mcp ${FIRECRAWL_MCP_VER}" \
@@ -4682,7 +4657,7 @@ _stub_cv_callees() {
   _check_one_pinned_release() { printf "  [SKIP]     %-12s not installed\n" "$1"; }
   _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
-  [[ "$output" == *"13 skipped"* ]]
+  [[ "$output" == *"12 skipped"* ]]
 }
 
 @test "run_check_versions counts warned tools in summary" {
@@ -4696,14 +4671,14 @@ _stub_cv_callees() {
   # the pinned-release checks. Was 17 until _check_cv_oh_my_zsh was deleted on
   # 2026-10-08 (oh-my-zsh has no releases; the endpoint returned 404 every run).
   # Was 9 until the cargo loop was added to run_check_versions on 2026-09-17.
-  # Was 18 until six pinned-release checks (uv, elan, tflint, tfsec, terraform,
-  # session-manager-plugin) and six npm checks were added on 2026-12-27 = 30 total.
+  # Was 18 until five pinned-release checks (uv, elan, tflint, tfsec,
+  # session-manager-plugin) and six npm checks were added on 2026-12-27 = 29 total.
   # Was 8 + 2 = 10 until zsh was dropped from the _run_cv_check list on 2026-09-12.
   _check_one_version() { printf "  [WARN]     %-12s could not fetch latest version\n" "$1"; }
   _check_one_pinned_release() { printf "  [WARN]     %-12s could not fetch latest version\n" "$1"; }
   _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
-  [[ "$output" == *"30 warnings"* ]]
+  [[ "$output" == *"29 warnings"* ]]
 }
 
 @test "run_check_versions counts OK tools in summary" {
@@ -4712,7 +4687,7 @@ _stub_cv_callees() {
   _check_one_pin_version() { printf "  [OK]       %-12s\n" "$1"; }
   _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
-  [[ "$output" == *"15 OK"* ]]
+  [[ "$output" == *"14 OK"* ]]
 }
 
 @test "run_check_versions counts outdated tools and returns non-zero" {
@@ -4721,7 +4696,7 @@ _stub_cv_callees() {
   _check_one_pin_version() { printf "  [OUTDATED] %-12s\n" "$1"; return 1; }
   _check_one_installed_pin() { printf "  [INFO]     %-12s not installed\n" "$1"; }  # host-independent: real zizmor row would shift counts
   run run_check_versions
-  [[ "$output" == *"15 outdated"* ]]
+  [[ "$output" == *"14 outdated"* ]]
   [ "$status" -ne 0 ]
 }
 
@@ -5085,7 +5060,7 @@ _pinned_uv_installer_calls() {
   install_uv_pinned() { touch "${_fn_marker}"; }
   local _saved="${BATS_TEST_TMPDIR}"
   # Emptying BATS_TEST_TMPDIR disables EVERY bats-gated seam for this run
-  # (_TERRAFORM_SKILL_REPO, _TFENV_REPO_URL, _FETCHED_*, the hashicorp seams),
+  # (_TERRAFORM_SKILL_REPO, _FETCHED_*, the hashicorp seams),
   # not only the uv one. Safe only because _pinned_uv_full_run mocks the rest of
   # run_update; if a section this run reaches gains a bats-gated seam, stub it.
   # The exit status is irrelevant here: only which installer ran is asserted.
