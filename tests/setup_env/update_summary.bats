@@ -1824,12 +1824,12 @@ _unknown_result='updated; change list unavailable (snapshot failed)'
   export MACOS=1 HOME="${BATS_TEST_TMPDIR}/home" RUBY_VER="4.0.10"
   unset LINUX
   mkdir -p "${HOME}/.rubies/ruby-4.0.10/bin"
-  printf '#!/usr/bin/env bash\nprintf "%%s (1 < 2)\\n" "${GEM_HOME##*/}${GEM_PATH-}"\n' > "${HOME}/.rubies/ruby-4.0.10/bin/gem"
+  printf '#!/usr/bin/env bash\nprintf "%%s (1 < 2)\\n" "${GEM_HOME##*/}+${GEM_PATH//*\/}"\n' > "${HOME}/.rubies/ruby-4.0.10/bin/gem"
   chmod +x "${HOME}/.rubies/ruby-4.0.10/bin/gem"
   export GEM_HOME="${HOME}/.gem/ruby/4.0.7" GEM_PATH=/old
   _update_record_start "gems"
-  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/pre_gems")" = "4.0.10 (1 < 2)" ]
-  [ "$(_update_gem_outdated)" = "4.0.10" ]
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/pre_gems")" = "4.0.10+4.0.0 (1 < 2)" ]
+  [ "$(_update_gem_outdated)" = "4.0.10+4.0.0" ]
 }
 
 @test "git section: an unreadable checkout reads unavailable, not no changes" {

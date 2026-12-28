@@ -794,7 +794,7 @@ EOF
   _recording_gem
   export GEM_HOME="${HOME}/.gem/ruby/4.0.7" GEM_PATH="${HOME}/.gem/ruby/4.0.7:/old/default"
   update_gems
-  grep -qxF "chruby-gem update home=${HOME}/.gem/ruby/4.0.10 path=unset" "${MOCK_CALLS_FILE}"
+  grep -qxF "chruby-gem update home=${HOME}/.gem/ruby/4.0.10 path=${HOME}/.gem/ruby/4.0.10:${HOME}/.rubies/ruby-4.0.10/lib/ruby/gems/4.0.0" "${MOCK_CALLS_FILE}"
   [ "$(_gem_dirs)" = "4.0.10 " ]
   # The caller keeps its own settings.
   [ "${GEM_HOME}" = "${HOME}/.gem/ruby/4.0.7" ]

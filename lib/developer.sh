@@ -523,7 +523,8 @@ _managed_gem() {
     PATH="$(_ruby_gem_path_prefix)${PATH}"
     if [[ -n ${MACOS:-} && -d "${HOME}/.rubies/ruby-${RUBY_VER:-}/bin" ]]; then
       export GEM_HOME="${HOME}/.gem/ruby/${RUBY_VER}"
-      unset GEM_PATH
+      # As chruby sets it. Unset, gem would also read the --user-install folder, which it does not.
+      export GEM_PATH="${GEM_HOME}:${HOME}/.rubies/ruby-${RUBY_VER}/lib/ruby/gems/${RUBY_VER%.*}.0"
     fi
     gem "$@"
   )
