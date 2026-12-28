@@ -500,9 +500,7 @@ recreate_ruby() {
 
 # _ruby_gem_path_prefix -- prints the PATH prefix ("<dir>:") that makes `gem` the
 # managed ruby's (chruby on macOS, rbenv shims on Linux), or nothing when that dir
-# is absent or the platform is neither. update_gems and the gems update snapshot
-# both use it, so the snapshot lists the gems the update changed rather than the
-# system ruby's.
+# is absent or the platform is neither.
 _ruby_gem_path_prefix() {
   local _ruby_gem_dir=""
   if [[ -n ${MACOS:-} ]]; then
@@ -513,6 +511,23 @@ _ruby_gem_path_prefix() {
   if [[ -d "${_ruby_gem_dir}" ]]; then
     printf '%s:' "${_ruby_gem_dir}"
   fi
+}
+
+# _managed_gem ARGS... -- run `gem` from the managed ruby and return its exit code. update_gems
+# and the update summary's gem lists all use it, so they read and change the same gems.
+# On macOS chruby exports GEM_HOME and GEM_PATH, and a terminal opened before a ruby bump keeps
+# the previous version's: the new ruby then updated the old one's gems, and prune_old_rubies,
+# finding none for RUBY_VER, kept the old ruby (studio and laptop-1, 2026-12-28).
+_managed_gem() {
+  (
+    PATH="$(_ruby_gem_path_prefix)${PATH}"
+    if [[ -n ${MACOS:-} && -d "${HOME}/.rubies/ruby-${RUBY_VER:-}/bin" ]]; then
+      export GEM_HOME="${HOME}/.gem/ruby/${RUBY_VER}"
+      # As chruby sets it. Unset, gem would also read the --user-install folder, which it does not.
+      export GEM_PATH="${GEM_HOME}:${HOME}/.rubies/ruby-${RUBY_VER}/lib/ruby/gems/${RUBY_VER%.*}.0"
+    fi
+    gem "$@"
+  )
 }
 
 # _managed_ruby_in_use -- rc 0 when RUBY_VER is installed here and is the ruby in use, so that
@@ -582,7 +597,7 @@ prune_old_rubies() {
 }
 
 update_gems() {
-  PATH="$(_ruby_gem_path_prefix)${PATH}" gem update || return
+  _managed_gem update || return
   prune_old_rubies
 }
 
