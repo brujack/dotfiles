@@ -778,6 +778,52 @@ _gem_home() {
 
 _gem_dirs() { ls "${HOME}/.gem/ruby" | LC_ALL=C sort | tr '\n' ' '; }
 
+# A fake chruby gem for ruby ${RUBY_VER} that records its settings and, like the real one,
+# creates GEM_HOME when it updates.
+_recording_gem() {
+  cat > "${HOME}/.rubies/ruby-${RUBY_VER}/bin/gem" << 'EOF'
+#!/usr/bin/env bash
+printf "chruby-gem %s home=%s path=%s\n" "$1" "${GEM_HOME-unset}" "${GEM_PATH-unset}" >> "${MOCK_CALLS_FILE}"
+[[ $1 != update ]] || mkdir -p "${GEM_HOME}/gems/new"
+EOF
+  chmod +x "${HOME}/.rubies/ruby-${RUBY_VER}/bin/gem"
+}
+
+@test "update_gems from a terminal that still has the previous ruby's gem folder updates RUBY_VER's and drops the old one" {
+  _gem_home 4.0.7
+  _recording_gem
+  export GEM_HOME="${HOME}/.gem/ruby/4.0.7" GEM_PATH="${HOME}/.gem/ruby/4.0.7:/old/default"
+  update_gems
+  grep -qxF "chruby-gem update home=${HOME}/.gem/ruby/4.0.10 path=unset" "${MOCK_CALLS_FILE}"
+  [ "$(_gem_dirs)" = "4.0.10 " ]
+  # The caller keeps its own settings.
+  [ "${GEM_HOME}" = "${HOME}/.gem/ruby/4.0.7" ]
+  [ "${GEM_PATH}" = "${HOME}/.gem/ruby/4.0.7:/old/default" ]
+}
+
+@test "_managed_gem returns gem's exit code" {
+  _gem_home
+  printf '#!/bin/sh\nexit 3\n' > "${HOME}/.rubies/ruby-${RUBY_VER}/bin/gem"
+  chmod +x "${HOME}/.rubies/ruby-${RUBY_VER}/bin/gem"
+  run _managed_gem update
+  [ "$status" -eq 3 ]
+}
+
+@test "_managed_gem leaves the gem settings alone on Linux and on a Mac without RUBY_VER" {
+  _gem_home
+  mkdir -p "${BATS_TEST_TMPDIR}/pathgem"
+  printf '#!/bin/sh\nprintf "%%s %%s\\n" "${GEM_HOME}" "${GEM_PATH}"\n' > "${BATS_TEST_TMPDIR}/pathgem/gem"
+  chmod +x "${BATS_TEST_TMPDIR}/pathgem/gem"
+  export PATH="${BATS_TEST_TMPDIR}/pathgem:${PATH}" GEM_HOME=/mine GEM_PATH=/mine:/more
+  RUBY_VER="9.9.9" run _managed_gem list
+  [ "$status" -eq 0 ]
+  [ "$output" = "/mine /mine:/more" ]
+  unset MACOS
+  export LINUX=1
+  run _managed_gem list
+  [ "$output" = "/mine /mine:/more" ]
+}
+
 @test "prune_old_rubies removes only versions older than RUBY_VER, compared as numbers" {
   _gem_home 2.6.0 3.4.8 4.0.9 4.0.10 4.0.11 4.1.0 5.0.0 3.5.0-preview1 old-3.4.8 notes
   touch "${HOME}/.gem/ruby/1.0.0"

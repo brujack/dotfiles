@@ -1820,6 +1820,18 @@ _unknown_result='updated; change list unavailable (snapshot failed)'
   [ "$(cat "${_DOTFILES_RUN_TMPDIR}/pre_gems")" = "shim-gem (1.0)" ]
 }
 
+@test "gems: on macOS the snapshot and the outdated list read RUBY_VER's gem folder, not the terminal's" {
+  export MACOS=1 HOME="${BATS_TEST_TMPDIR}/home" RUBY_VER="4.0.10"
+  unset LINUX
+  mkdir -p "${HOME}/.rubies/ruby-4.0.10/bin"
+  printf '#!/usr/bin/env bash\nprintf "%%s (1 < 2)\\n" "${GEM_HOME##*/}${GEM_PATH-}"\n' > "${HOME}/.rubies/ruby-4.0.10/bin/gem"
+  chmod +x "${HOME}/.rubies/ruby-4.0.10/bin/gem"
+  export GEM_HOME="${HOME}/.gem/ruby/4.0.7" GEM_PATH=/old
+  _update_record_start "gems"
+  [ "$(cat "${_DOTFILES_RUN_TMPDIR}/pre_gems")" = "4.0.10 (1 < 2)" ]
+  [ "$(_update_gem_outdated)" = "4.0.10" ]
+}
+
 @test "git section: an unreadable checkout reads unavailable, not no changes" {
   export HOME="${BATS_TEST_TMPDIR}/home"
   mkdir -p "${HOME}/.tmux/plugins/tpm"
@@ -1903,9 +1915,9 @@ _unknown_result='updated; change list unavailable (snapshot failed)'
   [ "$(cat "${_DOTFILES_RUN_TMPDIR}/result_softwareupdate")" = "${_unknown_result}" ]
 }
 
-@test "gems: without _ruby_gem_path_prefix loaded the snapshot fails, never lists PATH's gem" {
+@test "gems: without _managed_gem loaded the snapshot fails, never lists PATH's gem" {
   export MOCK_GEM_LIST_OUTPUT="rake (13.0)"
-  unset -f _ruby_gem_path_prefix
+  unset -f _managed_gem
   _update_record_start "gems"
   [[ ! -e "${_DOTFILES_RUN_TMPDIR}/pre_gems" ]]
 }

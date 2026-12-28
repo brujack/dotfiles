@@ -69,11 +69,11 @@ _update_npm_list() {
 }
 
 # _update_gem_list -- `gem list` from the ruby update_gems updates. Fails when
-# _ruby_gem_path_prefix (lib/developer.sh) is not loaded, rather than listing
+# _managed_gem (lib/developer.sh) is not loaded, rather than listing
 # whatever gem PATH finds and reading "no changes".
 _update_gem_list() {
-  declare -f _ruby_gem_path_prefix > /dev/null || return 1
-  PATH="$(_ruby_gem_path_prefix)${PATH}" gem list
+  declare -f _managed_gem > /dev/null || return 1
+  _managed_gem list
 }
 
 # _update_join -- joins stdin's lines with ", ". `paste -sd', '` does not: it
@@ -120,8 +120,8 @@ _update_mas_outdated() {
 # nothing outdated here (gem outdated exits 0), but gem update has then already failed.
 _update_gem_outdated() {
   local _out
-  declare -f _ruby_gem_path_prefix > /dev/null || return 1
-  _out="$(PATH="$(_ruby_gem_path_prefix)${PATH}" gem outdated 2> /dev/null)" || return 1
+  declare -f _managed_gem > /dev/null || return 1
+  _out="$(_managed_gem outdated 2> /dev/null)" || return 1
   printf '%s\n' "${_out}" | sed -nE 's/^([^ ]+) \([^ ]+ < [^ ]+\)$/\1/p'
 }
 
