@@ -318,7 +318,8 @@ Each repo under active work has a session running `claude --remote-control` on `
   `laptop.yaml`, `reception.yaml`) with one tab per tmux session. `studio.yaml` also keeps the
   Studio's update tabs and its local working tabs (`ansible-local`, `ratna`,
   `codex-ai-config` and two `scratch` tabs). `reception.yaml` opens with
-  `update-reception`, `ansible-local`, `update-home`, `update-office` and `scratch`;
+  `update-reception`, `ansible-local`, `update-home`, `update-office`, `scratch` and `reception`
+  (a local Claude session with Remote Control on);
   `laptop.yaml` with `update-laptop` and `scratch`. `ansible-local` exports the ansible `ENV`
   (`home` on the Studio, `genexxe_centrepointe` on reception). None runs an update or `make`
   at launch.

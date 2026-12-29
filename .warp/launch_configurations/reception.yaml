@@ -28,6 +28,12 @@ windows:
       - title: scratch
         layout:
           cwd: /Users/bruce
+      # A Claude session on this Mac. Remote Control lets the sessions on claude message it.
+      - title: reception
+        layout:
+          cwd: /Users/bruce/git-repos/personal/dotfiles
+          commands:
+            - exec: claude --name reception --remote-control
       - title: etch-cli
         layout:
           cwd: /Users/bruce

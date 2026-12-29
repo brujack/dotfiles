@@ -214,15 +214,16 @@ PY
   [ "$(grep -cx 'scratch|/Users/bruce|' <<< "${rows}")" -eq 2 ]
 }
 
-@test "reception opens with its five local tabs, in order, before the session tabs" {
+@test "reception opens with its six local tabs, in order, before the session tabs" {
   python3 -c 'import yaml' 2>/dev/null || skip "PyYAML not installed"
   local expected
   expected="update-reception|/Users/bruce/git-repos/personal/dotfiles|git status
 ansible-local|/Users/bruce/git-repos/personal/terraform_ansible/ansible|export ENV=genexxe_centrepointe;git status
 update-home|/Users/bruce|ssh -t home
 update-office|/Users/bruce|ssh -t office
-scratch|/Users/bruce|"
-  [ "$(tab_rows "${WARP_DIR}/reception.yaml" | head -5)" = "${expected}" ]
+scratch|/Users/bruce|
+reception|/Users/bruce/git-repos/personal/dotfiles|claude --name reception --remote-control"
+  [ "$(tab_rows "${WARP_DIR}/reception.yaml" | head -6)" = "${expected}" ]
 }
 
 @test "laptop opens with update-laptop then scratch, before the session tabs" {
