@@ -126,6 +126,9 @@ KIND_SHA256_AMD64="aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8
 KIND_SHA256_ARM64="20022bee6cfcd5086cb7234d218e3454e6090022f2a8f55d1fa7fcf42c3867a2"
 # read by scripts/refresh-sha256-pins.sh and lib/linux_ubuntu.sh:_install_fetched_binary
 KIND_SHA256_FOR_VER="0.33.0"
+# Hold: do not bump packer or vagrant, even when check-versions reports a newer release, until
+# HashiCorp closes HCSEC-2026-64 (its CI was breached, and it advises against automated upgrades).
+# The same hold is in terraform_ansible's renovate.json; lift both together.
 # read by lib/linux_ubuntu.sh:_install_ubuntu_hashicorp, lib/workflows.sh:run_check_versions
 PACKER_VER="1.16.3"
 # read by lib/developer.sh:_ensure_pyenv_python, lib/developer.sh:setup_ansible, lib/developer.sh:recreate_python_venv, lib/helpers.sh:_doctor_check_versions, lib/workflows.sh:run_check_versions
@@ -187,6 +190,7 @@ TFSEC_SHA256_ARM64="7b872b0e8f398abebc21ab78f6c0535029ff649f0d18f0f3454a01bece30
 SESSION_MANAGER_PLUGIN_VER="1.2.936.0"
 SESSION_MANAGER_PLUGIN_SHA256_AMD64="f042771a760edf8397c05bcd163179b60016ef2c374cab8df3d9da91e5da6200"
 SESSION_MANAGER_PLUGIN_SHA256_ARM64="487b4480f4f15855f2fe92c83688e727adabd8eba13b89b7e919318cb3c6ca35"
+# Held with packer, see PACKER_VER.
 # read by lib/linux_ubuntu.sh:_install_ubuntu_hashicorp, lib/workflows.sh:run_check_versions
 VAGRANT_VER="2.4.9"
 # read by lib/linux_ubuntu.sh:_install_ubuntu_gui_tools
