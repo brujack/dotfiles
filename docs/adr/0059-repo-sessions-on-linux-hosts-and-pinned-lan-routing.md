@@ -75,6 +75,16 @@ restores its own sessions and resumes Claude. Rex config (`config/rex/init.lua`,
 half of this ADR is retired in PR2 by a new ADR (spec R13). Spec:
 [rex-session-backend](../superpowers/specs/2026-12-22-rex-session-backend-design.md).
 
+## Amendment (2026-12-29)
+
+`reception` gets a Remote Control session too, as a Warp tab that runs
+`claude --name reception --remote-control`. It is not a unit and is not in
+`config/repo-sessions.sh`: it runs only while the tab is open. Sessions on `claude` can message it
+for work on the centre's own network. The exposure is the one described under Consequences, now for
+a machine inside that network: whoever holds the claude.ai account can run commands there, and the
+shared Claude settings allow `ctx_execute` and `ctx_batch_execute` without a prompt. The operator
+accepted this on 2026-12-29.
+
 ## Related
 
 - Spec: [repo-session-management](../superpowers/specs/2026-11-19-repo-session-management-design.md)
