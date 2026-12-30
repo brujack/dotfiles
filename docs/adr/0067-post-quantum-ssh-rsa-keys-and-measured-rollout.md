@@ -67,6 +67,28 @@ only `workstation`, and only with a password, so a key is never left on the bast
 - The audit becomes the phase gate, so its exit codes are part of the contract: 2 for anything
   unmeasured, which takes precedence over 1 for any FAIL.
 
+## Amendment (2026-12-30): the work site's two keys
+
+Decision 3 names the Studio and `workstation` as anchors. Neither can reach the work site, so
+the keys of both its DNS servers were read from `reception`, a client there that already held
+their ed25519 host keys. For `bind-slave` (192.168.10.6) that key was unchanged since October,
+which is what spec decision 9 asks for.
+
+The site's `bind-master` (192.168.10.5, `work-bind-master` in `known_hosts_fleet`) was
+rebuilt on 2026-12-30, and no console was available to read its fingerprint. Its RSA host key
+was read from `reception` over a session checked only by an ed25519 key that `reception` had
+accepted on first use the same day.
+
+The operator accepted it: they built the server that day and attest to it, and `reception`,
+`office`, `home` and the site's `bind-slave` all saw the same RSA and ed25519 fingerprints.
+That rules out interception of one client. It does not rule out a device that already held the
+address before the first connection.
+
+So `bind-master`'s key is trusted by exception. That is not a new method, and decision 3 stands
+for every other key. When a console is attached,
+`ssh-keygen -lf /etc/ssh/ssh_host_rsa_key.pub` there must print
+`SHA256:SoOHYUVoWFzzhi0ko7KmP8R+Ui2bX3zGfXTzse0mm4A`. If it does not, revoke the pinned key.
+
 ## Related
 
 - Spec: [pq-ssh-dotfiles-design](../superpowers/specs/2026-12-11-pq-ssh-dotfiles-design.md)

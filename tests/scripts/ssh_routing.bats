@@ -29,7 +29,9 @@ plex-2 RSA SHA256:NtwWjTwANiiAfCVy5WawhoOo7K5P9C2CeuX61c5ut1k
 common-1 RSA SHA256:dzUV5HdL4GlpmhoQciV0cJB2AXU2Xokel/JgaPrZrk0
 prox-1 RSA SHA256:BmW6aeay80ltE4WvW4/bwwXCXNx83fpcZBcQWwJ/zmg
 prox-2 RSA SHA256:vuNiDWPlT/UBh3CYJfRDEIXD7KXipB7visvplwfLddA
-truenas RSA SHA256:n3iMIOKArwlNdne2YyBhQY2i6p8mXi7ktOMuw1JtFRI"
+truenas RSA SHA256:n3iMIOKArwlNdne2YyBhQY2i6p8mXi7ktOMuw1JtFRI
+work-bind-master RSA SHA256:SoOHYUVoWFzzhi0ko7KmP8R+Ui2bX3zGfXTzse0mm4A
+work-bind-slave RSA SHA256:389dEVxC7Dh/ZndOH2B+n8kF665dmgtVEUtFit/qyqA"
 # Hand-typed: every name clients use for each infrastructure server.
 INFRA_NAMES="nut nut.home.conecrazy.ca 192.168.51.25
 bastion bastion.home.conecrazy.ca 192.168.41.4 home-secure.conecrazy.ca
@@ -56,6 +58,12 @@ bind-slave ${SHARED_RETIRED}
 docker-server ${SHARED_RETIRED}
 downloads ${SHARED_RETIRED}
 plex-2 ${SHARED_RETIRED}"
+# Hand-typed: the work site's DNS servers. work-bind-master has two sets: its reinstalled
+# system's first keys, then its old installation's.
+WORK_NAMES="work-bind-master 192.168.10.5
+work-bind-slave 192.168.10.6"
+WORK_RETIRED_KEYS="work-bind-master 66x9W4jZUPDVbuoci/ZADGpmLYdmabvs32aC9fo2h+k Dwap0iFUtMQe1WHkphKAUwM+RoiQRA+VfkNSnc20PQU 8IHxaeaRLD2QjZvFMZXKVI2GvQnOaZfMmM67BCAGmvY uw4mMIbjJ2OQ/ydhG0G7VfFnkJkYxHGImDSfDu9vNAc EsTI8XnTdlOAx0OV2zRQMchRJIQw5KfpQPtGu/OjBBo 6xnPYzcHzcQFgJjRCgyyNp4T/L0kDMLCt5wOeWGF7bI
+work-bind-slave 9jSfEQEfjbLSjKbf5V1WX8TZi9iJMko8jo/eVPOpPW8 fXoyZa9nI7ap2YfD9TMl3+QdZLcwUOZwW/lgwjodKhM Ymp2iXI+VNq1+3YaVHNEpf3OyeObFGu2/Rl0UbNswvE"
 
 setup() {
   unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
@@ -399,8 +407,8 @@ fleet_ids() {
   command grep -v '^@' "${file}" > "${BATS_TEST_TMPDIR}/trusted"
   run ssh-keygen -lf "${BATS_TEST_TMPDIR}/trusted"
   [ "${status}" -eq 0 ]
-  [ "${#lines[@]}" -eq 19 ]
-  [ "$(printf '%s\n' "${output}" | awk '$4 == "(RSA)" && $1 == 4096' | wc -l)" -eq 18 ]
+  [ "${#lines[@]}" -eq 21 ]
+  [ "$(printf '%s\n' "${output}" | awk '$4 == "(RSA)" && $1 == 4096' | wc -l)" -eq 20 ]
   # GitHub's key is GitHub's to size: 3072 bits.
   [ "$(printf '%s\n' "${output}" | awk '$4 == "(RSA)" && $1 == 3072 { print $3 }')" = "github.com" ]
   [ "$(printf '%s\n' "${output}" | awk '{ split($3, n, ","); gsub(/[()]/, "", $4); print n[1], $4, $2 }' | LC_ALL=C sort)" = "$(printf '%s\n' "${FLEET_KEYS}" | LC_ALL=C sort)" ]
@@ -438,8 +446,9 @@ fleet_ids() {
 
 @test "known_hosts_fleet: every short host name has its full name on the same line" {
   local fleet="${REPO_ROOT}/.ssh/known_hosts_fleet" names short full n=0
+  # work-* names are HostKeyAlias values, not DNS names, so they have no full name.
   while read -r names; do
-    for short in $(printf '%s\n' "${names}" | tr ',' '\n' | command grep -vE '[.]|-home$'); do
+    for short in $(printf '%s\n' "${names}" | tr ',' '\n' | command grep -vE '[.]|-home$|^work-'); do
       # A non-default port is written [name]:port; its full name keeps the port.
       if [[ "${short}" =~ ^\[([^]]+)\]:([0-9]+)$ ]]; then
         full="[${BASH_REMATCH[1]}.home.conecrazy.ca]:${BASH_REMATCH[2]}"
@@ -471,11 +480,26 @@ fleet_ids() {
       [[ "${output}" == *$'\nhostkeyalias work-'"${name}"$'\n'* ]]
       [[ "${output}" == *$'\nuser bruce\n'* ]]
       [[ "${output}" == *$'\nidentitiesonly yes\n'* ]]
-      # No trusted or revoked key of a home server is listed under this name.
-      run ssh-keygen -F "work-${name}" -f "${REPO_ROOT}/.ssh/known_hosts_fleet"
-      [ "${status}" -ne 0 ]
+      [[ "${output}" == *$'\nhostkeyalgorithms rsa-sha2-512,rsa-sha2-256\n'* ]]
     done
   done
+}
+
+@test "the work DNS servers' bare addresses are pinned to RSA and offer fleet_rsa first" {
+  # ansible connects to them by address, which no HostKeyAlias or Match host rule covers.
+  local ip plat n=0
+  for ip in 192.168.10.5 192.168.10.6; do
+    for plat in Darwin Linux; do
+      [ "$(fleet_ids "${plat}" "${ip}")" = "fleet_rsa id_rsa home " ] || { printf 'identities: %s (%s)\n' "${ip}" "${plat}"; return 1; }
+      resolve "${plat}" "${ip}"
+      [ "${status}" -eq 0 ]
+      [[ "${output}" == *$'\nidentitiesonly yes\n'* ]]
+      [[ "${output}" == *$'\nhostkeyalgorithms rsa-sha2-512,rsa-sha2-256\n'* ]] || { printf 'not pinned: %s (%s)\n' "${ip}" "${plat}"; return 1; }
+      [[ "${output}" != *$'\nhostkeyalias '* ]]
+      n=$((n + 1))
+    done
+  done
+  [ "${n}" -eq 4 ]
 }
 
 @test "only the work Macs route bind-master and bind-slave, and never the home servers' full names" {
@@ -545,11 +569,28 @@ fingerprints() {
   [ "${n}" -eq 34 ]
 }
 
+@test "known_hosts_fleet: the work DNS servers trust their own key and revoke their own retired ones, by alias and by address" {
+  local names host name want gone n=0
+  while read -r names; do
+    host="${names%% *}"
+    want="$(printf '%s\n' "${FLEET_KEYS}" | awk -v h="${host}" '$1 == h { sub(/^SHA256:/, "", $3); print $3 }')"
+    gone="$(printf '%s\n' "${WORK_RETIRED_KEYS}" | awk -v h="${host}" '$1 == h { for (i = 2; i <= NF; i++) print $i }' | LC_ALL=C sort)"
+    [ -n "${want}" ]
+    [ -n "${gone}" ]
+    for name in ${names}; do
+      [ "$(known_bodies plain "${name}" | fingerprints)" = "${want}" ] || { printf 'wrong or missing key: %s\n' "${name}"; return 1; }
+      [ "$(known_bodies revoked "${name}" | fingerprints)" = "${gone}" ] || { printf 'revoked set differs: %s\n' "${name}"; return 1; }
+      n=$((n + 1))
+    done
+  done <<< "${WORK_NAMES}"
+  [ "${n}" -eq 4 ]
+}
+
 @test "known_hosts_fleet: no revoked key is also trusted for any name" {
   local file="${REPO_ROOT}/.ssh/known_hosts_fleet"
-  # 3 shared by the four cloned VMs, and 3 each for nut, bastion, bind-master, common-1, prox-1,
-  # prox-2 and truenas
-  [ "$(command grep -c '^@revoked ' "${file}")" -eq 24 ]
+  # 3 shared by the four cloned VMs, 3 each for nut, bastion, bind-master, common-1, prox-1,
+  # prox-2 and truenas, 6 for work-bind-master and 3 for work-bind-slave
+  [ "$(command grep -c '^@revoked ' "${file}")" -eq 33 ]
   run awk '/^#/ || !NF { next } $1 == "@revoked" { revoked[$4] = 1; next } { trusted[$3] = $1 }
     END { for (k in revoked) if (k in trusted) print trusted[k] }' "${file}"
   [ "${status}" -eq 0 ]
