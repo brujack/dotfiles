@@ -499,14 +499,15 @@ _assert_unmeasured() {
   [ "${output}" = "claude" ]
 }
 
-@test "default host strips home-1 to home, its wired name in the identity table" {
-  mkdir -p "${BATS_TEST_TMPDIR}/stub"
-  printf '#!/usr/bin/env bash\nprintf "home-1\\n"\n' > "${BATS_TEST_TMPDIR}/stub/hostname"
+@test "default host keeps a -1 name that the identity table lists alone" {
+  mkdir -p "${BATS_TEST_TMPDIR}/stub" "${BATS_TEST_TMPDIR}/repo/bin" "${BATS_TEST_TMPDIR}/repo/config"
+  printf '#!/usr/bin/env bash\nprintf "solo-1\\n"\n' > "${BATS_TEST_TMPDIR}/stub/hostname"
   chmod +x "${BATS_TEST_TMPDIR}/stub/hostname"
+  printf 'declare -A PROFILE_MAP=(\n  [solo-1]="mac_mini"\n)\n' > "${BATS_TEST_TMPDIR}/repo/config/profiles.sh"
   unset _AUDIT_HOST
-  PATH="${BATS_TEST_TMPDIR}/stub:${PATH}" run audit_host
+  PATH="${BATS_TEST_TMPDIR}/stub:${PATH}" _AUDIT_SELF_DIR="${BATS_TEST_TMPDIR}/repo/bin" run audit_host
   [ "${status}" -eq 0 ]
-  [ "${output}" = "home" ]
+  [ "${output}" = "solo-1" ]
 }
 
 @test "default host keeps a name with no -1 suffix" {
