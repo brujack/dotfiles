@@ -563,7 +563,7 @@ runs, the following vars are set:
 **A `-1` suffix on a hostname is that machine's wireless-interface name** — `hostname -s`
 returns it whenever the machine is off ethernet — and both spellings resolve to the same `PROFILE`/`HAS_*` set.
 
-- Give `workstation`, `cruncher` and `claude` one key: the criterion is one DHCP/DNS registration, and a `-1` key belongs only to a machine that connects both wired and wireless; `home-1` is a literal name with no separate `home` entry. → `dotfiles-conventions.md` § `CLAUDE.md budget: Profile single-key hostnames`
+- Give `workstation`, `cruncher` and `claude` one key: the criterion is one DHCP/DNS registration, and a `-1` key belongs only to a machine that connects both wired and wireless. → `dotfiles-conventions.md` § `CLAUDE.md budget: Profile single-key hostnames`
 
 An unmapped hostname resolves to `PROFILE=unknown` with zero `HAS_*` — that is a silent,
 well-formed answer, not an error, which is why `run_doctor` now checks for it explicitly

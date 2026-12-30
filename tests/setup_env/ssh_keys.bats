@@ -403,13 +403,20 @@ STUB
   [ "$output" = "box-11" ]
 }
 
-@test "ssh-keys host keeps home-1 through the production path (hostname -s, real table)" {
+@test "ssh-keys host keeps a -1 name that config/profiles.sh lists alone" {
   # No PROFILE_MAP is loaded here: detect_env keeps it function-local, so the
-  # name must come from config/profiles.sh itself.
-  unset _SSH_KEYS_HOST
-  hostname() { printf 'home-1\n'; }
-  run _ssh_keys_host
-  [ "$output" = "home-1" ]
+  # name must come from config/profiles.sh itself. No real machine has such a
+  # name, so the table is a fixture; without a readable table solo-1 is stripped.
+  # DOTFILES_REPO_ROOT is readonly in this shell, hence the fresh one.
+  mkdir -p "${BATS_TEST_TMPDIR}/repo/config"
+  printf 'declare -A PROFILE_MAP=(\n  [solo-1]="mac_mini"\n)\n' > "${BATS_TEST_TMPDIR}/repo/config/profiles.sh"
+  run env -u _SSH_KEYS_HOST -u DOTFILES_REPO_ROOT bash -c '
+    DOTFILES_REPO_ROOT="$2"
+    hostname() { printf "solo-1\n"; }
+    source "$1/lib/fleet_host_name.sh"; source "$1/lib/ssh_keys.sh"
+    _ssh_keys_host' _ "${REPO_ROOT}" "${BATS_TEST_TMPDIR}/repo"
+  [ "$status" -eq 0 ]
+  [ "$output" = "solo-1" ]
 }
 
 @test "ssh-keys host still strips a wifi twin through the production path" {

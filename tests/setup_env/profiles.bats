@@ -297,14 +297,25 @@ _profile_snapshot() {
   local -A wired_only=([workstation]=1 [cruncher]=1 [claude]=1)
   local k found=0
   for k in "${!PROFILE_MAP[@]}"; do
-    # Every existing "-1" key IS a wireless twin (home-1 included -- its
-    # suffix is part of the machine's actual name, not a twin marker, but it
-    # has no bare "home" counterpart to require one of, so skipping it here
-    # is a correct no-op rather than an evasion).
+    # A "-1" key is the wireless twin; the next test requires its wired key.
     [[ ${k} == *-1 ]] && continue
     [[ -n ${wired_only[${k}]:-} ]] && continue
     found=1
     [ "${PROFILE_MAP[${k}-1]:-MISSING}" = "${PROFILE_MAP[${k}]}" ]
+  done
+  [ "${found}" -eq 1 ]
+}
+
+# The mirror: a -1 key alone leaves the machine PROFILE=unknown when it reports
+# its wired name. home-1 stood alone here until 2026-12-30.
+@test "every wireless -1 PROFILE_MAP key has a wired key on the same profile and legacy variable" {
+  source "${REPO_ROOT}/config/profiles.sh"
+  local k found=0
+  for k in "${!PROFILE_MAP[@]}"; do
+    [[ ${k} == *-1 ]] || continue
+    found=1
+    [ "${PROFILE_MAP[${k%-1}]:-MISSING}" = "${PROFILE_MAP[${k}]}" ] || { printf 'no wired twin on the same profile: %s\n' "${k}"; return 1; }
+    [ "${PROFILE_LEGACY[${k%-1}]:-MISSING}" = "${PROFILE_LEGACY[${k}]}" ] || { printf 'legacy variable differs: %s\n' "${k}"; return 1; }
   done
   [ "${found}" -eq 1 ]
 }
@@ -426,7 +437,7 @@ _profile_snapshot() {
 # ── PROFILE_LEGACY map ────────────────────────────────────────────────────────
 # PROFILE_LEGACY maps every PROFILE_MAP hostname key directly to its legacy
 # identity variable name. It is hand-written rather than derived from
-# PROFILE_MAP's keys (e.g. strip "-1", uppercase) because home-1 -> HOMES
+# PROFILE_MAP's keys (e.g. strip "-1", uppercase) because home -> HOMES
 # breaks that derivation -- the mechanical result would be HOME, and
 # `export HOME=1` in a login shell repoints the user's home directory.
 
