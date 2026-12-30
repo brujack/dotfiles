@@ -84,8 +84,9 @@ The operator accepted it: they built the server that day and attest to it, and `
 That rules out interception of one client. It does not rule out a device that already held the
 address before the first connection.
 
-So `bind-master`'s key is trusted by exception. That is not a new method, and decision 3 stands
-for every other key. When a console is attached,
+So `reception` stands in for decision 3's anchors for both keys, and `bind-master`'s key is
+also an exception to spec decision 9, under which trust on first use is never the method.
+Neither is a new method: both decisions are otherwise unchanged. When a console is attached,
 `ssh-keygen -lf /etc/ssh/ssh_host_rsa_key.pub` there must print
 `SHA256:SoOHYUVoWFzzhi0ko7KmP8R+Ui2bX3zGfXTzse0mm4A`. If it does not, revoke the pinned key.
 
