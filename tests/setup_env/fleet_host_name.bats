@@ -68,9 +68,9 @@ EOF
   [ "${parsed}" = "${declared}" ]
 }
 
-@test "fleet name follows the real table: home-1 stays, wifi twins strip, wired names stay" {
+@test "fleet name follows the real table: wifi twins strip, wired names stay" {
   local pair want
-  for pair in home-1:home-1 laptop-1:laptop studio-1:studio ratna-1:ratna office-1:office \
+  for pair in home-1:home home:home laptop-1:laptop studio-1:studio ratna-1:ratna office-1:office \
     reception-1:reception claude:claude workstation:workstation cruncher:cruncher; do
     want="${pair#*:}"
     run fleet_registry_name "${pair%%:*}" "${REPO_ROOT}/config/profiles.sh"

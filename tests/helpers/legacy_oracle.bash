@@ -85,7 +85,7 @@ _legacy_oracle_expected_var() { # <hostname>
   reception | reception-1) printf 'RECEPTION' ;;
   ratna | ratna-1) printf 'RATNA' ;;
   office | office-1) printf 'OFFICE' ;;
-  home-1) printf 'HOMES' ;;
+  home | home-1) printf 'HOMES' ;;
   workstation) printf 'WORKSTATION' ;;
   claude) printf 'WORKSTATION' ;;
   cruncher) printf 'CRUNCHER' ;;

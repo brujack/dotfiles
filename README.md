@@ -345,7 +345,7 @@ Each repo under active work has a session running `claude --remote-control` on `
   without the pin can pick a revoked key that the server still serves, and is refused.
   On native Windows, `setup_windows.ps1 -setup` refreshes `known_hosts_fleet` but never an
   existing `~/.ssh/config`, so replace that file by hand to get the pin.
-- On the work Macs (reception, office, home-1) `ssh bind-master` and `ssh bind-slave` reach the
+- On the work Macs (reception, office, home) `ssh bind-master` and `ssh bind-slave` reach the
   work site's servers; everywhere else those names mean the home servers, whose full names
   are never rerouted. If ssh reports `no matching key exchange method found`, the server is too
   old for the post-quantum key exchange: until it is upgraded, add
@@ -517,8 +517,7 @@ silently, since `PROFILE=unknown` is a well-formed answer with no capabilities. 
 name is a second DHCP/DNS registration for a machine that **connects** on both a wired
 and a wireless interface — not a property of the hardware. A machine that only ever
 holds one DHCP/DNS registration takes a single key (`workstation`, `cruncher`, `claude` — `claude`'s wired side is a bond, so several NICs hold one registration between them), even
-if it has wireless hardware it never uses. `home-1` is the one exception where `-1` is
-part of the machine's name rather than an interface suffix.
+if it has wireless hardware it never uses.
 
 Then run `./setup_env.sh -t doctor`: it fails on an unmapped hostname and names it, so a
 missed row surfaces immediately rather than as a capability that quietly stopped applying.

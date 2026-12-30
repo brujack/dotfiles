@@ -461,7 +461,7 @@ fleet_ids() {
   for name in bind-master bind-slave; do
     [ "$(awk -v h="${name}" '/^(Host|Match) / { on = ($1 == "Match" && $3 == h) } on && $1 == "User" { print $2 }' "${CONFIG}")" = bruce ] || { printf 'no User bruce: %s\n' "${name}"; return 1; }
   done
-  for mac in reception reception-1 office office-1 home-1; do
+  for mac in reception reception-1 office office-1 home home-1; do
     for pair in "bind-master 192.168.10.5" "bind-slave 192.168.10.6"; do
       read -r name ip <<< "${pair}"
       export FAKE_HOSTNAME="${mac}"
@@ -480,7 +480,7 @@ fleet_ids() {
 
 @test "only the work Macs route bind-master and bind-slave, and never the home servers' full names" {
   local machine name
-  for machine in claude workstation studio studio-1 laptop laptop-1 ratna ratna-1 cruncher home home-10 myoffice office-2 reception-2; do
+  for machine in claude workstation studio studio-1 laptop laptop-1 ratna ratna-1 cruncher home-2 home-10 myoffice office-2 reception-2; do
     export FAKE_HOSTNAME="${machine}"
     for name in bind-master bind-slave; do
       resolve Darwin "${name}"

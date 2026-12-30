@@ -26,12 +26,9 @@
 # unconfigured, and its wired side is a bond, so several physical NICs register
 # once between them. A `-1` name is a second registration, so it appears only for
 # a machine that connects both ways.
-# `home-1` is the one exception to the suffix meaning "wireless": there the
-# `-1` is part of the machine's actual name, a naming mistake kept because a
-# `home-2` may follow.
 #
 # `reception` carries mac_workstation rather than mac_mini despite being the
-# same hardware class as `office`/`home-1`: it was a full-time dev box at
+# same hardware class as `office`/`home`: it was a full-time dev box at
 # work and still has the toolchain, though the work has moved to remote SSH.
 #
 # `ratna` carries mac_workstation because it was a home dev box for years
@@ -43,7 +40,7 @@ declare -A PROFILE_MAP=(
   [reception]="mac_workstation"   [reception-1]="mac_workstation"
   [ratna]="mac_workstation"       [ratna-1]="mac_workstation"
   [office]="mac_mini"             [office-1]="mac_mini"
-  [home-1]="mac_mini"
+  [home]="mac_mini"               [home-1]="mac_mini"
   [workstation]="linux_workstation"
   [claude]="linux_workstation"
   [cruncher]="wsl2_workstation"
@@ -60,7 +57,7 @@ declare -A PROFILE_CAPS=(
 # PROFILE_LEGACY maps every PROFILE_MAP hostname key to its legacy identity
 # variable name (LAPTOP, STUDIO, ...). Written out explicitly rather than
 # derived from the PROFILE_MAP keys (strip "-1", uppercase) because that
-# derivation breaks on home-1 -> HOMES: the mechanical result would be HOME,
+# derivation breaks on home -> HOMES: the mechanical result would be HOME,
 # and `export HOME=1` in a login shell repoints the user's home directory.
 declare -A PROFILE_LEGACY=(
   [laptop]="LAPTOP"          [laptop-1]="LAPTOP"
@@ -68,7 +65,7 @@ declare -A PROFILE_LEGACY=(
   [reception]="RECEPTION"    [reception-1]="RECEPTION"
   [ratna]="RATNA"            [ratna-1]="RATNA"
   [office]="OFFICE"          [office-1]="OFFICE"
-  [home-1]="HOMES"
+  [home]="HOMES"             [home-1]="HOMES"
   [workstation]="WORKSTATION"
   [claude]="WORKSTATION"
   [cruncher]="CRUNCHER"

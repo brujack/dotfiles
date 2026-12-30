@@ -22,7 +22,7 @@ fleet_profile_names() {
 
 # fleet_registry_name <host> <profiles-file>: <host> less a trailing -1 (the
 # wireless-interface name of the same machine), except when the table lists the
-# -1 name and not the bare one: home-1 is a literal hostname. An unreadable table
+# -1 name and not the bare one (no machine does today). An unreadable table
 # falls back to stripping, the rule before the table was consulted.
 fleet_registry_name() {
   local host="$1" table="$2" names
