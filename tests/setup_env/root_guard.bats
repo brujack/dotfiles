@@ -8,7 +8,7 @@ setup() {
   load_mocks
   # Inert failure mode: with brew missing, a setup or update run that gets past
   # the guard stops at the Homebrew check instead of starting real work. doctor
-  # skips that check; there the mocks and the suite's sentinel HOME contain it.
+  # skips that check, so its test also stubs ggshield, which calls the network.
   export MOCK_WHICH_MISSING=brew
   SETUP_ENV="${BATS_TEST_DIRNAME}/../../setup_env.sh"
 }
@@ -39,7 +39,7 @@ teardown() {
 @test "setup_env.sh -t doctor is refused as root too" {
   # doctor skips the Homebrew check, so without the guard it would run.
   export MOCK_ID_U=0
-  run bash "${SETUP_ENV}" -t doctor
+  GGSHIELD_BIN="${REPO_ROOT}/tests/stubs/ggshield-stub" run bash "${SETUP_ENV}" -t doctor
   [ "$status" -eq 1 ]
   [[ "$output" == *"must not run as root"* ]]
   [ "${#lines[@]}" -eq 2 ]
