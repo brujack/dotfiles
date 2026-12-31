@@ -2,6 +2,14 @@
 
 # Prerequisite check — runs only when executed directly (not sourced by tests)
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  # Root check first: under sudo everything below would write root-owned files
+  # into the operator's home. Steps that need root call sudo themselves.
+  if [[ "$(id -u)" == "0" ]]; then
+    printf "[ERROR] setup_env.sh must not run as root.\n" >&2
+    printf "        Re-run it as your own user, without sudo; it calls sudo where needed.\n" >&2
+    exit 1
+  fi
+
   _OS="$(uname -s)"
   _BASH_MAJOR="${_OVERRIDE_BASH_MAJOR:-${BASH_VERSINFO[0]:-0}}"
   _REQUIRES_BREW_PREREQ=1
