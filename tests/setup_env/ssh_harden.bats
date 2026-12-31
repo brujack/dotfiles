@@ -393,17 +393,6 @@ _sshd_out_camel() {
   [[ "$output" == *"--stage pin"* ]]
 }
 
-@test "ssh-harden users refuses while legacy keys exist" {
-  run run_ssh_harden
-  [ "$status" -eq 0 ]
-  : > "${_SSH_KEYS_REGISTRY}/legacy-shared.home.pub"
-  export SSH_HARDEN_STAGE=users
-  run run_ssh_harden
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"legacy"* ]]
-  [[ "$(cat "${DROPIN}")" != *PubkeyAcceptedAlgorithms* ]]
-}
-
 @test "ssh-harden users restores the drop-in on sshd -t failure" {
   run run_ssh_harden
   [ "$status" -eq 0 ]
@@ -769,17 +758,3 @@ EOF
   [[ "$(cat "${CALLS}")" == *"systemctl try-reload-or-restart ssh.service"* ]]
 }
 
-@test "ssh-harden users refuses on the default registry, which holds the legacy shared keys" {
-  run run_ssh_harden
-  [ "$status" -eq 0 ]
-  [ -f "${DROPIN}" ]
-  # DOTFILES_REPO_ROOT is readonly and already this checkout, so unsetting the seam
-  # exercises the production default ${DOTFILES_REPO_ROOT}/keys/ssh.
-  unset _SSH_KEYS_REGISTRY
-  [ -e "${DOTFILES_REPO_ROOT}/keys/ssh/legacy-shared.home.pub" ]
-  export SSH_HARDEN_STAGE=users
-  run run_ssh_harden
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"legacy shared keys still in the registry"* ]]
-  [[ "$(cat "${DROPIN}")" != *PubkeyAcceptedAlgorithms* ]]
-}

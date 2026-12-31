@@ -88,9 +88,7 @@ _authkeys_registry_lines() {
         _seen+="${_key}"$'\n'
         printf '%s\n' "${_line}"
     done < <(
-        printf '%s\n' "${_registry}"/*.fleet.pub \
-            "${_registry}/legacy-shared.home.pub" \
-            "${_registry}/legacy-shared.fleet-ed25519.pub" | LC_ALL=C sort -u
+        printf '%s\n' "${_registry}"/*.fleet.pub | LC_ALL=C sort -u
     )
     return 0
 }

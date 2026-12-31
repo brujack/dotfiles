@@ -292,18 +292,11 @@ _harden_stage_pin() {
 
 _harden_stage_users() {
     local _key="$1" _dropin="$2" _line='PubkeyAcceptedAlgorithms rsa-sha2-512,rsa-sha2-256'
-    local _registry="${_SSH_KEYS_REGISTRY:-${DOTFILES_REPO_ROOT}/keys/ssh}"
-    local _legacy _saved
+    local _saved
     if [[ ! -f "${_dropin}" ]]; then
         log_error "ssh-harden: ${_dropin} is missing; run --stage pin first"
         return 1
     fi
-    for _legacy in "${_registry}"/legacy-shared.*; do
-        if [[ -e "${_legacy}" ]]; then
-            log_error "ssh-harden: legacy shared keys still in the registry (${_legacy##*/}); retire them in phase 5 first"
-            return 1
-        fi
-    done
     _saved="$(mktemp)" || return 1
     # shellcheck disable=SC2024 # the redirect writes our own mktemp copy as the invoking user; only cat needs root
     if ! sudo cat "${_dropin}" > "${_saved}"; then

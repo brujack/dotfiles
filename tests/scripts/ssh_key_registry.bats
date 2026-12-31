@@ -1,10 +1,8 @@
 #!/usr/bin/env bats
 
-# keys/ssh holds public keys only. Three legacy shared keys predate the
-# post-quantum rollout and may stay weak; every other key must be RSA >= 4096
-# so a new weak key cannot slip into the registry unnoticed (R12).
-
-LEGACY_FILES=(legacy-shared.home.pub legacy-shared.fleet-ed25519.pub legacy-shared.github.pub)
+# keys/ssh holds public keys only, and every one must be RSA >= 4096, so a weak
+# key cannot slip into the registry unnoticed (R12). The shared keys that predate
+# the per-machine ones are retired and must not come back (V7).
 
 setup() {
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
@@ -13,7 +11,7 @@ setup() {
 
 # registry_failures <dir>: print one line per violation, return 1 if any.
 registry_failures() {
-  local dir="${1}" f name legacy line bits type found=0 l
+  local dir="${1}" f name line bits type found=0
   for f in "${dir}"/*.pub; do
     [[ -e "${f}" ]] || continue
     name="${f##*/}"
@@ -29,16 +27,11 @@ registry_failures() {
       found=1
       continue
     fi
-    legacy=0
-    for l in "${LEGACY_FILES[@]}"; do
-      [[ "${name}" == "${l}" ]] && legacy=1
-    done
-    [[ "${legacy}" -eq 1 ]] && continue
     bits="${line%% *}"
     type="${line##* (}"
     type="${type%)}"
     if [[ "${type}" != "RSA" || "${bits}" -lt 4096 ]]; then
-      printf 'weak non-legacy key: %s (%s %s)\n' "${name}" "${bits}" "${type}"
+      printf 'weak key: %s (%s %s)\n' "${name}" "${bits}" "${type}"
       found=1
     fi
   done
@@ -51,14 +44,16 @@ registry_failures() {
   [[ -z "${output}" ]]
 }
 
-@test "registry: all three legacy files exist and parse" {
-  local l
-  for l in "${LEGACY_FILES[@]}"; do
-    ssh-keygen -lf "${REPO_ROOT}/keys/ssh/${l}" >/dev/null
+@test "registry: no shared key file remains" {
+  local f
+  for f in "${REPO_ROOT}"/keys/ssh/legacy-shared.*; do
+    [[ ! -e "${f}" ]] || { printf 'still there: %s\n' "${f##*/}"; return 1; }
   done
+  # The glob above proves nothing if the directory moved.
+  [[ -f "${REPO_ROOT}/keys/ssh/claude.fleet.pub" ]]
 }
 
-@test "registry rejects a non-legacy ed25519 key" {
+@test "registry rejects an ed25519 key" {
   mkdir -p "${BATS_TEST_TMPDIR}/ed"
   ssh-keygen -q -t ed25519 -N '' -f "${BATS_TEST_TMPDIR}/ed/k"
   mv "${BATS_TEST_TMPDIR}/ed/k.pub" "${BATS_TEST_TMPDIR}/ed/x.fleet.pub"

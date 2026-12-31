@@ -1047,7 +1047,7 @@ EOF
 # Seven per-host arms (RATNA/LAPTOP/STUDIO/RECEPTION/OFFICE/HOMES on macOS,
 # WORKSTATION||CRUNCHER vs. everything else on Linux) collapsed to a
 # capability test plus one shared key list. All six mac arms loaded the same
-# four keys (id_rsa, home, github, gitlab); the Linux split was just "a known
+# keys; the Linux split was just "a known
 # dev profile or not", which HAS_DEVTOOLS now expresses directly against
 # config/profiles.sh's table (today: only linux_workstation/wsl2_workstation
 # -- i.e. WORKSTATION/CRUNCHER -- carry it). These tests assert on the calls
@@ -1079,7 +1079,7 @@ EOF
   local _calls
   _calls="$(cat "${_tmp_dir}/calls" 2>/dev/null)"
   rm -rf "${_tmp_dir}"
-  [ "${_calls}" = "--eval --ignore-missing github id_rsa" ]
+  [ "${_calls}" = "--eval --ignore-missing github_rsa fleet_rsa" ]
 }
 
 @test "5_general.zsh keychain loads the github and fleet keys in one call on a Linux dev profile" {
@@ -1103,7 +1103,7 @@ EOF
   local _calls
   _calls="$(cat "${_tmp_dir}/calls" 2>/dev/null)"
   rm -rf "${_tmp_dir}"
-  [ "${_calls}" = "--eval --ignore-missing github id_rsa" ]
+  [ "${_calls}" = "--eval --ignore-missing github_rsa fleet_rsa" ]
 }
 
 @test "5_general.zsh keychain loads only the fleet key on a Linux non-dev host" {
@@ -1122,7 +1122,7 @@ EOF
   local _calls
   _calls="$(cat "${_tmp_dir}/calls" 2>/dev/null)"
   rm -rf "${_tmp_dir}"
-  [ "${_calls}" = "--eval --ignore-missing id_rsa" ]
+  [ "${_calls}" = "--eval --ignore-missing fleet_rsa" ]
 }
 
 # ── 5_general.zsh keychain scope (rex-restart R27) ───────────────────────────
@@ -1185,7 +1185,7 @@ _scope_run() { # <dir> <sysrun path> [OS setup]
   _scope_stubs "${_d}" run
   _scope_run "${_d}" "${_d}/mock_sysrun"
   [ "$(cat "${_d}/sr_calls")" = "--user --scope --quiet --collect -- true
---user --scope --quiet --collect -- ${_d}/mock_keychain --eval --ignore-missing id_rsa" ]
+--user --scope --quiet --collect -- ${_d}/mock_keychain --eval --ignore-missing fleet_rsa" ]
   [ "$(wc -l < "${_d}/kc_calls" | tr -d ' ')" = "1" ]
   [ "$(printf '%s\n' "$output" | tail -1)" = "SOCK=/x" ]
 }
@@ -1196,7 +1196,7 @@ _scope_run() { # <dir> <sysrun path> [OS setup]
   _scope_stubs "${_d}" run
   _scope_run "${_d}" "/nonexistent/systemd-run"
   [ "$(wc -l < "${_d}/sr_calls" | tr -d ' ')" = "0" ]
-  [ "$(cat "${_d}/kc_calls")" = "--eval --ignore-missing id_rsa" ]
+  [ "$(cat "${_d}/kc_calls")" = "--eval --ignore-missing fleet_rsa" ]
   [ "$(printf '%s\n' "$output" | tail -1)" = "SOCK=/x" ]
 }
 
@@ -1206,7 +1206,7 @@ _scope_run() { # <dir> <sysrun path> [OS setup]
   _scope_stubs "${_d}" fail
   _scope_run "${_d}" "${_d}/mock_sysrun"
   [ "$(cat "${_d}/sr_calls")" = "--user --scope --quiet --collect -- true" ]
-  [ "$(cat "${_d}/kc_calls")" = "--eval --ignore-missing id_rsa" ]
+  [ "$(cat "${_d}/kc_calls")" = "--eval --ignore-missing fleet_rsa" ]
   [ "$(printf '%s\n' "$output" | tail -1)" = "SOCK=/x" ]
 }
 
@@ -1227,7 +1227,7 @@ _scope_run() { # <dir> <sysrun path> [OS setup]
   _scope_stubs "${_d}" run
   _scope_run "${_d}" "${_d}/mock_sysrun" "export MACOS=1"
   [ "$(wc -l < "${_d}/sr_calls" | tr -d ' ')" = "0" ]
-  [ "$(cat "${_d}/kc_calls")" = "--eval --ignore-missing github id_rsa" ]
+  [ "$(cat "${_d}/kc_calls")" = "--eval --ignore-missing github_rsa fleet_rsa" ]
   [ "$(printf '%s\n' "$output" | tail -1)" = "SOCK=/x" ]
 }
 
@@ -1254,7 +1254,7 @@ _scope_run() { # <dir> <sysrun path> [OS setup]
   local _calls
   _calls="$(cat "${_tmp_dir}/calls" 2>/dev/null)"
   rm -rf "${_tmp_dir}"
-  [ "${_calls}" = "--eval --ignore-missing github id_rsa" ]
+  [ "${_calls}" = "--eval --ignore-missing github_rsa fleet_rsa" ]
 }
 
 # Third behaviour change, beyond the collapse and the home-1 typo drop: the
@@ -1290,229 +1290,60 @@ _scope_run() { # <dir> <sysrun path> [OS setup]
   [ "${_calls}" = "1" ]
 }
 
-# ── 5_general.zsh keychain: new keys, legacy fallback, legacy removal ────────
-#
-# Post-quantum ssh rollout. The stub records its args and prints an
-# SSH_AUTH_SOCK export pointing at a real throwaway ssh-agent, so the sourced
-# file's own `ssh-add` calls talk to that agent and never the operator's.
+# ── 5_general.zsh keychain: this machine's own keys only ─────────────────────
 
-_kc_agent_start() { # <dir> — sets _KC_SOCK and _KC_AGENT_PID, creates <dir>/ssh
-  _KC_SOCK="${1}/agent.sock"
-  mkdir -p "${1}/ssh"
-  _KC_AGENT_PID="$(ssh-agent -a "${_KC_SOCK}" | sed -n 's/^SSH_AGENT_PID=\([0-9]*\);.*/\1/p')"
-  [ -n "${_KC_AGENT_PID}" ]
-}
-
-_kc_stub() { # <dir> — recording stub whose eval output exports the throwaway socket
+_kc_stub() { # <dir>: recording stub that prints nothing to eval
+  mkdir -p "${1}/.ssh"
   cat > "${1}/mock_keychain" << EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "${1}/calls"
-printf 'export SSH_AUTH_SOCK=%s\n' "${_KC_SOCK}"
 EOF
   chmod +x "${1}/mock_keychain"
   : > "${1}/calls"
 }
 
-_kc_genkey() { # <dir> <name> — writes <dir>/ssh/<name> and <name>.pub
-  ssh-keygen -q -t ed25519 -N '' -f "${1}/ssh/${2}" -C "${2}" > /dev/null
-}
-
-_kc_source() { # <dir> <env-lines> — interactive source against the fixture
-  run env -u SSH_AUTH_SOCK zsh -f -i -c "
+_kc_source() { # <dir> <env-lines>: interactive source with <dir> as HOME
+  run env -u SSH_AUTH_SOCK HOME="${1}" zsh -f -i -c "
     unset MACOS LINUX HAS_DEVTOOLS
     ${2}
-    export _OVERRIDE_SSH_DIR='${1}/ssh'
     export _OVERRIDE_KEYCHAIN_BIN='${1}/mock_keychain'
     source '${ZSHRC_D}/5_general.zsh' 2>/dev/null
-    ssh-add -L 2>/dev/null | wc -l
   " < /dev/null
-}
-
-teardown() {
-  # Stop only the agent this test started, by its own PID.
-  if [ -n "${_KC_AGENT_PID:-}" ]; then
-    kill "${_KC_AGENT_PID}" 2> /dev/null
-  fi
-  return 0
 }
 
 @test "5_general.zsh keychain loads new keys when present" {
   local _d="${BATS_TEST_TMPDIR}/kc"
   mkdir -p "${_d}"
-  _kc_agent_start "${_d}"
   _kc_stub "${_d}"
-  _kc_genkey "${_d}" github_rsa
-  _kc_genkey "${_d}" fleet_rsa
+  : > "${_d}/.ssh/github_rsa"
+  : > "${_d}/.ssh/fleet_rsa"
   _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
   [ "$(cat "${_d}/calls")" = "--eval --ignore-missing github_rsa fleet_rsa" ]
 }
 
-@test "5_general.zsh keychain falls back to legacy" {
-  local _d="${BATS_TEST_TMPDIR}/kc"
+@test "5_general.zsh keychain never falls back to the retired shared keys" {
+  local _d="${BATS_TEST_TMPDIR}/kc" _k
   mkdir -p "${_d}"
-  _kc_agent_start "${_d}"
   _kc_stub "${_d}"
+  for _k in github id_rsa home gitlab; do : > "${_d}/.ssh/${_k}"; done
   _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
-  [ "$(cat "${_d}/calls")" = "--eval --ignore-missing github id_rsa" ]
+  # --ignore-missing makes keychain skip a new key this host does not have yet.
+  [ "$(cat "${_d}/calls")" = "--eval --ignore-missing github_rsa fleet_rsa" ]
 }
 
 @test "5_general.zsh keychain non-devtools linux fleet only" {
   local _d="${BATS_TEST_TMPDIR}/kc"
   mkdir -p "${_d}"
-  _kc_agent_start "${_d}"
   _kc_stub "${_d}"
-  _kc_genkey "${_d}" fleet_rsa
-  _kc_genkey "${_d}" github_rsa
+  : > "${_d}/.ssh/fleet_rsa"
+  : > "${_d}/.ssh/github_rsa"
   _kc_source "${_d}" "export LINUX=1"
   [ "$(cat "${_d}/calls")" = "--eval --ignore-missing fleet_rsa" ]
-}
-
-@test "5_general.zsh keychain removes a loaded legacy key" {
-  local _d="${BATS_TEST_TMPDIR}/kc"
-  mkdir -p "${_d}"
-  _kc_agent_start "${_d}"
-  _kc_stub "${_d}"
-  _kc_genkey "${_d}" id_rsa
-  _kc_genkey "${_d}" fleet_rsa
-  _kc_genkey "${_d}" gitlab
-  _kc_genkey "${_d}" github
-  _kc_genkey "${_d}" home
-  # id_rsa and home (fleet_rsa exists) and gitlab (always) go; github stays
-  # because github_rsa does not exist.
-  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/id_rsa" "${_d}/ssh/gitlab" "${_d}/ssh/github" "${_d}/ssh/home" 2> /dev/null
-  [ "$(SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L | wc -l | tr -d ' ')" = "4" ]
-  _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
-  [ "$(printf '%s\n' "$output" | tail -1 | tr -d ' ')" = "1" ]
-  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L > "${_d}/remaining"
-  [ "$(command grep -c ' gitlab$' "${_d}/remaining")" = "0" ]
-  [ "$(command grep -c ' id_rsa$' "${_d}/remaining")" = "0" ]
-  [ "$(command grep -c ' home$' "${_d}/remaining")" = "0" ]
-  command grep -q ' github$' "${_d}/remaining"
-}
-
-@test "5_general.zsh keychain keeps a loaded home key when there is no fleet key" {
-  local _d="${BATS_TEST_TMPDIR}/kc"
-  mkdir -p "${_d}"
-  _kc_agent_start "${_d}"
-  _kc_stub "${_d}"
-  # id_rsa is there, as on any host without a fleet key: only fleet_rsa replaces home.
-  _kc_genkey "${_d}" id_rsa
-  _kc_genkey "${_d}" home
-  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/home" 2> /dev/null
-  _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
-  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L > "${_d}/remaining"
-  command grep -q ' home$' "${_d}/remaining"
-}
-
-@test "5_general.zsh keychain removes a loaded legacy github key once github_rsa exists" {
-  local _d="${BATS_TEST_TMPDIR}/kc"
-  mkdir -p "${_d}"
-  _kc_agent_start "${_d}"
-  _kc_stub "${_d}"
-  _kc_genkey "${_d}" github
-  _kc_genkey "${_d}" github_rsa
-  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/github" "${_d}/ssh/github_rsa" 2> /dev/null
-  _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
-  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L > "${_d}/remaining"
-  [ "$(command grep -c ' github$' "${_d}/remaining")" = "0" ]
-  command grep -q ' github_rsa$' "${_d}/remaining"
-}
-
-@test "5_general.zsh keychain never removes a key it just loaded" {
-  local _d="${BATS_TEST_TMPDIR}/kc"
-  mkdir -p "${_d}"
-  _kc_agent_start "${_d}"
-  _kc_stub "${_d}"
-  _kc_genkey "${_d}" fleet_rsa
-  # A stale id_rsa.pub that is a copy of the new key's.
-  cp "${_d}/ssh/fleet_rsa.pub" "${_d}/ssh/id_rsa.pub"
-  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/fleet_rsa" 2> /dev/null
-  _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
-  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L > "${_d}/remaining"
-  [ "$(command grep -c ' fleet_rsa$' "${_d}/remaining")" = "1" ]
-}
-
-@test "5_general.zsh keychain keeps a legacy key whose pub copies a loaded key" {
-  local _d="${BATS_TEST_TMPDIR}/kc"
-  mkdir -p "${_d}"
-  _kc_agent_start "${_d}"
-  _kc_stub "${_d}"
-  _kc_genkey "${_d}" github
-  cp "${_d}/ssh/github.pub" "${_d}/ssh/gitlab.pub"
-  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/github" 2> /dev/null
-  _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
-  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L > "${_d}/remaining"
-  [ "$(command grep -c ' github$' "${_d}/remaining")" = "1" ]
-}
-
-@test "5_general.zsh keychain silent when nothing to remove" {
-  local _d="${BATS_TEST_TMPDIR}/kc"
-  mkdir -p "${_d}"
-  _kc_agent_start "${_d}"
-  _kc_stub "${_d}"
-  _kc_genkey "${_d}" id_rsa
-  _kc_genkey "${_d}" fleet_rsa
-  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/id_rsa" 2> /dev/null
-  _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
-  # Second source: the legacy key is already gone. Do not assert on the whole
-  # output (a Mac with Docker Desktop prints an unrelated `compdef` error from
-  # 5_general.zsh); record every ssh-add call through a PATH shim instead.
-  local _real_add
-  _real_add="$(command -v ssh-add)"
-  mkdir -p "${_d}/shim"
-  cat > "${_d}/shim/ssh-add" << EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$*" >> "${_d}/add_calls"
-exec "${_real_add}" "\$@"
-EOF
-  chmod +x "${_d}/shim/ssh-add"
-  : > "${_d}/add_calls"
-  run env -u SSH_AUTH_SOCK zsh -f -i -c "
-    unset MACOS LINUX HAS_DEVTOOLS
-    export LINUX=1; export HAS_DEVTOOLS=1
-    export PATH='${_d}/shim':\"\${PATH}\"
-    export _OVERRIDE_SSH_DIR='${_d}/ssh'
-    export _OVERRIDE_KEYCHAIN_BIN='${_d}/mock_keychain'
-    source '${ZSHRC_D}/5_general.zsh'
-  " < /dev/null
-  [ "${status}" -eq 0 ]
-  # The shim was reached (the -L probe ran), and no removal was attempted.
-  command grep -qxF -- '-L' "${_d}/add_calls"
-  [ "$(command grep -c -- '-d' "${_d}/add_calls")" = "0" ]
-  [ "$(printf '%s\n' "${output}" | command grep -ciE 'identity removed|ssh-add|no identities|could not remove')" = "0" ]
-}
-
-@test "5_general.zsh keychain non-devtools linux keeps a loaded legacy github key" {
-  local _d="${BATS_TEST_TMPDIR}/kc"
-  mkdir -p "${_d}"
-  _kc_agent_start "${_d}"
-  _kc_stub "${_d}"
-  _kc_genkey "${_d}" github
-  _kc_genkey "${_d}" fleet_rsa
-  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add "${_d}/ssh/github" 2> /dev/null
-  # No HAS_DEVTOOLS: github_rsa is neither wanted nor present, so the legacy
-  # github key is the only one this host has and must stay loaded.
-  _kc_source "${_d}" "export LINUX=1"
-  SSH_AUTH_SOCK="${_KC_SOCK}" ssh-add -L > "${_d}/remaining"
-  command grep -q ' github$' "${_d}/remaining"
-}
-
-@test "5_general.zsh keychain never loads gitlab or home" {
-  local _d="${BATS_TEST_TMPDIR}/kc"
-  mkdir -p "${_d}"
-  _kc_agent_start "${_d}"
-  _kc_stub "${_d}"
-  _kc_genkey "${_d}" gitlab
-  _kc_genkey "${_d}" home
-  _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
-  [ "$(command grep -c gitlab "${_d}/calls")" = "0" ]
-  [ "$(command grep -cw home "${_d}/calls")" = "0" ]
 }
 
 @test "5_general.zsh keychain single call" {
   local _d="${BATS_TEST_TMPDIR}/kc"
   mkdir -p "${_d}"
-  _kc_agent_start "${_d}"
   _kc_stub "${_d}"
   _kc_source "${_d}" "export LINUX=1; export HAS_DEVTOOLS=1"
   [ "$(wc -l < "${_d}/calls" | tr -d ' ')" = "1" ]
@@ -1549,7 +1380,7 @@ EOF
   local _calls
   _calls="$(cat "${_tmp_dir}/calls" 2>/dev/null)"
   rm -rf "${_tmp_dir}"
-  [ "${_calls}" = "--eval --ignore-missing github id_rsa" ]
+  [ "${_calls}" = "--eval --ignore-missing github_rsa fleet_rsa" ]
 }
 
 @test "5_general.zsh keychain binary resolves via the Intel prefix when only that exists" {
@@ -1571,7 +1402,7 @@ EOF
   local _calls
   _calls="$(cat "${_tmp_dir}/calls" 2>/dev/null)"
   rm -rf "${_tmp_dir}"
-  [ "${_calls}" = "--eval --ignore-missing github id_rsa" ]
+  [ "${_calls}" = "--eval --ignore-missing github_rsa fleet_rsa" ]
 }
 
 @test "5_general.zsh keychain makes no call when neither homebrew prefix is present" {

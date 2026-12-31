@@ -159,7 +159,7 @@ config_literals() {
     [[ "${output}" == *$'\nhostname '"${ip}"$'\n'* ]]
     [[ "${output}" == *$'\nhostkeyalias '"${alias}"$'\n'* ]]
     [[ "${output}" == *$'\nuser bruce\n'* ]]
-    [[ "${output}" == *$'\nidentityfile '*'/.ssh/home'$'\n'* ]]
+    [[ "${output}" == *$'\nidentityfile '*'/.ssh/fleet_rsa'$'\n'* ]]
     [[ "${output}" != *proxyjump* ]]
   done
 }
@@ -171,20 +171,42 @@ fleet_ids() {
   printf '%s\n' "${output}" | awk '$1 == "identityfile" {sub(".*/", "", $2); printf "%s ", $2}'
 }
 
-@test "fleet blocks identities order" {
-  # claude trusts only id_rsa, and with any IdentityFile set ssh no longer tries
-  # id_rsa by itself when no agent holds it; fleet_rsa is offered first.
+@test "fleet blocks offer only fleet_rsa" {
   local plat host
   for plat in Darwin Linux; do
     for host in 192.168.51.10 box.home.conecrazy.ca box-home; do
-      [ "$(fleet_ids "${plat}" "${host}")" = "fleet_rsa id_rsa home " ]
+      [ "$(fleet_ids "${plat}" "${host}")" = "fleet_rsa " ]
     done
   done
   for plat in Darwin Linux; do
     for host in claude workstation; do
-      [ "$(fleet_ids "${plat}" "${host}")" = "fleet_rsa id_rsa home " ]
+      [ "$(fleet_ids "${plat}" "${host}")" = "fleet_rsa " ]
     done
   done
+}
+
+@test "claude and workstation offer fleet_rsa as bruce where uname does not exist" {
+  # Win32-OpenSSH runs a Match exec through cmd.exe, which has no uname.
+  printf '#!/bin/sh\nexit 127\n' > "${BATS_TEST_TMPDIR}/bin/uname"
+  local host
+  for host in claude workstation; do
+    [ "$(fleet_ids Windows "${host}")" = "fleet_rsa " ]
+    resolve Windows "${host}"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *$'\nuser bruce\n'* ]]
+    [[ "${output}" == *$'\nidentitiesonly yes\n'* ]]
+    [[ "${output}" == *$'\nhostname '"${host}"$'\n'* ]]
+  done
+}
+
+@test "no block names a retired shared key, and github.com offers only github_rsa" {
+  local plat
+  for plat in Darwin Linux; do
+    [ "$(fleet_ids "${plat}" github.com)" = "github_rsa " ]
+  done
+  run awk 'tolower($1) == "identityfile" { print $2 }' "${CONFIG}"
+  [ "${status}" -eq 0 ]
+  [ "$(printf '%s\n' "${output}" | LC_ALL=C sort -u)" = $'~/.ssh/fleet_rsa\n~/.ssh/github_rsa' ]
 }
 
 @test "identitiesonly yes on listed blocks" {
@@ -474,7 +496,7 @@ fleet_ids() {
     for pair in "bind-master 192.168.10.5" "bind-slave 192.168.10.6"; do
       read -r name ip <<< "${pair}"
       export FAKE_HOSTNAME="${mac}"
-      [ "$(fleet_ids Darwin "${name}")" = "fleet_rsa id_rsa home " ] || { printf 'identities: %s on %s\n' "${name}" "${mac}"; return 1; }
+      [ "$(fleet_ids Darwin "${name}")" = "fleet_rsa " ] || { printf 'identities: %s on %s\n' "${name}" "${mac}"; return 1; }
       resolve Darwin "${name}"
       [[ "${output}" == *$'\nhostname '"${ip}"$'\n'* ]] || { printf 'address: %s on %s\n' "${name}" "${mac}"; return 1; }
       [[ "${output}" == *$'\nhostkeyalias work-'"${name}"$'\n'* ]]
@@ -490,7 +512,7 @@ fleet_ids() {
   local ip plat n=0
   for ip in 192.168.10.5 192.168.10.6; do
     for plat in Darwin Linux; do
-      [ "$(fleet_ids "${plat}" "${ip}")" = "fleet_rsa id_rsa home " ] || { printf 'identities: %s (%s)\n' "${ip}" "${plat}"; return 1; }
+      [ "$(fleet_ids "${plat}" "${ip}")" = "fleet_rsa " ] || { printf 'identities: %s (%s)\n' "${ip}" "${plat}"; return 1; }
       resolve "${plat}" "${ip}"
       [ "${status}" -eq 0 ]
       [[ "${output}" == *$'\nidentitiesonly yes\n'* ]]
@@ -544,7 +566,7 @@ fingerprints() {
     for name in ${names}; do
       [ "$(known_bodies plain "${name}" | fingerprints)" = "${want}" ] || { printf 'wrong or missing key: %s\n' "${name}"; return 1; }
       for plat in Darwin Linux; do
-        [ "$(fleet_ids "${plat}" "${name}")" = "fleet_rsa id_rsa home " ] || { printf 'identities: %s (%s)\n' "${name}" "${plat}"; return 1; }
+        [ "$(fleet_ids "${plat}" "${name}")" = "fleet_rsa " ] || { printf 'identities: %s (%s)\n' "${name}" "${plat}"; return 1; }
         resolve "${plat}" "${name}"
         [[ "${output}" == *$'\nidentitiesonly yes\n'* ]]
         [[ "${output}" == *$'\nhostkeyalgorithms rsa-sha2-512,rsa-sha2-256\n'* ]] || { printf 'not pinned: %s (%s)\n' "${name}" "${plat}"; return 1; }
@@ -609,7 +631,7 @@ other_fleet_names() {
   for host in $(other_fleet_names); do
     n=$((n + 1))
     for plat in Darwin Linux; do
-      [ "$(fleet_ids "${plat}" "${host}")" = "fleet_rsa id_rsa home " ]
+      [ "$(fleet_ids "${plat}" "${host}")" = "fleet_rsa " ]
       resolve "${plat}" "${host}"
       [[ "${output}" == *$'\nidentitiesonly yes\n'* ]]
       [[ "${output}" == *$'\nhostname '"${host}"$'\n'* ]]

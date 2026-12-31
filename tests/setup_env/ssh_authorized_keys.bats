@@ -55,9 +55,6 @@ EOF
   _gen alpha.fleet
   _gen beta.fleet
   _gen alpha.github
-  cp "${BATS_TEST_DIRNAME}/../../keys/ssh/legacy-shared.home.pub" "${_SSH_KEYS_REGISTRY}/"
-  cp "${BATS_TEST_DIRNAME}/../../keys/ssh/legacy-shared.fleet-ed25519.pub" "${_SSH_KEYS_REGISTRY}/"
-  cp "${BATS_TEST_DIRNAME}/../../keys/ssh/legacy-shared.github.pub" "${_SSH_KEYS_REGISTRY}/"
 }
 
 _mode() {
@@ -79,20 +76,22 @@ _fp() {
   ssh-keygen -lf "$1" | awk '{print $2}'
 }
 
-@test "authorized-keys renders registry fleet and legacy keys" {
+@test "authorized-keys renders only the registry's fleet keys" {
+  # A shared-key file left in an old checkout must not be rendered again.
+  local f
+  for f in home fleet-ed25519; do
+    ssh-keygen -q -t ed25519 -N '' -C "${f}" -f "${BATS_TEST_TMPDIR}/old-${f}"
+    mv "${BATS_TEST_TMPDIR}/old-${f}.pub" "${_SSH_KEYS_REGISTRY}/legacy-shared.${f}.pub"
+  done
   run run_authorized_keys
   [ "${status}" -eq 0 ]
-  [ "$(wc -l < "$(_ak)")" -eq 4 ]
-  for f in alpha.fleet beta.fleet legacy-shared.home legacy-shared.fleet-ed25519; do
-    grep -qxF "$(head -n 1 "${_SSH_KEYS_REGISTRY}/${f}.pub")" "$(_ak)"
-  done
+  [ "$(cat "$(_ak)")" = "$(for f in alpha beta; do head -n 1 "${_SSH_KEYS_REGISTRY}/${f}.fleet.pub"; done)" ]
 }
 
-@test "authorized-keys ignores github and legacy github pubs" {
+@test "authorized-keys ignores github pubs" {
   run run_authorized_keys
   [ "${status}" -eq 0 ]
   if grep -qF "$(awk '{print $2}' "${_SSH_KEYS_REGISTRY}/alpha.github.pub")" "$(_ak)"; then false; fi
-  if grep -qF "$(awk '{print $2}' "${_SSH_KEYS_REGISTRY}/legacy-shared.github.pub")" "$(_ak)"; then false; fi
 }
 
 @test "authorized-keys mode 600 regular file" {
@@ -181,7 +180,7 @@ _fp() {
   run run_authorized_keys
   [ "${status}" -eq 0 ]
   if grep -qF "$(awk '{print $2}' "${_SSH_KEYS_REGISTRY}/stray.pub")" "$(_ak)"; then false; fi
-  [ "$(wc -l < "$(_ak)")" -eq 4 ]
+  [ "$(wc -l < "$(_ak)")" -eq 2 ]
   compgen -G "${_AUTHKEYS_SSH_DIR}/authorized_keys.bak-*"
 }
 
@@ -284,7 +283,7 @@ _fp() {
   cp "${_SSH_KEYS_REGISTRY}/alpha.fleet.pub" "${_SSH_KEYS_REGISTRY}/dup.fleet.pub"
   run run_authorized_keys
   [ "${status}" -eq 0 ]
-  [ "$(wc -l < "$(_ak)")" -eq 4 ]
+  [ "$(wc -l < "$(_ak)")" -eq 2 ]
 }
 
 @test "authorized-keys treats AUTHKEYS_PRUNE=0 as unset" {
@@ -405,12 +404,6 @@ _fp() {
   [ ! -e "$(_ak)" ]
 }
 
-@test "registry holds legacy-shared.fleet-ed25519.pub" {
-  [ -f "${BATS_TEST_DIRNAME}/../../keys/ssh/legacy-shared.fleet-ed25519.pub" ]
-  run ssh-keygen -lf "${BATS_TEST_DIRNAME}/../../keys/ssh/legacy-shared.fleet-ed25519.pub"
-  [ "${status}" -eq 0 ]
-}
-
 @test "authorized-keys refuses a registry line with options" {
   printf 'no-pty %s\n' "$(head -n 1 "${_SSH_KEYS_REGISTRY}/beta.fleet.pub")" > "${_SSH_KEYS_REGISTRY}/beta.fleet.pub"
   cp "${_SSH_KEYS_REGISTRY}/beta.fleet.pub" "${BATS_TEST_TMPDIR}/reg-before"
@@ -486,7 +479,7 @@ _fp() {
   [ "${status}" -eq 0 ]
   [[ "${output}" != *"unchanged"* ]]
   compgen -G "${_AUTHKEYS_SSH_DIR}/authorized_keys.bak-*"
-  [ "$(wc -l < "$(_ak)")" -eq 4 ]
+  [ "$(wc -l < "$(_ak)")" -eq 2 ]
   [ "$(grep -c '^$' "$(_ak)")" -eq 0 ]
 }
 

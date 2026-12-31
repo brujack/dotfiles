@@ -3626,7 +3626,7 @@ Describe "OpenSSH server configuration" {
   }
 
   Context "Get-OpenSshAdminKeyLine" {
-    It "reads fleet and the two legacy files, first line of each, in ordinal file-name order" {
+    It "reads only the fleet files, first line of each, in ordinal file-name order" {
       # Names differ by more than case (Windows and APFS fold case): ordinal puts Z before a, culture order a before Z.
       Add-RegistryKey 'a.fleet.pub' "ssh-ed25519 BBBB b-comment`nssh-ed25519 SECONDLINE x"
       Add-RegistryKey 'Z.fleet.pub' 'ssh-ed25519 UPPER upper-comment'
@@ -3636,18 +3636,12 @@ Describe "OpenSSH server configuration" {
       Add-RegistryKey 'other.pub' 'ssh-ed25519 OTHER o'
       @(Get-OpenSshAdminKeyLine) | Should -Be @(
         'ssh-ed25519 UPPER upper-comment',
-        'ssh-ed25519 BBBB b-comment',
-        'ssh-ed25519 LEGACY legacy',
-        'ssh-rsa HOME home')
+        'ssh-ed25519 BBBB b-comment')
     }
     It "accepts ecdsa- and sk- key types" {
       Add-RegistryKey 'a.fleet.pub' 'ecdsa-sha2-nistp256 AAA a'
       Add-RegistryKey 'b.fleet.pub' 'sk-ssh-ed25519@openssh.com BBB b'
       @(Get-OpenSshAdminKeyLine).Count | Should -Be 2
-    }
-    It "works with only fleet files when the legacy files are absent" {
-      Add-RegistryKey 'a.fleet.pub' 'ssh-ed25519 AAA a'
-      @(Get-OpenSshAdminKeyLine) | Should -Be @('ssh-ed25519 AAA a')
     }
     It "keeps the first of a duplicate key, whatever its comment" {
       Add-RegistryKey 'a.fleet.pub' 'ssh-ed25519 SAMEKEY first'
