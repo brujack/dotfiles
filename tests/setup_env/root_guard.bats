@@ -6,10 +6,15 @@
 setup() {
   load "${BATS_TEST_DIRNAME}/../helpers/common.bash"
   load_mocks
-  # Inert failure mode: with brew missing, a run that gets past the guard stops
-  # at the Homebrew check instead of starting real setup work.
+  # Inert failure mode: with brew missing, a setup or update run that gets past
+  # the guard stops at the Homebrew check instead of starting real work. doctor
+  # skips that check; there the mocks and the suite's sentinel HOME contain it.
   export MOCK_WHICH_MISSING=brew
   SETUP_ENV="${BATS_TEST_DIRNAME}/../../setup_env.sh"
+}
+
+teardown() {
+  assert_no_real_root_paths
 }
 
 @test "setup_env.sh run as root exits 1 and says to re-run without sudo" {
@@ -22,8 +27,8 @@ setup() {
 }
 
 @test "setup_env.sh run as root names root before an old bash" {
-  # sudo resets PATH, so on macOS it can also select /bin/bash 3.2; the bash
-  # message would send the operator to the wrong remedy.
+  # sudo can replace PATH (secure_path) and so select an old bash; the bash
+  # message would then send the operator to the wrong remedy.
   export MOCK_ID_U=0 _OVERRIDE_BASH_MAJOR=3
   run bash "${SETUP_ENV}" -t update
   [ "$status" -eq 1 ]
