@@ -5,8 +5,7 @@
 #   keys   replace a host key below 4096 bits (old pair kept as .bak-<UTC>)
 #   pin    write the sshd drop-in; refused until every name this machine answers
 #          to is in known_hosts_fleet on the fleet ref, so no client is locked out
-#   users  also restrict accepted user-key algorithms; refused while legacy
-#          shared keys exist (phase 5)
+#   users  also restrict accepted user-key algorithms to RSA
 #
 # Every write under /etc/ssh goes through sudo. Linux reloads with
 # `try-reload-or-restart ssh.service`; macOS never reloads (sshd is socket
