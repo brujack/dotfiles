@@ -206,10 +206,9 @@ fpath=(${HOME}/.zsh.d/ $fpath)
 # on a machine that has keychain installed, which is neither CI nor macOS.
 #
 # Seven per-host arms collapsed to a capability test plus one shared key
-# list. All six mac arms loaded the same four keys (id_rsa, home, github,
-# gitlab) -- home-1's arm read `--eval any home` instead of `--eval home`,
+# list. All six mac arms loaded the same keys -- home-1's arm read `--eval any home` instead of `--eval home`,
 # but keychain has no `any` flag, so that was reading "any" as a (nonexistent)
-# key name rather than a deliberate fifth key; dropped as a typo. The Linux
+# key name rather than a deliberate extra key; dropped as a typo. The Linux
 # split (WORKSTATION||CRUNCHER vs. everything else) was just "a known dev
 # profile or not", which HAS_DEVTOOLS now expresses directly against
 # config/profiles.sh's table -- today only linux_workstation/wsl2_workstation
@@ -234,18 +233,9 @@ fpath=(${HOME}/.zsh.d/ $fpath)
 # recomputed with a second default, so there is exactly one meaning for the
 # override seam, not two.
 #
-# Post-quantum ssh key rollout: keys are chosen per purpose, not per name, and
-# loaded in ONE keychain call. `github` purpose: github_rsa if present, else the
-# legacy github. `fleet` purpose: fleet_rsa if present, else the legacy id_rsa.
-# A Linux host without HAS_DEVTOOLS only needs the fleet purpose. `gitlab` and
-# `home` are never loaded any more. --ignore-missing keeps a key absent on this
-# host from failing the whole call.
-#
-# keychain only ADDS keys, so once a new key is in place a still-loaded legacy
-# key would keep authenticating as the old identity. Each legacy key whose
-# replacement exists (gitlab: always) is therefore removed from the agent, but
-# only when its public blob is actually loaded, so a clean agent stays silent.
-# _OVERRIDE_SSH_DIR is a test seam for ${HOME}/.ssh.
+# This machine's own keys, loaded in ONE keychain call: github_rsa and fleet_rsa. A
+# Linux host without HAS_DEVTOOLS only needs fleet_rsa. --ignore-missing keeps a key
+# absent on this host from failing the whole call.
 if [[ -o interactive ]]; then
   _keychain_github=1
   if [[ ${MACOS} ]]; then
@@ -260,20 +250,8 @@ if [[ -o interactive ]]; then
   fi
 
   if [[ -n ${_keychain} ]]; then
-    _keychain_ssh_dir="${_OVERRIDE_SSH_DIR:-${HOME}/.ssh}"
-    _keychain_keys=()
-    if [[ -n ${_keychain_github} ]]; then
-      if [[ -f ${_keychain_ssh_dir}/github_rsa ]]; then
-        _keychain_keys+=(github_rsa)
-      else
-        _keychain_keys+=(github)
-      fi
-    fi
-    if [[ -f ${_keychain_ssh_dir}/fleet_rsa ]]; then
-      _keychain_keys+=(fleet_rsa)
-    else
-      _keychain_keys+=(id_rsa)
-    fi
+    _keychain_keys=(fleet_rsa)
+    [[ -z ${_keychain_github} ]] || _keychain_keys=(github_rsa fleet_rsa)
     # Linux: start the agent in its own systemd scope. Otherwise ssh-agent lives
     # in the first Rex pane's cgroup and dies with a rex.service restart (spec
     # 2026-12-22-rex-safe-restart-design, Design section 6, R27). Probe the scope
@@ -288,32 +266,8 @@ if [[ -o interactive ]]; then
       _keychain_out="$("${_keychain}" --eval --ignore-missing "${_keychain_keys[@]}")"
     fi
     eval "${_keychain_out}"
-
-    # legacy:replacement pairs; an empty replacement means "always remove".
-    for _keychain_pair in github:github_rsa id_rsa:fleet_rsa home:fleet_rsa gitlab:; do
-      _keychain_legacy="${_keychain_pair%%:*}"
-      _keychain_new="${_keychain_pair#*:}"
-      [[ -z ${_keychain_new} || -f ${_keychain_ssh_dir}/${_keychain_new} ]] || continue
-      [[ -f ${_keychain_ssh_dir}/${_keychain_legacy}.pub ]] || continue
-      _keychain_blob="$(awk '{print $2; exit}' "${_keychain_ssh_dir}/${_keychain_legacy}.pub")"
-      [[ -n ${_keychain_blob} ]] || continue
-      # A stale legacy .pub may be a copy of a key just loaded (home.pub is a
-      # copy of id_rsa.pub on some hosts); `ssh-add -d` goes by blob, so
-      # removing it would unload the new key. Skip any blob that is loaded.
-      _keychain_keep=
-      for _keychain_k in "${_keychain_keys[@]}"; do
-        [[ -f ${_keychain_ssh_dir}/${_keychain_k}.pub ]] || continue
-        [[ "$(awk '{print $2; exit}' "${_keychain_ssh_dir}/${_keychain_k}.pub")" == "${_keychain_blob}" ]] && _keychain_keep=1
-      done
-      [[ -z ${_keychain_keep} ]] || continue
-      if ssh-add -L 2>/dev/null | awk '{print $2}' | command grep -qxF -- "${_keychain_blob}"; then
-        ssh-add -d "${_keychain_ssh_dir}/${_keychain_legacy}.pub" >/dev/null 2>&1
-      fi
-    done
   fi
-  unset _keychain _keychain_keys _keychain_github _keychain_ssh_dir _keychain_pair \
-    _keychain_legacy _keychain_new _keychain_blob _keychain_keep _keychain_k \
-    _keychain_out _keychain_sysrun
+  unset _keychain _keychain_keys _keychain_github _keychain_out _keychain_sysrun
 fi
 
 # _homebrew_prefix_arm/_homebrew_prefix_intel are read by both the

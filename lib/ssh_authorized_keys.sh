@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Renders ~/.ssh/authorized_keys from the key registry (keys/ssh/) on machines
-# whose sshd is already enabled. Trusts exactly the `fleet` keys plus the two
-# legacy shared keys while their registry files exist. Never enables sshd, never
-# touches a private key. A removal needs AUTHKEYS_PRUNE; without it nothing is
+# whose sshd is already enabled. Trusts exactly the `fleet` keys. Never enables
+# sshd, never touches a private key. A removal needs AUTHKEYS_PRUNE; without it nothing is
 # written and the return code is 2.
 
 # _authkeys_mode <path>: octal permission bits of the file (a symlink is followed, so the
@@ -88,9 +87,7 @@ _authkeys_registry_lines() {
         _seen+="${_key}"$'\n'
         printf '%s\n' "${_line}"
     done < <(
-        printf '%s\n' "${_registry}"/*.fleet.pub \
-            "${_registry}/legacy-shared.home.pub" \
-            "${_registry}/legacy-shared.fleet-ed25519.pub" | LC_ALL=C sort -u
+        printf '%s\n' "${_registry}"/*.fleet.pub | LC_ALL=C sort -u
     )
     return 0
 }

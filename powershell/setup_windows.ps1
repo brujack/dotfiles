@@ -698,17 +698,14 @@ function Initialize-SshUserKey {
   }
   if ($failures.Count -gt 0) { throw "Initialize-SshUserKey failed: $($failures -join '; ')" }
 }
-# The public keys allowed to log in as an administrator: every keys/ssh/*.fleet.pub plus the two
-# legacy shared keys when present, first line of each, ordinal file-name order, a repeated key
+# The public keys allowed to log in as an administrator: every keys/ssh/*.fleet.pub,
+# first line of each, ordinal file-name order, a repeated key
 # (type and base64, comment ignored) kept at its first file.
 function Get-OpenSshAdminKeyLine {
   $dir = Get-SshKeysRegistryPath
   $names = [System.Collections.Generic.List[string]]::new()
   if (Test-Path -LiteralPath $dir) {
     foreach ($file in Get-ChildItem -LiteralPath $dir -Filter '*.fleet.pub' -File) { $names.Add($file.Name) }
-    foreach ($legacy in @('legacy-shared.home.pub', 'legacy-shared.fleet-ed25519.pub')) {
-      if (Test-Path -LiteralPath (Join-Path $dir $legacy)) { $names.Add($legacy) }
-    }
   }
   $sorted = $names.ToArray()
   [Array]::Sort($sorted, [StringComparer]::Ordinal)

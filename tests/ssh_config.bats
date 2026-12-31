@@ -33,10 +33,10 @@ ids() {
   [ "$(resolved github.com serveraliveinterval)" = "60" ]
 }
 
-@test "claude-home jumps through the bastion and the workstation with the home key" {
+@test "claude-home jumps through the bastion and the workstation with the fleet key" {
   [ "$(resolved claude-home hostname)" = "claude.home.conecrazy.ca" ]
   [ "$(resolved claude-home proxyjump)" = "home-secure.conecrazy.ca,workstation.home.conecrazy.ca" ]
-  [[ "$(ids claude-home)" == *"home " ]]
+  [ "$(ids claude-home)" = "fleet_rsa " ]
   [ "$(resolved claude-home serveraliveinterval)" = "30" ]
 }
 
@@ -53,10 +53,10 @@ ids() {
   [ "$(resolved workstation-home user)" = "bruce" ]
 }
 
-@test "workstation-home jumps through the bastion only, with the home key" {
+@test "workstation-home jumps through the bastion only, with the fleet key" {
   [ "$(resolved workstation-home hostname)" = "workstation.home.conecrazy.ca" ]
   [ "$(resolved workstation-home proxyjump)" = "home-secure.conecrazy.ca" ]
-  [[ "$(ids workstation-home)" == *"home " ]]
+  [ "$(ids workstation-home)" = "fleet_rsa " ]
   [ "$(resolved workstation-home serveraliveinterval)" = "30" ]
   [ -z "$(resolved workstation-home remotecommand)" ]
 }
@@ -68,15 +68,15 @@ ids() {
   [ -z "$(resolved claude-home remotecommand)" ]
 }
 
-@test "github identities order" {
-  [ "$(ids github.com)" = "github_rsa github " ]
+@test "github offers only github_rsa" {
+  [ "$(ids github.com)" = "github_rsa " ]
   [ "$(resolved github.com identitiesonly)" = "yes" ]
 }
 
-@test "aws blocks unchanged" {
+@test "aws blocks offer fleet_rsa" {
   local host
   for host in ec2.amazonaws.com 3.1.2.3 13.1.2.3 18.1.2.3; do
-    [ "$(ids "${host}")" = "id_rsa " ]
+    [ "$(ids "${host}")" = "fleet_rsa " ]
     [ "$(resolved "${host}" identitiesonly)" = "no" ]
   done
   [ "$(resolved ec2.amazonaws.com user)" = "root" ]
