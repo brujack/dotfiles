@@ -199,6 +199,14 @@ fleet_ids() {
   done
 }
 
+@test "claude and workstation set User bruce in their own block" {
+  # ssh -G falls back to the local account, so on a machine whose user is bruce the
+  # test above passes without the line. The Windows account is bruja.
+  local block
+  block="$(awk '/^Host claude workstation$/ { on = 1; next } /^(Host|Match) / { on = 0 } on' "${CONFIG}")"
+  printf '%s\n' "${block}" | command grep -qxF '  User bruce'
+}
+
 @test "no block names a retired shared key, and github.com offers only github_rsa" {
   local plat
   for plat in Darwin Linux; do
