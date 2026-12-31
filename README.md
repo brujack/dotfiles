@@ -116,6 +116,8 @@ cp config/local.sh.example config/local.sh
 ./setup_env.sh -t setup
 ```
 
+Never put `sudo` before `setup_env.sh`: it calls `sudo` itself where a step needs it, and it refuses to run as root.
+
 ### 5. Post-setup
 
 ```bash
