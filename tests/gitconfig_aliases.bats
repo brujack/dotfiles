@@ -28,16 +28,8 @@ assert_no_com_alias() {
   assert_no_com_alias .gitconfig_linux
 }
 
-@test ".gitconfig_linux_gitlab has no alias.com and parses" {
-  assert_no_com_alias .gitconfig_linux_gitlab
-}
-
 @test ".gitconfig_mac has no alias.com and parses" {
   assert_no_com_alias .gitconfig_mac
-}
-
-@test ".gitconfig_mac_gitlab has no alias.com and parses" {
-  assert_no_com_alias .gitconfig_mac_gitlab
 }
 
 @test ".gitconfig_windows has no alias.com and parses" {

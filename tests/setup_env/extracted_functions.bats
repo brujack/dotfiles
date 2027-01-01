@@ -40,8 +40,6 @@ _make_fake_dotfiles() {
   touch "${FAKE_DOTFILES_SRC}/.gitconfig_mac"
   touch "${FAKE_DOTFILES_SRC}/.gitconfig_linux"
   touch "${FAKE_DOTFILES_SRC}/.gitignore_global"
-  touch "${FAKE_DOTFILES_SRC}/.gitconfig_mac_gitlab"
-  touch "${FAKE_DOTFILES_SRC}/.gitconfig_linux_gitlab"
   touch "${FAKE_DOTFILES_SRC}/.vimrc"
   touch "${FAKE_DOTFILES_SRC}/.tmux.conf"
   touch "${FAKE_DOTFILES_SRC}/.gemrc"

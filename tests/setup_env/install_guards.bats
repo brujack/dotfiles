@@ -1147,7 +1147,7 @@ EOF
   [ -L "${_home}/.gitconfig" ]
 }
 
-@test "setup_dotfile_symlinks: MACOS creates gitlab gitconfig when gitlab dir exists" {
+@test "setup_dotfile_symlinks: MACOS links nothing into an existing gitlab dir" {
   local _home="${BATS_TEST_TMPDIR}/home"
   mkdir -p "${_home}/git-repos/gitlab"
   export HOME="${_home}"
@@ -1160,23 +1160,8 @@ EOF
   track_ai_config_fixture "${_OVERRIDE_AI_CONFIG_DIR}"
   run setup_dotfile_symlinks
   [ "${status}" -eq 0 ]
-  [ -L "${_home}/git-repos/gitlab/.gitconfig" ]
-}
-
-@test "setup_dotfile_symlinks: MACOS skips gitlab gitconfig when gitlab dir absent" {
-  local _home="${BATS_TEST_TMPDIR}/home"
-  mkdir -p "${_home}"
-  export HOME="${_home}"
-  export PERSONAL_GITREPOS="${BATS_TEST_TMPDIR}/git-repos/personal"
-  export _OVERRIDE_AI_CONFIG_DIR="${BATS_TEST_TMPDIR}/ai-config"
-  mkdir -p "${_OVERRIDE_AI_CONFIG_DIR}/.claude" "${_OVERRIDE_AI_CONFIG_DIR}/.cursor"
-  export MACOS=1
-  unset LINUX
-
-  track_ai_config_fixture "${_OVERRIDE_AI_CONFIG_DIR}"
-  run setup_dotfile_symlinks
-  [ "${status}" -eq 0 ]
-  [ ! -L "${_home}/git-repos/gitlab/.gitconfig" ]
+  [ -L "${_home}/.gitconfig" ]
+  [ -z "$(ls -A "${_home}/git-repos/gitlab")" ]
 }
 
 @test "setup_dotfile_symlinks: LINUX creates .gitconfig symlink" {
@@ -1195,7 +1180,7 @@ EOF
   [ -L "${_home}/.gitconfig" ]
 }
 
-@test "setup_dotfile_symlinks: LINUX creates gitlab gitconfig with HAS_DEVTOOLS when gitlab dir exists" {
+@test "setup_dotfile_symlinks: LINUX links nothing into an existing gitlab dir" {
   local _home="${BATS_TEST_TMPDIR}/home"
   mkdir -p "${_home}/git-repos/gitlab"
   export HOME="${_home}"
@@ -1209,23 +1194,8 @@ EOF
   track_ai_config_fixture "${_OVERRIDE_AI_CONFIG_DIR}"
   run setup_dotfile_symlinks
   [ "${status}" -eq 0 ]
-  [ -L "${_home}/git-repos/gitlab/.gitconfig" ]
-}
-
-@test "setup_dotfile_symlinks: LINUX skips gitlab gitconfig without HAS_DEVTOOLS" {
-  local _home="${BATS_TEST_TMPDIR}/home"
-  mkdir -p "${_home}/git-repos/gitlab"
-  export HOME="${_home}"
-  export PERSONAL_GITREPOS="${BATS_TEST_TMPDIR}/git-repos/personal"
-  export _OVERRIDE_AI_CONFIG_DIR="${BATS_TEST_TMPDIR}/ai-config"
-  mkdir -p "${_OVERRIDE_AI_CONFIG_DIR}/.claude" "${_OVERRIDE_AI_CONFIG_DIR}/.cursor"
-  export LINUX=1
-  unset MACOS HAS_DEVTOOLS
-
-  track_ai_config_fixture "${_OVERRIDE_AI_CONFIG_DIR}"
-  run setup_dotfile_symlinks
-  [ "${status}" -eq 0 ]
-  [ ! -L "${_home}/git-repos/gitlab/.gitconfig" ]
+  [ -L "${_home}/.gitconfig" ]
+  [ -z "$(ls -A "${_home}/git-repos/gitlab")" ]
 }
 
 # ── setup_dotfile_symlinks: oh-my-zsh ────────────────────────────────────────

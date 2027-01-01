@@ -2557,17 +2557,9 @@ setup_dotfile_symlinks() {
 
   if [[ -n ${MACOS} ]]; then
     safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.gitconfig_mac" "${HOME}/.gitconfig"
-    if [[ -d ${HOME}/git-repos/gitlab ]]; then
-      safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.gitconfig_mac_gitlab" "${HOME}/git-repos/gitlab/.gitconfig"
-    fi
   fi
   if [[ -n ${LINUX} ]]; then
     safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.gitconfig_linux" "${HOME}/.gitconfig"
-    if [[ -n ${HAS_DEVTOOLS} ]]; then
-      if [[ -d ${HOME}/git-repos/gitlab ]]; then
-        safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.gitconfig_linux_gitlab" "${HOME}/git-repos/gitlab/.gitconfig"
-      fi
-    fi
   fi
 
   safe_link "${PERSONAL_GITREPOS}/${DOTFILES}/.gitignore_global" "${HOME}/.gitignore_global"
