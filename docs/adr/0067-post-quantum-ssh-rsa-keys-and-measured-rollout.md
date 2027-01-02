@@ -90,6 +90,19 @@ Neither is a new method: both decisions are otherwise unchanged. When a console 
 `ssh-keygen -lf /etc/ssh/ssh_host_rsa_key.pub` there must print
 `SHA256:SoOHYUVoWFzzhi0ko7KmP8R+Ui2bX3zGfXTzse0mm4A`. If it does not, revoke the pinned key.
 
+## Amendment (2027-01-02): a new VM's key, read from its disk
+
+`backup-server` is a new VM on `prox-2`, so no client held a key of it, which spec decision 9
+starts from, and it has no appliance UI to read a fingerprint in. Its public host key was read
+from the VM's disk on `prox-2`, without writing to it, over ssh to `prox-2`'s own pinned key:
+
+    debugfs -R "cat /etc/ssh/ssh_host_rsa_key.pub" "/dev/pve/vm-102-disk-0?offset=<root partition start in bytes>" | ssh-keygen -lf -
+
+Its fingerprint is `SHA256:msiC/pjQ69Sh3cLayV+nYC7N/9xc7g+Nd9gmCACPInU`, which is what the server's
+sshd serves. The read was made from `claude`, not from decision 3's anchors; `claude` holds
+`prox-2`'s key from `known_hosts_fleet`. This is out of band, so trust on first use is still
+never the method. A new VM on a pinned Proxmox node may be added the same way.
+
 ## Related
 
 - Spec: [pq-ssh-dotfiles-design](../superpowers/specs/2026-12-11-pq-ssh-dotfiles-design.md)
