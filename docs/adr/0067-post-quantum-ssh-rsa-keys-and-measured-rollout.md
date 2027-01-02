@@ -96,9 +96,9 @@ Neither is a new method: both decisions are otherwise unchanged. When a console 
 starts from, and it has no appliance UI to read a fingerprint in. Its public host key was read
 from the VM's disk on `prox-2`, without writing to it, over ssh to `prox-2`'s own pinned key:
 
-    debugfs -R "cat /etc/ssh/ssh_host_rsa_key.pub" "/dev/pve/vm-102-disk-0?offset=<root partition start in bytes>"
+    debugfs -R "cat /etc/ssh/ssh_host_rsa_key.pub" "/dev/pve/vm-102-disk-0?offset=<root partition start in bytes>" | ssh-keygen -lf -
 
-It printed `SHA256:msiC/pjQ69Sh3cLayV+nYC7N/9xc7g+Nd9gmCACPInU`, which is what the server's
+Its fingerprint is `SHA256:msiC/pjQ69Sh3cLayV+nYC7N/9xc7g+Nd9gmCACPInU`, which is what the server's
 sshd serves. The read was made from `claude`, not from decision 3's anchors; `claude` holds
 `prox-2`'s key from `known_hosts_fleet`. This is out of band, so trust on first use is still
 never the method. A new VM on a pinned Proxmox node may be added the same way.
