@@ -492,7 +492,7 @@ fleet_ids() {
     done
   done < <(awk '!/^[#@]/ && NF { print $1 }' "${fleet}")
   # claude, workstation, studio, studio-1, laptop, laptop-1, ratna, ratna-1, cruncher,
-  # [cruncher]:2222, and the eleven infrastructure servers
+  # [cruncher]:2222, and the twelve infrastructure servers
   [ "${n}" -eq 22 ]
 }
 
