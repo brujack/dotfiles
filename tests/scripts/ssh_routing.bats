@@ -27,6 +27,7 @@ docker-server RSA SHA256:iwOhZncxkwEUfR1hov0vuwi02GDaSFE6aQ5+aMiGzUQ
 downloads RSA SHA256:RHtLMTp+WDJ+wyqqklSLLFy+U7Qal9nGCKGv2WLvOME
 plex-2 RSA SHA256:NtwWjTwANiiAfCVy5WawhoOo7K5P9C2CeuX61c5ut1k
 common-1 RSA SHA256:dzUV5HdL4GlpmhoQciV0cJB2AXU2Xokel/JgaPrZrk0
+backup-server RSA SHA256:msiC/pjQ69Sh3cLayV+nYC7N/9xc7g+Nd9gmCACPInU
 prox-1 RSA SHA256:BmW6aeay80ltE4WvW4/bwwXCXNx83fpcZBcQWwJ/zmg
 prox-2 RSA SHA256:vuNiDWPlT/UBh3CYJfRDEIXD7KXipB7visvplwfLddA
 truenas RSA SHA256:n3iMIOKArwlNdne2YyBhQY2i6p8mXi7ktOMuw1JtFRI
@@ -41,6 +42,7 @@ docker-server docker-server.home.conecrazy.ca 192.168.51.22
 downloads downloads.home.conecrazy.ca 192.168.51.20
 plex-2 plex-2.home.conecrazy.ca 192.168.51.42
 common-1 common-1.home.conecrazy.ca 192.168.51.43
+backup-server backup-server.home.conecrazy.ca 192.168.51.44
 prox-1 prox-1.home.conecrazy.ca 192.168.51.21
 prox-2 prox-2.home.conecrazy.ca 192.168.51.24
 truenas truenas.home.conecrazy.ca 192.168.51.5"
@@ -437,8 +439,8 @@ fleet_ids() {
   command grep -v '^@' "${file}" > "${BATS_TEST_TMPDIR}/trusted"
   run ssh-keygen -lf "${BATS_TEST_TMPDIR}/trusted"
   [ "${status}" -eq 0 ]
-  [ "${#lines[@]}" -eq 21 ]
-  [ "$(printf '%s\n' "${output}" | awk '$4 == "(RSA)" && $1 == 4096' | wc -l)" -eq 20 ]
+  [ "${#lines[@]}" -eq 22 ]
+  [ "$(printf '%s\n' "${output}" | awk '$4 == "(RSA)" && $1 == 4096' | wc -l)" -eq 21 ]
   # GitHub's key is GitHub's to size: 3072 bits.
   [ "$(printf '%s\n' "${output}" | awk '$4 == "(RSA)" && $1 == 3072 { print $3 }')" = "github.com" ]
   [ "$(printf '%s\n' "${output}" | awk '{ split($3, n, ","); gsub(/[()]/, "", $4); print n[1], $4, $2 }' | LC_ALL=C sort)" = "$(printf '%s\n' "${FLEET_KEYS}" | LC_ALL=C sort)" ]
@@ -491,7 +493,7 @@ fleet_ids() {
   done < <(awk '!/^[#@]/ && NF { print $1 }' "${fleet}")
   # claude, workstation, studio, studio-1, laptop, laptop-1, ratna, ratna-1, cruncher,
   # [cruncher]:2222, and the eleven infrastructure servers
-  [ "${n}" -eq 21 ]
+  [ "${n}" -eq 22 ]
 }
 
 @test "work Macs: bind-master and bind-slave reach the work servers as bruce, under their own host-key names" {
@@ -582,21 +584,24 @@ fingerprints() {
       done
     done
   done <<< "${INFRA_NAMES}"
-  # 34 names on two platforms
-  [ "${n}" -eq 68 ]
+  # 37 names on two platforms
+  [ "${n}" -eq 74 ]
 }
 
-@test "known_hosts_fleet: every client name revokes exactly its server's three retired keys" {
-  local names name want n=0
+@test "known_hosts_fleet: every client name revokes exactly its server's retired keys, three each and none for backup-server" {
+  local names name want count n=0
   while read -r names; do
     want="$(printf '%s\n' "${RETIRED_KEYS}" | awk -v h="${names%% *}" '$1 == h { for (i = 2; i <= NF; i++) print $i }' | LC_ALL=C sort)"
-    [ "$(printf '%s\n' "${want}" | wc -l)" -eq 3 ]
+    # backup-server was built with its RSA-4096 key, so it has no replaced set.
+    count=3
+    [ "${names%% *}" != backup-server ] || count=0
+    [ "$(printf '%s' "${want}" | awk 'END { print NR }')" -eq "${count}" ]
     for name in ${names}; do
       [ "$(known_bodies revoked "${name}" | fingerprints)" = "${want}" ] || { printf 'revoked set differs: %s\n' "${name}"; return 1; }
       n=$((n + 1))
     done
   done <<< "${INFRA_NAMES}"
-  [ "${n}" -eq 34 ]
+  [ "${n}" -eq 37 ]
 }
 
 @test "known_hosts_fleet: the work DNS servers trust their own key and revoke their own retired ones, by alias and by address" {
